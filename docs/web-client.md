@@ -1332,11 +1332,11 @@ only when first opened, by the server function `getMailDetails` (`mailDetails`
 in `src/web-mail.ts`), not with the page: the page itself reads no routing
 evidence and no original. The answer is
 `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
-`mail:read`), `not_found` or `unavailable` (the log has
-`web_mail_details_failed` with the error's name only); a failed read says "The
-details could not be loaded." with a "Try again" button, and is tried again on
-the next opening too; a second opening reads nothing. The sheets the list opened
-from a row's icon and sender until 2026-12-24 are gone
+`mail:read`, for an SMS no `sms:read`), `not_found` or `unavailable` (the log
+has `web_mail_details_failed` with the error's name only); a failed read says
+"The details could not be loaded." with a "Try again" button, and is tried again
+on the next opening too; a second opening reads nothing. The sheets the list
+opened from a row's icon and sender until 2026-12-24 are gone
 ([ADR 0030](adr/0030-redesign-the-web-client.md)): a tap on a row opens the
 mail.
 
@@ -1372,11 +1372,12 @@ The mail page and the [SMS page](#sms) show the routing evidence. The owner
 asked for the reasons, rule or classifier policy and owner results on 2026-12-11
 at 15:03 UTC and for short explanations of the values
 ([issue 487](https://github.com/risu729/fumi/issues/487), recorded on 2026-12-13
-at 05:56 UTC). `readMailHandling` reads the evidence behind `explain_routing`
+at 05:56 UTC). `readHandling` reads the evidence behind `explain_routing`
 through `routingEvidence`. This requires `mail:routing` because the rule
 expressions are private, and for an SMS `sms:read` too. `getMailDetails` answers
 for an `sms_<uuid>` with `sender: null`: an SMS has no sender details beyond its
-page.
+page. The handling is then all there is, so evidence that cannot be read is
+`unavailable`, with "Try again".
 
 | Row | What it explains |
 | --- | --- |
@@ -1401,8 +1402,8 @@ See [rule sets in D1](routing-dispatch.md#rule-sets-in-d1).
 
 `web/mail-handling.tsx` and `web/handling-text.ts` explain the recorded codes
 without reading model output or running the rules again. An unfamiliar reason
-keeps its code. Update times use the request's time zone. If the evidence
-cannot be read, the other details still appear and `web_mail_handling_failed`
+keeps its code. Update times use the request's time zone. If the evidence cannot
+be read, the other details of a mail still appear and `web_mail_handling_failed`
 logs only the error's name.
 
 ### Authentication

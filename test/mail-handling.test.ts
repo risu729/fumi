@@ -483,6 +483,24 @@ describe("mail handling", () => {
     // Not routed yet, or a sign-in that may not see the rules.
     const nothing = { status: "ready", sender: null, handling: null, now, timeZone: "UTC" };
     expect(await details(waiting!.id)).toEqual(nothing);
+    expect(await details(`sms_${crypto.randomUUID()}`)).toEqual({ status: "not_found" });
+    // Evidence that cannot be read is not "nothing recorded": the page can try again.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = {
+      MAIL_CATALOG: {
+        prepare: (sql: string) => {
+          if (sql.includes("sms_routing_classifications")) throw new Error("synthetic D1 outage");
+          return env.MAIL_CATALOG.prepare(sql);
+        },
+      },
+    } as unknown as typeof env;
+    expect(await webMail(broken, smsOwner, "UTC", () => now).details(judged!.id)).toEqual({
+      status: "unavailable",
+    });
+    expect(error).toHaveBeenCalledWith(
+      JSON.stringify({ event: "web_mail_details_failed", error: "Error" }),
+    );
+    error.mockRestore();
     expect(await details(ruled!.id, { ...owner, scopes: ["sms:read"] })).toEqual(nothing);
     // No mail scope reaches an SMS.
     expect(await details(ruled!.id, owner)).toEqual({ status: "not_allowed" });

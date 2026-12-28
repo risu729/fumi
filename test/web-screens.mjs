@@ -3517,7 +3517,7 @@ async function visit(size, colorScheme) {
   await page.keyboard.press("Escape");
   await smsInfo.waitFor({ state: "detached" });
   assert.ok(await smsHandled.evaluate((element) => element === document.activeElement), name);
-  // More opens the same, which an SMS that has no outcome yet has alone.
+  // More opens the same.
   await pick(page, "How fumi handled it");
   await smsInfo.getByText("Left for routine review").waitFor();
   await page.keyboard.press("Escape");
@@ -3614,11 +3614,20 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).search, "?type=mail", name);
   await mailRows.first().waitFor();
   await smsRow.waitFor({ state: "detached" });
-  // Its classification goes with it.
-  await catalog.batch([
-    catalog.prepare("DELETE FROM routing_dispatch_jobs WHERE raw_key='sms/synthetic/raw.json'"),
-    catalog.prepare("DELETE FROM sms_messages"),
-  ]);
+  // An SMS that routing has yet to reach has no line to tap: More says nothing is recorded.
+  await catalog.batch(
+    ["routing_dispatch_jobs", "sms_routing_classifications"].map((table) =>
+      catalog.prepare(`DELETE FROM ${table} WHERE raw_key='sms/synthetic/raw.json'`),
+    ),
+  );
+  await page.goto(`${access.origin}/sms/${smsId}`);
+  await page.getByRole("heading", { name: /^SMS from SyntheticBank/ }).waitFor();
+  assert.equal(await smsHandled.count(), 0, name);
+  await pick(page, "How fumi handled it");
+  await smsInfo.getByText("fumi recorded nothing more", { exact: false }).waitFor();
+  await page.keyboard.press("Escape");
+  await smsInfo.waitFor({ state: "detached" });
+  await catalog.prepare("DELETE FROM sms_messages").run();
   // A kept mail is marked on its row and is the "To do" list (no start time is set, so no
   // other mail is new); its page says what is owed, and Done records the owner's decision.
   await catalog

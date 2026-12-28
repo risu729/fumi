@@ -127,22 +127,35 @@ export function mailHandling(
 
 /**
  * How fumi handled the mail or SMS `id`, or null without `mail:routing` (for an SMS,
- * without `sms:read` too), for one no routing looked at, and when the evidence cannot be read (the rest of the page still shows).
+ * without `sms:read` too) and for one no routing looked at. Rejects when there is none
+ * (`MailReadError`) or the evidence cannot be read.
  */
-export async function readMailHandling(
+export async function readHandling(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
 ): Promise<MailHandling | null> {
   if (!hasScope(principal, "mail:routing")) return null;
   if (id.startsWith("sms_") && !hasScope(principal, "sms:read")) return null;
+  // The policy is read beside the evidence; it is used only when there is an answer.
+  const [evidence, current] = await Promise.all([routingEvidence(env, id), currentPolicy(env)]);
+  const policy = evidence.explanation.classifications.length ? current : null;
+  return mailHandling(evidence, policy);
+}
+
+/**
+ * The same beside a mail's sender details: null also when the evidence cannot be read,
+ * since the rest still shows.
+ */
+export async function readMailHandling(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+): Promise<MailHandling | null> {
   try {
-    // The policy is read beside the evidence; it is used only when there is an answer.
-    const [evidence, current] = await Promise.all([routingEvidence(env, id), currentPolicy(env)]);
-    const policy = evidence.explanation.classifications.length ? current : null;
-    return mailHandling(evidence, policy);
+    return await readHandling(env, principal, id);
   } catch (error) {
-    // No such mail or SMS: the page says so itself.
+    // No such mail: the page says so itself.
     if (error instanceof MailReadError) return null;
     // The page shows without it; the log gets the error's name, never a row or SQL.
     console.error(

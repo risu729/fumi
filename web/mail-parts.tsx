@@ -146,7 +146,7 @@ export function reasonOf(outcome: MailOutcome): string | null {
 /**
  * What fumi did with the mail and who decided it, in one line: "Notified by rule "Payment
  * failed"" (the rule's label, else its ID in words), "Left by the classifier · policy
- * exclusion" or "Handled by synthetic-owner". On a mail's page a tap opens the rest
+ * exclusion" or "Handled by synthetic-owner". On a mail's or SMS's page a tap opens the rest
  * (`onOpen`); imported mail has no outcome, and the line leads to its sender alone.
  */
 export function HandlingLine(props: {

@@ -83,7 +83,9 @@ outcome as `routing_outcome` to any `mail:read` principal, service principals
 included (2026-12-11, with the owner's ask that the MCP read show what the mail
 page shows). The live rule change tools need `mail:routing:write` in addition to
 `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
-only the [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail
+only the [SMS](sms.md) tools and the last SMS time in `get_profile`. Since
+2026-12-28 `read_sms` returns the SMS's `routing_outcome` with it, the same
+summary `mail:read` gets of a mail. No mail
 scope grants SMS, and `sms:read` grants no mail. `mail:state` adds
 `set_mail_state` to `mail:read` ([mail state](mail-state.md)); setting an SMS's
 state also needs `sms:read`. Deploy a release that knows a new scope before

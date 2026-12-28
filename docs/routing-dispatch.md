@@ -469,7 +469,7 @@ each change is a new rule set whose principal and time are kept.
   client in place of the ID ([web client: outcome](web-client.md#outcome);
   owner, 2026-12-11 16:15 UTC): 1 to 80 UTF-16 code units, no control, direction
   or invisible characters, no space at either end. It is shown to `mail:read`
-  principals, so it never holds an address or a match term.
+  and `sms:read` principals, so it never holds an address or a match term.
 - **Push.** A rule's optional `push: true` sends new mail the rule decides to
   the owner's devices by Web Push, with any outcome, `ignore` and `unresolved`
   included (ADR 0017 item 16; owner, 2026-12-11 17:18 UTC, for example one

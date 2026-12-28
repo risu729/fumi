@@ -8,7 +8,7 @@ import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
 import { partsShownInFrame } from "./mail-html.ts";
 import { mayLoadRemoteImages } from "./remote-image-gate.ts";
-import { readMailHandling } from "./mail-handling.ts";
+import { readHandling, readMailHandling } from "./mail-handling.ts";
 import {
   listFilterSql,
   listLiveMail,
@@ -395,9 +395,15 @@ async function mailDetails(
 ): Promise<MailDetailsResult> {
   if (id.startsWith("sms_")) {
     if (!hasScope(principal, "sms:read")) return { status: "not_allowed" };
-    // The page has shown the SMS already: nothing recorded and no such SMS read alike.
-    const handled = await readMailHandling(env, principal, id);
-    return { status: "ready", sender: null, handling: handled, now: now(), timeZone };
+    // The handling is all there is, so a failed read is not `ready`: the sheet offers
+    // to try again.
+    try {
+      const handled = await readHandling(env, principal, id);
+      return { status: "ready", sender: null, handling: handled, now: now(), timeZone };
+    } catch (error) {
+      if (noSuchMail(error)) return { status: "not_found" };
+      throw error;
+    }
   }
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let sender: Awaited<ReturnType<typeof readMailSender>>;
