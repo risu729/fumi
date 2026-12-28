@@ -31,8 +31,9 @@ import {
  *
  * Rule bodies (match expressions) are private administrator configuration. They are
  * returned only to an authenticated `mail:routing` principal, through the MCP tools and
- * the web client's mail page, and never logged. Every input is a closed enumeration, a bounded number, a
- * rule set id or a `mail_` ID; mail content and model output select nothing here.
+ * the web client's mail and SMS pages, and never logged. Every input is a closed
+ * enumeration, a bounded number, a rule set id or a `mail_` or `sms_` ID; mail content and
+ * model output select nothing here.
  */
 export interface RoutingRulesEnvironment {
   MAIL_CATALOG: D1Database;
@@ -583,14 +584,37 @@ export async function explainRouting(env: RoutingRulesEnvironment, messageId: st
   return explanation(env, messageId);
 }
 
-/** `explain_routing`'s answer and the newest rule set, for the mail page. */
+/** `explain_routing`'s answer and the newest rule set, for the mail and SMS pages. */
 export async function routingEvidence(env: RoutingRulesEnvironment, messageId: string) {
   const [answer, ruleSet] = await Promise.all([explanation(env, messageId), loadRuleSet(env)]);
   return { explanation: answer, ruleSet };
 }
 
-async function explanation(env: RoutingRulesEnvironment, messageId: string) {
-  const db = env.MAIL_CATALOG;
+/** What is explained: a mail's original or an SMS, by the key its routing records have. */
+interface ExplainedSource {
+  message_id: string;
+  raw_key: string;
+  received_at: string | null;
+  provenance: "live" | "historical";
+  /** Where the classifier's answers for its kind are (migration 0032 for SMS). */
+  classifications: "routing_classifications" | "sms_routing_classifications";
+}
+
+async function explainedSource(db: D1Database, messageId: string): Promise<ExplainedSource> {
+  if (messageId.startsWith("sms_")) {
+    const sms = await db
+      .prepare("SELECT raw_key,received_at FROM sms_messages WHERE sms_id=?")
+      .bind(messageId)
+      .first<{ raw_key: string; received_at: string }>();
+    if (!sms) throw new MailReadError("message_not_found");
+    return {
+      ...sms,
+      message_id: messageId,
+      // No SMS is imported: every one came from the phone as it arrived.
+      provenance: "live",
+      classifications: "sms_routing_classifications",
+    };
+  }
   // The same lookup and conflict rule as read_email.
   const sources = (
     await db
@@ -608,6 +632,19 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
   if (!sources.length) throw new MailReadError("message_not_found");
   if (sources.length > 1) throw new MailReadError("message_conflict");
   const source = sources[0]!;
+  return {
+    message_id: `mail_${source.external_id}`,
+    raw_key: source.raw_key,
+    received_at: source.received_at,
+    provenance:
+      source.source_kind === "email_routing" && source.notify_events === 1 ? "live" : "historical",
+    classifications: "routing_classifications",
+  };
+}
+
+async function explanation(env: RoutingRulesEnvironment, messageId: string) {
+  const db = env.MAIL_CATALOG;
+  const source = await explainedSource(db, messageId);
   const limit = ROUTING_USAGE_LIMITS.explainRows;
   const [job, offerRows, classificationRows] = await Promise.all([
     db
@@ -649,7 +686,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
       .then((rows) => rows.results),
     db
       .prepare(`SELECT policy_sha256,state,failure_code,result_json,updated_at
-        FROM routing_classifications WHERE raw_key=? ORDER BY updated_at DESC,policy_sha256 LIMIT ?`)
+        FROM ${source.classifications} WHERE raw_key=? ORDER BY updated_at DESC,policy_sha256 LIMIT ?`)
       .bind(source.raw_key, limit + 1)
       .all<{
         policy_sha256: string;
@@ -752,12 +789,9 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     }
 
   return {
-    message_id: `mail_${source.external_id}`,
+    message_id: source.message_id,
     received_at: source.received_at,
-    provenance:
-      source.source_kind === "email_routing" && source.notify_events === 1
-        ? ("live" as const)
-        : ("historical" as const),
+    provenance: source.provenance,
     decided_by: decidedBy(dispatchJob, offers, classifications),
     dispatch: { job: dispatchJob, offers, offers_truncated: offerRows.length > limit },
     classifications,

@@ -228,7 +228,7 @@ export const toolSchemas = {
     ),
   }),
   explain_routing: v.strictObject({
-    message_id: v.pipe(v.string(), v.regex(/^mail_[a-zA-Z0-9-]{1,128}$/)),
+    message_id: v.pipe(v.string(), v.regex(/^(?:mail_[a-zA-Z0-9-]{1,128}|sms_[0-9a-f-]{36})$/)),
   }),
   // The rule shape is the configuration validator's own schema.
   propose_routing_rule: v.strictObject({
@@ -367,6 +367,19 @@ const mailStateOutput = v.strictObject({
 });
 /** The message's page in the web client; null for a send that was not submitted or was rejected. */
 const webUrl = v.nullable(v.string());
+/** What the routing did with a mail or an SMS (`MailOutcome`). */
+const routingOutcomeOutput = v.nullable(
+  v.looseObject({
+    result: v.picklist(["notified", "left", "ignored", "owner", "unknown", "pending", "failed"]),
+    by: v.nullable(v.picklist(["rule", "model"])),
+    rule: v.nullable(v.string()),
+    label: v.nullable(v.string()),
+    category: v.nullable(v.string()),
+    owner: v.nullable(v.string()),
+    reason: v.nullable(v.string()),
+    spam: v.boolean(),
+  }),
+);
 const messageOutput = v.looseObject({
   id: identifier,
   web_url: webUrl,
@@ -389,28 +402,7 @@ const messageOutput = v.looseObject({
   ),
   content_truncated: v.optional(v.boolean()),
   extraction_file_uri: v.optional(v.string()),
-  routing_outcome: v.optional(
-    v.nullable(
-      v.looseObject({
-        result: v.picklist([
-          "notified",
-          "left",
-          "ignored",
-          "owner",
-          "unknown",
-          "pending",
-          "failed",
-        ]),
-        by: v.nullable(v.picklist(["rule", "model"])),
-        rule: v.nullable(v.string()),
-        label: v.nullable(v.string()),
-        category: v.nullable(v.string()),
-        owner: v.nullable(v.string()),
-        reason: v.nullable(v.string()),
-        spam: v.boolean(),
-      }),
-    ),
-  ),
+  routing_outcome: v.optional(routingOutcomeOutput),
   conversation: v.optional(
     v.nullable(
       v.looseObject({
@@ -915,6 +907,7 @@ export const toolOutputSchemas = {
     ...smsOutput.entries,
     gateway_message_id: v.string(),
     raw_sha256: sha256,
+    routing_outcome: routingOutcomeOutput,
     sms_content_trust: v.literal("untrusted_data"),
     mail_state: v.nullable(mailStateOutput),
   }),

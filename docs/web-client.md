@@ -792,7 +792,10 @@ alone, and `/sms/<id>` says "This sign-in may not read SMS."
 - **Page.** `/sms/<id>` (`web/routes/_panes.sms.$id.tsx`, server function
   `getSms`, `readSms` of `WebMail`): the sender, the time, "To" and the line,
   how fumi handled it, the code with its copy button, the whole text as text,
-  and the `sms_<uuid>` that `read_sms` takes, with a copy button. A failure is
+  and the `sms_<uuid>` that `read_sms` takes, with a copy button. A tap on the
+  line that says how fumi handled it, or "How fumi handled it" in More, opens
+  the [handling](#handling) over the page as a mail's does (owner, 2026-12-28
+  06:20 UTC: "let me see the rules applied to an SMS as for mail"). A failure is
   logged as `web_sms_read_failed` with the error's name.
 - **Search.** SMS are narrowed by State and Handling (`is:<state>`,
   `outcome:`, `-outcome:`, `is:spam`), read by the list's own query; words and
@@ -1365,13 +1368,15 @@ mail.
 
 ### Handling
 
-The mail page shows the routing evidence. The owner asked
-for the reasons, rule or classifier policy and owner results on 2026-12-11 at
-15:03 UTC and for short explanations of the values
+The mail page and the [SMS page](#sms) show the routing evidence. The owner
+asked for the reasons, rule or classifier policy and owner results on 2026-12-11
+at 15:03 UTC and for short explanations of the values
 ([issue 487](https://github.com/risu729/fumi/issues/487), recorded on 2026-12-13
 at 05:56 UTC). `readMailHandling` reads the evidence behind `explain_routing`
 through `routingEvidence`. This requires `mail:routing` because the rule
-expressions are private.
+expressions are private, and for an SMS `sms:read` too. `getMailDetails` answers
+for an `sms_<uuid>` with `sender: null`: an SMS has no sender details beyond its
+page.
 
 | Row | What it explains |
 | --- | --- |

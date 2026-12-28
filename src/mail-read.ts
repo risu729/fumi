@@ -353,7 +353,13 @@ export type RuleLabels = ReturnType<typeof ruleLabelReader>;
  * or when the record says nothing (`mailOutcome`). Never rejects.
  */
 async function routingOutcome(row: RoutingRow, labels: RuleLabels) {
-  if (row.source_kind !== "email_routing") return null;
+  return row.source_kind === "email_routing" ? recordedOutcome(row, labels) : null;
+}
+/** The same for any row that `ROUTING_JOINS` joined: a live mail's or an SMS's. */
+export async function recordedOutcome(
+  row: Parameters<typeof routingRecord>[0],
+  labels: RuleLabels,
+) {
   const record = routingRecord(row);
   const outcome = record ? mailOutcome(record) : null;
   // The labels are read only for an outcome a rule decided.

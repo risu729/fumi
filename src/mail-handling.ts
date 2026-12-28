@@ -1,4 +1,4 @@
-// How fumi handled one mail, for the web client's mail page (docs/web-client.md,
+// How fumi handled one mail or SMS, for the web client's page of it (docs/web-client.md,
 // "Handling"): the evidence `explain_routing` reads, put in the page's terms. Read only
 // under `mail:routing`, because it shows the private rule expressions.
 import * as v from "valibot";
@@ -115,7 +115,7 @@ export function mailHandling(
       };
     }),
   };
-  // Mail no routing ever looked at, such as an imported one.
+  // Mail no routing ever looked at, such as an imported one, or an SMS it has yet to reach.
   return handling.job === null &&
     handling.rule === null &&
     handling.owners.length === 0 &&
@@ -126,8 +126,8 @@ export function mailHandling(
 }
 
 /**
- * How fumi handled the mail `id`, or null without `mail:routing`, for mail no routing
- * looked at, and when the evidence cannot be read (the rest of the page still shows).
+ * How fumi handled the mail or SMS `id`, or null without `mail:routing` (for an SMS,
+ * without `sms:read` too), for one no routing looked at, and when the evidence cannot be read (the rest of the page still shows).
  */
 export async function readMailHandling(
   env: MailReadEnvironment,
@@ -135,13 +135,14 @@ export async function readMailHandling(
   id: string,
 ): Promise<MailHandling | null> {
   if (!hasScope(principal, "mail:routing")) return null;
+  if (id.startsWith("sms_") && !hasScope(principal, "sms:read")) return null;
   try {
-    // The policy is read beside the evidence; it is used only when the mail has an answer.
+    // The policy is read beside the evidence; it is used only when there is an answer.
     const [evidence, current] = await Promise.all([routingEvidence(env, id), currentPolicy(env)]);
     const policy = evidence.explanation.classifications.length ? current : null;
     return mailHandling(evidence, policy);
   } catch (error) {
-    // No such mail: the page says so itself.
+    // No such mail or SMS: the page says so itself.
     if (error instanceof MailReadError) return null;
     // The page shows without it; the log gets the error's name, never a row or SQL.
     console.error(

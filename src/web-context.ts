@@ -332,7 +332,7 @@ export interface MailHandlingLane {
 }
 
 /**
- * How fumi handled a mail, in detail (docs/web-client.md, "Handling"): the evidence
+ * How fumi handled a mail or an SMS, in detail (docs/web-client.md, "Handling"): the evidence
  * `explain_routing` reads, under `mail:routing`. Codes and IDs are fumi's symbols; a
  * rule's `match` is the private configuration's expression.
  */
@@ -437,13 +437,14 @@ export interface MailSender {
 }
 
 /**
- * The details a tap opens on a mail: its sender, and how fumi handled it (null without
- * `mail:routing` and for mail no routing looked at). Read apart from the mail's page.
+ * The details a tap opens on a mail or an SMS: its sender (null for an SMS, whose page
+ * shows all that is known of it), and how fumi handled it (null without `mail:routing` and
+ * for one no routing looked at). Read apart from the page.
  */
 export type MailDetailsResult =
   | {
       status: "ready";
-      sender: MailSender;
+      sender: MailSender | null;
       handling: MailHandling | null;
       now: number;
       timeZone: string;
@@ -723,7 +724,10 @@ export interface WebMail {
   ): Promise<MailListResult>;
   /** One mail by its `mail_<id>`, live or imported. */
   read(id: string): Promise<MailPageResult>;
-  /** The sender and handling details of one mail, read when a tap opens them. */
+  /**
+   * The sender and handling details of one mail, or the handling of one SMS (its
+   * `sms_<uuid>`; needs `sms:read`), read when a tap opens them.
+   */
   details(id: string): Promise<MailDetailsResult>;
   /** Live and imported mail that `query` finds (docs/web-client.md, "Search"). */
   search(query: string, page: string | null): Promise<MailSearchResult>;

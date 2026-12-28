@@ -393,6 +393,12 @@ async function mailDetails(
   timeZone: string,
   now: () => number,
 ): Promise<MailDetailsResult> {
+  if (id.startsWith("sms_")) {
+    if (!hasScope(principal, "sms:read")) return { status: "not_allowed" };
+    // The page has shown the SMS already: nothing recorded and no such SMS read alike.
+    const handled = await readMailHandling(env, principal, id);
+    return { status: "ready", sender: null, handling: handled, now: now(), timeZone };
+  }
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let sender: Awaited<ReturnType<typeof readMailSender>>;
   let handling: MailHandling | null;
@@ -961,15 +967,11 @@ async function smsPage(
 ): Promise<SmsPageResult> {
   if (!hasScope(principal, "sms:read")) return { status: "not_allowed" };
   let sms: Awaited<ReturnType<typeof readSms>>;
-  let listed: ListedSms | undefined;
-  let labels: Map<string, string>;
   let state: MailState | null;
   let start: string | null;
   try {
-    [sms, [listed], labels, state, start] = await Promise.all([
+    [sms, state, start] = await Promise.all([
       readSms(env, principal, id),
-      listSmsRows(env, principal, { limit: 1, id }),
-      readRuleLabels(env),
       safeStateOfSms(env, id),
       safeStateStart(env),
     ]);
@@ -986,7 +988,7 @@ async function smsPage(
       receivedAt: sms.received_at,
       text: sms.text,
       code: smsCode(sms.text, sms.received_at, now()),
-      outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
+      outcome: sms.routing_outcome,
       state: webState(state, canSetState(principal), readsNew(sms.received_at, start)),
     },
     now: now(),

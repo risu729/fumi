@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { resolveGrant } from "../src/auth.ts";
 import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/principal.ts";
+import { insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic rows only. Each test seeds its own receive day, so filters by `since`
 // and the tests stay independent of other files' rows.
@@ -309,5 +310,40 @@ describe("SMS reading", () => {
       content_trust: "untrusted_data",
     });
     expect(await call("get_profile", {}, mailReader)).not.toHaveProperty("sms");
+  });
+
+  it("says what the routing did with an SMS, as read_email does for mail", async () => {
+    const [flagged, waiting] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2035-01-01T00:00:00.000Z" },
+      { at: "2035-01-01T00:00:01.000Z" },
+    ]);
+    await insertOutcome(env.MAIL_CATALOG, flagged!.rawKey, {
+      state: "complete",
+      failureCode: "model_spam",
+      outcome: "leave",
+      spam: 1,
+    });
+    // Over MCP, so the SDK checks the result against the advertised output schema.
+    const client = await connect(smsReader);
+    try {
+      const read = async (id: string) =>
+        (await client.callTool({ name: "read_sms", arguments: { sms_id: id } })).structuredContent;
+      expect(await read(flagged!.id)).toMatchObject({
+        routing_outcome: {
+          result: "left",
+          by: "model",
+          rule: null,
+          label: null,
+          category: null,
+          owner: null,
+          reason: "spam",
+          spam: true,
+        },
+      });
+      // No routing job yet.
+      expect(await read(waiting!.id)).toMatchObject({ routing_outcome: null });
+    } finally {
+      await client.close();
+    }
   });
 });

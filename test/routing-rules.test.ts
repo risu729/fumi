@@ -15,6 +15,7 @@ import {
   USAGE_SQL,
 } from "../src/routing-rules.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
+import { insertSms } from "./synthetic-live-mail.ts";
 import { loadRoutingPolicy } from "../src/routing-policy.ts";
 import { sha256Hex } from "../src/model-request.ts";
 
@@ -1158,6 +1159,71 @@ describe("explain_routing", () => {
         evidence_code: "model_policy_exclusion",
       },
       classifications: [{ state: "complete", outcome: "leave", category: null }],
+    });
+  });
+
+  it("explains an SMS from its own classifier table, only with sms:read as well", async () => {
+    await configure();
+    const [classified, waiting] = await insertSms(env.MAIL_CATALOG, [
+      { at: `${day(0)}T09:00:00.000Z`, body: SECRET, sender: SECRET },
+      { at: `${day(0)}T09:01:00.000Z` },
+    ]);
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
+        revision,state,failure_code,outcome,spam,updated_at) VALUES (?,?,0,3,'complete','model_spam','leave',1,?)`).bind(
+        classified!.rawKey,
+        "a".repeat(64),
+        NOW,
+      ),
+      offer(classified!.rawKey, "owner:synthetic-owner", "not_applicable", {
+        manifestVersion: "2.1.0",
+        input: { text: SECRET },
+      }),
+      env.MAIL_CATALOG.prepare(`INSERT INTO sms_routing_classifications(raw_key,policy_sha256,source_sha256,
+        manifest_key,state,result_json,updated_at) VALUES (?,?,?,'sms-v1','complete',?,?)`).bind(
+        classified!.rawKey,
+        "b".repeat(64),
+        "a".repeat(64),
+        JSON.stringify({
+          outcome: "leave",
+          category: null,
+          urgent: false,
+          evidenceCode: "model_spam",
+        }),
+        NOW,
+      ),
+    ]);
+    const explain = (id: string, principal: MailPrincipal) =>
+      dispatchMailTool("explain_routing", { message_id: id }, env as never, principal, BASE);
+    const smsOperator = { ...routingPrincipal, scopes: ["mail:routing", "sms:read"] };
+    const explained = await explain(classified!.id, smsOperator);
+    expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
+    expect(explained).toMatchObject({
+      message_id: classified!.id,
+      received_at: `${day(0)}T09:00:00.000Z`,
+      provenance: "live",
+      decided_by: { kind: "classifier", outcome: "leave", evidence_code: "model_spam" },
+      dispatch: {
+        job: { state: "complete", outcome: "leave", reason: "model_spam", revision: 3 },
+        offers: [{ lane: "owner:synthetic-owner", manifest_version: "2.1.0" }],
+      },
+      classifications: [{ state: "complete", outcome: "leave", evidence_code: "model_spam" }],
+    });
+    expect(JSON.stringify(explained)).not.toContain(SECRET);
+    expect(await explain(waiting!.id, smsOperator)).toMatchObject({
+      decided_by: { kind: "not_evaluated" },
+      dispatch: { job: null },
+      classifications: [],
+    });
+    // mail:routing alone learns nothing of an SMS, not even whether it exists.
+    for (const id of [classified!.id, `sms_${crypto.randomUUID()}`])
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      await expect(explain(id, routingPrincipal)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(explain(`sms_${crypto.randomUUID()}`, smsOperator)).rejects.toMatchObject({
+      code: "message_not_found",
+    });
+    await expect(explain("sms_x", smsOperator)).rejects.toMatchObject({
+      code: "invalid_arguments",
     });
   });
 });

@@ -1379,7 +1379,7 @@ describe("web mail list", () => {
     await receipt("me@example.invalid");
     expect(await page()).toBe("me@example.invalid");
     const details = await mail().details("mail_synthetic-envelope");
-    expect(details.status === "ready" && details.sender.envelopeTo).toBe("me@example.invalid");
+    expect(details.status === "ready" && details.sender?.envelopeTo).toBe("me@example.invalid");
     // Named in the To, whatever its letter case: no extra line.
     await receipt("team@example.invalid");
     expect(await page()).toBeNull();

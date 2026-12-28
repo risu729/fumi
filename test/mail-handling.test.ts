@@ -13,7 +13,7 @@ import {
   ruleAction,
   rulesUsed,
 } from "../web/handling-text.ts";
-import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
+import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 import { policyJson } from "../src/routing-config-store.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 
@@ -410,6 +410,83 @@ describe("mail handling", () => {
       JSON.stringify({ event: "web_mail_handling_failed", error: "Error" }),
     );
     error.mockRestore();
+  });
+
+  it("shows the rule, the owners and the classifier of an SMS, only with sms:read", async () => {
+    await activate(1);
+    const stored = policyJson(
+      await storePolicy(JSON.parse(policy("claude-synthetic-model")) as Record<string, unknown>),
+    );
+    const policySha = await sha256Hex(new TextEncoder().encode(stored));
+    const [ruled, judged, waiting] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2026-12-11T06:30:00.000Z" },
+      { at: "2026-12-11T06:31:00.000Z" },
+      { at: "2026-12-11T06:32:00.000Z" },
+    ]);
+    await insertOutcome(env.MAIL_CATALOG, ruled!.rawKey, {
+      state: "complete",
+      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+      owner: { id: "synthetic-owner", state: "not_applicable" },
+    });
+    await insertOutcome(env.MAIL_CATALOG, judged!.rawKey, {
+      state: "complete",
+      failureCode: "model_spam",
+      outcome: "leave",
+      spam: 1,
+    });
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO sms_routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,
+      result_json,updated_at) VALUES (?,?,?,'sms-v1','complete',?,?)`,
+    )
+      .bind(
+        judged!.rawKey,
+        policySha,
+        "a".repeat(64),
+        JSON.stringify({
+          outcome: "leave",
+          category: null,
+          urgent: false,
+          evidenceCode: "model_spam",
+        }),
+        now,
+      )
+      .run();
+    const smsOwner: MailPrincipal = { ...owner, scopes: ["mail:routing", "sms:read"] };
+    const details = (id: string, principal = smsOwner) =>
+      webMail(env, principal, "UTC", () => now).details(id);
+    expect(await details(ruled!.id)).toMatchObject({
+      status: "ready",
+      // The page of an SMS shows its sender already.
+      sender: null,
+      handling: {
+        rule: { id: "synthetic-sign-in", label: "Sign-in code", found: "configured" },
+        notification: { state: "accepted" },
+        owners: [{ id: "synthetic-owner", state: "not_applicable" }],
+        classifications: [],
+      },
+    });
+    expect(await details(judged!.id)).toMatchObject({
+      status: "ready",
+      handling: {
+        job: { state: "complete", outcome: "leave", reason: "model_spam" },
+        rule: null,
+        classifications: [
+          {
+            current: true,
+            model: "claude-synthetic-model",
+            outcome: "leave",
+            reason: "model_spam",
+          },
+        ],
+      },
+    });
+    // Not routed yet, or a sign-in that may not see the rules.
+    const nothing = { status: "ready", sender: null, handling: null, now, timeZone: "UTC" };
+    expect(await details(waiting!.id)).toEqual(nothing);
+    expect(await details(ruled!.id, { ...owner, scopes: ["sms:read"] })).toEqual(nothing);
+    // No mail scope reaches an SMS.
+    expect(await details(ruled!.id, owner)).toEqual({ status: "not_allowed" });
+    expect(await readMailHandling(env, owner, ruled!.id)).toBeNull();
   });
 });
 

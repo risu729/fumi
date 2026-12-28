@@ -1098,8 +1098,12 @@ destination as live mail.
   the `sms_messages` row still holds the same original bytes. tayori accepts
   `sms_` IDs since
   [risu729/tayori#57](https://github.com/risu729/tayori/pull/57).
-- **Not yet covered.** `explain_routing`, rule usage and the policy status route
-  read only mail's jobs and classifications.
+- **Explanation.** `explain_routing` and the web client's
+  [handling](web-client.md#handling) read an SMS's job, lanes and
+  `sms_routing_classifications` as they read a mail's. For an SMS both need
+  `sms:read` beside `mail:routing`.
+- **Not yet covered.** Rule usage and the policy status route read only mail's
+  jobs and classifications.
 - **Triggers.** There is no Workflow hook: every scheduled pass (every 5
   minutes) selects the last day's SMS without a current job through the
   `received_at` index, ahead of mail, and due SMS retries share the leftover

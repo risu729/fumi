@@ -1,4 +1,4 @@
-// How fumi handled a mail, in its details (docs/web-client.md, "Handling").
+// How fumi handled a mail or an SMS, in its details (docs/web-client.md, "Handling").
 import Bell from "lucide-react/icons/bell";
 import Funnel from "lucide-react/icons/funnel";
 import Route from "lucide-react/icons/route";
@@ -80,7 +80,7 @@ function Lane(props: { lane: MailHandlingLane; time: Time; owner?: boolean }) {
       <Note>{reasonText(lane.reason)}</Note>
       <Note>
         {owner && lane.state === "not_applicable" && !lane.failure
-          ? "The plugin reported that it did not handle this mail."
+          ? "The plugin reported that it did not handle this message."
           : reasonText(lane.failure)}
       </Note>
       <Updated at={lane.at} time={time} />
@@ -107,7 +107,7 @@ function Rule({ rule }: { rule: NonNullable<MailHandling["rule"]> }) {
           {rule.ruleSets ? (
             <Note>
               Showing version {rule.ruleSets.newest}. This rule may differ from version{" "}
-              {rule.ruleSets.decided} used for this mail.
+              {rule.ruleSets.decided} used for this message.
             </Note>
           ) : null}
           <details>

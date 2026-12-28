@@ -29,7 +29,7 @@ import { SenderLogo } from "./sender-logo.tsx";
 import { receivedTime } from "./time.ts";
 
 /**
- * A mail's details, which the mail page opens over it: read when first opened, once, and
+ * The details of a mail or an SMS, which its page opens over it: read when first opened, once, and
  * kept while the page is open; a failed read is tried again on the next `show`.
  */
 export function useMailDetails(id: string) {
@@ -55,7 +55,8 @@ export function useMailDetails(id: string) {
 
 /**
  * What the page does not show of a mail, behind one tap: whether its sender is verified,
- * how fumi handled it, and folded below, how it arrived. Read when first opened.
+ * how fumi handled it, and folded below, how it arrived. Of an SMS, how fumi handled it
+ * alone: its page shows the rest. Read when first opened.
  */
 export function MailInfo(props: { state: ReturnType<typeof useMailDetails> }) {
   const { details, show } = props.state;
@@ -63,9 +64,12 @@ export function MailInfo(props: { state: ReturnType<typeof useMailDetails> }) {
     <div className="flex flex-col gap-5 px-5 pt-1 pb-6">
       {details?.status === "ready" ? (
         <>
-          <Verified sender={details.sender} />
+          {details.sender ? <Verified sender={details.sender} /> : null}
           <section>
-            <h3 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h3>
+            {/* The sheet of an SMS has these words as its title. */}
+            {details.sender ? (
+              <h3 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h3>
+            ) : null}
             {details.handling ? (
               <HandlingRows
                 handling={details.handling}
@@ -75,19 +79,21 @@ export function MailInfo(props: { state: ReturnType<typeof useMailDetails> }) {
             ) : (
               <p className="text-sm text-muted">
                 {/* Without `mail:routing` the answer holds none either. */}
-                fumi recorded nothing more on how it handled this mail, or this sign-in may not see
-                it.
+                fumi recorded nothing more on how it handled this message, or this sign-in may not
+                see it.
               </p>
             )}
           </section>
-          <details className="border-y border-line">
-            <summary className="flex min-h-12 cursor-pointer items-center text-[15px] font-semibold">
-              Authentication and delivery
-            </summary>
-            <div className="pt-1 pb-4">
-              <Sender sender={details.sender} at={details} />
-            </div>
-          </details>
+          {details.sender ? (
+            <details className="border-y border-line">
+              <summary className="flex min-h-12 cursor-pointer items-center text-[15px] font-semibold">
+                Authentication and delivery
+              </summary>
+              <div className="pt-1 pb-4">
+                <Sender sender={details.sender} at={details} />
+              </div>
+            </details>
+          ) : null}
         </>
       ) : (
         // Loading, or why it could not be shown.
@@ -165,8 +171,8 @@ function NotReady(props: {
   return (
     <p className="text-sm text-muted">
       {details.status === "not_allowed"
-        ? "This sign-in may not read mail."
-        : "There is no such mail."}
+        ? "This sign-in may not read this message."
+        : "There is no such message."}
     </p>
   );
 }
