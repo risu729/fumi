@@ -256,6 +256,45 @@ search selects it with `is:spam` and `-is:spam`; a flagged live mail loads no
 remote images by itself
 ([web client](web-client.md#mail-html)).
 
+**Impersonation and SMS (policy 10, 2026-12-28).** On 2026-12-28 at 06:20 UTC
+the owner said that an SMS flagged as spam was not, and asked to fix the
+judgement together with
+[issue 731](https://github.com/risu729/fumi/issues/731), an impersonation email
+left as `model_uncertain`. At 06:28 UTC they asked to check earlier spam
+decisions too. The spam paragraph had no word on a message that imitates a
+person, and "never spam: mail a person wrote" spoke against it; it said nothing
+about SMS. It now also says that:
+
+- mail that speaks as a colleague, an officer or the recipient's own
+  organization from an unrelated address, and asks for a LINE group, a QR code,
+  an invite link, a password or money, is spam however personal it reads;
+- an SMS is spam only when it offers what nobody asked for, or presses the
+  reader to pay, sign in, give bank details or install something. An answer to a
+  request with a form to fill in is not, even with an unfamiliar link domain;
+- mail from the owner's own AI assistant, and a sign-up confirmation or code
+  from the service's own domain, are never spam.
+
+An agent read all 28 mails flagged since the flag exists: 27 were spam, and one,
+the first mail of the owner's own assistant, was not and was reopened. The
+paragraph was then tried with the [comparison route](#trial-on-stored-live-mail)
+(`claude-haiku-5-5`, live policy otherwise) on the 1,142 live mails since
+2026-12-13 that were notified, left or closed, and twice on all 42 stored SMS:
+
+| Message | Policy 9 | Policy 10 |
+| --- | --- | --- |
+| The SMS | spam in 6 of 6 calls | not spam in 17 of 17 |
+| The impersonation email | spam in 6 of 9 calls, else `model_uncertain` | spam in 13 of 13 |
+| The assistant's mail | spam in 1 of 6 calls | not spam in 7 of 7 |
+| Six phishing mails | spam in 48 of 48 calls | spam in 48 of 48 |
+
+Over the whole run the only spam answers were the 27 right ones and the
+impersonation email. A workspace's address confirmation was called spam in 1 of
+13 calls (2 of 12 under policy 9); the second model did not agree in any of the
+24 calls it was asked, so it would not have been closed. A version that put the
+urgent rules before the spam paragraph notified phishing instead and was
+dropped. No stored SMS is a scam, so the SMS wording is untested against one;
+an SMS is never closed by it either way.
+
 Input is UTF-8 plain text, verified in full against its stored SHA-256. The
 model gets at most its first 24 KiB, without a character cut in half. For a mail
 that was cut, `fumiChecks.bodyTruncated` is `true` and one sentence of the
