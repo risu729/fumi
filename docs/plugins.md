@@ -202,6 +202,27 @@ While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding
 so adopted routes do not retain a hidden Gmail dependency.
 
+## Kogane's card-use notices
+
+Kogane's observer `kogane-card-use-notice` (Worker
+`kogane-observation-pipeline`, entrypoint `FumiCardUseNotice`, ref
+`kogane-card-use`; owner, 2026-12-25 03:30 UTC) is given a
+[copy](routing-dispatch.md#observers) of the card-use notices of SMBC Card and
+JCB that its manifest matches, with `from`, `subject`, `text`, `envelope` and
+`authenticatedDomain`. It decides nothing about them.
+
+Adopted at priority 4 on 2026-12-25 at 12:11 UTC as rule set 80, a copy of 79
+with this observer added, written to D1 because the rule tools cannot add an
+owner. Checked in production on 2026-12-28 with the first two notices, both from
+SMBC Card (07:59 and 09:06 UTC): the outcome was still `leave`, as for such
+notices before the adoption, and Kogane answered `handled` on the first try, 7
+and 8 seconds after receipt.
+
+A JCB notice of the same day (04:46 UTC) was not copied: its subject is another
+form that manifest 1.0.0 does not match, and the more common of the two. Adding
+it is Kogane's choice; the scheduled pass then
+[pins the new manifest](routing-dispatch.md#owner-manifest-updates) by itself.
+
 ## Pateat's sign-in notices
 
 Decision (owner, 2026-12-28 05:55 UTC in the pateat project; the production
