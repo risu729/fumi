@@ -218,10 +218,10 @@ SMBC Card (07:59 and 09:06 UTC): the outcome was still `leave`, as for such
 notices before the adoption, and Kogane answered `handled` on the first try, 7
 and 8 seconds after receipt.
 
-A JCB notice of the same day (04:46 UTC) was not copied: its subject is another
-form that manifest 1.0.0 does not match, and the more common of the two. Adding
-it is Kogane's choice; the scheduled pass then
-[pins the new manifest](routing-dispatch.md#owner-manifest-updates) by itself.
+A JCB notice of the same day (04:46 UTC) was not copied, and that is intended:
+it reports that the sale reached JCB, days after the use, under another subject
+that manifest 1.0.0 does not match. Kogane keeps the manifest as it is
+(2026-12-29), because its own collection from MyJCB already has the use by then.
 
 ## Pateat's sign-in notices
 
