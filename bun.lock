@@ -15,7 +15,7 @@
         "@tanstack/react-router": "1.172.1",
         "@tanstack/react-start": "1.170.3",
         "@valibot/to-json-schema": "1.8.1",
-        "@zip.js/zip.js": "2.29.0",
+        "@zip.js/zip.js": "2.31.0",
         "asn1js": "4.1.0",
         "entities": "9.0.0",
         "hono": "5.0.6",
@@ -468,7 +468,7 @@
 
     "@vitest/spy": ["@vitest/spy@5.1.2", "", {}, "sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA=="],
 
-    "@zip.js/zip.js": ["@zip.js/zip.js@2.29.0", "", {}, "sha512-RAgCRMFlqMW7punSG6UsDxlBQePfIlFR6dKLyVUS/TsLT0cO15Zjhl2HRL4g6Ca/580/QCGB4S5mvEsrVX+KHg=="],
+    "@zip.js/zip.js": ["@zip.js/zip.js@2.31.0", "", {}, "sha512-Tt3ofH04l309hTLpFWtoLdo51b2lGz1/x6hWCgXtG09II+/5IVU0tWtODgzxwjuaD4RiypsWb9J6FjPW91zeiw=="],
 
     "ansis": ["ansis@4.6.0", "", {}, "sha512-wz6SzXjMHELF8Q0dvMj3HKSRvnOxFwE91kH2BSgAf3ogDujfsjCdwUAsMfKtFonIIH8zSJHJXjeeDeyBkUP5ZQ=="],
 
