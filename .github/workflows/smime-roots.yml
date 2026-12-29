@@ -30,7 +30,7 @@ jobs:
       - name: Install tools
         uses: jdx/mise-action@v5.7.1
         with:
-          version: 2026.12.20
+          version: 2026.12.21
           install_args: node
       - name: Compare with Mozilla's root store
         id: compare
