@@ -260,7 +260,20 @@ owner in `FUMI_ROUTING_RPC_OWNERS` since
 [infra#913](https://github.com/risu729/infra/pull/913), deployed at 18:08 UTC.
 The manifest's bytes were checked against the deployed Pateat Worker's code
 before the adoption, and the first scheduled pass after it (18:11 UTC) read the
-same bytes through the binding (`unchanged`). No notice has been offered yet.
+same bytes through the binding (`unchanged`).
+
+The first real notices:
+
+- Before Pateat's extension reported sign-ins, which it does since
+  [0.9.0](https://github.com/risu729/pateat/pull/2529), two notices were offered
+  on 2026-12-28 (Money Forward, OpenAI). Both were `not_applicable` within a
+  second and notified as before.
+- On 2026-12-29 the notices of two sign-ins by Pateat were `handled`, 2 seconds
+  after receipt and without a notification: JRE ID at 04:33 UTC, from the
+  owner's Chrome, and Luma at 05:24 UTC, from a fresh browser of
+  [Lustret](https://github.com/risu729/lustret), in a trial the owner asked for.
+- Slack is not confirmed. In the same trial Pateat signed in to a Slack
+  workspace at 05:19 UTC, and Slack had mailed no notice five minutes later.
 
 ## Acceptance cases
 

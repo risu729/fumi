@@ -269,11 +269,10 @@ alone do not establish production delivery.
       first for Kogane's card payment notices. In production since 2026-12-25,
       and confirmed on the first real notices on 2026-12-28
       ([plugins](plugins.md#koganes-card-use-notices)).
-- [ ] Let Pateat close sites' notices of its own sign-ins
+- [x] Let Pateat close sites' notices of its own sign-ins
       ([plugins](plugins.md#pateats-sign-in-notices), owner 2026-12-28 17:57
-      UTC). Adopted in production. Next: confirm on the first real notice of a
-      sign-in by Pateat that it is `handled`, and on one of another sign-in that
-      it still notifies.
+      UTC). In production since 2026-12-28, and confirmed on real notices on
+      2026-12-29.
 - [x] Deterministic rules first, optional bounded Claude structured
       classification for unresolved cases, then one administrator-configured
       generic webhook. Actual classifier credentials and webhook receiver are
