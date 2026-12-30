@@ -8,7 +8,9 @@
  * `authenticatedDomain` is the From domain when Cloudflare's verdict at receipt
  * authenticates it (`dkim.ts`, ADR 0014 amendment of 2026-12-12), and `null` otherwise.
  *
- * An owner granted `signIn` is offered a source only when `signIn` has a code or a link.
+ * An owner granted `signIn` is offered a source only when `signIn` has a code or a link,
+ * or, with both lists empty, when a mail's subject names a one-time code: the code may be
+ * a picture the extractor cannot read (ADR 0014 amendment of 2026-12-30).
  * Links are offered only to an owner granted `authenticatedDomain` too, only when it is
  * not `null`, and only when the passing signatures sign what a link reader relies on
  * (`signed`). The check reads the original's header only for an owner granted
@@ -20,7 +22,7 @@ import type { SenderAuthentication } from "./dkim.ts";
 import { htmlToText } from "./html-text.ts";
 import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "./sign-in-link.ts";
 import type { SignInLink } from "./sign-in-link.ts";
-import { extractVerificationCode } from "./verification-code.ts";
+import { extractVerificationCode, subjectNamesCode } from "./verification-code.ts";
 import type { VerificationCode } from "./verification-code.ts";
 
 export interface SignInOffer {
@@ -42,7 +44,7 @@ export interface SignInSource {
   channel: "mail" | "sms";
   subject: string;
   /** The body parts, read only when the owner is granted `signIn`. `null` when they
-   * cannot be read: no code or link is offered then. */
+   * cannot be read: the source is not offered then. */
   body(): Promise<SignInBody | null>;
   /** The original bytes, read only for the sender check. `null` for an SMS or when the
    * stored original is not the one routed. */
@@ -61,7 +63,8 @@ export const SIGN_IN_PART_BYTES = SIGN_IN_LINK_LIMITS.bodyCharacters * 3;
 
 /**
  * The granted fields, or `null` when an owner granted `signIn` must not be offered the
- * source because there is no code and no link. A field that is not granted is absent.
+ * source because there is no code and no link, and no subject that names a code. A field
+ * that is not granted is absent.
  */
 export async function signInFields(
   source: SignInSource,
@@ -69,6 +72,8 @@ export async function signInFields(
 ): Promise<{ signIn?: SignInOffer; authenticatedDomain?: string | null } | null> {
   let codes: VerificationCode[] = [];
   let links: SignInLink[] = [];
+  // The subject names a code: offered even when neither a code nor a link is found.
+  let named = false;
   if (grants.signIn) {
     const body = await source.body();
     if (body) {
@@ -84,8 +89,9 @@ export async function signInFields(
       // sender domain.
       if (source.channel === "mail" && grants.authenticatedDomain && body.complete)
         links = extractSignInLinks(source.subject, { text: body.text, html: body.html });
+      named = source.channel === "mail" && subjectNamesCode(source.subject);
     }
-    if (!codes.length && !links.length) return null;
+    if (!codes.length && !links.length && !named) return null;
   }
   const fields: { signIn?: SignInOffer; authenticatedDomain?: string | null } = {};
   if (grants.authenticatedDomain) {
@@ -94,7 +100,7 @@ export async function signInFields(
     if (!sender?.signed) links = [];
   }
   if (grants.signIn) {
-    if (!codes.length && !links.length) return null;
+    if (!codes.length && !links.length && !named) return null;
     fields.signIn = { codes, links };
   }
   return fields;

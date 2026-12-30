@@ -270,7 +270,7 @@ const OWNER_SETTLE_MS = 15 * 60_000;
  * after it was created; then it is never sent again (ADR 0014 decision 9). */
 const SIGN_IN_KEEP_MS = 15 * 60_000;
 /** The failure code of an owner lane declined without an offer: the owner is granted
- * `signIn` and the source has no fresh code or link. */
+ * `signIn` and the source has no fresh code or link, nor a subject that names a code. */
 const NO_SIGN_IN = "no_sign_in";
 /** The failure code of an owner lane that ended without a send because a granted field
  * could not be built for its source. */
@@ -1212,9 +1212,10 @@ async function readGrantedBytes(body: ReadableStream<Uint8Array>, limit: number)
 }
 
 /** The granted input of an owner or notification offer, or `null` when an owner
- * granted `signIn` must not be offered the source: it has no code and no sign-in link
- * (ADR 0014 decision 8). Throws {@link GrantUnavailableError} when a granted field
- * cannot be built for this source. */
+ * granted `signIn` must not be offered the source: it has no code, no sign-in link and
+ * no subject that names a code (ADR 0014 decision 8 and its amendment of 2026-12-30).
+ * Throws {@link GrantUnavailableError} when a granted field cannot be built for this
+ * source. */
 export async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
@@ -1593,9 +1594,9 @@ async function attempt(
   if (row && sourceChanged(row)) return "held";
   const now = runtime.now?.() ?? Date.now();
   // An owner granted `signIn` is offered only code and sign-in mail (ADR 0014 decision
-  // 8), and only while a code or link is fresh: mail received earlier, such as a backlog
-  // routed when the owner is adopted, is passed over. Any other source goes on to the
-  // next owner and the ordinary rules, even while that owner cannot be reached.
+  // 8), and only while it is fresh: mail received earlier, such as a backlog routed when
+  // the owner is adopted, is passed over. Any other source goes on to the next owner and
+  // the ordinary rules, even while that owner cannot be reached.
   // An owner granted a text this source cannot supply, such as a text part over 16 KiB,
   // is never offered it: the lane ends `dead` without a send and
   // the source is notified as an owner failure, instead of being held and retried for

@@ -55,8 +55,46 @@ describe("signInFields", () => {
     expect(original).not.toHaveBeenCalled();
   });
 
-  it("offers no code when the body cannot be read", async () => {
-    const { source } = mail(null);
+  it.each(["Sign in to Example", "Your Example verification code"])(
+    "offers nothing when the body cannot be read, with the subject %s",
+    async (subject) => {
+      const { source } = mail(null, subject);
+      await expect(
+        signInFields(source, { signIn: true, authenticatedDomain: false }),
+      ).resolves.toBeNull();
+    },
+  );
+
+  it("offers empty lists and checks the sender when only the subject names a code", async () => {
+    const { source, original } = mail(
+      {
+        text: null,
+        html: '<p>画像の数字を入力してください。</p><img src="https://example.com/otp.png">',
+        complete: true,
+      },
+      "【サンプル航空】ワンタイムパスワードのお知らせ",
+    );
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toEqual({ signIn: { codes: [], links: [] }, authenticatedDomain: null });
+    expect(original).toHaveBeenCalledOnce();
+  });
+
+  it("offers empty lists when the sender check drops the links of a mail whose subject names a code", async () => {
+    const { source } = mail(
+      { text: null, html: signInHtml, complete: true },
+      "Your Example sign-in code",
+    );
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toEqual({ signIn: { codes: [], links: [] }, authenticatedDomain: null });
+  });
+
+  it("does not count a code word in the body alone", async () => {
+    const { source } = mail(
+      { text: "ワンタイムパスワードによる認証に成功しました。", html: null, complete: true },
+      "サインオン認証成功のお知らせ",
+    );
     await expect(
       signInFields(source, { signIn: true, authenticatedDomain: false }),
     ).resolves.toBeNull();
@@ -91,6 +129,16 @@ describe("signInFields", () => {
     await expect(signInFields(sms, granted)).resolves.toEqual({
       signIn: { codes: [{ value: digits, display: digits }], links: [] },
     });
+  });
+
+  it("offers no SMS that names a code without one", async () => {
+    const { source } = mail(
+      { text: "ワンタイムパスワードのお知らせ", html: null, complete: true },
+      "",
+    );
+    await expect(
+      signInFields({ ...source, channel: "sms" }, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toBeNull();
   });
 
   it("gives an SMS a code and a null domain, and never reads a link from it", async () => {

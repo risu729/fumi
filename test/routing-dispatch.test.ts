@@ -5776,6 +5776,62 @@ Joe.
     );
   });
 
+  it("offers mail whose subject alone names a code with empty lists, at ingress and on the later pass", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["subject", "text", "signIn"],
+        "1.0.0",
+        'subject.contains("ワンタイム")',
+      ),
+    );
+    const subject = "【合成】ワンタイムパスワードのお知らせ";
+    const text = "画像の数字を入力してください。";
+    const input = { subject, text, signIn: { codes: [], links: [] } };
+    const owner = service("not_applicable"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+
+    const later = await source(56, { ...atClock(), subject, text });
+    await dispatchRoutingSource(env, later.rawKey, run);
+    expect(owner.requests.map((request) => request.input)).toEqual([input]);
+    // Declined by the owner, the mail goes on to the rules, and its text is scrubbed.
+    expect(destination.requests).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "not_applicable", failure_code: null });
+    expect((JSON.parse(row!.payload_json) as { input: unknown }).input).toEqual({ subject });
+
+    const early = await source(57, { ...atClock(), subject, text });
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?")
+      .bind(early.rawKey)
+      .run();
+    expect(
+      await offerOwnerAtIngress(
+        env,
+        {
+          config: (await loadDispatchConfiguration(env))!,
+          rawKey: early.rawKey,
+          rawSha256: rawSha,
+          metadata: { subject, from: "", to: "", hasAttachments: false },
+          text,
+          mail: { text, html: null, raw: new TextEncoder().encode("Subject: synthetic\r\n\r\n") },
+          deadline: clock + 20_000,
+        },
+        run,
+      ),
+    ).toMatchObject({ status: "offered", result: "not_applicable", sends: 1 });
+    expect(owner.requests.map((request) => request.input)).toEqual([input, input]);
+
+    // Received 15 minutes ago, it is not offered.
+    const old = await source(58, {
+      subject,
+      text,
+      receivedAt: new Date(clock - 15 * 60_000).toISOString(),
+    });
+    await dispatchRoutingSource(env, old.rawKey, run);
+    expect(owner.requests).toHaveLength(2);
+  });
+
   it("does not hold other mail while an owner granted signIn cannot be reached", async () => {
     await configure(await withOwner(artifact(), ["subject", "signIn"]));
     const otherMail = await source(43, { ...atClock(), text: "合成のお知らせです。" });

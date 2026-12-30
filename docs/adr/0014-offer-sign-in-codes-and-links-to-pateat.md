@@ -28,7 +28,9 @@ Cloudflare's DMARC result, by position, as the `authDomain` input. Amended on
 2026-12-12 by the owner: fumi's own DKIM check is gone, and
 `authenticatedDomain` and sign-in links read Cloudflare's verdict too. Amended
 on 2026-12-24 by the owner: exclusion words are read in their phrases, and a
-mail that reports a sign-in has no link (see the last amendment).
+mail that reports a sign-in has no link. Amended on 2026-12-30 by the owner: a
+mail whose subject names a code that fumi does not find is offered with empty
+lists (see the last amendment).
 
 Date: 2026-12-11
 
@@ -432,3 +434,41 @@ the page that asked for it and does not sign in the browser that opens it:
 - Whether the server also requires the same browser or device is not known.
 
 The owner opens such a link themselves.
+
+## Amendment 2026-12-30: mail whose subject names a code that is not found (owner)
+
+ANA mails its one-time password as a picture
+([pateat#2553](https://github.com/risu729/pateat/issues/2553)). The extractor
+finds no code in it, so under decision 8 fumi declined the mail as `no_sign_in`
+and Pateat never learned that it had arrived. Asked whether to offer such mail
+by its subject, without a condition for ANA, the owner answered "fine"
+(2026-12-30 06:21 UTC). Decision 8 now reads:
+
+- An owner granted `signIn` is offered a source when `signIn` has a code or a
+  link, **or when a mail's subject names a one-time code**. In the second case
+  `signIn` is `{"codes": [], "links": []}`. No new field tells the two apart.
+- Only the subject counts. A mail that mentions a code only in its body is
+  declined as before.
+- The 15-minute limit, the recorded decline, the scrub of `text` and the sender
+  check are unchanged, and the offer at ingress and the later pass decide with
+  the same function. An SMS has no subject, so nothing changes for SMS.
+
+Measured in production over the mail declined as `no_sign_in` within 15 minutes
+of receipt, 2026-12-11 to 12-30 (about 1,400): 4 subjects have such a word, 1
+from ANA, 2 from ビューカード and 1 notice that a passcode was registered, which
+the rule refuses. Counting the body too gave 58, mostly notices of successful
+sign-ins.
+
+Consequences:
+
+- Pateat gets the subject, text, sender domain and recipient of a few mails a
+  month in which fumi found nothing to fill. It answers `not_applicable` unless
+  it can use one, and the mail goes on to the next owner and the rules.
+- When Pateat fails, or the mail's text is over 16 KiB, the owner is notified of
+  an owner failure (decision 10) for a mail that might not have been notified
+  before, and no later owner is offered it. The owner was told this before
+  answering.
+- fumi does not fetch or read the picture.
+
+Rejected: a separate owner for ANA's mail alone (a special case that helps no
+other site), and counting the body (see the measurement).
