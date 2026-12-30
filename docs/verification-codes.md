@@ -82,6 +82,15 @@ The pattern excludes password and account change notices. If a separate
 code conflicts or is ambiguous, the client shows no code. The usual expiry
 and copy rules apply.
 
+`subjectNamesCode(subject)` tells whether a mail's subject names a one-time code
+at all, for mail in which no code is found
+([sign-in offers](routing-dispatch.md#sign-in-offers)). It takes the words of
+step 1 that count alone (`ワンタイムパスワード`, `verification code`, not
+`confirmation code`) and refuses replies, forwards and the notices and meetings
+of step 2, also when a remark in parentheses splits the notice's words
+(`パスコード登録(変更)完了のお知らせ`). The web client does not use it, and it
+changes no stored result.
+
 `VERIFICATION_CODE_VERSION` changes with the patterns, including
 [expiry](#expiry) in version 2, the Japanese password field in version 3 and
 groups with a digit in the first half (`7AB-C2D`) in version 4.

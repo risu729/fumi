@@ -1243,16 +1243,29 @@ fields that a notification destination is never granted, and an
   ingress. A read that fails gives `null`.
 - **Only fresh code and sign-in mail.** An owner granted `signIn` is offered a
   source only when it was received less than 15 minutes earlier and `signIn` has
-  a code or a link; older mail, such as a backlog routed when the owner is
-  adopted, is not offered. Otherwise fumi sends nothing and records the decline
-  as the owner's row (`not_applicable`, failure code `no_sign_in`, payload
-  `{}`), even while the owner cannot be reached, and the source goes on to the
-  next owner and the ordinary rules. Like any row, the decline decides later
-  passes, so an original that reads later, or parts decoded differently by the
-  Workflow than at ingress, cannot offer the source to this owner after a lower
-  one. The sender check runs only when the owner is granted
-  `authenticatedDomain` and will be offered the source. A source that already
-  has a row for the owner is decided by that row.
+  a code or a link, or a mail's subject names a code (next point); older mail,
+  such as a backlog routed when the owner is adopted, is not offered. Otherwise
+  fumi sends nothing and records the decline as the owner's row
+  (`not_applicable`, failure code `no_sign_in`, payload `{}`), even while the
+  owner cannot be reached, and the source goes on to the next owner and the
+  ordinary rules. Like any row, the decline decides later passes, so an original
+  that reads later, or parts decoded differently by the Workflow than at
+  ingress, cannot offer the source to this owner after a lower one. The sender
+  check runs only when the owner is granted `authenticatedDomain` and will be
+  offered the source. A source that already has a row for the owner is decided
+  by that row.
+- **A subject that names a code.** A mail without a code or a link that can be
+  offered is offered with `{"codes": [], "links": []}` when its subject names a
+  one-time code (owner, 2026-12-30 06:21 UTC,
+  [ADR 0014 amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md#amendment-2026-12-30-mail-whose-subject-names-a-code-that-is-not-found-owner)):
+  the code can be a picture, as in
+  `ANAマイレージクラブ-ワンタイムパスワード通知`. `subjectNamesCode`
+  (`src/verification-code.ts`) decides, for every owner granted `signIn` alike.
+  The body does not count, an SMS has no subject, and a mail with no text and no
+  HTML part, or whose stored parts are missing, is declined as before. As for
+  any offer, a failing owner or a `text` that cannot be granted (over 16 KiB) is
+  notified as an [owner failure](#owner-failures), and the mail then reaches no
+  later owner.
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt
   (`handled`, `not_applicable`, `rejected`, `dead`), or any receipt saved once

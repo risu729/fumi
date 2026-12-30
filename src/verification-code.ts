@@ -258,16 +258,39 @@ function normalize(text: string): string {
   return text.normalize("NFKC").replace(/\r\n?/g, "\n");
 }
 
+/** The part of a subject examined. */
+function subjectTitle(subject: string): string {
+  return normalize(subject.slice(0, VERIFICATION_CODE_SUBJECT_CHARACTERS * 2)).slice(
+    0,
+    VERIFICATION_CODE_SUBJECT_CHARACTERS,
+  );
+}
+
+/**
+ * Whether a mail's subject names a one-time code (`【ANA】ワンタイムパスワードのお知らせ`), for
+ * mail whose code is not in its text, such as one drawn as a picture (ADR 0014, amendment
+ * of 2026-12-30). A word that also names booking numbers does not count, nor does a reply,
+ * a forward or a notice about codes, also with a remark in the middle
+ * (`パスコード登録(変更)完了`).
+ */
+export function subjectNamesCode(subject: string): boolean {
+  const title = subjectTitle(subject);
+  return (
+    STRONG_HEAD.test(title) &&
+    !REPLY_OR_FORWARD.test(title) &&
+    !NOTICE_SUBJECT.test(title) &&
+    !NOTICE_SUBJECT.test(title.replace(/\([^()]*\)/g, "")) &&
+    !MEETING.test(title)
+  );
+}
+
 /** An SMS passes an empty subject and "sms". A mail may have an empty subject too. */
 export function extractVerificationCode(
   subject: string,
   body: string,
   channel: "mail" | "sms" = "mail",
 ): VerificationCode | null {
-  const title = normalize(subject.slice(0, VERIFICATION_CODE_SUBJECT_CHARACTERS * 2)).slice(
-    0,
-    VERIFICATION_CODE_SUBJECT_CHARACTERS,
-  );
+  const title = subjectTitle(subject);
   const text = normalize(body.slice(0, VERIFICATION_CODE_BODY_CHARACTERS * 2)).slice(
     0,
     VERIFICATION_CODE_BODY_CHARACTERS,

@@ -255,6 +255,8 @@ alone do not establish production delivery.
       UTC (owner, 15:33 UTC). SMS latency, recorded 2026-12-18 in
       [owner status](plugins.md#kogane-implementation-and-adoption-status):
       receipt to the owner's answer in 2.1 s median (12 SMS, at most 2.5 s).
+      Since the ADR's amendment of 2026-12-30 (owner, 06:21 UTC), mail whose
+      subject names a code that fumi does not find is offered too.
 - [x] Name each owner once and trust its manifest
       ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate

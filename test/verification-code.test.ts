@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { htmlToText } from "../src/html-text.ts";
 import {
   extractVerificationCode,
+  subjectNamesCode,
   VERIFICATION_CODE_BODY_CHARACTERS,
 } from "../src/verification-code.ts";
 
@@ -306,5 +307,35 @@ describe("extractVerificationCode", () => {
 
   it("examines only the start of a long body", () => {
     expect(code("Newsletter", `${"x ".repeat(2000)}\n認証コード：654321`)).toBeNull();
+  });
+});
+
+describe("subjectNamesCode", () => {
+  it.each([
+    "【サンプル航空】ワンタイムパスワードのお知らせ",
+    "ﾜﾝﾀｲﾑﾊﾟｽﾜｰﾄﾞのご案内",
+    "認証コードをお送りします",
+    "Your Example verification code",
+    "Example: one-time passcode",
+  ])("is true for %s", (subject) => {
+    expect(subjectNamesCode(subject)).toBe(true);
+  });
+
+  it.each([
+    ["an empty subject", ""],
+    ["another subject", "サインオン認証成功のお知らせ"],
+    ["a word that also names booking numbers", "Your confirmation code"],
+    ["a notice about codes", "Your recovery codes were viewed: verification code"],
+    ["a completed registration", "ワンタイムパスワード登録完了のお知らせ"],
+    [
+      "a completed registration with remarks",
+      "セキュリティパスコード登録（変更）完了のお知らせ（サンプル証券）",
+    ],
+    ["a meeting passcode", "Example meeting passcode"],
+    ["a reply", "Re: Your verification code"],
+    ["a forward", "転送: ワンタイムパスワードのお知らせ"],
+    ["a word past the part examined", `${"x".repeat(300)} verification code`],
+  ])("is false for %s", (_label, subject) => {
+    expect(subjectNamesCode(subject)).toBe(false);
   });
 });
