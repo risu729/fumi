@@ -89,7 +89,11 @@ export async function signInFields(
       // sender domain.
       if (source.channel === "mail" && grants.authenticatedDomain && body.complete)
         links = extractSignInLinks(source.subject, { text: body.text, html: body.html });
-      named = source.channel === "mail" && subjectNamesCode(source.subject);
+      // Mail with no text and no HTML part has nothing to offer beside its subject.
+      named =
+        source.channel === "mail" &&
+        (body.text !== null || body.html !== null) &&
+        subjectNamesCode(source.subject);
     }
     if (!codes.length && !links.length && !named) return null;
   }

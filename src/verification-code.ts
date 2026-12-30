@@ -269,13 +269,15 @@ function subjectTitle(subject: string): string {
 /**
  * Whether a mail's subject names a one-time code (`【ANA】ワンタイムパスワードのお知らせ`), for
  * mail whose code is not in its text, such as one drawn as a picture (ADR 0014, amendment
- * of 2026-12-30). A word that also names booking numbers does not count, nor does a notice
- * about codes, also with a remark in the middle (`パスコード登録(変更)完了`).
+ * of 2026-12-30). A word that also names booking numbers does not count, nor does a reply,
+ * a forward or a notice about codes, also with a remark in the middle
+ * (`パスコード登録(変更)完了`).
  */
 export function subjectNamesCode(subject: string): boolean {
   const title = subjectTitle(subject);
   return (
     STRONG_HEAD.test(title) &&
+    !REPLY_OR_FORWARD.test(title) &&
     !NOTICE_SUBJECT.test(title) &&
     !NOTICE_SUBJECT.test(title.replace(/\([^()]*\)/g, "")) &&
     !MEETING.test(title)

@@ -448,7 +448,8 @@ by its subject, without a condition for ANA, the owner answered "fine"
   link, **or when a mail's subject names a one-time code**. In the second case
   `signIn` is `{"codes": [], "links": []}`. No new field tells the two apart.
 - Only the subject counts. A mail that mentions a code only in its body is
-  declined as before.
+  declined as before. So are a reply, a forward and a mail with no text and no
+  HTML part (agent, from review).
 - The 15-minute limit, the recorded decline, the scrub of `text` and the sender
   check are unchanged, and the offer at ingress and the later pass decide with
   the same function. An SMS has no subject, so nothing changes for SMS.
@@ -461,9 +462,9 @@ sign-ins.
 
 Consequences:
 
-- Pateat gets the subject, text, sender domain and recipient of a few mails a
-  month in which fumi found nothing to fill. It answers `not_applicable` unless
-  it can use one, and the mail goes on to the next owner and the rules.
+- Pateat gets the subject, text, sender, sender domain and recipient of a few
+  mails a month in which fumi found nothing to fill. It answers `not_applicable`
+  unless it can use one, and the mail goes on to the next owner and the rules.
 - When Pateat fails, or the mail's text is over 16 KiB, the owner is notified of
   an owner failure (decision 10) for a mail that might not have been notified
   before, and no later owner is offered it. The owner was told this before

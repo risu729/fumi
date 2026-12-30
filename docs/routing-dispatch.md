@@ -1261,10 +1261,11 @@ fields that a notification destination is never granted, and an
   the code can be a picture, as in
   `ANAマイレージクラブ-ワンタイムパスワード通知`. `subjectNamesCode`
   (`src/verification-code.ts`) decides, for every owner granted `signIn` alike.
-  The body does not count, an SMS has no subject, and a mail whose stored parts
-  are missing is declined as before. As for any offer, a failing owner or a
-  `text` that cannot be granted (over 16 KiB) is notified as an
-  [owner failure](#owner-failures), and the mail then reaches no later owner.
+  The body does not count, an SMS has no subject, and a mail with no text and no
+  HTML part, or whose stored parts are missing, is declined as before. As for
+  any offer, a failing owner or a `text` that cannot be granted (over 16 KiB) is
+  notified as an [owner failure](#owner-failures), and the mail then reaches no
+  later owner.
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt
   (`handled`, `not_applicable`, `rejected`, `dead`), or any receipt saved once

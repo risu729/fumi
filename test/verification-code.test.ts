@@ -332,6 +332,8 @@ describe("subjectNamesCode", () => {
       "セキュリティパスコード登録（変更）完了のお知らせ（サンプル証券）",
     ],
     ["a meeting passcode", "Example meeting passcode"],
+    ["a reply", "Re: Your verification code"],
+    ["a forward", "転送: ワンタイムパスワードのお知らせ"],
     ["a word past the part examined", `${"x".repeat(300)} verification code`],
   ])("is false for %s", (_label, subject) => {
     expect(subjectNamesCode(subject)).toBe(false);

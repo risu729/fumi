@@ -86,8 +86,8 @@ and copy rules apply.
 at all, for mail in which no code is found
 ([sign-in offers](routing-dispatch.md#sign-in-offers)). It takes the words of
 step 1 that count alone (`ワンタイムパスワード`, `verification code`, not
-`confirmation code`) and refuses the notices and meetings of step 2, also when a
-remark in parentheses splits the notice's words
+`confirmation code`) and refuses replies, forwards and the notices and meetings
+of step 2, also when a remark in parentheses splits the notice's words
 (`パスコード登録(変更)完了のお知らせ`). The web client does not use it, and it
 changes no stored result.
 

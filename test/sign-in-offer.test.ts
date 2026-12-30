@@ -131,10 +131,21 @@ describe("signInFields", () => {
     });
   });
 
+  it("offers nothing for a mail with neither a text nor an HTML part, whatever the subject", async () => {
+    const { source } = mail(
+      { text: null, html: null, complete: true },
+      "Your Example verification code",
+    );
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toBeNull();
+  });
+
   it("offers no SMS that names a code without one", async () => {
+    // An SMS has no subject; the channel alone must decide.
     const { source } = mail(
       { text: "ワンタイムパスワードのお知らせ", html: null, complete: true },
-      "",
+      "Your Example verification code",
     );
     await expect(
       signInFields({ ...source, channel: "sms" }, { signIn: true, authenticatedDomain: true }),
