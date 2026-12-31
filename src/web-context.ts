@@ -490,8 +490,6 @@ export interface MailPage {
     crossDevice: string | null;
     domain: string | null;
     addressed: boolean;
-    /** False when fumi could not finish checking the sender (`domain` is then null). */
-    checked: boolean;
     expiresAt: string;
     /** The mail states the lifetime: an expired link is then shown as expired for 15
      * minutes; otherwise it disappears at `expiresAt`. */

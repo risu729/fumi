@@ -48,7 +48,7 @@ async function seed(state: "failed" | "pending" | "running" | "complete" = "fail
       processingInstanceId(rawKey),
       state,
       state === "complete" ? 1 : null,
-      state === "failed" ? "catalog_failed" : null,
+      state === "failed" ? "workflow_failed" : null,
     )
     .run();
 }
@@ -126,7 +126,7 @@ it.each([
   expect(await job()).toMatchObject({
     state: "failed",
     attempt: 0,
-    failure_code: "catalog_failed",
+    failure_code: "workflow_failed",
   });
   expect(binding.get).not.toHaveBeenCalled();
 });
@@ -231,7 +231,7 @@ it("holds stale attempts, unconfirmed terminal status and unavailable status wit
   expect(await job()).toMatchObject({
     state: "failed",
     attempt: 0,
-    failure_code: "catalog_failed",
+    failure_code: "workflow_failed",
   });
   expect(binding.createBatch).not.toHaveBeenCalled();
 });

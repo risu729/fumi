@@ -377,8 +377,7 @@ A row, as the server function returns it:
   `candidates` (`url`, `host`, `label` `sign_in` or `neutral`, warning `words`,
   `offered`), the `crossDevice` word, the verified `domain` or null, `addressed`
   (false when the mail's To does not hold the address it was delivered to),
-  `checked` (false only for a row fumi's former DKIM check left unfinished,
-  before 2026-12-12), `expiresAt`, `stated` and `expired`.
+  `expiresAt`, `stated` and `expired`.
 - **Note.** `note` is what an agent or the owner wrote on a `kept` item
   ([mail state](mail-state.md)), and null for any other state: a note of `done`
   says what was done, which the mail's page shows.
@@ -1105,8 +1104,8 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   code. A framed region "Sign-in links" with the verified sender ("From
   example.com (verified)"), the time since receipt and "Expires in 12 min" (or
   "No expiry stated"), the mail's warnings ("fumi could not verify who sent this
-  mail", or could not finish checking; "Not addressed to you"; a word about
-  another device), then up to three links, each an Open link to a new tab named
+  mail"; "Not addressed to you"; a word about another device), then up to three
+  links, each an Open link to a new tab named
   with its host and a Copy button, with its own warnings (not labelled as a
   sign-in; a warning word near it; characters that change the text's direction).
   The warning words are fumi's own word list, as

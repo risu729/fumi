@@ -268,19 +268,7 @@ describe("sign-in links of live mail", () => {
     expect(
       await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "link" });
-    expect(await row(rawKey)).toMatchObject({ link_url: url, dkim_pending: 0 });
-  });
-
-  it("rebuilds a row that fumi's former DKIM check left pending", async () => {
-    const rawKey = await insert("pending", { html: `<a href="${url}">Sign in</a>` });
-    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: unverified });
-    await env.MAIL_CATALOG.prepare("UPDATE mail_sign_in_links SET dkim_pending=1 WHERE raw_key=?")
-      .bind(rawKey)
-      .run();
-    expect(
-      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "link" });
-    expect(await row(rawKey)).toMatchObject({ link_url: url, dkim_pending: 0 });
+    expect(await row(rawKey)).toMatchObject({ link_url: url });
   });
 
   it("reads Cloudflare's verdict on the routed original", async () => {
@@ -337,7 +325,7 @@ describe("sign-in links of live mail", () => {
     expect(await buildMailSignInLink(env, rawKey, { now: RECEIVED })).toEqual({
       status: "candidates",
     });
-    expect(await row(rawKey)).toMatchObject({ domain: null, dkim_pending: 0 });
+    expect(await row(rawKey)).toMatchObject({ domain: null });
   });
 
   it("clears a row without a stated lifetime 30 minutes after receipt, and deletes it 12 hours later", async () => {
@@ -409,7 +397,6 @@ describe("sign-in links of live mail", () => {
       cross_device: null,
       domain: "example.com",
       addressed: true,
-      checked: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
       stated: true,
       expired: false,
@@ -445,7 +432,6 @@ describe("sign-in links of live mail", () => {
       cross_device: null,
       domain: "example.com",
       addressed: true,
-      checked: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
       stated: true,
       expired: true,

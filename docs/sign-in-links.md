@@ -284,9 +284,10 @@ unless the [head start](processing-workflows.md#head-start) already has:
    `lifetime_stated` records which. A mail already past it keeps only what the
    expired line shows.
 6. `offered` marks only the list's link; `addressed` records the `To` check for
-   the page's warning. `dkim_pending` is always 0 since fumi's own DKIM check
-   was removed (2026-12-12); it was 1 while a key lookup of that check failed,
-   and readers still return `checked: false` for such a row until it expires.
+   the page's warning. Fumi's own DKIM lookup was removed on 2026-12-12, so the
+   runtime no longer reads or writes `dkim_pending` (migration `0070` adds
+   `DEFAULT 0` ahead of dropping the column in a follow-up release,
+   [#794](https://github.com/risu729/fumi/issues/794)).
 
 The row also keeps the verified `domain` (or `NULL`), the candidates with their
 URLs, the same without URLs for the expired line, and the cross-device word. The

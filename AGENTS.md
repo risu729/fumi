@@ -139,7 +139,10 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   authorization already given in the active task.
 - A migration must work with the Worker version that is already running,
   because the deploy job applies it before the new version goes live. Never
-  edit or revert an applied migration; add a new one.
+  edit or revert an applied migration; add a new one. When retiring a table,
+  column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
+  for the post-release drop rather than leaving only a roadmap checkbox
+  ([#794](https://github.com/risu729/fumi/issues/794)).
 - Keep tasks in mise rather than package.json scripts. Reference CI actions by
   release tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.

@@ -30,12 +30,11 @@ function processingEvent(
   );
 }
 
-// Keep the previous pipeline executable while new jobs extract MIME.
 export const PIPELINE_VERSION = "mime-v1";
-export type PipelineVersion = "catalog-v1" | typeof PIPELINE_VERSION;
+export type PipelineVersion = typeof PIPELINE_VERSION;
 
 function isPipelineVersion(value: unknown): value is PipelineVersion {
-  return value === "catalog-v1" || value === PIPELINE_VERSION;
+  return value === PIPELINE_VERSION;
 }
 export const PROCESSING_REPAIR_LIMIT = 10;
 export const PROCESSING_CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -79,8 +78,7 @@ type FailureCode =
   | "dispatch_expired"
   | "status_unavailable"
   | "workflow_failed"
-  | "incomplete_result"
-  | "catalog_failed";
+  | "incomplete_result";
 
 export function processingInstanceId(
   rawKey: string,
@@ -487,9 +485,9 @@ export async function repairProcessing(
     await closeScan(session, "processing_ledger", PIPELINE_VERSION, window, now);
   const pending = await session
     .prepare(`SELECT raw_key, pipeline_version FROM processing_jobs
-    WHERE pipeline_version IN ('catalog-v1', 'mime-v1') AND state IN ('pending', 'running') AND next_check_at <= ?
+    WHERE pipeline_version = ? AND state IN ('pending', 'running') AND next_check_at <= ?
     ORDER BY next_check_at, raw_key LIMIT ?`)
-    .bind(now, PROCESSING_REPAIR_LIMIT)
+    .bind(PIPELINE_VERSION, now, PROCESSING_REPAIR_LIMIT)
     .all<{ raw_key: string; pipeline_version: PipelineVersion }>();
   let checked = 0;
   let deferred = 0;
@@ -607,11 +605,10 @@ export async function completeProcessing(db: D1DatabaseSession, params: Processi
     WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
       AND state IN ('pending', 'running')`)
     .bind(now, now, params.rawKey, params.pipelineVersion, instanceId);
-  const [result] = await db.batch(
-    params.pipelineVersion === "mime-v1"
-      ? [update, processingEvent(db, params.rawKey, instanceId, "email.ready", now, "complete")]
-      : [update],
-  );
+  const [result] = await db.batch([
+    update,
+    processingEvent(db, params.rawKey, instanceId, "email.ready", now, "complete"),
+  ]);
   if (result?.meta.changes) return;
   const existing = await readProcessingJob(db, params.rawKey, params.pipelineVersion);
   if (existing?.instance_id !== instanceId || existing.state !== "complete") {
@@ -631,13 +628,5 @@ export async function failProcessing(
   const job = await readProcessingJob(db, params.rawKey, params.pipelineVersion);
   if (job?.instance_id !== instanceId) return false;
   if (job.state === "failed") return true;
-  return (
-    (await recordProblem(
-      db,
-      job,
-      params.pipelineVersion === "catalog-v1" ? "catalog_failed" : "workflow_failed",
-      true,
-      Date.now(),
-    )) === 1
-  );
+  return (await recordProblem(db, job, "workflow_failed", true, Date.now())) === 1;
 }

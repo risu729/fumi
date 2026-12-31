@@ -241,51 +241,40 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
           );
         }),
       );
-      if (params.pipelineVersion === "mime-v1") {
-        // Read once, as the attempt was accepted: an attempt's mark never changes.
-        keepRouting = await step.do("read-attempt-v1", retry, () =>
-          redacted(() => keepsRouting(session, params.rawKey, event.instanceId)),
-        );
-        const extraction = await step.do("extract-mime-v1", retry, () =>
-          this.shown(() =>
-            extractArchiveMail(
-              this.env.MAIL_ARCHIVE,
-              this.env.MAIL_CATALOG,
-              params.rawKey,
-              event.instanceId,
-            ),
+      // Read once, as the attempt was accepted: an attempt's mark never changes.
+      keepRouting = await step.do("read-attempt-v1", retry, () =>
+        redacted(() => keepsRouting(session, params.rawKey, event.instanceId)),
+      );
+      const extraction = await step.do("extract-mime-v1", retry, () =>
+        this.shown(() =>
+          extractArchiveMail(
+            this.env.MAIL_ARCHIVE,
+            this.env.MAIL_CATALOG,
+            params.rawKey,
+            event.instanceId,
           ),
-        );
-        if (extraction.status !== "complete") {
-          // A durable blocked result needs investigation, not retries of the same input.
-          throw new NonRetryableError("Mail extraction is blocked");
-        }
-        await step.do("complete-mime-v1", retry, () =>
-          redacted(() => completeProcessing(session, params)),
-        );
-        extracted = {
-          status: keepRouting ? "reextracted" : "extracted",
-          ...result,
-          attachmentCount: extraction.attachmentCount,
-        };
-      } else {
-        await step.do("complete-catalog-v1", retry, () =>
-          redacted(() => completeProcessing(session, params)),
-        );
-        return { status: "cataloged", ...result };
+        ),
+      );
+      if (extraction.status !== "complete") {
+        // A durable blocked result needs investigation, not retries of the same input.
+        throw new NonRetryableError("Mail extraction is blocked");
       }
+      await step.do("complete-mime-v1", retry, () =>
+        redacted(() => completeProcessing(session, params)),
+      );
+      extracted = {
+        status: keepRouting ? "reextracted" : "extracted",
+        ...result,
+        attachmentCount: extraction.attachmentCount,
+      };
     } catch {
-      const failureStep =
-        params.pipelineVersion === "catalog-v1"
-          ? "record-catalog-failure-v1"
-          : "record-mime-failure-v1";
-      const failed = await step.do(failureStep, retry, () =>
+      const failed = await step.do("record-mime-failure-v1", retry, () =>
         redacted(() => failProcessing(session, params)),
       );
       // A failed outcome is notified too (ADR 0007). Routing reads the failed job itself,
       // so this step only spares the wait for the next scheduled pass. A failed
       // re-extraction left the complete extraction in place: nothing to notify.
-      if (failed && params.pipelineVersion === "mime-v1" && !keepRouting) {
+      if (failed && !keepRouting) {
         try {
           await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
             this.shown(async () =>

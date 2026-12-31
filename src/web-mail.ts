@@ -630,7 +630,6 @@ async function read(
         crossDevice: mail.sign_in.cross_device,
         domain: mail.sign_in.domain,
         addressed: mail.sign_in.addressed,
-        checked: mail.sign_in.checked,
         expiresAt: mail.sign_in.expires_at,
         stated: mail.sign_in.stated,
         expired: mail.sign_in.expired,
