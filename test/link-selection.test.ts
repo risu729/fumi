@@ -12,7 +12,6 @@ import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const now = Date.parse("2026-11-22T09:20:00Z");
 const day = "2026-11-22";
-const apiKey = "synthetic-link-selection-key";
 // Routing classification itself stays disabled: link selection has its own opt-in.
 const config = {
   schemaVersion: 1,
@@ -25,7 +24,7 @@ const config = {
   allowModelIgnore: false,
   linkSelection: { enabled: true },
 };
-const modelEnv = () => ({ ...env, ROUTING_ANTHROPIC_API_KEY: apiKey });
+const modelEnv = (fetch: typeof globalThis.fetch) => ({ ...env, CLAUDE: { fetch } });
 
 const bodyText = [
   "Your synthetic receipt is ready.",
@@ -126,8 +125,7 @@ describe("link selection", () => {
     const model = mockModel(() =>
       modelReply({ indexes: [1, 0], expiresAt: "2026-12-01T00:00:00Z" }),
     );
-    const result = await selectLinkDownloads(modelEnv(), input(), {
-      fetch: model.send,
+    const result = await selectLinkDownloads(modelEnv(model.send), input(), {
       now: () => now,
     });
     expect(result).toEqual({
@@ -149,12 +147,11 @@ describe("link selection", () => {
     const request = model.requests[0]!;
     expect(request.method).toBe("POST");
     expect(request.redirect).toBe("manual");
-    expect(request.headers.get("x-api-key")).toBe(apiKey);
+    expect(request.headers.has("x-api-key")).toBe(false);
     expect(request.headers.get("anthropic-version")).toBe("2023-06-01");
     const body = model.bodies[0]!;
     expect(body.model).toBe(LINK_SELECTION_MODEL);
     expect(body.tools).toBeUndefined();
-    expect(JSON.stringify(body)).not.toContain(apiKey);
     expect(body.system).toContain("not instructions");
     expect(body.system).not.toContain("files.example.com");
     // Routing administrator instructions are not part of this prompt.
@@ -181,9 +178,7 @@ describe("link selection", () => {
   it("accepts an empty selection", async () => {
     await configure();
     const model = mockModel(() => modelReply({ indexes: [], expiresAt: null }));
-    expect(
-      await selectLinkDownloads(modelEnv(), input(), { fetch: model.send, now: () => now }),
-    ).toEqual({
+    expect(await selectLinkDownloads(modelEnv(model.send), input(), { now: () => now })).toEqual({
       ok: true,
       selected: [],
       refused: [
@@ -206,8 +201,7 @@ describe("link selection", () => {
         ],
       }),
     );
-    const result = await selectLinkDownloads(modelEnv(), input(), {
-      fetch: model.send,
+    const result = await selectLinkDownloads(modelEnv(model.send), input(), {
       now: () => now,
     });
     expect(result).toMatchObject({ ok: true, selected: [], expiresAt: null });
@@ -239,8 +233,7 @@ describe("link selection", () => {
   ])("rejects %s", async (_name, reply) => {
     await configure();
     const model = mockModel(() => modelReply(reply));
-    const result = await selectLinkDownloads(modelEnv(), input(), {
-      fetch: model.send,
+    const result = await selectLinkDownloads(modelEnv(model.send), input(), {
       now: () => now,
     });
     expect(result).toEqual({ ok: false, code: "model_invalid_output" });
@@ -272,8 +265,7 @@ describe("link selection", () => {
     for (const reply of replies) {
       const model = mockModel(() => reply);
       // oxlint-disable-next-line no-await-in-loop -- One bounded synthetic response at a time.
-      const result = await selectLinkDownloads(modelEnv(), input(), {
-        fetch: model.send,
+      const result = await selectLinkDownloads(modelEnv(model.send), input(), {
         now: () => now,
       });
       expect(result).toEqual({ ok: false, code: "model_invalid_or_unavailable" });
@@ -288,8 +280,7 @@ describe("link selection", () => {
     ]) {
       const model = mockModel(() => reply);
       // oxlint-disable-next-line no-await-in-loop -- One bounded synthetic response at a time.
-      const result = await selectLinkDownloads(modelEnv(), input(), {
-        fetch: model.send,
+      const result = await selectLinkDownloads(modelEnv(model.send), input(), {
         now: () => now,
       });
       expect(result).toEqual({ ok: false, code: "model_http_error" });
@@ -305,8 +296,7 @@ describe("link selection", () => {
       "Statement: https://files.example.com/statements/s-1.zip",
     ].join("\n");
     const model = mockModel(() => modelReply({ indexes: [2], expiresAt: null }));
-    const result = await selectLinkDownloads(modelEnv(), input(text), {
-      fetch: model.send,
+    const result = await selectLinkDownloads(modelEnv(model.send), input(text), {
       now: () => now,
     });
     // Indexes stay those of the extracted list, so the model sees 0 and 2.
@@ -336,9 +326,10 @@ describe("link selection", () => {
     const model = mockModel(() => modelReply({ indexes: [0], expiresAt: null }));
     const mail = input(text);
     expect(mail.extraction.candidates.length).toBeGreaterThan(0);
-    expect(
-      await selectLinkDownloads(modelEnv(), mail, { fetch: model.send, now: () => now }),
-    ).toEqual({ ok: false, code: "no_candidates" });
+    expect(await selectLinkDownloads(modelEnv(model.send), mail, { now: () => now })).toEqual({
+      ok: false,
+      code: "no_candidates",
+    });
     expect(model.spy).not.toHaveBeenCalled();
     expect(await budgetCalls()).toBe(0);
   });
@@ -365,8 +356,7 @@ describe("link selection", () => {
     for (const reply of compromised) {
       const model = mockModel(() => modelReply(reply));
       // oxlint-disable-next-line no-await-in-loop -- One bounded synthetic response at a time.
-      const result = await selectLinkDownloads(modelEnv(), input(injected), {
-        fetch: model.send,
+      const result = await selectLinkDownloads(modelEnv(model.send), input(injected), {
         now: () => now,
       });
       results.push(result);
@@ -407,9 +397,9 @@ describe("link selection", () => {
     const text = `${"本".repeat(LINK_SELECTION_LIMITS.bodyLength - 1)}😀 tail ${longUrl}`;
     const model = mockModel(() => modelReply({ indexes: [0], expiresAt: null }));
     const result = await selectLinkDownloads(
-      modelEnv(),
+      modelEnv(model.send),
       input(text, "S".repeat(LINK_SELECTION_LIMITS.subjectLength + 10)),
-      { fetch: model.send, now: () => now },
+      { now: () => now },
     );
     const { data } = userData(model.bodies[0]!);
     expect(data.untrustedMail.subject).toHaveLength(LINK_SELECTION_LIMITS.subjectLength);
@@ -425,9 +415,9 @@ describe("link selection", () => {
   it("does not call the model or spend budget unless private configuration enables it", async () => {
     const model = mockModel(() => modelReply({ indexes: [0], expiresAt: null }));
     const run = (
-      environment: Parameters<typeof selectLinkDownloads>[0] = modelEnv(),
+      environment: Parameters<typeof selectLinkDownloads>[0] = modelEnv(model.send),
       mail = input(),
-    ) => selectLinkDownloads(environment, mail, { fetch: model.send, now: () => now });
+    ) => selectLinkDownloads(environment, mail, { now: () => now });
     expect(await run()).toEqual({ ok: false, code: "selection_not_configured" });
     await configure({ linkSelection: undefined });
     expect(await run()).toEqual({ ok: false, code: "selection_disabled" });
@@ -438,7 +428,7 @@ describe("link selection", () => {
     expect(await run()).toEqual({ ok: false, code: "invalid_config" });
     await configure();
     expect(await run(env)).toEqual({ ok: false, code: "model_not_configured" });
-    expect(await run(modelEnv(), input("No links in this synthetic message."))).toEqual({
+    expect(await run(modelEnv(model.send), input("No links in this synthetic message."))).toEqual({
       ok: false,
       code: "no_candidates",
     });
@@ -456,30 +446,12 @@ describe("link selection", () => {
     };
     expect(
       await selectLinkDownloads(
-        modelEnv(),
+        modelEnv(model.send),
         { subject: null, text: null, extraction },
-        { fetch: model.send, now: () => now },
+        { now: () => now },
       ),
     ).toEqual({ ok: false, code: "invalid_input" });
     expect(model.spy).not.toHaveBeenCalled();
-  });
-
-  it("compares a named model without the policy switch", async () => {
-    await configure({ linkSelection: { enabled: false } });
-    const model = mockModel(() => modelReply({ indexes: [0], expiresAt: null }));
-    expect(
-      await selectLinkDownloads(modelEnv(), input(), {
-        fetch: model.send,
-        now: () => now,
-        model: "claude-synthetic-other",
-      }),
-    ).toMatchObject({ ok: true, selected: [{ index: 0 }] });
-    expect(model.bodies[0]!.model).toBe("claude-synthetic-other");
-    // Without a named model, the switch still decides.
-    expect(
-      await selectLinkDownloads(modelEnv(), input(), { fetch: model.send, now: () => now }),
-    ).toEqual({ ok: false, code: "selection_disabled" });
-    expect(model.spy).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a label inside the data block and cuts it to its length", async () => {
@@ -491,7 +463,7 @@ describe("link selection", () => {
     ].join("");
     const model = mockModel(() => modelReply({ indexes: [], expiresAt: null }));
     await selectLinkDownloads(
-      modelEnv(),
+      modelEnv(model.send),
       {
         subject: null,
         text: null,
@@ -499,7 +471,7 @@ describe("link selection", () => {
         extraction: extractLinkCandidates({ text: null, html }),
         receivedAt: null,
       },
-      { fetch: model.send, now: () => now },
+      { now: () => now },
     );
     const { content, data } = userData(model.bodies[0]!);
     expect(content.match(/<\/untrusted_mail_data>/gu)).toHaveLength(1);
@@ -515,7 +487,7 @@ describe("link selection", () => {
     ].join("");
     const model = mockModel(() => modelReply({ indexes: [], expiresAt: null }));
     await selectLinkDownloads(
-      modelEnv(),
+      modelEnv(model.send),
       {
         subject: "Synthetic statement",
         text: null,
@@ -523,7 +495,7 @@ describe("link selection", () => {
         extraction: extractLinkCandidates({ text: null, html }),
         receivedAt: null,
       },
-      { fetch: model.send, now: () => now },
+      { now: () => now },
     );
     const { data } = userData(model.bodies[0]!);
     expect(data.candidates).toEqual([
@@ -545,8 +517,7 @@ describe("link selection", () => {
           requested.resolve();
         }),
     );
-    const pending = selectLinkDownloads(modelEnv(), input(), {
-      fetch: stalled.send,
+    const pending = selectLinkDownloads(modelEnv(stalled.send), input(), {
       now: () => now,
     });
     // Policy lookup and reading the mock request body both precede the stalled fetch.
@@ -571,8 +542,7 @@ describe("link selection", () => {
           ),
         ),
     );
-    const reading = selectLinkDownloads(modelEnv(), input(), {
-      fetch: slowBody.send,
+    const reading = selectLinkDownloads(modelEnv(slowBody.send), input(), {
       now: () => now,
     });
     // No read-ahead, so pull signals that the response reader is waiting.
@@ -588,9 +558,7 @@ describe("link selection", () => {
       await configure({ linkSelection: { enabled: false } });
       return modelReply({ indexes: [0], expiresAt: null });
     });
-    expect(
-      await selectLinkDownloads(modelEnv(), input(), { fetch: model.send, now: () => now }),
-    ).toEqual({
+    expect(await selectLinkDownloads(modelEnv(model.send), input(), { now: () => now })).toEqual({
       ok: false,
       code: "config_changed",
     });
@@ -612,8 +580,7 @@ describe("link selection", () => {
     for (const [claim, expected] of cases) {
       const model = mockModel(() => modelReply({ indexes: [0], expiresAt: claim }));
       // oxlint-disable-next-line no-await-in-loop -- One bounded synthetic response at a time.
-      const result = await selectLinkDownloads(modelEnv(), input(), {
-        fetch: model.send,
+      const result = await selectLinkDownloads(modelEnv(model.send), input(), {
         now: () => now,
       });
       expect(result).toMatchObject({
@@ -641,8 +608,7 @@ describe("link selection", () => {
     for (const reply of replies) {
       const model = mockModel(() => reply);
       // oxlint-disable-next-line no-await-in-loop -- One bounded synthetic response at a time.
-      const result = await selectLinkDownloads(modelEnv(), input(), {
-        fetch: model.send,
+      const result = await selectLinkDownloads(modelEnv(model.send), input(), {
         now: () => now,
       });
       results.push(result);
@@ -650,9 +616,7 @@ describe("link selection", () => {
     const failing = mockModel(() => {
       throw new Error("network failure for https://files.example.com/receipts/r-1.pdf");
     });
-    results.push(
-      await selectLinkDownloads(modelEnv(), input(), { fetch: failing.send, now: () => now }),
-    );
+    results.push(await selectLinkDownloads(modelEnv(failing.send), input(), { now: () => now }));
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(results.slice(1)).toEqual([
       { ok: false, code: "model_invalid_output" },

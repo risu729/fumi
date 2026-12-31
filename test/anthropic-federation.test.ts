@@ -2,11 +2,13 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { anthropicFederation } from "../anthropic-federation-options.ts";
-import { handleClaudeCredentialCheck } from "../src/claude-credential-check.ts";
 import type { ClaudeBinding } from "../src/claude-credential.ts";
 import { extractLinkCandidates } from "../src/link-extraction.ts";
-import { LINK_SELECTION_LIMITS, selectLinkDownloads } from "../src/link-selection.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import {
+  LINK_SELECTION_LIMITS,
+  LINK_SELECTION_MODEL,
+  selectLinkDownloads,
+} from "../src/link-selection.ts";
 import { resolveRoutingPolicy, type PolicySource } from "../src/routing-policy.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
@@ -25,14 +27,7 @@ const REFUSED = [
   "anthropic_unavailable",
   "authorization_error",
 ];
-/** Real mail uses the binding; the key is still stored, and must not be used. */
-const withBinding = (binding: ClaudeBinding) => ({
-  ...env,
-  ROUTING_ANTHROPIC_API_KEY: "synthetic-key",
-  CLAUDE: binding,
-  CLAUDE_CREDENTIAL: "binding" as const,
-});
-const withKey = { ...env, ROUTING_ANTHROPIC_API_KEY: "synthetic-key" };
+const withBinding = (binding: ClaudeBinding) => ({ ...env, CLAUDE: binding });
 
 /**
  * What Cloudflare documents of the binding (read 2026-12-23): it takes HTTPS requests to
@@ -120,13 +115,10 @@ async function original(): Promise<PolicySource> {
   };
 }
 
-const noFetch: typeof fetch = async () => {
-  throw new Error("Sent without the binding");
-};
 const classify = (source: PolicySource, binding: ClaudeBinding, at = now) =>
-  resolveRoutingPolicy(withBinding(binding), source, { fetch: noFetch, now: () => at });
-const selectLinks = (binding: ClaudeBinding) => selectWith(withBinding(binding), noFetch);
-const selectWith = (settings: Parameters<typeof selectLinkDownloads>[0], send: typeof fetch) =>
+  resolveRoutingPolicy(withBinding(binding), source, { now: () => at });
+const selectLinks = (binding: ClaudeBinding) => selectWith(withBinding(binding));
+const selectWith = (settings: Parameters<typeof selectLinkDownloads>[0]) =>
   selectLinkDownloads(
     settings,
     {
@@ -135,7 +127,7 @@ const selectWith = (settings: Parameters<typeof selectLinkDownloads>[0], send: t
       extraction: extractLinkCandidates({ text: `${BODY} ${LINK}`, html: null }),
       receivedAt: null,
     },
-    { fetch: send, now: () => now },
+    { now: () => now },
   );
 const calls = async () =>
   (await env.MAIL_CATALOG.prepare("SELECT calls FROM routing_model_budget").first<number>(
@@ -163,51 +155,31 @@ afterEach(() => {
 });
 
 describe("Claude calls through a federated credential binding", () => {
-  it("classifies with the same request as with a key, but for the credential", async () => {
+  it("classifies through the binding with the expected Anthropic request", async () => {
     await configure();
     const source = await original();
     const fake = fakeBinding(() => reply(decision));
     const federated = await classify(source, fake.binding);
     expect(federated).toMatchObject({ outcome: "notify", evidenceCode: "model_action_required" });
-
-    await env.MAIL_CATALOG.prepare("DELETE FROM sms_routing_classifications").run();
-    const direct = vi.fn<typeof fetch>(async () => reply(decision));
-    expect(await resolveRoutingPolicy(withKey, source, { fetch: direct, now: () => now })).toEqual(
-      federated,
-    );
-    const request = new Request(...direct.mock.calls[0]!);
-    expect(request.headers.get("x-api-key")).toBe("synthetic-key");
     expect(fake.sent).toHaveLength(1);
     const [sent] = fake.sent;
-    expect({ url: sent!.url, body: sent!.body }).toEqual({
-      url: request.url,
-      body: await request.text(),
-    });
-    for (const headers of [sent!.headers, request.headers])
-      expect(headers.get("anthropic-version")).toBe("2023-06-01");
+    expect(sent!.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(sent!.headers.get("anthropic-version")).toBe("2023-06-01");
     expect(sent!.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(sent!.body)).toMatchObject({ model: "claude-synthetic-test" });
   });
 
-  it("selects links with the same request as with a key, but for the credential", async () => {
+  it("selects links through the binding with the expected Anthropic request", async () => {
     await configure();
-    const choice = () => reply({ indexes: [0], expiresAt: null });
-    const fake = fakeBinding(choice);
+    const fake = fakeBinding(() => reply({ indexes: [0], expiresAt: null }));
     const federated = await selectLinks(fake.binding);
     expect(federated).toMatchObject({ ok: true, selected: [{ index: 0, url: LINK }] });
-    const direct = vi.fn<typeof fetch>(async () => choice());
-    expect(await selectWith(withKey, direct)).toEqual(federated);
     expect(fake.sent).toHaveLength(1);
-    expect(fake.sent[0]!.body).toBe(direct.mock.calls[0]![1]!.body);
-  });
-
-  it("uses the key while the configuration says so, though the binding is there", async () => {
-    await configure();
-    const fake = fakeBinding(() => reply(decision));
-    const direct = vi.fn<typeof fetch>(async () => reply(decision));
-    const settings = { ...withBinding(fake.binding), CLAUDE_CREDENTIAL: "key" as const };
-    await resolveRoutingPolicy(settings, await original(), { fetch: direct, now: () => now });
-    expect(direct).toHaveBeenCalledOnce();
-    expect(fake.calls).not.toHaveBeenCalled();
+    const [sent] = fake.sent;
+    expect(sent!.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(sent!.headers.get("anthropic-version")).toBe("2023-06-01");
+    expect(sent!.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(sent!.body)).toMatchObject({ model: LINK_SELECTION_MODEL });
   });
 
   it.each(REFUSED)("holds a message refused with %s, and asks again later", async (code) => {
@@ -332,95 +304,15 @@ describe("Claude calls through a federated credential binding", () => {
       evidenceCode: "policy_disabled",
     });
     expect(asked).toHaveBeenCalledTimes(1);
-    // Without the binding, or with another name, the stored key is not used in its place.
+    // Without the binding, neither call runs.
     await configure();
-    for (const name of ["binding", "bindings", ""]) {
-      const missing = { ...withKey, CLAUDE_CREDENTIAL: name };
-      expect(
-        // oxlint-disable-next-line no-await-in-loop -- One case after the other.
-        await resolveRoutingPolicy(missing, await original(), { fetch: noFetch, now: () => now }),
-      ).toMatchObject({ evidenceCode: "model_not_configured" });
-      // oxlint-disable-next-line no-await-in-loop -- One case after the other.
-      expect(await selectWith(missing, noFetch)).toEqual({
-        ok: false,
-        code: "model_not_configured",
-      });
-    }
-  });
-});
-
-describe("the administrator's check of the binding", () => {
-  const owner: MailPrincipal = { id: "user:owner", scopes: ["mail:routing"], fromAddresses: [] };
-  const check = async (settings: object, principal = owner, method = "POST", body?: string) => {
-    const response = await handleClaudeCredentialCheck(
-      new Request("https://mail.example.invalid/api/admin/claude-credential/check", {
-        method,
-        ...(body === undefined ? {} : { body }),
-      }),
-      settings as Env,
-      principal,
-    );
-    return [response.status, await response.json()] as const;
-  };
-
-  it("sends synthetic requests through the binding while real mail uses the key", async () => {
-    const fake = fakeBinding((request) => {
-      if (request.url.includes("/v1/models")) return Response.json({ data: [] });
-      return request.headers.get("content-length") === "0"
-        ? reply({})
-        : reply({ indexes: [0], expiresAt: null });
+    expect(await resolveRoutingPolicy(env, await original(), { now: () => now })).toMatchObject({
+      evidenceCode: "model_not_configured",
     });
-    const settings = { ...withBinding(fake.binding), CLAUDE_CREDENTIAL: "key" };
-    // As a browser's POST without a body arrives: with an empty stream.
-    const [status, body] = await check(settings, owner, "POST", "");
-    expect(status).toBe(200);
-    expect(body).toMatchObject({
-      credential: "key",
-      models: { status: 200 },
-      selection: { selected: 1 },
+    expect(await selectWith(env)).toEqual({
+      ok: false,
+      code: "model_not_configured",
     });
-    expect(fake.sent.map(({ url }) => new URL(url).pathname)).toEqual([
-      "/v1/models",
-      "/v1/messages",
-      "/v1/messages",
-    ]);
-    expect(JSON.stringify(body)).not.toContain(TOKEN);
-    expect(await calls()).toBe(0);
-  });
-
-  it("reports the binding's refusal by its code, and that a deadline ends the wait", async () => {
-    const denied = fakeBinding(() => {
-      throw new Error("anthropic_exchange_denied: synthetic detail");
-    });
-    const [, refused] = await check(withBinding(denied.binding));
-    expect(refused).toMatchObject({
-      credential: "binding",
-      models: { code: "model_anthropic_exchange_denied" },
-      selection: { code: "model_anthropic_exchange_denied" },
-    });
-    expect(JSON.stringify(refused)).not.toContain("synthetic detail");
-    const slow = fakeBinding((request) =>
-      request.url.includes("/v1/models")
-        ? Response.json({})
-        : new Promise((resolve) => {
-            setTimeout(() => resolve(reply({ indexes: [], expiresAt: null })), 200);
-          }),
-    );
-    expect((await check(withBinding(slow.binding)))[1]).toMatchObject({
-      deadline: { code: "timeout" },
-    });
-  });
-
-  it("needs the binding, the routing scope and POST", async () => {
-    expect(await check(withKey)).toEqual([409, { error: { code: "binding_not_configured" } }]);
-    const { binding, calls: asked } = fakeBinding(() => reply({}));
-    expect(await check(withBinding(binding), { ...owner, scopes: ["mail:read"] })).toEqual([
-      403,
-      { error: { code: "forbidden" } },
-    ]);
-    expect((await check(withBinding(binding), owner, "GET"))[0]).toBe(405);
-    expect((await check(withBinding(binding), owner, "POST", "{}"))[0]).toBe(400);
-    expect(asked).not.toHaveBeenCalled();
   });
 });
 

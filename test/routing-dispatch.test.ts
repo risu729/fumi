@@ -992,8 +992,7 @@ describe("durable routing dispatch in workerd", () => {
       const destination = service(),
         run = runtime({ "active-a": destination.binding });
       run.resolveFallback = (item) =>
-        resolveRoutingPolicy({ ...env, ROUTING_ANTHROPIC_API_KEY: "synthetic-test-key" }, item, {
-          fetch: fetcher,
+        resolveRoutingPolicy({ ...env, CLAUDE: { fetch: fetcher } }, item, {
           now: () => clock,
         });
       await repairRoutingDispatch(env, run);

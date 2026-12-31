@@ -104,7 +104,7 @@ async function pendingIndexes(env: MailReadEnvironment, rawKey: string): Promise
 export async function selectMailLinks(
   env: LinkDownloadEnvironment,
   rawKey: string,
-  options: { now?: number; fetch?: typeof fetch } = {},
+  options: { now?: number } = {},
 ): Promise<{ status: string; indexes: number[] }> {
   const now = options.now ?? Date.now();
   const recorded = await env.MAIL_CATALOG.prepare(
@@ -129,7 +129,7 @@ export async function selectMailLinks(
   const result = await selectLinkDownloads(
     env,
     { subject: source.subject, text, html, labels, extraction, receivedAt: source.received_at },
-    { ...(options.fetch ? { fetch: options.fetch } : {}), now: () => now },
+    { now: () => now },
   );
   const elapsed = Date.now() - started;
   // A failure that may pass throws, so the Workflow step retries it; nothing is recorded

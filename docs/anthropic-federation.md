@@ -1,23 +1,25 @@
 # Claude without a stored key
 
 Fumi's two Claude calls, the [classifier](routing-policy.md) and
-[link selection](link-downloads.md#implemented-model-selection), can
-authenticate in two ways:
-
-- **Key:** the `ROUTING_ANTHROPIC_API_KEY` secret.
-- **Binding:** Cloudflare's
-  [federated credential binding for Anthropic](https://developers.cloudflare.com/workers/configuration/federated-credentials/anthropic/),
-  `CLAUDE`, which sends a short-lived token that the Worker never sees.
+[link selection](link-downloads.md#implemented-model-selection), authenticate
+exclusively through Cloudflare's
+[federated credential binding for Anthropic](https://developers.cloudflare.com/workers/configuration/federated-credentials/anthropic/),
+`CLAUDE`, which sends a short-lived token that the Worker never sees.
 
 The owner decided on 2026-12-23 at 19:22 UTC to complete the move to the binding
 ([ADR 0027](adr/0027-call-claude-without-a-stored-key.md),
 [issue 520](https://github.com/risu729/fumi/issues/520)). **Production uses the
 binding since 2026-12-25 at 19:23 UTC and has no stored key since 2026-12-26.**
+On 2026-12-31 at 20:15 UTC
+([issue 795](https://github.com/risu729/fumi/issues/795)), the owner approved
+removing the retired `ROUTING_ANTHROPIC_API_KEY` fallback, the
+`CLAUDE_CREDENTIAL` switch, and the one-off
+`/api/admin/claude-credential/check` probe route from the runtime.
 
 ## Configuration
 
 - **`FUMI_ANTHROPIC_FEDERATION`**, a variable of the GitHub `production`
-  environment, adds the binding to the build
+  environment, adds the `CLAUDE` binding to the build
   (`anthropic-federation-options.ts`). Its identifiers are not secrets, and the
   public deployment logs show them. Without it a build has no binding and the
   deployment stops; a malformed value fails every build:
@@ -30,13 +32,8 @@ binding since 2026-12-25 at 19:23 UTC and has no stored key since 2026-12-26.**
   }
   ```
 
-- **`CLAUDE_CREDENTIAL`** in `cloudflare.config.ts` names what mail uses, `key`
-  or `binding`. `claudeFetch` (`src/claude-credential.ts`) reads it for both
-  calls and for the administrator's
-  [model comparison](link-downloads.md#implemented-model-selection). The other
-  credential is never tried after a failure. Every build sets it, so with
-  `binding` but no binding, or with any other name, the calls stop at
-  `model_not_configured`.
+- `claudeFetch` (`src/claude-credential.ts`) wraps `env.CLAUDE` directly for
+  both calls. Without the binding, calls stop at `model_not_configured`.
 
 - **The federation rule** at Anthropic trusts Cloudflare's `/federated` issuer
   for exactly `worker:<ID of the fumi Worker>`, without a trailing `*`, so that
@@ -70,26 +67,6 @@ else is `model_invalid_or_unavailable`, as before.
 - **Deadline:** Cloudflare's documentation says nothing about `signal`, so
   `claudeFetch` ends the wait itself at the caller's deadline.
 
-## Checking the binding
-
-`POST /api/admin/claude-credential/check` (`mail:routing`, no body) sends three
-synthetic requests through the binding, whichever credential mail uses, and
-stores nothing. Claude bills the second, and perhaps the third:
-
-```json
-{
-  "credential": "binding",
-  "models": { "status": 200, "ms": 640 },
-  "selection": { "selected": 1, "ms": 1450 },
-  "deadline": { "code": "timeout", "ms": 2 }
-}
-```
-
-`models` is `GET /v1/models`, `selection` a real link selection on a synthetic
-mail, and `deadline` a request given one millisecond, which shows that Fumi's
-own deadline ends the wait, not that the binding stops the request. A refusal
-shows as `code`.
-
 ## Moving production
 
 1. Done on 2026-12-25: create the rule and the service account at Anthropic, and
@@ -97,8 +74,9 @@ shows as `code`.
    service account must be a member of the workspace, unless that is the default
    one; otherwise the exchange is denied.
 2. Done on 2026-12-25: deploy while mail still uses the key (19:06 UTC), and run
-   the check above (19:09 UTC). It answered `models` with 200 in 489 ms,
-   `selection` with one link in 618 ms, and `deadline` with `timeout`.
+   the temporary `POST /api/admin/claude-credential/check` probe (19:09 UTC). It
+   answered `models` with 200 in 489 ms, `selection` with one link in 618 ms,
+   and `deadline` with `timeout`.
 3. Done on 2026-12-25 at 19:23 UTC: set `CLAUDE_CREDENTIAL` to `binding` and
    deploy. Until step 4, mail that arrived afterwards was classified without a
    failure.
@@ -106,10 +84,10 @@ shows as `code`.
    `ROUTING_ANTHROPIC_API_KEY` from the Worker. The GitHub `production`
    environment did not have it. The owner deletes the key itself in the Claude
    Console, which agents cannot operate.
-
-To go back, create a key at Anthropic, set the
-[Worker secret](repository-conventions.md#worker-secrets), set
-`CLAUDE_CREDENTIAL` to `key` and deploy.
+5. Done on 2026-12-31 at 20:15 UTC
+   ([issue 795](https://github.com/risu729/fumi/issues/795)): remove the unused
+   `ROUTING_ANTHROPIC_API_KEY` code path, the `CLAUDE_CREDENTIAL` switch, and
+   `/api/admin/claude-credential/check` from the Worker.
 
 ## What the binding does
 
@@ -138,8 +116,7 @@ the pages state no price.
 ## Tests
 
 [`test/anthropic-federation.test.ts`](../test/anthropic-federation.test.ts) runs
-both calls with a fake binding that follows the points above: the same request
-as with a key but for the credential, every refusal, HTTP errors, the deadline
-of a binding that ignores `signal`, the budget and both switches. The real
-binding cannot be called from a test, so only the check above shows that it
-works.
+both calls with a fake binding that follows the points above: the expected
+Anthropic requests, every refusal, HTTP errors, the deadline of a binding that
+ignores `signal`, the budget, and missing-binding behavior. The real binding
+cannot be called from a local test.

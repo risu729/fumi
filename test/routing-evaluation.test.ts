@@ -108,10 +108,10 @@ describe("offline routing comparison", () => {
         {
           MAIL_CATALOG: database,
           MAIL_ARCHIVE: env.MAIL_ARCHIVE,
-          ROUTING_ANTHROPIC_API_KEY: "synthetic",
+          CLAUDE: { fetch: fetcher },
         },
         source,
-        { fetch: fetcher, now: () => now },
+        { now: () => now },
       );
     const result = await resolve();
     expect(result.outcome).toBe(item.baseline);

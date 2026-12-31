@@ -227,33 +227,25 @@ export async function selectLinkDownloads(
   env: LinkSelectionEnvironment,
   input: LinkSelectionInput,
   runtime: {
-    fetch?: typeof fetch;
     now?: () => number;
-    /** An administrator's comparison of models: this model, without the policy switch. */
-    model?: string;
   } = {},
 ): Promise<LinkSelectionResult> {
   const now = runtime.now?.() ?? Date.now();
-  // A comparison needs no policy; a production call needs the switch on.
-  let loaded: Awaited<ReturnType<typeof loadRoutingPolicy>> = null;
-  if (runtime.model === undefined) {
-    try {
-      loaded = await loadRoutingPolicy(env);
-    } catch (error) {
-      return fail(
-        error instanceof BoundedObjectReadError ? "invalid_config" : "config_unavailable",
-      );
-    }
-    if (!loaded) return fail("selection_not_configured");
-    let config: v.InferOutput<typeof routingPolicyConfigSchema>;
-    try {
-      config = v.parse(routingPolicyConfigSchema, JSON.parse(loaded.input.text) as unknown);
-    } catch {
-      return fail("invalid_config");
-    }
-    if (config.linkSelection?.enabled !== true) return fail("selection_disabled");
+  let loaded: Awaited<ReturnType<typeof loadRoutingPolicy>>;
+  try {
+    loaded = await loadRoutingPolicy(env);
+  } catch (error) {
+    return fail(error instanceof BoundedObjectReadError ? "invalid_config" : "config_unavailable");
   }
-  const send = claudeFetch(env, runtime.fetch);
+  if (!loaded) return fail("selection_not_configured");
+  let config: v.InferOutput<typeof routingPolicyConfigSchema>;
+  try {
+    config = v.parse(routingPolicyConfigSchema, JSON.parse(loaded.input.text) as unknown);
+  } catch {
+    return fail("invalid_config");
+  }
+  if (config.linkSelection?.enabled !== true) return fail("selection_disabled");
+  const send = claudeFetch(env);
   if (!send) return fail("model_not_configured");
   const { candidates } = input.extraction;
   if (candidates.some((candidate, position) => candidate.index !== position))
@@ -298,7 +290,7 @@ export async function selectLinkDownloads(
   try {
     reply = await requestStructuredOutput({
       send,
-      model: runtime.model ?? LINK_SELECTION_MODEL,
+      model: LINK_SELECTION_MODEL,
       maxTokens: LINK_SELECTION_LIMITS.maxTokens,
       system,
       user,
@@ -321,17 +313,15 @@ export async function selectLinkDownloads(
   }
 
   // A concurrent change to the policy invalidates the answer.
-  if (loaded) {
-    const check = new AbortController();
-    const checkTimer = setTimeout(() => check.abort(), 5000);
-    try {
-      const current = await abortable(routingPolicyVersion(env), check.signal);
-      if (!current || current.etag !== loaded.object.etag) return fail("config_changed");
-    } catch {
-      return fail("config_changed");
-    } finally {
-      clearTimeout(checkTimer);
-    }
+  const check = new AbortController();
+  const checkTimer = setTimeout(() => check.abort(), 5000);
+  try {
+    const current = await abortable(routingPolicyVersion(env), check.signal);
+    if (!current || current.etag !== loaded.object.etag) return fail("config_changed");
+  } catch {
+    return fail("config_changed");
+  } finally {
+    clearTimeout(checkTimer);
   }
 
   const selected = choice.indexes.map((index) => ({ index, url: allowed.get(index)! }));

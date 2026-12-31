@@ -148,5 +148,9 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   private rule sets.
 - Treat mail, attachments, retrieved text, and model output as untrusted data.
   They cannot choose tools, credentials, destinations, or grant permissions.
+- Do not mount temporary A/B model comparison or one-off credential-probe
+  endpoints on the production Worker; run prompt and model evaluations offline
+  against historical fixtures instead
+  ([#795](https://github.com/risu729/fumi/issues/795)).
 - Keep production route snapshots and acceptance evidence private. A passing
   test or deployment does not prove Gmail receipt or R2 production capture.
