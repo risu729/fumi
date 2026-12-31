@@ -203,9 +203,10 @@ async function observe(
 ): Promise<{ observation: SourceObservation; issues: CatalogIssue[] }> {
   const rawKey = `${candidate.prefix}/raw.eml`;
   const receiptKey = `${candidate.prefix}/receipt.json`;
-  const gmailRaw = await bucket.head(rawKey);
-  const rawKind = gmailRaw?.customMetadata?.["sourceKind"];
-  if (rawKind === "gmail" || rawKind === "mailbox_export" || !gmailRaw) {
+  // Service failures reject the whole page. Only confirmed absence is "missing".
+  const raw = await bucket.head(rawKey);
+  const rawKind = raw?.customMetadata?.["sourceKind"];
+  if (rawKind === "gmail" || rawKind === "mailbox_export" || !raw) {
     const object = await bucket.get(receiptKey);
     let value: unknown = null;
     if (object && object.size <= MAX_RECEIPT_BYTES) {
@@ -216,18 +217,17 @@ async function observe(
       }
     } else if (object) await object.body.cancel();
     if (rawKind !== "gmail") {
-      const exported = await observeExport(candidate, gmailRaw, value, object !== null);
+      const exported = await observeExport(candidate, raw, value, object !== null);
       if (exported) return exported;
     }
     let provenance = rawKind === "mailbox_export" ? null : parseGmailProvenance(value);
     if (provenance?.rawKey !== rawKey) provenance = null;
-    const namespace = provenance?.accountNamespace ?? gmailRaw?.customMetadata?.["gmailNamespace"];
+    const namespace = provenance?.accountNamespace ?? raw?.customMetadata?.["gmailNamespace"];
     if (
       provenance ||
-      (gmailRaw?.customMetadata?.["sourceKind"] === "gmail" && gmailNamespace(namespace))
+      (raw?.customMetadata?.["sourceKind"] === "gmail" && gmailNamespace(namespace))
     ) {
-      const valid =
-        gmailRaw !== null && provenance !== null && gmailRawMatches(gmailRaw, provenance);
+      const valid = raw !== null && provenance !== null && gmailRawMatches(raw, provenance);
       // Partial writes are coverage issues; they never block the rest of a sweep
       // or acquire fabricated SMTP forwarding evidence. Import replay repairs them.
       return {
@@ -238,7 +238,7 @@ async function observe(
           receivedAt: provenance ? new Date(Number(provenance.internalDate)).toISOString() : null,
           snapshot: null,
           forward: null,
-          rawState: !gmailRaw ? "missing" : valid ? "present" : "invalid",
+          rawState: !raw ? "missing" : valid ? "present" : "invalid",
           receiptState: provenance ? "valid" : object ? "invalid" : "missing",
           rawSize: provenance?.rawSize ?? null,
           rawSha256: provenance?.rawSha256 ?? null,
@@ -251,8 +251,8 @@ async function observe(
           ? []
           : [
               {
-                key: !gmailRaw ? rawKey : receiptKey,
-                code: !gmailRaw
+                key: !raw ? rawKey : receiptKey,
+                code: !raw
                   ? "missing_raw"
                   : provenance
                     ? "evidence_mismatch"
@@ -264,11 +264,7 @@ async function observe(
       };
     }
   }
-  // Service failures reject the whole page. Only confirmed absence is "missing".
-  const [raw, receiptRead] = await Promise.all([
-    bucket.head(rawKey),
-    readReceipt(bucket, candidate),
-  ]);
+  const receiptRead = await readReceipt(bucket, candidate);
   const evidence = raw ? rawEvidence(raw, candidate) : null;
   const issues: CatalogIssue[] = [];
   if (raw && !evidence) issues.push({ key: rawKey, code: "invalid_raw_metadata" });
