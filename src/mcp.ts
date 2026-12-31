@@ -47,8 +47,6 @@ import {
   type OutboundContext,
 } from "./outbound.ts";
 import { scheduleSend, listScheduledSends, cancelScheduledSend } from "./outbound-schedule.ts";
-import { eventRequestSchemas, handleEventRequest, EventProtocolError } from "./mcp-events.ts";
-import type { EventRuntime } from "./event-delivery.ts";
 import { searchMailContent } from "./content-search.ts";
 import { searchManagedMail } from "./managed-mail-search.ts";
 import type { ManagedMailEnvironment } from "./managed-search-runtime.ts";
@@ -75,7 +73,6 @@ import { MAIL_STATE_LIMITS, safeStateOfMail, safeStateOfSms, setMailStates } fro
 
 export interface McpEnvironment
   extends OutboundContext, ManagedMailEnvironment, MailLiveEnvironment {
-  eventRuntime?: EventRuntime;
   API_ORIGIN?: string;
 }
 type ToolName = keyof typeof toolSchemas;
@@ -896,22 +893,6 @@ export function createMailMcpServer(env: McpEnvironment, p: MailPrincipal, base:
         }
       },
     );
-  }
-  if (hasScope(p, "mail:events") && env.eventRuntime) {
-    // The draft Events extension is additional to the SDK's published base capability type.
-    const eventCapabilities = { events: {}, experimental: { events: {} } };
-    server.server.registerCapabilities(eventCapabilities);
-    for (const [method, schema] of Object.entries(eventRequestSchemas)) {
-      server.server.setRequestHandler(method, { params: schema }, async (args) => {
-        try {
-          return await handleEventRequest(env.MAIL_CATALOG, p, method, args, env.eventRuntime!);
-        } catch (error) {
-          throw error instanceof EventProtocolError
-            ? new ProtocolError(error.code, error.message, error.data)
-            : new ProtocolError(ProtocolErrorCode.InternalError, "event_request_failed");
-        }
-      });
-    }
   }
   return server;
 }

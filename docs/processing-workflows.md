@@ -49,26 +49,24 @@ background start using `waitUntil`; in forwarding mode it does not wait for the
 Gmail forward first
 ([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). For
 most live mail that start is the [head start](#head-start) below, which also
-requests the Workflow.
-Neither D1 nor Workflows changes the forwarding result. This best-effort start
-is not the durable recovery mechanism: the existing R2 sweep discovers raw-only
-and receipt-only sources if invocation time runs out. Every scheduled invocation
-also discovers up to 10 catalog sources without jobs (among sources added since
-the last clean pass, and across the whole catalog at the
-[scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A failed
-scan does not suppress repair of known jobs. More generally, every stage of the
-scheduled handler, from the archive sweep through outbound delivery-event
-reconciliation and MCP Events delivery, is isolated: a failed stage logs only
-its event name and a fixed status, later stages still run, and the run is
-reported failed. Failed dispatches move behind other due jobs before remote
-calls, with a five-minute check interval. These bounds are for the small live
-archive, not bulk import: the
-[Takeout import](gmail-import.md#google-takeout-transport) starts its own jobs
-in batches of up to 100 (`dispatchProcessingJobs`), and each of its steps first
-starts up to 100 due jobs that were never started (`dispatchDueProcessingJobs`),
-so leftovers do not wait for these ten per run. That query reads only the
-partial index `processing_jobs_undispatched` (migration 0025), not the started
-jobs that wait for a Workflow slot.
+requests the Workflow. Neither D1 nor Workflows changes the forwarding result.
+This best-effort start is not the durable recovery mechanism: the existing R2
+sweep discovers raw-only and receipt-only sources if invocation time runs out.
+Every scheduled invocation also discovers up to 10 catalog sources without jobs
+(among sources added since the last clean pass, and across the whole catalog at
+the [scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A
+failed scan does not suppress repair of known jobs. More generally, every stage
+of the scheduled handler, from the archive sweep through outbound delivery-event
+reconciliation, is isolated: a failed stage logs only its event name and a fixed
+status, later stages still run, and the run is reported failed. Failed
+dispatches move behind other due jobs before remote calls, with a five-minute
+check interval. These bounds are for the small live archive, not bulk import:
+the [Takeout import](gmail-import.md#google-takeout-transport) starts its own
+jobs in batches of up to 100 (`dispatchProcessingJobs`), and each of its steps
+first starts up to 100 due jobs that were never started
+(`dispatchDueProcessingJobs`), so leftovers do not wait for these ten per run.
+That query reads only the partial index `processing_jobs_undispatched`
+(migration 0025), not the started jobs that wait for a Workflow slot.
 
 ### Head start
 
@@ -397,7 +395,6 @@ it again. A `keep_routing` attempt therefore:
   itself and dispatches no routing, even when the attempt failed before the
   Workflow read the mark: the mail stays readable and its failure notifies
   nothing;
-- writes no `email.ready` or `email.processing_failed` event;
 - runs, after completion, the preview and code, reply-link, correspondent and
   lexical index steps, each repaired by Cron like a new mail's. It runs no
   routing, owner offer, push, sign-in link, remote image or BIMI step: the mail

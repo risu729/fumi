@@ -124,7 +124,6 @@ export default defineConfig({
       ACCESS_AUDIENCE: bindings.secret(),
       API_ORIGIN: bindings.secret(),
       MAIL_GRANTS: bindings.secret(),
-      WEBHOOK_ORIGINS: bindings.secret(),
       // GMAIL_IMPORT_CONFIG/GMAIL_IMPORT_ACCESS_TOKEN remain optional runtime secrets.
       // cf secret declarations mark credentials required; optional Env types live
       // in gmail-import-http.ts so deployment does not require import activation.

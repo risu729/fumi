@@ -1,4 +1,3 @@
-import { eventStatement } from "./event-store.ts";
 import type { GmailProvenance } from "./gmail-provenance.ts";
 import type { PstProvenance } from "./pst-provenance.ts";
 
@@ -297,23 +296,6 @@ async function commitObservations(
             ingestId,
           ),
       );
-    if (observation.notifyEvents && observation.rawState === "present" && observation.receivedAt) {
-      statements.push(
-        eventStatement(
-          db,
-          {
-            id: `received:${ingestId}`,
-            name: "email.received",
-            data: { ingestId },
-            occurredAt: observation.receivedAt,
-          },
-          {
-            sql: `${fence} AND EXISTS (SELECT 1 FROM archive_sources WHERE raw_key=? AND external_id=? AND raw_state='present' AND notify_events=1)`,
-            bindings: [...fenceArgs, rawKey, ingestId],
-          },
-        ),
-      );
-    }
   }
   for (const issue of issues) {
     issueStatements.push(statements.length);

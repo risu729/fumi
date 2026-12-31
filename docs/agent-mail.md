@@ -2,10 +2,11 @@
 
 Status: authenticated production MCP reads, sends, replies, Gmail receipt and
 provider delivery-event projection were verified on 2026-11-11. Private
-acceptance evidence is retained outside this repository. Real signed MCP webhook
-acceptance remains deferred. Historical Gmail import is implemented with
-synthetic tests; OAuth setup, import activation and real-mail migration remain
-separate steps. No UI is required.
+acceptance evidence is retained outside this repository. Draft MCP Events was
+removed on 2026-12-31 ([#790](https://github.com/risu729/fumi/issues/790);
+re-introduction blocked in [#789](https://github.com/risu729/fumi/issues/789)).
+Historical Gmail import is implemented with synthetic tests; OAuth setup, import
+activation and real-mail migration remain separate steps. No UI is required.
 
 ## Authentication and sender policy
 
@@ -48,8 +49,7 @@ older versions were refused
 `/mcp`. All that came through the Portal used 2026-07-28, whichever client was
 behind it. The other 74 look like `fetch` calls by hand from a signed-in browser
 tab on 2026-12-24, 20 with 2025-06-18 and 54 with no version. No client
-connected directly. A client that later connects directly, such as ChatGPT for
-MCP Events, must use 2026-07-28.
+connected directly. Any client that later connects directly must use 2026-07-28.
 
 Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 
@@ -59,7 +59,6 @@ Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 | `ACCESS_AUDIENCE` | The Access application's audience |
 | `API_ORIGIN` | Exact HTTPS origin, without a trailing slash |
 | `MAIL_GRANTS` | JSON object from principal IDs to grants |
-| `WEBHOOK_ORIGINS` | JSON array of administrator-trusted exact HTTPS origins |
 | `GMAIL_IMPORT_CONFIG` | Optional private operator run/account/cutoff configuration |
 | `GMAIL_IMPORT_ACCESS_TOKEN` | Optional manually provisioned Gmail read-only access token |
 | `WEB_PUSH_VAPID` | Optional VAPID key pair for the web client's [notifications](web-client.md#notifications) |
@@ -67,17 +66,19 @@ Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An
 unlisted principal has no access. Grants contain `scopes`, `fromAddresses` and
 optional `fromDomains`; every field is validated. The scopes are `mail:read`,
-`mail:draft`, `mail:send`, `mail:events`, `mail:import`, `mail:routing`,
-`mail:routing:write`, `mail:state` ([mail state](mail-state.md#changing-it)) and
-`sms:read`. `mail:import` grants only server-configured historical import
-operations; it does not authorize a caller to select credentials or import
-scope. See [historical Gmail import](gmail-import.md). `mail:routing` is the
-operator scope for the `/api/admin/routing/*` routes, including activation, and
-the routing rule read tools below; it grants no mail read or send. Without it,
-`mail:read` still shows the [outcome of each live mail](web-client.md#outcome)
-in the web client's list: whether it was notified, the deciding rule's label or
-ID or the classifier's reason code, the category and the owner plugin's ID, but
-no rule's expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
+`mail:draft`, `mail:send`, `mail:import`, `mail:routing`, `mail:routing:write`,
+`mail:state` ([mail state](mail-state.md#changing-it)) and `sms:read`.
+(`mail:events` is deprecated and stripped if still present in `MAIL_GRANTS`;
+[#790](https://github.com/risu729/fumi/issues/790).) `mail:import` grants only
+server-configured historical import operations; it does not authorize a caller
+to select credentials or import scope. See
+[historical Gmail import](gmail-import.md). `mail:routing` is the operator scope
+for the `/api/admin/routing/*` routes, including activation, and the routing
+rule read tools below; it grants no mail read or send. Without it, `mail:read`
+still shows the [outcome of each live mail](web-client.md#outcome) in the web
+client's list: whether it was notified, the deciding rule's label or ID or the
+classifier's reason code, the category and the owner plugin's ID, but no rule's
+expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
 `read_email`, `batch_read_email` and `read_email_thread` tools return the same
 outcome as `routing_outcome` to any `mail:read` principal, service principals
 included (2026-12-11, with the owner's ask that the MCP read show what the mail
@@ -85,15 +86,14 @@ page shows). The live rule change tools need `mail:routing:write` in addition to
 `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
 only the [SMS](sms.md) tools and the last SMS time in `get_profile`. Since
 2026-12-28 `read_sms` returns the SMS's `routing_outcome` with it, the same
-summary `mail:read` gets of a mail. No mail
-scope grants SMS, and `sms:read` grants no mail. `mail:state` adds
-`set_mail_state` to `mail:read` ([mail state](mail-state.md)); setting an SMS's
-state also needs `sms:read`. Deploy a release that knows a new scope before
-adding it to `MAIL_GRANTS`: the whole secret is validated at once, so a scope
-the running code does not know makes every principal's grant fail. A domain
-grant permits any local part at that exact domain, without permitting its
-subdomains or unrelated addresses. The provider must also have verified the
-sending domain.
+summary `mail:read` gets of a mail. No mail scope grants SMS, and `sms:read`
+grants no mail. `mail:state` adds `set_mail_state` to `mail:read`
+([mail state](mail-state.md)); setting an SMS's state also needs `sms:read`.
+Deploy a release that knows a new scope before adding it to `MAIL_GRANTS`: the
+whole secret is validated at once, so a scope the running code does not know
+makes every principal's grant fail. A domain grant permits any local part at
+that exact domain, without permitting its subdomains or unrelated addresses. The
+provider must also have verified the sending domain.
 
 This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain
@@ -954,7 +954,7 @@ the five retries span about 15 minutes before the message moves to
 `fumi-delivery-events-dlq`, which has no consumer. Provider-event reconciliation
 updates evidence and never sends mail. It runs separately from
 [scheduled sends](#scheduled-sends). A failure in either stage marks the run
-failed without skipping MCP Events delivery in that run.
+failed without skipping later stages in that run.
 `get_send_status` reads the submission and its recipients in one D1 batch, so a
 recipient outcome never appears beside a submission state from before it was
 projected.
@@ -964,83 +964,34 @@ a push to the browsers of the principal that sent it
 ([web client: notifications](web-client.md#notifications)). The caller has
 nothing to do for it.
 
-## MCP Events
+## MCP Events (retired)
 
-`events/list`, `events/subscribe` and `events/unsubscribe` are protocol methods,
-not tools. Supported events are `email.received`, `email.ready`,
-`email.processing_failed`, `email.send_status_changed` and
-`email.delivery_status_changed`. Notifications contain IDs and status only;
-clients retrieve content through authorized tools. Filters currently support
-one `ingestId` for inbound or one `operationId` for outbound events. Broader
-sender, recipient, thread and status filters are not implemented.
+Status: removed on 2026-12-31
+([#790](https://github.com/risu729/fumi/issues/790)). The runtime no longer
+exposes `events/*` protocol methods, reads `WEBHOOK_ORIGINS`, runs scheduled
+event delivery, or writes `mail_events` rows. Deprecated `mail:events` entries
+in `MAIL_GRANTS` are tolerated and stripped during authentication until removed
+from production grants.
 
-Live ingress marks its raw object for notifications. Historical/unmarked
-objects do not emit new-mail notifications, including during catalog recovery.
-Lifecycle state and event rows commit atomically; replayed workflow steps do
-not create duplicate event IDs.
+Historical decision trail:
 
-Subscriptions require `mail:events` plus the event's read/send scope. Callback
-verification and delivery use Standard Webhooks signatures; subscriptions
-default to 24 hours and are owner-bound. Requested `ttlMs` is bounded to one
-minute through 24 hours; `null` still receives a finite 24-hour grant. A
-principal holds at most 100 live subscriptions. Expired and stopped ones keep
-their identity and cursor for refresh but free their slot; reviving one needs a
-free slot. Rotation signs with both keys for five minutes. Unsubscribe accepts
-the original event name, arguments and webhook URL. Refresh supports replay from
-an acknowledged subscription cursor, never skipping pending events. Delivery is
-at least once: receivers must deduplicate `eventId`. Only successful HTTP
-acknowledgement moves the cursor. HTTP 410, excessive retries, expiry or lost
-authorization stops delivery.
-
-The five-minute scheduled handler processes a bounded set of subscriptions, one
-pending event per selected subscription. This is not an immediate notification
-latency guarantee. A run leases each subscription for one minute from the time
-it reaches it and works from the leased row, so an overlapping run neither
-leases it again nor resends an event another run has acknowledged or set a retry
-backoff for. The POST starts only while at least its 10-second timeout remains
-on the lease, and a failed POST's backoff counts from when it ended. A run stops
-leasing subscriptions four minutes after it starts; the rest stay due for the
-next run. No arbitrary callback hosts are accepted: configure only
-administrator-trusted origins in `WEBHOOK_ORIGINS`. Workers fetch cannot pin DNS
-answers while retaining TLS SNI, so this adapter explicitly trusts those
-origins' DNS administration. Redirects are never followed. Verification and
-delivery POST with `redirect: "manual"`, because workerd rejects
-`redirect: "error"` before it connects. A 3xx response is then refused: its body
-is cancelled unread and its `Location` is never contacted. It fails callback
-verification, and a delivery retries it like any other non-2xx response.
-
-`WEBHOOK_ORIGINS` unset or `[]` trusts no origin. Any other value that is not a
-JSON array of at most ten exact HTTPS origins, such as
-`["https://receiver.example.com/path"]`, trusts none of its entries. Callback
-verification then fails, the scheduled run leases no subscription (so none
-spends a retry) and fails, and each `/mcp` request and scheduled run logs
-`{"event":"webhook_origins","status":"invalid"}` without the configured value.
-Other `/mcp` requests are served as usual.
-
-Decision (owner, 2026-11-13 05:53 UTC): no production MCP Events consumer
-exists. Grok Bot notifications use the ordinary routing webhook, not MCP Events,
-and the Grok Bot side cannot verify Standard Webhooks signatures or renew
-24-hour subscriptions. Production acceptance of signed events therefore uses a
-temporary verification receiver that answers callback verification and records
-only event IDs, signature results and times. It and its `WEBHOOK_ORIGINS` entry
-are removed after acceptance; no permanent receiver is kept. Superseded by the
-next decision.
-
-Decision (owner, 2026-11-16 11:59 UTC): MCP Events acceptance is deferred until
-the owner's ChatGPT subscription resumes, and will then use ChatGPT as the real
-client. `events/*` follows a draft (the MCP Tasks and Events working group's
-unnumbered Events proposal, as implemented by ChatGPT), not the 2026-07-28 MCP
-specification. MCP Portals proxy only tools, prompts and resources, so the
-methods are not reachable through the owner's portal. The implementation is kept
-unused rather than removed. With `WEBHOOK_ORIGINS` empty, callback verification
-fails and nothing is delivered. The temporary receiver from
-[#64](https://github.com/risu729/fumi/pull/64) was removed without being used.
-Grok Bot is the primary notification target through the routing webhook.
-
-Decision (owner, 2026-11-20 17:13 UTC): when MCP Events resumes, subscriptions
-carry a post-routing event instead of `email.received` and `email.ready`,
-designed at that time, and no permanent subscribe tools are added until a
-subscriber exists. See [ADR 0003](adr/0003-signed-notification-webhooks.md).
+- **2026-11-13 05:53 UTC (owner):** no production MCP Events consumer existed;
+  Grok Bot uses the ordinary routing webhook.
+- **2026-11-16 11:59 UTC (owner):** acceptance was deferred because `events/*`
+  followed an unnumbered draft proposal not proxied by `mcp-portal`, leaving
+  `WEBHOOK_ORIGINS` empty.
+- **2026-11-20 17:13 UTC (owner):** when MCP Events resumes, subscriptions carry
+  a post-routing event rather than `email.received`/`email.ready`, with no
+  permanent subscribe tools until a subscriber exists
+  ([ADR 0003](adr/0003-signed-notification-webhooks.md)).
+- **2026-12-31 20:15 UTC (owner):** remove the unused draft implementation,
+  `WEBHOOK_ORIGINS`, scheduled delivery pass, and unbounded `mail_events` D1
+  writes ([#790](https://github.com/risu729/fumi/issues/790)). The pre-removal
+  draft code is preserved in git at commit
+  [`f2e94c2`](https://github.com/risu729/fumi/commit/f2e94c278257970e26d41707642b45fef20b8bab).
+  Re-introduction is tracked separately and blocked until MCP Events is
+  finalized as a standard and supported by `mcp-portal`
+  ([#789](https://github.com/risu729/fumi/issues/789)).
 
 ## Activation checklist
 
@@ -1055,15 +1006,13 @@ successful build.
 
 Use controlled real-message acceptance after deployment: read an incoming
 message over authenticated MCP, send an authorized reply, confirm one received
-copy and its provider ID, inspect sent content, per-recipient events and signed
-MCP webhook delivery. Compare Gmail forwarding and raw R2 capture independently.
-The read/send/reply/provider-event acceptance above passed on 2026-11-11. Keep
-real signed MCP webhook delivery as a separate acceptance gate; local signed
-callback tests do not establish production callback delivery. Gmail import and
-new retrieval features require their own migration and acceptance evidence.
+copy and its provider ID, and inspect sent content and per-recipient delivery
+events. Compare Gmail forwarding and raw R2 capture independently. The
+read/send/reply/provider-event acceptance above passed on 2026-11-11. Gmail
+import and new retrieval features require their own migration and acceptance
+evidence.
 
 References:
 [Access JWT verification](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/),
 [Email Sending Workers API](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/),
-[delivery events](https://developers.cloudflare.com/email-service/reference/event-subscriptions/),
-[MCP Events](https://developers.openai.com/plugins/build/mcp-events).
+[delivery events](https://developers.cloudflare.com/email-service/reference/event-subscriptions/).

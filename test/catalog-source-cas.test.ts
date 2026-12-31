@@ -63,7 +63,7 @@ it.each([2, 25])(
     );
     expect(
       await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-    ).toEqual({ count });
+    ).toEqual({ count: 0 });
   },
 );
 
@@ -151,7 +151,7 @@ it("preserves previously authorized live event provenance when a later observati
   ).toBe(1);
   expect(
     await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-  ).toEqual({ count: 1 });
+  ).toEqual({ count: 0 });
 });
 
 it.each(["page", "source"] as const)(

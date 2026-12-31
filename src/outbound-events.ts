@@ -1,4 +1,3 @@
-import { eventStatement } from "./event-store.ts";
 import { OutboundError, reconcileOutboundReceipts, withOutboundErrors } from "./outbound.ts";
 import type { OutboundContext } from "./outbound.ts";
 
@@ -126,18 +125,14 @@ async function reconcileProviderEventsImpl(ctx: OutboundContext, providerId?: st
   for (const event of rows.results) {
     // oxlint-disable-next-line no-await-in-loop -- Each event projects transactionally in provider order.
     const operation = await session
-      .prepare(
-        "SELECT operation_id,principal_id FROM outbound_operations WHERE provider_message_id = ?",
-      )
+      .prepare("SELECT operation_id FROM outbound_operations WHERE provider_message_id = ?")
       .bind(event.provider_message_id)
-      .first<{ operation_id: string; principal_id: string }>();
+      .first<{ operation_id: string }>();
     if (!operation) continue;
     const op = operation.operation_id;
-    const deliveryGuard =
-      "EXISTS (SELECT 1 FROM outbound_recipients WHERE operation_id = ? AND event_id = ?)";
     // Every terminal delivery fact outranks a deferred fact regardless of arrival
     // order. Terminal facts stay settled; a later complaint can follow delivery.
-    // oxlint-disable-next-line no-await-in-loop -- Batch is one atomic projection and event publication.
+    // oxlint-disable-next-line no-await-in-loop -- Batch is one atomic projection.
     await session.batch([
       session
         .prepare(`UPDATE outbound_recipients SET state = ?, event_timestamp = ?, event_id = ?
@@ -162,24 +157,6 @@ async function reconcileProviderEventsImpl(ctx: OutboundContext, providerId?: st
           "UPDATE outbound_operations SET state = 'accepted', failure_code = NULL, updated_at = ? WHERE operation_id = ? AND state IN ('submitting','unknown')",
         )
         .bind(Date.now(), op),
-      eventStatement(session, {
-        id: `send:${op}:accepted`,
-        name: "email.send_status_changed",
-        data: { operationId: op, status: "accepted" },
-        principalId: operation.principal_id,
-        occurredAt: new Date(event.event_timestamp).toISOString(),
-      }),
-      eventStatement(
-        session,
-        {
-          id: `delivery:${event.event_id}`,
-          name: "email.delivery_status_changed",
-          data: { operationId: op, status: event.state },
-          principalId: operation.principal_id,
-          occurredAt: new Date(event.event_timestamp).toISOString(),
-        },
-        { sql: deliveryGuard, bindings: [op, event.event_id] },
-      ),
       session
         .prepare(
           "UPDATE outbound_provider_events SET operation_id = ? WHERE event_id = ? AND EXISTS (SELECT 1 FROM outbound_recipients WHERE operation_id = ? AND lower(address) = lower(?))",
