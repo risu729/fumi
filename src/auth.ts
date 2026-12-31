@@ -22,11 +22,13 @@ const address = v.pipe(
   v.maxLength(254),
   v.regex(/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/),
 );
+// Deprecated `mail:events` stays accepted (and stripped) until removed from production MAIL_GRANTS (#790).
+const acceptedScopes = [...MAIL_SCOPES, "mail:events"] as const;
 const grantsSchema = v.record(
   // oxlint-disable-next-line no-control-regex -- Reject control characters in configured identity keys.
   v.pipe(v.string(), v.regex(/^(user|service):[^\s\x00-\x1f]{1,256}$/)),
   v.strictObject({
-    scopes: v.pipe(v.array(v.picklist(MAIL_SCOPES)), v.maxLength(MAIL_SCOPES.length)),
+    scopes: v.pipe(v.array(v.picklist(acceptedScopes)), v.maxLength(acceptedScopes.length)),
     fromAddresses: v.pipe(v.array(address), v.maxLength(20)),
     fromDomains: v.optional(
       v.pipe(
@@ -56,7 +58,7 @@ export function resolveGrant(serialized: string, id: string): MailPrincipal | nu
     return grant
       ? {
           id,
-          scopes: grant.scopes,
+          scopes: grant.scopes.filter((scope) => scope !== "mail:events"),
           fromAddresses: grant.fromAddresses,
           ...(grant.fromDomains ? { fromDomains: grant.fromDomains } : {}),
         }

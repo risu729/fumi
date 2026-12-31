@@ -3,8 +3,10 @@
 Status: private-configured runtime with synthetic local workerd validation.
 Absent configuration disables external calls. No real endpoint, account,
 credential or policy is provisioned by this change. Production delivery and the
-specialist-owner implementation require separate acceptance. MCP Events
-callbacks remain a separate, deferred consumer; they are not this ordinary
+specialist-owner implementation require separate acceptance. Draft MCP Events
+callbacks were removed ([#790](https://github.com/risu729/fumi/issues/790);
+re-introduction blocked in
+[#789](https://github.com/risu729/fumi/issues/789)) and are not this ordinary
 action webhook.
 
 A private owner-only RPC adoption and its first durable decline were verified on

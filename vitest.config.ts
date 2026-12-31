@@ -25,7 +25,6 @@ export default defineConfig({
           ACCESS_AUDIENCE: "synthetic-app",
           API_ORIGIN: "https://mail.example.invalid",
           MAIL_GRANTS: "{}",
-          WEBHOOK_ORIGINS: "[]",
           TEST_MIGRATIONS: await readD1Migrations("migrations"),
         },
       },

@@ -82,14 +82,11 @@ writes v2 with `forward: {status: "skipped", reason: "archive_only"}`. The raw
 object format, checksum and `ingress-v1` source identity are unchanged;
 forwarding-mode raw metadata is unchanged. Standalone raw metadata adds
 `ingressMode=archive-only` and starts with `eventNotifications=0`. Only a
-matching successful v2 receipt can release `email.received` events and
-owner/generic actions. Raw-before-receipt races, rejected late writes, missing
-receipts, provenance mismatches and conflicting retained receipts cannot grant
-that permission. Once qualified, the catalog retains it if the receipt
-disappears. A release emits `email.received`, but `email.ready`/`email.failed`
-events of processing that finished while the source was still held are not
-re-emitted; consumers needing them must read processing state. Parsing rejects
-v1 skipped outcomes and v2 forwarding claims.
+matching successful v2 receipt can release `archive_sources.notify_events` for
+owner/generic routing actions. Raw-before-receipt races, rejected late writes,
+missing receipts, provenance mismatches and conflicting retained receipts cannot
+grant that permission. Once qualified, the catalog retains it if the receipt
+disappears. Parsing rejects v1 skipped outcomes and v2 forwarding claims.
 
 Apply `0014_standalone_ingress.sql` before activating the mode. It expands the
 catalog forwarding constraint and preserves sparse source rowids, snapshots,

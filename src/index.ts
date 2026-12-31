@@ -15,8 +15,6 @@ import { repairMailSmime } from "./smime-check.ts";
 import { indexSentBodies } from "./sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./attachment-upload.ts";
 import { reconcileSms } from "./sms-ingest.ts";
-import { deliverEvents } from "./event-delivery.ts";
-import { eventRuntime } from "./event-runtime.ts";
 import { repairContentSearch } from "./content-search.ts";
 import { repairMailObservers } from "./mail-observers.ts";
 import { repairMailPreviews } from "./mail-preview.ts";
@@ -487,13 +485,6 @@ export default {
       } else console.log(JSON.stringify({ event: "sent_body_search", ...bodies }));
     } catch {
       console.error(JSON.stringify({ event: "sent_body_search", status: "deferred" }));
-      failed = true;
-    }
-    try {
-      const delivery = await deliverEvents(env.MAIL_CATALOG, eventRuntime(env));
-      console.log(JSON.stringify({ event: "event_delivery", ...delivery }));
-    } catch {
-      console.error(JSON.stringify({ event: "event_delivery", status: "deferred" }));
       failed = true;
     }
     // After the dispatch repair and everything else but the senders' checks: an observer

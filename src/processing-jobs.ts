@@ -1,34 +1,6 @@
 import { NonRetryableError } from "cloudflare:workflows";
 import { archiveCandidate } from "./archive-key.ts";
-import { eventStatement, type EventName } from "./event-store.ts";
 import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
-
-function processingEvent(
-  db: D1DatabaseSession,
-  rawKey: string,
-  instanceId: string,
-  name: EventName,
-  now: number,
-  state: string,
-) {
-  const candidate = archiveCandidate(rawKey);
-  if (!candidate) throw new Error("Invalid processing identity");
-  return eventStatement(
-    db,
-    {
-      id: `${name === "email.ready" ? "ready" : "failed"}:${instanceId}`,
-      name,
-      data: { ingestId: candidate.ingestId },
-      occurredAt: new Date(now).toISOString(),
-    },
-    {
-      // A re-extraction (`keep_routing`) is not a new mail: it writes no lifecycle event.
-      sql: `EXISTS (SELECT 1 FROM processing_jobs j JOIN archive_sources s ON s.raw_key=j.raw_key WHERE j.raw_key=? AND j.instance_id=? AND j.state=? AND j.keep_routing=0 AND s.notify_events=1)
-      ${name === "email.ready" ? "AND EXISTS (SELECT 1 FROM mail_extractions WHERE raw_key=? AND extractor_version='mime-v1' AND status='complete')" : ""}`,
-      bindings: [rawKey, instanceId, state, ...(name === "email.ready" ? [rawKey] : [])],
-    },
-  );
-}
 
 export const PIPELINE_VERSION = "mime-v1";
 export type PipelineVersion = typeof PIPELINE_VERSION;
@@ -342,19 +314,14 @@ async function recordProblem(
   terminal: boolean,
   now: number,
 ) {
-  const update = db
+  const result = await db
     .prepare(`UPDATE processing_jobs SET failure_code = ?, updated_at = ?,
     state = CASE WHEN ? THEN 'failed' ELSE state END
     WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
       AND state IN ('pending', 'running')`)
-    .bind(code, now, terminal ? 1 : 0, job.raw_key, job.pipeline_version, job.instance_id);
-  const [result] = terminal
-    ? await db.batch([
-        update,
-        processingEvent(db, job.raw_key, job.instance_id, "email.processing_failed", now, "failed"),
-      ])
-    : [await update.run()];
-  return result?.meta.changes ?? 0;
+    .bind(code, now, terminal ? 1 : 0, job.raw_key, job.pipeline_version, job.instance_id)
+    .run();
+  return result.meta.changes;
 }
 
 async function dispatchJob(
@@ -379,17 +346,14 @@ async function dispatchJob(
   if (job.dispatched_at === null) {
     if (now - job.created_at >= DISPATCH_WINDOW_MS) {
       // A `running` job without a dispatch is one the head start marked (ADR 0029).
-      const expire = db
+      const expired = await db
         .prepare(`UPDATE processing_jobs SET state = 'failed',
         failure_code = 'dispatch_expired', updated_at = ?
         WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
           AND state IN ('pending', 'running') AND dispatched_at IS NULL`)
-        .bind(now, rawKey, pipelineVersion, job.instance_id);
-      const [expired] = await db.batch([
-        expire,
-        processingEvent(db, rawKey, job.instance_id, "email.processing_failed", now, "failed"),
-      ]);
-      return expired?.meta.changes ? "terminal" : "deferred";
+        .bind(now, rawKey, pipelineVersion, job.instance_id)
+        .run();
+      return expired.meta.changes ? "terminal" : "deferred";
     }
     try {
       const batch = await createProcessingInstances(workflow, [
@@ -599,17 +563,14 @@ export async function beginProcessing(db: D1DatabaseSession, params: ProcessingP
 export async function completeProcessing(db: D1DatabaseSession, params: ProcessingParams) {
   const instanceId = processingInstanceId(params.rawKey, params.attempt, params.pipelineVersion);
   const now = Date.now();
-  const update = db
+  const result = await db
     .prepare(`UPDATE processing_jobs SET state = 'complete',
     completed_at = ?, updated_at = ?, failure_code = NULL
     WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
       AND state IN ('pending', 'running')`)
-    .bind(now, now, params.rawKey, params.pipelineVersion, instanceId);
-  const [result] = await db.batch([
-    update,
-    processingEvent(db, params.rawKey, instanceId, "email.ready", now, "complete"),
-  ]);
-  if (result?.meta.changes) return;
+    .bind(now, now, params.rawKey, params.pipelineVersion, instanceId)
+    .run();
+  if (result.meta.changes) return;
   const existing = await readProcessingJob(db, params.rawKey, params.pipelineVersion);
   if (existing?.instance_id !== instanceId || existing.state !== "complete") {
     // An attempt never regains the ledger: a newer attempt has a new identity and

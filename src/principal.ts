@@ -10,7 +10,6 @@ export const MAIL_SCOPES = [
   "mail:read",
   "mail:draft",
   "mail:send",
-  "mail:events",
   "mail:import",
   "mail:routing",
   // Candidate rule changes over MCP. It adds to mail:routing and does not replace it.

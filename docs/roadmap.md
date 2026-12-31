@@ -386,11 +386,13 @@ alone do not establish production delivery.
       label `Sent`, and PST items of a top-level `Sent Items` folder (owner,
       2026-12-11 15:32 UTC,
       [searching sent mail](agent-mail.md#searching-sent-mail)).
-- [ ] Deferred: verify signed MCP Events end to end with ChatGPT, the only known
-      client of the draft MCP Events proposal, once the owner's ChatGPT
-      subscription resumes. Until then the implementation stays in place,
-      unused, with `WEBHOOK_ORIGINS` empty; Grok Bot is the primary notification
-      target through the routing webhook (owner, 2026-11-16 11:59 UTC).
+- [ ] Blocked: re-introduce MCP Events once finalized as a standard and
+      supported by `mcp-portal`
+      ([#789](https://github.com/risu729/fumi/issues/789)). The unused draft
+      implementation, scheduled delivery pass, and `mail_events` writes were
+      removed on 2026-12-31
+      ([#790](https://github.com/risu729/fumi/issues/790)); Grok Bot stays the
+      primary notification target through the routing webhook.
 
 See [outbound MCP](outbound-mcp.md) and the [agent API](agent-mail.md).
 Implementation and synthetic tests do not establish production delivery. Sends
@@ -466,7 +468,8 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 - [x] Offer SMS to owners whose manifest reads `channel`, right after ingest
       ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
       [routing dispatch](routing-dispatch.md#sms)).
-- [ ] Later: notify new SMS through `mail:events`.
+- [ ] Later: notify new SMS through MCP Events once re-introduced
+      ([#789](https://github.com/risu729/fumi/issues/789)).
 
 ## Phase 3: encrypted attachments
 

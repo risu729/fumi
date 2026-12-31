@@ -191,7 +191,7 @@ describe("standalone archive evidence", () => {
       await env.MAIL_CATALOG.prepare(
         "SELECT COUNT(*) AS n FROM mail_events WHERE name='email.received'",
       ).first("n"),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it("does not release standalone actions when receipt and raw provenance disagree", async () => {

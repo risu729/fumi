@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { authenticate, resolveGrant, type AuthEnvironment } from "../src/auth.ts";
+import { MAIL_SCOPES } from "../src/principal.ts";
 import { handleHttp } from "../src/http.ts";
 import { env } from "cloudflare:workers";
 
@@ -93,6 +94,22 @@ describe("Access authorization boundary", () => {
         "user:synthetic",
       ),
     ).toBeNull();
+    // Deprecated `mail:events` stays tolerated in existing grants (even alongside every
+    // active scope or on sibling principals) and is stripped (#790).
+    const withDeprecated = JSON.stringify({
+      "user:synthetic": { scopes: [...MAIL_SCOPES, "mail:events"], fromAddresses: [] },
+      "service:other": { scopes: ["mail:events"], fromAddresses: [] },
+    });
+    expect(resolveGrant(withDeprecated, "user:synthetic")).toEqual({
+      id: "user:synthetic",
+      scopes: [...MAIL_SCOPES],
+      fromAddresses: [],
+    });
+    expect(resolveGrant(withDeprecated, "service:other")).toEqual({
+      id: "service:other",
+      scopes: [],
+      fromAddresses: [],
+    });
     const response = await handleHttp(
       new Request(`${settings.API_ORIGIN}/mcp`, {
         method: "POST",

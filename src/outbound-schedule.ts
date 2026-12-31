@@ -483,7 +483,7 @@ async function dispatch(
   // never sees a scheduled operation in a resumable prepared state.
   const results = await db.batch([
     ...insert,
-    ...claimOperation(db, operationId, principal.id),
+    ...claimOperation(db, operationId),
     db
       .prepare(`UPDATE outbound_schedules SET state='dispatched',updated_at=?
       WHERE operation_id=? AND state='scheduled' AND EXISTS (

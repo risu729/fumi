@@ -69,7 +69,6 @@ export async function syntheticAccess(config, grants, origin = "https://mail.exa
     ACCESS_ISSUER: issuer,
     ACCESS_AUDIENCE: audience,
     MAIL_GRANTS: JSON.stringify(grants),
-    WEBHOOK_ORIGINS: "[]",
   };
   for (const [name, value] of Object.entries(text)) config.env[name] = { type: "text", value };
   return {

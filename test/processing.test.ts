@@ -632,7 +632,7 @@ describe("mail processing Workflows in workerd", () => {
       await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events WHERE event_id=?")
         .bind(`ready:${source.instanceId}`)
         .first("n"),
-    ).toBe(1);
+    ).toBe(0);
     expect(
       await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events WHERE event_id=?")
         .bind(`failed:${source.instanceId}`)
@@ -750,8 +750,8 @@ describe("mail processing Workflows in workerd", () => {
     expect(await second.waitForStepResult({ name: "link-replies-v1" })).toMatchObject({
       status: "current",
     });
-    // The mail is not new: only the first attempt wrote its ready event.
-    expect(await processingEvents(source)).toBe(1);
+    // Draft MCP Events is retired: no lifecycle event is written (#790).
+    expect(await processingEvents(source)).toBe(0);
   });
 
   it("moves the routing job once when two runs of a re-extraction overlap", async () => {
@@ -824,7 +824,7 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ status: "complete", instance_id: source.instanceId });
-    expect(await processingEvents(source)).toBe(1);
+    expect(await processingEvents(source)).toBe(0);
   });
 
   it("leaves the complete extraction when a re-extraction is blocked", async () => {

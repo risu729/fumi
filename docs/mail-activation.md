@@ -147,8 +147,9 @@ together. A call also needs `params.name` with the tool, the same name in an
 or create a service token for this interactive test. An allowed Access identity
 still needs its server-side `MAIL_GRANTS` entry. Verify MCP discovery and
 scoped tools, authenticated downloads, one authorized send and its received
-copy, then provider-event projection. Signed MCP notifications are deferred; see
-the
+copy, then provider-event projection. Draft MCP Events notifications were
+removed ([#790](https://github.com/risu729/fumi/issues/790); re-introduction
+blocked in [#789](https://github.com/risu729/fumi/issues/789)); see the
 [roadmap](roadmap.md).
 
 Email Sending events exclude Email Routing forwards, routing replies and

@@ -182,7 +182,7 @@ describe("scheduled submission in workerd", () => {
       state: "accepted",
       recipients: expect.arrayContaining([expect.objectContaining({ kind: "bcc" })]),
     });
-    expect(await count(ctx, "mail_events")).toBe(3);
+    expect(await count(ctx, "mail_events")).toBe(0);
     expect(await listScheduledSends(ctx, owner)).toMatchObject({ scheduled_sends: [] });
     await expect(cancelScheduledSend(ctx, owner, approved.operation_id)).rejects.toMatchObject({
       code: "too_late_to_cancel",
@@ -576,7 +576,7 @@ describe("scheduled submission in workerd", () => {
     const deferred = approved.find(({ id }) => id === pending.scheduled_sends[0]!.operation_id)!;
     expect(subjects).not.toContain(deferred.subject);
     expect(await count(ctx, "outbound_operations")).toBe(22);
-    expect(await count(ctx, "mail_events")).toBe(66);
+    expect(await count(ctx, "mail_events")).toBe(0);
     expect(await dispatchScheduledSends(ctx, () => due + 5 * 60_000)).toMatchObject({
       submitted: 1,
       held: 0,
@@ -606,7 +606,7 @@ describe("scheduled submission in workerd", () => {
     });
     expect(send).toHaveBeenCalledTimes(23);
     expect(await count(ctx, "outbound_operations")).toBe(23);
-    expect(await count(ctx, "mail_events")).toBe(69);
+    expect(await count(ctx, "mail_events")).toBe(0);
   });
 
   it("defers a transient read without blocking a later due message or retrying a claim", async () => {

@@ -1,7 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "./auth.ts";
-import { eventRuntime } from "./event-runtime.ts";
 import { handleMailResource, handleMcp } from "./mcp.ts";
 import { MailReadError, readAttachmentConversion } from "./mail-read.ts";
 import { gmailImportRuntime, handleGmailImport } from "./gmail-import-http.ts";
@@ -154,7 +153,7 @@ app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
 
 app.all("/mcp", sameOrigin, accessJwt, (c) => {
   allowMethods(c.req.raw, ["POST", "GET", "DELETE"]);
-  return handleMcp(c.req.raw, { ...c.env, eventRuntime: eventRuntime(c.env) }, c.var.principal);
+  return handleMcp(c.req.raw, c.env, c.var.principal);
 });
 
 app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {

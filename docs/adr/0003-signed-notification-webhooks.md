@@ -1,9 +1,9 @@
 # ADR 0003: Signed notification webhooks with identifiers only
 
 Status: accepted, implemented for the routing webhook (points 1 to 3); amended
-2026-11-20 (see Amendment). On 2026-11-16 the owner asked, at 12:00 UTC, that
-MCP Events subscriptions carry only the routing-filtered result. In the same
-minute they asked that both webhook senders share their sending code
+2026-11-20 and 2026-12-31 (see Amendments). On 2026-11-16 the owner asked, at
+12:00 UTC, that MCP Events subscriptions carry only the routing-filtered result.
+In the same minute they asked that both webhook senders share their sending code
 ("if both send webhooks in the end, that part should be shared"). At 12:01 UTC
 they asked that subscribe tools be made permanent if `events/subscribe` cannot
 be used.
@@ -169,3 +169,16 @@ with `destination_changed`. It is still never re-targeted. Rows that are
 `sending` block handoff as before until their attempt finishes or is recovered
 as interrupted. The check runs on every observation, so an attempt that finishes
 as `retry` after the handoff also ends `dead`.
+
+## Amendment 2026-12-31: remove unused draft MCP Events subsystem
+
+On 2026-12-31 at 20:15 UTC, the owner approved removing the unused draft MCP
+Events implementation (`src/mcp-events.ts`, `src/event-delivery.ts`,
+`src/event-runtime.ts`, `src/event-store.ts`, `WEBHOOK_ORIGINS`, the scheduled
+delivery pass, and `mail_events` writes;
+[#790](https://github.com/risu729/fumi/issues/790)). The shared Standard
+Webhooks signing module (`src/webhook-signature.ts`) remains for the routing
+webhook. Re-introducing MCP Events is tracked in
+[#789](https://github.com/risu729/fumi/issues/789), blocked on standardization
+and `mcp-portal` support, with the removed draft code preserved at commit
+[`f2e94c2`](https://github.com/risu729/fumi/commit/f2e94c278257970e26d41707642b45fef20b8bab).

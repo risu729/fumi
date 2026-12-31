@@ -1141,12 +1141,7 @@ describe("official MCP HTTP transport", () => {
       await client.close();
     }
   });
-  it("advertises Events on the actual discovery wire and serves protocol methods", async () => {
-    const p = { ...reader, scopes: [...reader.scopes, "mail:events"] };
-    const ctx = {
-      ...context(),
-      eventRuntime: { http: { post: vi.fn() }, authorize: async () => true },
-    };
+  it("does not advertise retired draft MCP Events capabilities", async () => {
     const response = await handleMcp(
       new Request("https://fumi.example.invalid/mcp", {
         method: "POST",
@@ -1163,24 +1158,14 @@ describe("official MCP HTTP transport", () => {
           params: { _meta: requestMeta },
         }),
       }),
-      ctx,
-      p,
+      context(),
+      { ...reader, scopes: [...reader.scopes, "mail:events"] },
     );
     const payload = (await response.json()) as {
       result: { capabilities: Record<string, unknown> };
     };
-    expect(payload.result.capabilities["events"]).toEqual({});
-    const { client } = await clientFor(p, ctx);
-    try {
-      const events = await client.request(
-        { method: "events/list", params: {} },
-        v.looseObject({ events: v.array(v.looseObject({ name: v.string() })) }),
-      );
-      expect(events.events.map((event) => event.name)).toContain("email.received");
-      expect(events.events.map((event) => event.name)).not.toContain("email.send_status_changed");
-    } finally {
-      await client.close();
-    }
+    expect(payload.result.capabilities["events"]).toBeUndefined();
+    expect(payload.result.capabilities["experimental"]).toBeUndefined();
   });
   it("keeps validation and wire JSON Schema authored from the same schema", async () => {
     const schema = bridge(toolSchemas.send_email);

@@ -1,5 +1,4 @@
 import type { MailPrincipal } from "./principal.ts";
-import { eventStatement } from "./event-store.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { mailAddress } from "./mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./mail-read.ts";
@@ -229,28 +228,6 @@ export async function digest(value: string | Uint8Array): Promise<string> {
 
 function db(ctx: OutboundContext) {
   return ctx.MAIL_CATALOG.withSession("first-primary");
-}
-
-function lifecycle(
-  session: D1DatabaseSession,
-  operation: string,
-  principal: string,
-  status: string,
-) {
-  return eventStatement(
-    session,
-    {
-      id: `send:${operation}:${status}`,
-      name: "email.send_status_changed",
-      data: { operationId: operation, status },
-      occurredAt: new Date().toISOString(),
-      principalId: principal,
-    },
-    {
-      sql: "EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id = ? AND state = ?)",
-      bindings: [operation, status],
-    },
-  );
 }
 
 /**
@@ -1457,7 +1434,6 @@ export function prepareOperation(
           .bind(operationId, recipient, kind, operationId),
       ),
     ),
-    lifecycle(session, operationId, principalId, "prepared"),
   ];
 }
 
@@ -1628,23 +1604,18 @@ async function submit(
     (await digest(await archived.text())) !== hash
   )
     fail("send_content_unavailable");
-  const claimed = await session.batch(claimOperation(session, operationId, principal.id));
+  const claimed = await session.batch(claimOperation(session, operationId));
   if (!claimed[0]?.meta.changes) return getSendStatus(ctx, principal, operationId);
   return deliverClaimed(ctx, session, principal, operationId, message, hash, receiptKey);
 }
 
-export function claimOperation(
-  session: D1DatabaseSession,
-  operationId: string,
-  principalId: string,
-) {
+export function claimOperation(session: D1DatabaseSession, operationId: string) {
   return [
     session
       .prepare(
         "UPDATE outbound_operations SET state = 'submitting', updated_at = ? WHERE operation_id = ? AND state = 'prepared'",
       )
       .bind(Date.now(), operationId),
-    lifecycle(session, operationId, principalId, "submitting"),
   ];
 }
 
@@ -1665,7 +1636,6 @@ export async function rejectExpiredClaim(
       .prepare(`DELETE FROM outbound_recipients WHERE operation_id=? AND EXISTS (
       SELECT 1 FROM outbound_operations WHERE operation_id=? AND failure_code='schedule_expired')`)
       .bind(operationId, operationId),
-    lifecycle(session, operationId, principalId, "rejected"),
     session
       .prepare(`UPDATE outbound_schedules SET state='needs_review',failure_code='too_late',updated_at=?
       WHERE operation_id=? AND state='dispatched' AND EXISTS (
@@ -1722,7 +1692,6 @@ export async function deliverClaimed(
               .bind(operationId),
           ]
         : []),
-      lifecycle(session, operationId, principal.id, state),
     ]);
     return getSendStatus(ctx, principal, operationId);
   } finally {
@@ -1751,23 +1720,19 @@ export async function deliverClaimed(
   ]);
   try {
     if (persisted[1].status !== "fulfilled") throw new OutboundError("receipt_unavailable");
-    await session.batch([
-      session
-        .prepare(
-          "UPDATE outbound_operations SET state = 'accepted', provider_message_id = ?, failure_code = NULL, updated_at = ? WHERE operation_id = ? AND state IN ('submitting','unknown')",
-        )
-        .bind(providerId, Date.now(), operationId),
-      lifecycle(session, operationId, principal.id, "accepted"),
-    ]);
+    await session
+      .prepare(
+        "UPDATE outbound_operations SET state = 'accepted', provider_message_id = ?, failure_code = NULL, updated_at = ? WHERE operation_id = ? AND state IN ('submitting','unknown')",
+      )
+      .bind(providerId, Date.now(), operationId)
+      .run();
   } catch {
-    await session.batch([
-      session
-        .prepare(
-          "UPDATE outbound_operations SET state = 'unknown', failure_code = 'receipt_unavailable', updated_at = ? WHERE operation_id = ? AND state = 'submitting'",
-        )
-        .bind(Date.now(), operationId),
-      lifecycle(session, operationId, principal.id, "unknown"),
-    ]);
+    await session
+      .prepare(
+        "UPDATE outbound_operations SET state = 'unknown', failure_code = 'receipt_unavailable', updated_at = ? WHERE operation_id = ? AND state = 'submitting'",
+      )
+      .bind(Date.now(), operationId)
+      .run();
   }
   // Index the sent body now (ADR 0022), for at most a few seconds so a slow store cannot
   // hold the answer to a send that succeeded; what it leaves, the scheduled repair indexes.
@@ -1816,7 +1781,7 @@ async function reconcileOutboundReceiptsImpl(ctx: OutboundContext) {
       receipt.provider_message_id.length <= 1024 &&
       typeof receipt.accepted_at === "string" &&
       Number.isFinite(Date.parse(receipt.accepted_at));
-    // oxlint-disable-next-line no-await-in-loop -- State transition and its event commit atomically.
+    // oxlint-disable-next-line no-await-in-loop -- Receipt check time and state transition commit atomically.
     await session.batch([
       session
         .prepare("UPDATE outbound_operations SET receipt_checked_at = ? WHERE operation_id = ?")
@@ -1832,7 +1797,6 @@ async function reconcileOutboundReceiptsImpl(ctx: OutboundContext) {
                 operation.operation_id,
                 receipt?.provider_message_id ?? null,
               ),
-            lifecycle(session, operation.operation_id, operation.principal_id, "accepted"),
           ]
         : []),
     ]);
