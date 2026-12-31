@@ -3245,8 +3245,8 @@ async function visit(size, colorScheme) {
   ]);
   await catalog
     .prepare(
-      `INSERT INTO mail_sign_in_links (raw_key,raw_sha256,link_url,link_host,domain,addressed,candidates_json,hosts_json,cross_device,expires_at,lifetime_stated,dkim_pending,updated_at)
-       VALUES (?,?,?,'app.example.invalid','example.invalid',1,?,'[]',NULL,?,1,0,0)`,
+      `INSERT INTO mail_sign_in_links (raw_key,raw_sha256,link_url,link_host,domain,addressed,candidates_json,hosts_json,cross_device,expires_at,lifetime_stated,updated_at)
+       VALUES (?,?,?,'app.example.invalid','example.invalid',1,?,'[]',NULL,?,1,0)`,
     )
     .bind(
       signInKey,

@@ -341,8 +341,10 @@ alone do not establish production delivery.
       rule set on recent live mail and `explain_routing` reads dispatch evidence
       only (ADR 0020 step 3). See
       [reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp).
-- [ ] Drop the empty `routing_shadow_decisions` and `routing_shadow_scan`
-      tables, one release after the shadow code is gone (ADR 0020 step 3).
+- [x] Drop the empty `routing_shadow_decisions` and `routing_shadow_scan`
+      tables, one release after the shadow code is gone (ADR 0020 step 3,
+      migration `0070_retire_routing_shadow_and_dkim_pending.sql`,
+      [#794](https://github.com/risu729/fumi/issues/794)).
 
 ## Phase 2C: outbound email through MCP
 

@@ -50,7 +50,6 @@ interface Source {
   envelope_to: string | null;
   forward_reason: string | null;
   stored_sha256: string | null;
-  dkim_pending: number | null;
 }
 
 /** The sender check of the routed original: not authenticated when the stored original
@@ -110,7 +109,7 @@ export async function buildMailSignInLink(
         THEN json_extract(s.receipt_snapshot,'$.envelope.to') END AS envelope_to,
       CASE WHEN json_valid(s.receipt_snapshot)
         THEN json_extract(s.receipt_snapshot,'$.forward.reason') END AS forward_reason,
-      l.raw_sha256 AS stored_sha256,l.dkim_pending
+      l.raw_sha256 AS stored_sha256
     FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
     LEFT JOIN mail_sign_in_links l ON l.raw_key=s.raw_key
     WHERE s.raw_key=? AND s.source_kind='email_routing' AND e.extractor_version='mime-v1'
@@ -118,8 +117,7 @@ export async function buildMailSignInLink(
     .bind(rawKey)
     .first<Source>();
   if (!source) return { status: "skipped" };
-  if (source.stored_sha256 === source.raw_sha256 && source.dkim_pending !== 1)
-    return { status: "current" };
+  if (source.stored_sha256 === source.raw_sha256) return { status: "current" };
   const received = Date.parse(source.received_at);
   // Nothing of a mail older than the longest lifetime is ever shown.
   if (
@@ -166,14 +164,14 @@ export async function buildMailSignInLink(
   const live = now < expiresAt;
   await env.MAIL_CATALOG.prepare(`INSERT INTO mail_sign_in_links
     (raw_key,raw_sha256,link_url,link_host,domain,addressed,candidates_json,hosts_json,
-      cross_device,expires_at,lifetime_stated,dkim_pending,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+      cross_device,expires_at,lifetime_stated,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(raw_key) DO UPDATE SET raw_sha256=excluded.raw_sha256,
       link_url=excluded.link_url,link_host=excluded.link_host,domain=excluded.domain,
       addressed=excluded.addressed,candidates_json=excluded.candidates_json,
       hosts_json=excluded.hosts_json,cross_device=excluded.cross_device,
       expires_at=excluded.expires_at,lifetime_stated=excluded.lifetime_stated,
-      dkim_pending=excluded.dkim_pending,updated_at=excluded.updated_at`)
+      updated_at=excluded.updated_at`)
     .bind(
       source.raw_key,
       source.raw_sha256,
@@ -186,9 +184,6 @@ export async function buildMailSignInLink(
       reading.crossDevice,
       expiresAt,
       stated === null ? 0 : 1,
-      // `dkim_pending` was set while a DKIM key lookup of fumi's own check failed; that
-      // check is gone (2026-12-12), and a row it left pending is rebuilt.
-      0,
       now,
     )
     .run();

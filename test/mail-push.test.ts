@@ -64,8 +64,8 @@ async function mail(
 
 async function signInLink(rawKey: string, expiresAt = NOW + 9 * MINUTE) {
   await env.MAIL_CATALOG.prepare(`INSERT INTO mail_sign_in_links(raw_key,raw_sha256,link_url,link_host,
-      domain,addressed,candidates_json,hosts_json,expires_at,lifetime_stated,dkim_pending,updated_at)
-    VALUES(?,?,?,?,?,1,'[]','[]',?,1,0,0)`)
+      domain,addressed,candidates_json,hosts_json,expires_at,lifetime_stated,updated_at)
+    VALUES(?,?,?,?,?,1,'[]','[]',?,1,0)`)
     .bind(
       rawKey,
       sha256,

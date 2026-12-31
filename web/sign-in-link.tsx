@@ -90,12 +90,7 @@ export function SignInLinks({
       )
     : signIn.candidates;
   const warnings: string[] = [];
-  if (signIn.domain === null)
-    warnings.push(
-      signIn.checked
-        ? "fumi could not verify who sent this mail."
-        : "fumi could not finish checking who sent this mail.",
-    );
+  if (signIn.domain === null) warnings.push("fumi could not verify who sent this mail.");
   if (!signIn.addressed)
     warnings.push("Not addressed to you: it may be a sign-in for another account.");
   if (signIn.crossDevice !== null)

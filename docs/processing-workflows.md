@@ -32,15 +32,15 @@ address, receipt content, attachment or secret enters Workflow parameters or
 results: only the validated raw object key, pipeline version, attempt number and
 small outcome counters/states. Service errors become fixed diagnostics.
 
-The ledger key is `(raw_key, pipeline_version)`. `catalog-v1` means catalog
-observation; `mime-v1` means catalog observation followed by bounded MIME
-decoding and derivative storage. Neither means searchable mail. Each attempt has
-a deterministic instance ID containing the version, ingress date, UUID and
+The ledger key is `(raw_key, pipeline_version)`. `mime-v1` means catalog
+observation followed by bounded MIME decoding and derivative storage; it does
+not mean searchable mail. Historical `catalog-v1` completion rows (retired
+2026-11-11) remain in `processing_jobs`, while all new requests, discovery,
+workflow execution, and repair handle `mime-v1` only
+([#794](https://github.com/risu729/fumi/issues/794)). Each attempt has a
+deterministic instance ID containing the version, ingress date, UUID and
 attempt. Message-ID and content hashes are not deduplication keys. Separate
-ingress invocations remain separate sources. Existing `catalog-v1` jobs keep
-their original steps, identities and terminal state. New requests and discovery
-create `mime-v1` jobs; repair checks pending/running jobs from both versions
-under the same ten-job limit.
+ingress invocations remain separate sources.
 
 ## Execution and repair
 

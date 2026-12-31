@@ -95,7 +95,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.clearAllMocks();
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM managed_mail_documents; DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents; DELETE FROM routing_shadow_decisions; DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
+    "DELETE FROM managed_mail_documents; DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents; DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
   );
   const objects = await env.MAIL_ARCHIVE.list();
   if (objects.objects.length) await env.MAIL_ARCHIVE.delete(objects.objects.map((o) => o.key));

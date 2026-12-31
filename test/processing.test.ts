@@ -1084,49 +1084,38 @@ describe("mail processing Workflows in workerd", () => {
     expect(await job(source.key)).toMatchObject({ state: "complete" });
   });
 
-  it("preserves catalog-only jobs and discovers a separate MIME job on upgrade", async () => {
+  it("preserves historical catalog-v1 rows while discovering mime-v1 jobs and rejecting legacy params", async () => {
     const source = await putSource();
-    const legacyId = processingInstanceId(source.key, 0, "catalog-v1");
-    await using legacy = await introspectWorkflowInstance(env.MAIL_PROCESSING, legacyId);
-    await requestProcessing(
-      env.MAIL_CATALOG,
-      env.MAIL_PROCESSING,
-      source.key,
-      Date.now(),
-      "catalog-v1",
-    );
-    await legacy.waitForStatus("complete");
-    expect(await legacy.getOutput()).toMatchObject({ status: "cataloged" });
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_extractions").first(),
-    ).toEqual({ count: 0 });
-    const session = env.MAIL_CATALOG.withSession("first-primary");
-    const before = await readProcessingJob(session, source.key, "catalog-v1");
+    await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key);
+    const now = Date.now();
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO processing_jobs (raw_key,pipeline_version,attempt,instance_id,state,created_at,updated_at,next_check_at,completed_at)
+       VALUES (?,'catalog-v1',0,?,'complete',?,?,0,?)`,
+    )
+      .bind(source.key, `catalog-v1-legacy-${source.id}`, now, now, now)
+      .run();
+    const before = await env.MAIL_CATALOG.prepare(
+      "SELECT * FROM processing_jobs WHERE raw_key = ? AND pipeline_version = 'catalog-v1'",
+    )
+      .bind(source.key)
+      .first();
     await using current = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
     expect(await repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING)).toMatchObject({
       discovered: 1,
     });
     await current.waitForStatus("complete");
     expect(await current.getOutput()).toMatchObject({ status: "extracted", attachmentCount: 0 });
-    expect(await readProcessingJob(session, source.key, "catalog-v1")).toEqual(before);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT * FROM processing_jobs WHERE raw_key = ? AND pipeline_version = 'catalog-v1'",
+      )
+        .bind(source.key)
+        .first(),
+    ).toEqual(before);
     expect(await job(source.key)).toMatchObject({ state: "complete", pipeline_version: "mime-v1" });
-  });
-
-  it("repairs pending legacy dispatches using the original pipeline identity", async () => {
-    const source = await putSource();
-    const now = Date.now();
-    const binding = { createBatch: vi.fn().mockRejectedValue(new Error("offline")), get: vi.fn() };
-    await requestProcessing(env.MAIL_CATALOG, binding, source.key, now, "catalog-v1");
-    binding.createBatch.mockClear();
-    await repairProcessing(env.MAIL_CATALOG, binding, now + PROCESSING_CHECK_INTERVAL_MS);
-    expect(binding.createBatch).toHaveBeenCalledWith({
-      instances: [
-        {
-          id: processingInstanceId(source.key, 0, "catalog-v1"),
-          params: { rawKey: source.key, pipelineVersion: "catalog-v1", attempt: 0 },
-        },
-      ],
-    });
+    expect(
+      parseProcessingParams({ rawKey: source.key, pipelineVersion: "catalog-v1", attempt: 0 }),
+    ).toBeNull();
     expect(
       parseProcessingParams({ rawKey: source.key, pipelineVersion: "unknown", attempt: 0 }),
     ).toBeNull();
