@@ -41,6 +41,31 @@ passes DMARC only through SPF under `p=reject` failed every forward (Email
 Routing rewrites the envelope sender, so it then fails DMARC at Gmail), and its
 sender retried every three hours, adding an archived copy each time.
 
+### Gmail forwarding failure invariant
+
+Policy (owner, 2026-12-31 21:34 UTC): Gmail forwarding is strictly a passive
+backup. If Gmail stops accepting mail, Cloudflare-to-Gmail forwarding fails, or
+the forwarding destination becomes unreachable, only the Gmail backup copy may
+be affected:
+
+- **Never block live processing on forwarding**: once `raw.eml` and its receipt
+  are stored in R2, `email()` starts downstream processing (`ReceiptRunner`,
+  owner offers, Web Push and `MailProcessing`) without waiting for
+  `message.forward()` to settle.
+- **Never fail the email event after durable R2 storage**: when both `raw.eml`
+  and `receipt.json` are stored, a forwarding failure logs its fixed error code
+  and returns normally so Email Routing accepts the message and senders do not
+  bounce or loop-retry.
+- **Throw only when archival itself failed**: `email()` throws
+  `"Forwarding did not complete"` only when forwarding failed and either the
+  original or its receipt was not stored in R2, so the sender retries instead
+  of silently losing the message.
+
+Future ingress refactors (such as removing unused `archive-only` code in
+[#804](https://github.com/risu729/fumi/issues/804)) must preserve this
+invariant and keep regression test coverage for stored-original forwarding
+failures.
+
 ### Forward failure reasons
 
 Status (2026-11-22 07:46 UTC): implemented for

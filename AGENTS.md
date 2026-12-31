@@ -125,6 +125,13 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
 - The initial runtime captures raw MIME in private R2 and preserves Gmail
   forwarding. Keep future features distinct from implemented and tested
   behavior.
+- Gmail forwarding is a passive backup only (owner, 2026-12-31 21:34 UTC;
+  [ingress invariant](docs/ingress.md#gmail-forwarding-failure-invariant)):
+  once the raw MIME and receipt are stored in R2, a Gmail forwarding failure,
+  unavailability, or invalid target must never fail the `email()` event, delay
+  downstream processing, or affect mail receipt, routing, notifications, or
+  reads. Preserve this invariant across ingress refactors
+  ([#804](https://github.com/risu729/fumi/issues/804)).
 - Keep the scope of a task explicit. Merging to main deploys the Worker and
   applies its migrations ([ADR 0002](docs/adr/0002-continuous-deployment.md)),
   so merging is a production change. Code changes alone do not authorize
