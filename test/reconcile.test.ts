@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { commitPage, readCheckpoint } from "../src/catalog.ts";
-import { MAX_RECEIPT_BYTES, reconcileArchive } from "../src/reconcile.ts";
+import { indexArchiveSource, MAX_RECEIPT_BYTES, reconcileArchive } from "../src/reconcile.ts";
 import type { SourceObservation } from "../src/catalog.ts";
 import { canonicalReceipt, parseReceipt, type ArchiveReceipt } from "../src/receipt-schema.ts";
 
@@ -337,6 +337,33 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     expect(put).not.toHaveBeenCalled();
     await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
     expect(await sources()).toHaveLength(2);
+  });
+
+  it("issues at most one R2 head(rawKey) per live email_routing candidate", async () => {
+    await putPair(1);
+    const rawKey = `${prefix(1)}/raw.eml`;
+    const head = vi.spyOn(env.MAIL_ARCHIVE, "head");
+
+    const indexed = await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, rawKey);
+    expect(indexed).toMatchObject({ rawState: "present", receiptState: "valid", issues: 0 });
+    expect(head).toHaveBeenCalledTimes(1);
+    expect(head).toHaveBeenCalledWith(rawKey);
+
+    head.mockClear();
+    const reconciled = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    expect(reconciled).toMatchObject({ indexed: 1, issues: 0 });
+    expect(head).toHaveBeenCalledTimes(1);
+    expect(head).toHaveBeenCalledWith(rawKey);
+
+    // Receipt-only (missing raw) also issues a single head(rawKey).
+    const missingRaw = receipt(2, "a".repeat(64));
+    await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, JSON.stringify(missingRaw));
+    const missingKey = `${prefix(2)}/raw.eml`;
+    head.mockClear();
+    const missingResult = await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, missingKey);
+    expect(missingResult).toMatchObject({ rawState: "missing", receiptState: "valid", issues: 1 });
+    expect(head).toHaveBeenCalledTimes(1);
+    expect(head).toHaveBeenCalledWith(missingKey);
   });
 
   it("repairs raw-only discovery, preserves the first receipt and retains current observations", async () => {
