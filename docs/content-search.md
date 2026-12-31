@@ -51,7 +51,7 @@ bounded reads, digests and projection transaction, additionally fenced to the
 current processing instance and present original. Replays reuse a ready
 projection. Index failures retain MIME success and a projection retry for
 scheduled repair; they do not emit another lifecycle event or invoke paid
-conversion/semantic calls. The step skips its Workflow retries when R2 answers
+conversion calls. The step skips its Workflow retries when R2 answers
 for a selected object but the object is missing, over its read bound, not its
 recorded SHA-256 or not UTF-8 text (the body text or a converted attachment
 text; a `text/plain` attachment that is not UTF-8 is only omitted), because

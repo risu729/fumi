@@ -222,9 +222,9 @@ copy stands for the account's own copy, because forwarding to another account
 happens after the first account received it (the ADR says "the account's own
 Gmail"; earliest receipt time is how the code decides it). A thread read always
 keeps the message it was asked for as its group's representative.
-`search_mail_content` and `search_mail_semantic` do not pick a representative:
-within a page or call they keep the first match of a group, in index or score
-order, so their `mail_` ID can be another copy than `search_emails` shows. Each
+`search_mail_content` does not pick a representative: within a page it keeps the
+first match of a group, in index order, so its `mail_` ID can be another copy
+than `search_emails` shows. Each
 result carries `group_id` (null for an original without a complete identity row
 for its current SHA-256 and current `identity_version`, for one whose catalog
 `raw_state` is not `present`, as for current extractions, or whose row is newer
@@ -245,11 +245,10 @@ reconcile pass marks `missing` leaves its group, and one restored to `present`
 is rejected with `invalid_page_token`, and changing `expand_copies` between
 pages is `page_query_mismatch`.
 
-`search_mail_content` and `search_mail_semantic` add `group_id` to each match
-and, within one page or call, drop a match whose group, part and text digest
-were already shown. Later pages are not deduplicated.
-`coverage.duplicate_copies_omitted` counts the dropped matches, and
-`expand_copies: true` keeps them.
+`search_mail_content` adds `group_id` to each match and, within one page, drops
+a match whose group, part and text digest were already shown. Later pages are
+not deduplicated. `coverage.duplicate_copies_omitted` counts the dropped
+matches, and `expand_copies: true` keeps them.
 
 ### Page cost
 

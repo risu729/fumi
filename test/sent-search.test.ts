@@ -11,7 +11,6 @@ import {
   type OutboundContext,
 } from "../src/outbound.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
-import { searchManagedMail } from "../src/managed-mail-search.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 
 const base = "https://mail.example.invalid";
@@ -249,10 +248,6 @@ describe("metadata search over fumi-sent mail", () => {
     expect((await searchMail(env, owner, { query: "in:inbox" })).coverage).toMatchObject({
       sent_operations: { searched: false },
     });
-    // Semantic search stays over archived mail only, so it does not accept the mailbox operator.
-    await expect(
-      searchManagedMail(env, owner, { query: "Synthetic", filters: "in:sent" }, base),
-    ).rejects.toMatchObject({ code: "unsupported_query" });
   });
 
   it("counts Takeout's Sent label and a PST sent folder as sent (owner, 2026-12-11)", async () => {

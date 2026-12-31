@@ -525,7 +525,6 @@ export async function runGmailImportPage(
 export const IMPORT_COVERAGE_LIMIT = 1000;
 const MIME_STATES = ["complete", "blocked", "failed", "pending", "unknown"] as const;
 const LEXICAL_STATES = ["ready", "retry", "pending", "not_applicable"] as const;
-const MANAGED_STATES = ["ready", "in_progress", "attention", "none"] as const;
 // Every source lookup uses a primary or unique key; only the bounded sample is grouped.
 const mimeComplete =
   "(e.status='complete' AND s.raw_state='present' AND e.raw_sha256=s.raw_sha256)";
@@ -543,17 +542,14 @@ export const IMPORT_COVERAGE_SQL = `WITH observed AS (SELECT message_id,raw_key 
     WHEN d.status='ready' AND d.manifest_key=e.manifest_key THEN 'ready'
     WHEN d.status='retry' AND d.manifest_key=e.manifest_key THEN 'retry' ELSE 'pending' END AS lexical,
     CASE WHEN COALESCE(${mimeComplete},0) AND d.status='ready' AND d.manifest_key=e.manifest_key AND json_valid(d.coverage_json)
-    AND COALESCE(json_array_length(d.coverage_json,'$.omitted'),0)>0 THEN 1 ELSE 0 END AS lexical_omissions,
-    (SELECT CASE WHEN COUNT(*)=0 THEN 'none' WHEN SUM(m.state IN ('blocked','unknown'))>0 THEN 'attention'
-    WHEN SUM(m.state='ready')=COUNT(*) THEN 'ready' ELSE 'in_progress' END
-    FROM managed_mail_documents m WHERE m.raw_key=i.raw_key) AS managed
+    AND COALESCE(json_array_length(d.coverage_json,'$.omitted'),0)>0 THEN 1 ELSE 0 END AS lexical_omissions
     FROM sample i LEFT JOIN archive_sources s ON s.raw_key=i.raw_key
     LEFT JOIN mail_extractions e ON e.raw_key=i.raw_key AND e.extractor_version='mime-v1'
     LEFT JOIN processing_jobs j ON j.raw_key=i.raw_key AND j.pipeline_version='mime-v1'
     LEFT JOIN mail_search_documents d ON d.raw_key=i.raw_key)
-  SELECT archive,mime,mime_reason,lexical,lexical_omissions,managed,COUNT(*) AS n,
+  SELECT archive,mime,mime_reason,lexical,lexical_omissions,COUNT(*) AS n,
     (SELECT COUNT(*) FROM observed) AS observed,(SELECT MAX(message_id) FROM sample) AS last_id
-  FROM item GROUP BY archive,mime,mime_reason,lexical,lexical_omissions,managed`;
+  FROM item GROUP BY archive,mime,mime_reason,lexical,lexical_omissions`;
 const tally = <T extends string>(keys: readonly T[]) =>
   Object.fromEntries(keys.map((key) => [key, 0])) as Record<T, number>;
 interface CoverageRow {
@@ -562,7 +558,6 @@ interface CoverageRow {
   mime_reason: string | null;
   lexical: string;
   lexical_omissions: number;
-  managed: string;
   n: number;
   observed: number;
   last_id: string | null;
@@ -590,7 +585,6 @@ export async function gmailImportCoverage(
   const mime = tally(MIME_STATES);
   const reasons: Record<"blocked" | "failed", Record<string, number>> = { blocked: {}, failed: {} };
   const lexical = { ...tally(LEXICAL_STATES), ready_with_omissions: 0 };
-  const managed = tally(MANAGED_STATES);
   let items = 0;
   for (const row of rows) {
     const n = row.n;
@@ -598,8 +592,7 @@ export async function gmailImportCoverage(
       !Number.isSafeInteger(n) ||
       n <= 0 ||
       !(MIME_STATES as readonly string[]).includes(row.mime) ||
-      !(LEXICAL_STATES as readonly string[]).includes(row.lexical) ||
-      !(MANAGED_STATES as readonly string[]).includes(row.managed)
+      !(LEXICAL_STATES as readonly string[]).includes(row.lexical)
     )
       throw new GmailImportError("invalid_coverage_evidence");
     items += n;
@@ -615,7 +608,6 @@ export async function gmailImportCoverage(
     }
     lexical[row.lexical as (typeof LEXICAL_STATES)[number]] += n;
     if (row.lexical_omissions === 1) lexical.ready_with_omissions += n;
-    managed[row.managed as (typeof MANAGED_STATES)[number]] += n;
   }
   const truncated = (rows[0]?.observed ?? 0) > IMPORT_COVERAGE_LIMIT;
   const last = rows[0]?.last_id ?? null;
@@ -633,6 +625,5 @@ export async function gmailImportCoverage(
     archive,
     mime: { ...mime, blocked_reasons: reasons.blocked, failed_reasons: reasons.failed },
     lexical_index: lexical,
-    managed_corpus: managed,
   };
 }

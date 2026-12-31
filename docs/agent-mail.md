@@ -170,14 +170,12 @@ written in the filter or in lowercase: `subject:Änderung` matches `Änderung` a
 `änderung`, but `subject:änderung` does not match `Änderung`. The input schema
 limits a query to 1,000 characters. More than 33 operators, counting repeated
 ones, fail with `query_too_long`. `get_profile` reports the operator cap as
-`limits.search_filters`. The cap keeps every search, including
-the `filters` of `search_mail_content` and `search_mail_semantic`, within D1's
-100 bound parameters per statement: a `from:`, `to:` or `subject:` value with
-uppercase non-ASCII binds two values (in the archive and the sent statement
-alike), `rfc822msgid:` two (the value with and without angle brackets), and
-`in:`, `is:`, `outcome:` and `-outcome:` none, and `search_mail_semantic` binds
-up to 33 of its own (item key, policy, ten approved sources, archive source and
-two per label). Operators join as a balanced `AND` tree, so 33 of them nest six
+`limits.search_filters`. The cap keeps every search, including the `filters` of
+`search_mail_content`, within D1's 100 bound parameters per statement: a
+`from:`, `to:` or `subject:` value with uppercase non-ASCII binds two values
+(in the archive and the sent statement alike), `rfc822msgid:` two (the value
+with and without angle brackets), and `in:`, `is:`, `outcome:` and `-outcome:`
+none. Operators join as a balanced `AND` tree, so 33 of them nest six
 levels deep instead of 33 and stay within D1's expression depth limit of 100. It
 searches extracted metadata, not full bodies or attachments. Without a source
 filter it includes live and imported archive sources and the caller's own sent
@@ -357,8 +355,7 @@ Part 2, searching the bodies of sent mail, was approved by the owner on
 2026-11-24 and is implemented and verified in production on 2026-11-24:
 `search_mail_content` also searches the caller's own sent plain-text bodies and
 accepts `in:sent` and `in:inbox`; see
-[sent mail body search](sent-body-search.md). `search_mail_semantic` covers
-archived mail only.
+[sent mail body search](sent-body-search.md).
 
 Search pages contain at most 50 records; batches contain at most ten messages;
 thread reads contain at most 20. Bodies of `mail_` and `sent_` messages inline
@@ -392,8 +389,7 @@ on a retry), or its original goes missing or changes, inline content is `null`,
 404 `mail_unavailable`), even though the old derived objects remain in R2.
 `/raw` still serves the archived original while R2 holds it.
 `search_mail_content` returns no match from such a message
-([content search](content-search.md)), and `search_mail_semantic` cites none of
-its parts ([managed retrieval](managed-mail-search.md)). `copy_attachment` fails
+([content search](content-search.md)). `copy_attachment` fails
 with `attachment_not_found`, and replies and forwards follow
 [reply quoting and forwarding](#reply-quoting-and-forwarding). A message ID
 whose external ID matches more than one catalog source fails with
@@ -404,7 +400,7 @@ whose external ID matches more than one catalog source fails with
 Each message in the results of these tools carries `web_url`, its page in the
 [web client](web-client.md):
 
-- `search_emails`, `search_mail_content` and `search_mail_semantic`
+- `search_emails` and `search_mail_content`
 - `read_email`, `batch_read_email` and `read_email_thread`, in every format
 - `search_sms` and `read_sms`
 

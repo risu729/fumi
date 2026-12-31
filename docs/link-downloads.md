@@ -490,8 +490,7 @@ Converted text joins the mail's lexical search entry within the same budget as
 attachments (four derivatives, 64,000 characters, attachments first), cited as
 `converted_link_<index>` with `original_file_uri`
 `/api/mail/<id>/attachments/link_<index>` and `file_uri`
-`/api/mail/<id>/conversions/link_<index>/<sha256>`. Part D serves both. The
-managed (semantic) corpus, which is off, does not include downloads.
+`/api/mail/<id>/conversions/link_<index>/<sha256>`. Part D serves both.
 
 ## Implemented: part D, MCP and HTTP access
 

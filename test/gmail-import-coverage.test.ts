@@ -87,7 +87,6 @@ const emptyMime = {
   failed_reasons: {},
 };
 const emptyLexical = { ready: 0, retry: 0, pending: 0, not_applicable: 0, ready_with_omissions: 0 };
-const emptyManaged = { ready: 0, in_progress: 0, attention: 0, none: 0 };
 
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
@@ -95,7 +94,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.clearAllMocks();
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM managed_mail_documents; DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents; DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
+    "DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents; DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
   );
   const objects = await env.MAIL_ARCHIVE.list();
   if (objects.objects.length) await env.MAIL_ARCHIVE.delete(objects.objects.map((o) => o.key));
@@ -124,7 +123,6 @@ describe("historical import downstream coverage", () => {
           archive: { original_present: 2, original_missing_or_unknown: 0 },
           mime: { ...emptyMime, pending: 2 },
           lexical_index: { ...emptyLexical, not_applicable: 2 },
-          managed_corpus: { ...emptyManaged, none: 2 },
         },
       },
     });
@@ -173,7 +171,6 @@ describe("historical import downstream coverage", () => {
       archive: { original_present: 1, original_missing_or_unknown: 0 },
       mime: { ...emptyMime, complete: 1 },
       lexical_index: { ...emptyLexical, ready: 1 },
-      managed_corpus: { ...emptyManaged, none: 1 },
     });
   });
 
@@ -207,21 +204,6 @@ describe("historical import downstream coverage", () => {
         "UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?",
       ).bind(key("d6")),
     ]);
-    const managed = (id: string, part: string, state: string) =>
-      env.MAIL_CATALOG.prepare(`INSERT INTO managed_mail_documents(raw_key,part,manifest_key,raw_sha256,text_key,text_sha256,
-        original_key,original_sha256,representation,policy_hash,item_key,state,updated_at)
-        VALUES (?,?,'synthetic-manifest','00','synthetic-text','00','synthetic-original','00','original_text','synthetic-policy',?,?,0)`).bind(
-        key(id),
-        part,
-        `synthetic-${id}-${part}`,
-        state,
-      );
-    await env.MAIL_CATALOG.batch([
-      managed("d1", "body", "ready"),
-      managed("d2", "body", "ready"),
-      managed("d2", "part_1", "submitted"),
-      managed("d3", "body", "blocked"),
-    ]);
     const expected = {
       archive: { original_present: 5, original_missing_or_unknown: 1 },
       mime: {
@@ -238,7 +220,6 @@ describe("historical import downstream coverage", () => {
         pending: 1,
         not_applicable: 2,
       },
-      managed_corpus: { ready: 1, in_progress: 1, attention: 1, none: 3 },
     };
     expect((await status(runtime)).body["downstream"]).toMatchObject({
       window: { after: null, items: 6, truncated: false, next_after: null },
@@ -342,7 +323,7 @@ describe("historical import downstream coverage", () => {
       ),
     );
     // Each source table is reached by its primary or unique key from the bounded sample.
-    for (const alias of ["s", "e", "j", "d", "m"])
+    for (const alias of ["s", "e", "j", "d"])
       expect(details).toContainEqual(
         expect.stringMatching(new RegExp(`^SEARCH ${alias} USING .*INDEX \\S+ \\(raw_key=\\?`)),
       );

@@ -6,14 +6,11 @@ import {
 } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { repairContentSearch } from "./content-search.ts";
-import { repairManagedMailCorpus } from "./managed-mail-corpus.ts";
-import type { ManagedMailEnvironment } from "./managed-search-runtime.ts";
 
-export interface ArchiveRepairEnvironment
-  extends AttachmentConversionEnvironment, ManagedMailEnvironment {
+export interface ArchiveRepairEnvironment extends AttachmentConversionEnvironment {
   MAIL_PROCESSING: Parameters<typeof repairProcessing>[1];
 }
-type StageName = "processing" | "attachments" | "content_search" | "managed_corpus";
+type StageName = "processing" | "attachments" | "content_search";
 interface StageResult {
   status: "complete" | "disabled" | "failed";
   counts: Partial<Record<"discovered" | "checked" | "deferred" | "processed" | "indexed", number>>;
@@ -23,7 +20,6 @@ const failureCodes: Record<StageName, string> = {
   processing: "archive_processing_repair_failed",
   attachments: "archive_attachment_repair_failed",
   content_search: "archive_content_search_repair_failed",
-  managed_corpus: "archive_managed_corpus_repair_failed",
 };
 async function stage(name: StageName, run: () => Promise<StageResult>): Promise<StageResult> {
   try {
@@ -100,18 +96,10 @@ export async function handleArchiveRepair(
     const result = await repairContentSearch(env);
     return { status: "complete", counts: { indexed: result.indexed, deferred: result.deferred } };
   });
-  const managedCorpus = await stage("managed_corpus", async () => {
-    const result = await repairManagedMailCorpus(env);
-    return {
-      status: result.enabled ? "complete" : "disabled",
-      counts: { processed: result.processed },
-    };
-  });
   const stages = {
     processing,
     attachments,
     content_search: contentSearch,
-    managed_corpus: managedCorpus,
   };
   return respond({
     status: Object.values(stages).some((result) => result.status === "failed")

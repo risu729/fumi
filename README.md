@@ -32,14 +32,13 @@ completeness. [Durable dispatch](docs/routing-dispatch.md) implements owner
 offers followed by one configurable generic webhook, with
 [optional classification and trusted context](docs/routing-policy.md). Fumi does
 not select Techo bots or accounts. A real webhook receiver and classifier key
-remain deferred.
-[Managed semantic/hybrid retrieval](docs/managed-mail-search.md) is implemented
-with separate private ingestion/query budgets. Bounded attachment
-conversion/OCR, original/derived citations, local ZIP decryption and isolated
-password-protected PDF processing have controlled production
-[attachment acceptance](docs/attachment-conversion.md), including all four
-fixture formats in lexical, semantic and hybrid retrieval. This establishes
-bounded fixture coverage; whole-archive conversion and retrieval coverage remain
+remain deferred. Bounded attachment conversion/OCR, original/derived citations,
+local ZIP decryption and isolated password-protected PDF processing have
+controlled production [attachment acceptance](docs/attachment-conversion.md)
+(the optional [managed semantic retrieval](docs/managed-mail-search.md) adapter
+was retired on 2026-12-31 in
+[#800](https://github.com/risu729/fumi/issues/800)). This establishes bounded
+fixture coverage; whole-archive conversion and retrieval coverage remain
 separate. Private owner-only RPC adoption has a verified first durable decline
 of a no-code test message; repeat receipt and handled OTP acceptance remain
 unverified. See the [ingress runbook](docs/ingress.md) for deployment,

@@ -14,14 +14,11 @@ const ingress = ingressMode(optional["FUMI_INGRESS_MODE"]);
 const pdfParser = optional["FUMI_PDF_PARSER_ENABLED"] === "1";
 const documents = optional["FUMI_DOCUMENT_CONVERSION_ENABLED"] === "1";
 const ocrInstance = optional["FUMI_ATTACHMENT_OCR_INSTANCE"];
-const searchInstance = optional["FUMI_MANAGED_SEARCH_INSTANCE"];
 const routingRpc = routingRpcOptions(optional);
 const federation = anthropicFederation(optional["FUMI_ANTHROPIC_FEDERATION"]);
 const routingRpcOwnerList = routingRpcOwners(optional["FUMI_ROUTING_RPC_OWNERS"]);
-for (const name of [ocrInstance, searchInstance]) {
-  if (name && !/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/.test(name))
-    throw new Error("Invalid managed search instance name");
-}
+if (ocrInstance && !/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/.test(ocrInstance))
+  throw new Error("Invalid attachment OCR instance name");
 
 export default defineConfig({
   worker: {
@@ -98,9 +95,6 @@ export default defineConfig({
       ...(pdfParser ? { PDF_LOADER: bindings.workerLoader() } : {}),
       ...(documents ? { AI: bindings.ai() } : {}),
       ...(ocrInstance ? { ATTACHMENT_OCR: bindings.aiSearch({ name: ocrInstance }) } : {}),
-      ...(searchInstance
-        ? { MANAGED_MAIL_SEARCH: bindings.aiSearch({ name: searchInstance }) }
-        : {}),
       // Claude without a stored key (docs/anthropic-federation.md).
       ...(federation
         ? { CLAUDE: bindings.federatedCredential({ provider: "anthropic", ...federation }) }

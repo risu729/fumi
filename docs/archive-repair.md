@@ -19,27 +19,23 @@ Each authorized invocation awaits these existing helpers once, in this order:
 2. `repairAttachmentConversions`: advance the existing conversion ledger, with
    the canonical authorized related-mail password resolver used by Cron.
 3. `repairContentSearch`: rebuild the next bounded local lexical projections.
-4. `repairManagedMailCorpus`: advance the optional managed body/attachment
-   corpus.
 
 Their existing caps, leases, budgets, source fences and unknown-outcome rules
-are unchanged. Starting a Workflow does not wait for MIME completion, and
-managed ingestion may require a later pass to poll. Repeat this bounded operator
-action while inspecting the normal processing and coverage states. It does not
-reset failed jobs, importer checkpoints, attempt counters or ambiguous paid
-calls.
+are unchanged. Starting a Workflow does not wait for MIME completion. Repeat
+this bounded operator action while inspecting the normal processing and coverage
+states. It does not reset failed jobs, importer checkpoints, attempt counters or
+ambiguous paid calls.
 
 The handler does not call the routing dispatcher, notification delivery or Gmail
 write APIs. Normal Workflows retain their existing provenance rules; historical
 Gmail stays suppressed from live notifications. The route neither changes Cron
 cadence nor creates a separate processing pipeline.
 
-Responses contain closed per-stage statuses and counts. Optional conversion or
-managed-search backends report `disabled` when their existing helpers are
-disabled; MIME repair and local indexing still run. If a stage throws, its fixed
-error code is reported and subsequent independent stages continue. Provider
-exception text, source keys and password candidates are not returned or logged
-by this handler.
+Responses contain closed per-stage statuses and counts. The optional conversion
+backend reports `disabled` when its existing helper is disabled; MIME repair and
+local indexing still run. If a stage throws, its fixed error code is reported
+and subsequent independent stages continue. Provider exception text, source keys
+and password candidates are not returned or logged by this handler.
 
 An accepted pass returns HTTP 200 with overall `complete` or `partial`.
 `complete` means the bounded invocation finished without a stage exception, not
@@ -49,5 +45,5 @@ method and input failures return 403, 404, 405 and 400 respectively, without
 starting repairs.
 
 This endpoint is operator orchestration, not evidence that a real backlog, MIME
-extraction, OCR or managed corpus has completed. Deployment and real-data
-acceptance remain separate from implementation and synthetic tests.
+extraction or OCR has completed. Deployment and real-data acceptance remain
+separate from implementation and synthetic tests.

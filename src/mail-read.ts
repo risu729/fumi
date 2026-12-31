@@ -884,14 +884,13 @@ function decodeCursor(value: string): Cursor {
 /** D1 binds at most 100 parameters per statement. */
 const D1_BOUND_PARAMETERS = 100;
 /**
- * The most parameters a caller binds besides the parsed filters. search_mail_semantic binds
- * the most: an item key, a policy hash, up to ten approved source raw keys, an archive source
- * and two per label for up to ten labels (33). search_emails binds at most 32 in its archive
- * collapse (two snapshots, archive source, 20 for labels, two key lists, three for the
- * cursor, three for the walk's last row, limit), 28 in its archive walk (snapshot, archive
- * source twice, 20 for labels, four for the cursor, limit) and 7 in its sent statement
- * (principal, snapshot, four for the cursor, limit), and search_mail_content 4 in its
- * sent statement (phrase, principal, cursor, limit) and 3 in its archive statement.
+ * The most parameters a caller binds besides the parsed filters. search_emails binds at
+ * most 32 in its archive collapse (two snapshots, archive source, 20 for labels, two key
+ * lists, three for the cursor, three for the walk's last row, limit), 28 in its archive
+ * walk (snapshot, archive source twice, 20 for labels, four for the cursor, limit) and 7
+ * in its sent statement (principal, snapshot, four for the cursor, limit), and
+ * search_mail_content 4 in its sent statement (phrase, principal, cursor, limit) and 3 in
+ * its archive statement. Kept at 33 so `MAX_SEARCH_FILTERS` stays 33.
  */
 const CALLER_BOUND_PARAMETERS = 33;
 /**
@@ -1163,10 +1162,6 @@ function sentFilterSql(filters: SearchFilter[]) {
     }
   }
   return { clauses: clauses.length ? [balancedAnd(clauses)] : [], values };
-}
-/** Search filters of search_mail_semantic, over archive mail only. */
-export function parseMailSearch(query: string) {
-  return archiveFilterSql(parseSearchFilters(query, false));
 }
 /**
  * Search filters of search_mail_content: clauses over the archive, and over this

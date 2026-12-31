@@ -15,7 +15,6 @@ import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
 import { convertMailAttachments } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
-import { indexManagedMail } from "./managed-mail-corpus.ts";
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
@@ -56,13 +55,6 @@ const smimeRetry: WorkflowStepConfig = {
 const conversionRetry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
   timeout: "10 minutes",
-};
-// Managed corpus uploads (ADR 0022 A-3): up to five parts with 5-second reads and
-// uploads each, so a longer timeout; few retries, because a broken configuration fails
-// every attempt and the scheduled repair uploads what this leaves.
-const corpusRetry: WorkflowStepConfig = {
-  retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
-  timeout: "2 minutes",
 };
 // Link selection (ADR 0023): one model call of at most 20 s; a recorded answer is never
 // asked again, so a retry costs a call only when nothing was recorded.
@@ -476,16 +468,6 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       }
     } catch {
       console.error(JSON.stringify({ event: "attachment_conversion", status: "deferred" }));
-    }
-    // Semantic search uploads of the body and converted attachment text (ADR 0022 A-3),
-    // after conversion. Off unless MANAGED_MAIL_SEARCH_CONFIG opts in; the scheduled
-    // repair polls submitted items and uploads what this leaves.
-    try {
-      await step.do("index-managed-corpus-v1", corpusRetry, () =>
-        redacted(() => indexManagedMail(this.env, params.rawKey)),
-      );
-    } catch {
-      console.error(JSON.stringify({ event: "managed_mail_corpus", status: "deferred" }));
     }
     await Promise.all([pushing, observing]);
     return extracted;

@@ -7,8 +7,10 @@ approved by the owner on 2026-11-24 02:14 UTC (see
 (2026-11-23, before 00:14 UTC) to make sent mail searchable over MCP. Part 1,
 metadata search, is implemented; see
 [searching sent mail](agent-mail.md#searching-sent-mail). The archive side is
-described in [content search](content-search.md);
-[managed retrieval](managed-mail-search.md) stays archive-only.
+described in [content search](content-search.md) (the optional
+[managed retrieval](managed-mail-search.md) adapter referenced below stayed
+archive-only and was retired on 2026-12-31 at 21:08 UTC in
+[#800](https://github.com/risu729/fumi/issues/800)).
 
 ## Summary
 
@@ -474,7 +476,7 @@ Managed AI Search cannot be isolated per principal within fumi's design:
   them locally: another principal's sent bodies would take candidate places and
   show up in `omitted_candidates`.
 - Local invalidation does not delete remote items
-  ([managed retrieval](managed-mail-search.md#evidence-returned-through-mcp)),
+  ([managed retrieval](managed-mail-search.md)),
   so sent bodies uploaded once would stay with the provider until a cleanup
   decision exists.
 - Uploads are paid and count against the configured budgets.
