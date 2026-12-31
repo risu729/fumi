@@ -259,13 +259,13 @@ describe("mounted Gmail operator authentication", () => {
       API_ORIGIN: "https://mail.example.invalid",
       MAIL_GRANTS: JSON.stringify({
         "user:operator": {
-          scopes: ["mail:read", "mail:draft", "mail:send", "mail:events", "mail:import"],
+          scopes: ["mail:read", "mail:draft", "mail:send", "mail:import"],
           fromAddresses: [],
         },
         "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
       }),
     };
-    expect(resolveGrant(settings.MAIL_GRANTS, "user:operator")?.scopes).toHaveLength(5);
+    expect(resolveGrant(settings.MAIL_GRANTS, "user:operator")?.scopes).toHaveLength(4);
     async function request(action: string, subject = "operator", options: RequestInit = {}) {
       const jwt = await new SignJWT({ type: "app", sub: subject })
         .setProtectedHeader({ alg: "RS256", kid: "synthetic-import-key" })
