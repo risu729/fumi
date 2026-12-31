@@ -1,18 +1,19 @@
 # ADR 0022: Process live mail in the receipt workflow, not the five-minute pass
 
-Status: accepted by the owner on 2026-12-12. At 04:27 UTC the owner asked why
-link downloads were proposed as a scheduled job ("why scheduled job?"). Shown
-that four kinds of main work run only in the five-minute scheduled pass, the
-owner decided at 04:34 UTC "stop using a scheduled job for attachment conversion
-too" and at 04:39 UTC to move items A-1 to A-4 below, starting on 2026-12-18
-16:00 JST ("do A-1 to A-4, if they are still left by then"), adding
+Status: accepted by the owner on 2026-12-12 (amended 2026-12-31; see
+[Amendment (2026-12-31)](#amendment-2026-12-31)). At 04:27 UTC the owner asked
+why link downloads were proposed as a scheduled job ("why scheduled job?").
+Shown that four kinds of main work run only in the five-minute scheduled pass,
+the owner decided at 04:34 UTC "stop using a scheduled job for attachment
+conversion too" and at 04:39 UTC to move items A-1 to A-4 below, starting on
+2026-12-18 16:00 JST ("do A-1 to A-4, if they are still left by then"), adding
 "conversion covers all live mail". Item A-5, the routing shadow replay, was
 removed separately before this record. Step names, placement, retries and which
 scheduled passes stay as repairs were chosen by agents and are not confirmed by
-the owner. Not implemented yet.
-Since 2026-12-24 ([ADR 0029](0029-start-live-mail-near-the-catalog.md)) a
-Durable Object runs a new mail's first steps before the Workflow starts. The
-Workflow still does all of a mail's work and repeats what was not finished.
+the owner. Not implemented yet. Since 2026-12-24
+([ADR 0029](0029-start-live-mail-near-the-catalog.md)) a Durable Object runs a
+new mail's first steps before the Workflow starts. The Workflow still does all
+of a mail's work and repeats what was not finished.
 
 Date: 2026-12-18
 
@@ -75,3 +76,14 @@ Date: 2026-12-18
 - The managed corpus (A-3) is moved but stays under its opt-in, which is off;
   turning it on is a separate owner decision.
 - The scheduled handler still runs every five minutes for repairs and timers.
+
+## Amendment (2026-12-31)
+
+On 2026-12-31 at 21:08 UTC, the owner approved retiring item A-3 (the unused
+Managed AI Search corpus step `index-managed-corpus-v1`, scheduled
+`repairManagedMailCorpus`, and `search_mail_semantic`) while the semantic
+retrieval backend (AI Search vs Vectorize vs DecisionRAG) remains undecided
+([#800](https://github.com/risu729/fumi/issues/800),
+[managed retrieval](../managed-mail-search.md)). Items A-1 (including
+`ATTACHMENT_OCR`) and A-2 remain in the receipt workflow, and A-4 remains on the
+send path.

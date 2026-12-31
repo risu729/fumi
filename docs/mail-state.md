@@ -219,8 +219,8 @@ value (`null` when it has none); `read_sms` has no `copies`.
 
 ## Searching by state
 
-`search_emails`, `search_email_ids`, `search_mail_content` and the filters of
-`search_mail_semantic` take:
+`search_emails`, `search_email_ids` and the `filters` of `search_mail_content`
+take:
 
 | Operator | Selects |
 | --- | --- |

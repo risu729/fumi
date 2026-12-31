@@ -7,7 +7,6 @@ const repair = vi.hoisted(() => ({
   processing: vi.fn(),
   attachments: vi.fn(),
   content: vi.fn(),
-  managed: vi.fn(),
   passwords: vi.fn(),
 }));
 vi.mock("../src/processing-jobs.ts", () => ({ repairProcessing: repair.processing }));
@@ -16,7 +15,6 @@ vi.mock("../src/attachment-conversion.ts", () => ({
 }));
 vi.mock("../src/attachment-passwords.ts", () => ({ resolveAttachmentPasswords: repair.passwords }));
 vi.mock("../src/content-search.ts", () => ({ repairContentSearch: repair.content }));
-vi.mock("../src/managed-mail-corpus.ts", () => ({ repairManagedMailCorpus: repair.managed }));
 
 const url = "https://mail.example.invalid/api/admin/archive/repair";
 const operator: MailPrincipal = {
@@ -25,13 +23,12 @@ const operator: MailPrincipal = {
   fromAddresses: [],
 };
 const post = () => new Request(url, { method: "POST" });
-const stages = () => [repair.processing, repair.attachments, repair.content, repair.managed];
+const stages = () => [repair.processing, repair.attachments, repair.content];
 beforeEach(() => {
   vi.resetAllMocks();
   repair.processing.mockResolvedValue({ discovered: 2, checked: 1, deferred: 1 });
   repair.attachments.mockResolvedValue({ enabled: true, processed: 2 });
   repair.content.mockResolvedValue({ indexed: 3, deferred: 0 });
-  repair.managed.mockResolvedValue({ enabled: true, processed: 2 });
   repair.passwords.mockResolvedValue(["synthetic-password-candidate"]);
 });
 describe("bounded authenticated archive repair", () => {
@@ -78,7 +75,6 @@ describe("bounded authenticated archive repair", () => {
         processing: { status: "complete", counts: { discovered: 2, checked: 1, deferred: 1 } },
         attachments: { status: "complete", counts: { processed: 2 } },
         content_search: { status: "complete", counts: { indexed: 3, deferred: 0 } },
-        managed_corpus: { status: "complete", counts: { processed: 2 } },
       },
     });
     for (const run of stages()) expect(run).toHaveBeenCalledTimes(1);
@@ -108,22 +104,18 @@ describe("bounded authenticated archive repair", () => {
       order.push("content");
       return { indexed: 1, deferred: 0 };
     });
-    repair.managed.mockImplementation(async () => {
-      order.push("managed");
-      return { enabled: true, processed: 1 };
-    });
     const response = handleArchiveRepair(post(), env, operator);
     await vi.waitFor(() => expect(repair.processing).toHaveBeenCalledTimes(1));
     expect(repair.attachments).not.toHaveBeenCalled();
     finishProcessing!({ discovered: 1, checked: 1, deferred: 0 });
     const result = await response;
-    expect(order).toEqual(["processing", "attachments", "content", "managed"]);
+    expect(order).toEqual(["processing", "attachments", "content"]);
     expect(repair.passwords).toHaveBeenCalledWith(env, hint);
     expect(await result.text()).not.toMatch(/must-not-escape|synthetic-password-candidate/);
   });
   it("continues independent stages after failures and discards private exception text", async () => {
     repair.processing.mockRejectedValue(new Error("private-processing-key"));
-    repair.managed.mockRejectedValue(new Error("private-provider-detail"));
+    repair.content.mockRejectedValue(new Error("private-provider-detail"));
     const response = await handleArchiveRepair(post(), env, operator);
     expect(response.status).toBe(200);
     const text = await response.text();
@@ -137,11 +129,10 @@ describe("bounded authenticated archive repair", () => {
           error: { code: "archive_processing_repair_failed" },
         },
         attachments: { status: "complete", counts: { processed: 2 } },
-        content_search: { status: "complete", counts: { indexed: 3, deferred: 0 } },
-        managed_corpus: {
+        content_search: {
           status: "failed",
           counts: {},
-          error: { code: "archive_managed_corpus_repair_failed" },
+          error: { code: "archive_content_search_repair_failed" },
         },
       },
     });
@@ -149,17 +140,12 @@ describe("bounded authenticated archive repair", () => {
   });
   it("reports disabled optional backends while processing and local indexing still run", async () => {
     repair.attachments.mockResolvedValue({ enabled: false, processed: 0 });
-    repair.managed.mockResolvedValue({ enabled: false, processed: 0 });
     const result = (await (await handleArchiveRepair(post(), env, operator)).json()) as {
       status: string;
       stages: Record<string, { status: string; counts: unknown }>;
     };
     expect(result.status).toBe("complete");
     expect(result.stages["attachments"]).toEqual({ status: "disabled", counts: { processed: 0 } });
-    expect(result.stages["managed_corpus"]).toEqual({
-      status: "disabled",
-      counts: { processed: 0 },
-    });
     expect(repair.processing).toHaveBeenCalledTimes(1);
     expect(repair.content).toHaveBeenCalledTimes(1);
   });

@@ -1,10 +1,10 @@
 # Roadmap
 
-Status: capture, agent mail, historical import, attachment
-conversion/decryption, managed retrieval and configurable routing are
-implemented. Lexical retrieval and a bounded semantic/hybrid source-citation
-sample are verified in production; historical backfill stopped on 2026-11-12
-after 4,810 messages and moves to Google Takeout
+Status: capture, agent mail, historical import, attachment conversion/decryption
+and configurable routing are implemented. Lexical retrieval is verified in
+production (the optional managed AI Search adapter was retired on 2026-12-31 at
+21:08 UTC in [#800](https://github.com/risu729/fumi/issues/800)); historical
+backfill stopped on 2026-11-12 after 4,810 messages and moves to Google Takeout
 ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)). Checked items
 describe completed implementation or preparation; production acceptance is
 separate. Unchecked items remain future work.
@@ -200,13 +200,17 @@ alone do not establish production delivery.
       excerpts. This uses an administrator-targeted fixture corpus and does not
       establish whole-archive coverage or general retrieval quality.
 - [ ] Compare AI Search with explicit D1/Vectorize indexing on Japanese mail,
-      exact numbers, sender/date constraints and attachment-heavy questions.
+      exact numbers, sender/date constraints and attachment-heavy questions. The
+      unused Managed AI Search adapter was removed on 2026-12-31 at 21:08 UTC
+      ([#800](https://github.com/risu729/fumi/issues/800);
+      [managed retrieval](managed-mail-search.md)) until this comparison decides
+      the semantic retrieval backend.
 - [ ] Evaluate DecisionRAG separately against that baseline; measure recall,
       citation accuracy, incremental update cost, latency and total model cost.
 - [ ] Handle deletions/retention consistently across originals, derivatives and
       indexes; distinguish import completion from indexing completion. Import
-      status now reports per-run MIME, lexical and managed coverage separately
-      from archival completion; see
+      status now reports per-run MIME and lexical coverage separately from
+      archival completion; see
       [downstream coverage](gmail-import.md#downstream-coverage-per-run).
       Deletion and retention still need an owner policy decision.
 

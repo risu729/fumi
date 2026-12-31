@@ -24,7 +24,6 @@ import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { repairRoutingDispatch } from "./routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing-owner-repin.ts";
 import { routingRuntime } from "./routing-runtime.ts";
-import { repairManagedMailCorpus } from "./managed-mail-corpus.ts";
 import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
 import { ensurePstWorkflow } from "./pst-import.ts";
 import { repairMailIdentity } from "./mail-identity.ts";
@@ -374,13 +373,6 @@ export default {
       console.log(JSON.stringify({ event: "content_search_repair", ...search }));
     } catch {
       console.error(JSON.stringify({ event: "content_search_repair", status: "deferred" }));
-      failed = true;
-    }
-    try {
-      const corpus = await repairManagedMailCorpus(env);
-      console.log(JSON.stringify({ event: "managed_mail_corpus", ...corpus }));
-    } catch {
-      console.error(JSON.stringify({ event: "managed_mail_corpus", status: "deferred" }));
       failed = true;
     }
     try {

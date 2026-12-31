@@ -400,12 +400,12 @@ it again. A `keep_routing` attempt therefore:
   routing, owner offer, push, sign-in link, remote image or BIMI step: the mail
   is not new.
 
-Attachment conversions and semantic search follow the new `manifest_key` through
-their own repair paths: each attachment is converted again (a provider call per
-attachment). The retry route keeps an attempt's mark, so a failed re-extraction
-retried there still keeps the routing. Do not roll the Worker back past this
-change while a re-extraction is pending: an earlier Worker processes it as a new
-mail and routes it.
+Attachment conversions follow the new `manifest_key` through their own repair
+path: each attachment is converted again (a provider call per attachment). The
+retry route keeps an attempt's mark, so a failed re-extraction retried there
+still keeps the routing. Do not roll the Worker back past this change while a
+re-extraction is pending: an earlier Worker processes it as a new mail and
+routes it.
 
 ## Production rollout
 
