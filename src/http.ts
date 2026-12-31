@@ -7,11 +7,6 @@ import { MailReadError, readAttachmentConversion } from "./mail-read.ts";
 import { gmailImportRuntime, handleGmailImport } from "./gmail-import-http.ts";
 import { CONNECTOR_STAGE_PATH, handleConnectorStage } from "./gmail-connector-stage.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
-import {
-  handleLinkSelectionCompare,
-  LINK_SELECTION_COMPARE_PATH,
-} from "./link-selection-compare.ts";
-import { handleRoutingCompare, ROUTING_COMPARE_PATH } from "./routing-compare.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./attachment-download.ts";
@@ -19,10 +14,6 @@ import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./principal.ts";
-import {
-  CLAUDE_CREDENTIAL_CHECK_PATH,
-  handleClaudeCredentialCheck,
-} from "./claude-credential-check.ts";
 import { MAIL_LIVE_PATH, notifyMailLive, notifyMailLiveLater, openMailLive } from "./mail-live.ts";
 
 type App = { Bindings: Env };
@@ -153,15 +144,6 @@ app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, async (c) => {
   if (c.req.method === "POST" && response.ok) notifyMailLiveLater(c.env);
   return response;
 });
-app.all(CLAUDE_CREDENTIAL_CHECK_PATH, sameOrigin, accessJwt, (c) =>
-  handleClaudeCredentialCheck(c.req.raw, c.env, c.var.principal),
-);
-app.all(LINK_SELECTION_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
-  handleLinkSelectionCompare(c.req.raw, c.env, c.var.principal),
-);
-app.all(ROUTING_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
-  handleRoutingCompare(c.req.raw, c.env, c.var.principal),
-);
 app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
   const principal = c.var.principal;
   if (!principal.scopes.includes("mail:import")) throw new HttpError(403, "forbidden");

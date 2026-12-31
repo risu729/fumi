@@ -1,8 +1,6 @@
 /**
- * How fumi's calls to Claude are authenticated: with the stored API key, or through
- * Cloudflare's federated credential binding, which adds a short-lived token outside the
- * Worker (docs/anthropic-federation.md). The configuration names one of them. The other is
- * never tried after a failure.
+ * How fumi's calls to Claude are authenticated: through Cloudflare's federated credential
+ * binding, which adds a short-lived token outside the Worker (docs/anthropic-federation.md).
  */
 import { abortable } from "./model-request.ts";
 
@@ -14,17 +12,13 @@ export interface ClaudeBinding {
 declare global {
   namespace Cloudflare {
     interface Env {
-      ROUTING_ANTHROPIC_API_KEY?: string;
       /** Only in a build with `FUMI_ANTHROPIC_FEDERATION`. */
       CLAUDE?: ClaudeBinding;
-      CLAUDE_CREDENTIAL?: "key" | "binding";
     }
   }
 }
 export interface ClaudeEnvironment {
-  ROUTING_ANTHROPIC_API_KEY?: string;
   CLAUDE?: ClaudeBinding;
-  CLAUDE_CREDENTIAL?: string;
 }
 
 /** Sends a request with the credential, which the caller never sees. */
@@ -91,21 +85,7 @@ function boundFetch(binding: ClaudeBinding): ClaudeFetch {
   };
 }
 
-function keyFetch(key: string, send: typeof fetch): ClaudeFetch {
-  return (url, init) => {
-    const headers = new Headers(init.headers);
-    headers.set("x-api-key", key);
-    return send(url, { ...init, headers });
-  };
-}
-
-/** The configured credential, or null when there is none or its name is unknown. Without a
- * name it is the key. `send` replaces `fetch` in tests. */
-export function claudeFetch(
-  env: ClaudeEnvironment,
-  send: typeof fetch = fetch,
-): ClaudeFetch | null {
-  if (env.CLAUDE_CREDENTIAL === "binding") return env.CLAUDE ? boundFetch(env.CLAUDE) : null;
-  if ((env.CLAUDE_CREDENTIAL ?? "key") !== "key") return null;
-  return env.ROUTING_ANTHROPIC_API_KEY ? keyFetch(env.ROUTING_ANTHROPIC_API_KEY, send) : null;
+/** The configured federated credential binding, or null when absent. */
+export function claudeFetch(env: ClaudeEnvironment): ClaudeFetch | null {
+  return env.CLAUDE ? boundFetch(env.CLAUDE) : null;
 }

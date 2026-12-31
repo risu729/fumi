@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   gateRoutingNotification,
-  resolveRoutingPolicy,
+  resolveRoutingPolicy as resolvePolicy,
   type PolicySource,
 } from "../src/routing-policy.ts";
 import { handleRoutingPolicy } from "../src/routing-policy-http.ts";
@@ -33,11 +33,20 @@ const output = (value: unknown = review) =>
     stop_reason: "end_turn",
     content: [{ type: "text", text: JSON.stringify(value) }],
   });
-const modelEnv = () => ({ ...env, ROUTING_ANTHROPIC_API_KEY: "synthetic-test-key" });
-function withoutCredential() {
-  const settings: Parameters<typeof resolveRoutingPolicy>[0] = modelEnv();
-  delete settings.ROUTING_ANTHROPIC_API_KEY;
-  return settings;
+const withModel = Symbol("withModel");
+type TestPolicyEnv = Parameters<typeof resolvePolicy>[0] & { [withModel]?: true };
+const modelEnv = (): TestPolicyEnv => ({ ...env, [withModel]: true });
+const withoutCredential = (): TestPolicyEnv => ({ ...env });
+function resolveRoutingPolicy(
+  settings: TestPolicyEnv,
+  input: PolicySource,
+  runtime: { fetch?: typeof fetch; now?: () => number } = {},
+) {
+  const bound =
+    settings[withModel] && runtime.fetch
+      ? { ...settings, CLAUDE: { fetch: runtime.fetch } }
+      : settings;
+  return resolvePolicy(bound, input, runtime.now ? { now: runtime.now } : {});
 }
 async function source(
   id = "synthetic-one",
@@ -352,7 +361,6 @@ describe("bounded private routing policy in workerd", () => {
       "SELECT result_json FROM routing_classifications",
     ).first<{ result_json: string }>();
     expect(row?.result_json).not.toContain("Synthetic request");
-    expect(row?.result_json).not.toContain("synthetic-test-key");
     // A decision stored before ADR 0017 is read by its new name.
     for (const [stored, outcome] of [
       ["review", "notify"],
@@ -1333,11 +1341,9 @@ describe("bounded private routing policy in workerd", () => {
         .mockResolvedValueOnce(output(spam))
         .mockRejectedValueOnce(new Error("anthropic_exchange_denied: synthetic"));
       expect(
-        await resolveRoutingPolicy(
-          { ...env, CLAUDE: { fetch: answer }, CLAUDE_CREDENTIAL: "binding" },
-          await source("refused"),
-          { now: () => now },
-        ),
+        await resolveRoutingPolicy({ ...env, CLAUDE: { fetch: answer } }, await source("refused"), {
+          now: () => now,
+        }),
       ).toEqual({ ...left, evidenceCode: "model_close_check_failed", spam: true });
       expect(answer).toHaveBeenCalledTimes(2);
       expect(await calls()).toBe(1);

@@ -1,6 +1,8 @@
 # ADR 0027: Call Claude without a stored key
 
-Status: accepted. The owner said on 2026-12-23 at 19:22 UTC to carry
+Status: accepted (amended 2026-12-31; see
+[Amendment (2026-12-31)](#amendment-2026-12-31)). The owner said on 2026-12-23
+at 19:22 UTC to carry
 [issue 520](https://github.com/risu729/fumi/issues/520) on from the prototype to
 completion ("please carry on further, to completion"). The design below is an
 agent choice within that. Implemented: production uses the binding, and the
@@ -55,3 +57,14 @@ through it unchanged, and what a real use has to handle.
 - After the key is deleted, going back needs a new key.
 - A deleted and recreated Worker has another ID, and needs a new rule. A renamed
   one keeps its ID.
+
+## Amendment (2026-12-31)
+
+With production running exclusively on the `CLAUDE` federated credential binding
+since 2026-12-25 and no stored key since 2026-12-26, the owner approved on
+2026-12-31 at 20:15 UTC removing the retired `ROUTING_ANTHROPIC_API_KEY`
+fallback, the `CLAUDE_CREDENTIAL` switch, and the temporary
+`POST /api/admin/claude-credential/check` probe
+([issue 795](https://github.com/risu729/fumi/issues/795)). `claudeFetch` now
+uses `env.CLAUDE` directly and fails closed with `model_not_configured` when the
+binding is absent.

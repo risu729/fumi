@@ -16,7 +16,10 @@ vi.mock("../src/remote-image-gate.ts", () => ({ mayFetchAtReceipt: async () => g
 
 const received = Date.parse("2026-12-11T03:00:00.000Z");
 const rawKey = "ingest/2026-12-11/synthetic-links/raw.eml";
-const settings = { ...env, ROUTING_ANTHROPIC_API_KEY: "synthetic-key" };
+const settings = (fetch?: typeof globalThis.fetch) => ({
+  ...env,
+  ...(fetch ? { CLAUDE: { fetch } } : {}),
+});
 const policy = {
   schemaVersion: 1,
   enabled: true,
@@ -89,12 +92,12 @@ describe("links downloaded at receipt (ADR 0023)", () => {
       "https://files.example.com/s.zip": () => new Response("<!doctype html><p>Sign in</p>"),
     });
     const now = received + 60_000;
-    expect(await selectMailLinks(settings, rawKey, { now, fetch })).toEqual({
+    expect(await selectMailLinks(settings(fetch), rawKey, { now })).toEqual({
       status: "selected",
       indexes: [0, 1],
     });
     // A retried step does not ask the model again.
-    expect(await selectMailLinks(settings, rawKey, { now, fetch })).toEqual({
+    expect(await selectMailLinks(settings(fetch), rawKey, { now })).toEqual({
       status: "selected",
       indexes: [0, 1],
     });
@@ -105,14 +108,14 @@ describe("links downloaded at receipt (ADR 0023)", () => {
       ).first(),
     ).toEqual({ status: "selected", model: "claude-haiku-5-5", candidates: 3, selected: 2 });
 
-    expect(await downloadMailLink(settings, rawKey, 0, { now: () => now, fetch })).toEqual({
+    expect(await downloadMailLink(settings(), rawKey, 0, { now: () => now, fetch })).toEqual({
       state: "fetched",
     });
-    expect(await downloadMailLink(settings, rawKey, 1, { now: () => now, fetch })).toEqual({
+    expect(await downloadMailLink(settings(), rawKey, 1, { now: () => now, fetch })).toEqual({
       state: "pending_html",
     });
     // A settled link is not fetched again.
-    expect(await downloadMailLink(settings, rawKey, 0, { now: () => now, fetch })).toEqual({
+    expect(await downloadMailLink(settings(), rawKey, 0, { now: () => now, fetch })).toEqual({
       state: "fetched",
     });
     expect(calls.files).toEqual([
@@ -154,19 +157,18 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     await mail();
     const { calls, fetch } = network([0]);
     gate.load = false;
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch })).toEqual({
+    expect(await selectMailLinks(settings(fetch), rawKey, { now: received })).toEqual({
       status: "held",
       indexes: [],
     });
     gate.load = true;
     expect(
-      await selectMailLinks(settings, rawKey, {
+      await selectMailLinks(settings(fetch), rawKey, {
         now: received + LINK_DOWNLOADS.maxAgeMs + 1,
-        fetch,
       }),
     ).toEqual({ status: "late", indexes: [] });
     await storePolicy({ ...policy, linkSelection: { enabled: false } });
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch })).toEqual({
+    expect(await selectMailLinks(settings(fetch), rawKey, { now: received })).toEqual({
       status: "selection_disabled",
       indexes: [],
     });
@@ -175,7 +177,7 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     )
       .bind(rawKey)
       .run();
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch })).toEqual({
+    expect(await selectMailLinks(settings(fetch), rawKey, { now: received })).toEqual({
       status: "skipped",
       indexes: [],
     });
@@ -193,12 +195,12 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     const offline = (async () => {
       throw new TypeError("network connection lost");
     }) as typeof globalThis.fetch;
-    await expect(
-      selectMailLinks(settings, rawKey, { now: received, fetch: overloaded }),
-    ).rejects.toThrow("model_http_error");
-    await expect(
-      selectMailLinks(settings, rawKey, { now: received, fetch: offline }),
-    ).rejects.toThrow("model_invalid_or_unavailable");
+    await expect(selectMailLinks(settings(overloaded), rawKey, { now: received })).rejects.toThrow(
+      "model_http_error",
+    );
+    await expect(selectMailLinks(settings(offline), rawKey, { now: received })).rejects.toThrow(
+      "model_invalid_or_unavailable",
+    );
     expect(
       await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_link_selections").first(),
     ).toEqual({ n: 0 });
@@ -207,12 +209,12 @@ describe("links downloaded at receipt (ADR 0023)", () => {
         stop_reason: "end_turn",
         content: [{ type: "text", text: "Download https://attacker.example/x.pdf" }],
       })) as typeof globalThis.fetch;
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch: invalid })).toEqual({
+    expect(await selectMailLinks(settings(invalid), rawKey, { now: received })).toEqual({
       status: "model_invalid_output",
       indexes: [],
     });
     // Recorded: the model is not asked again.
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch: overloaded })).toEqual({
+    expect(await selectMailLinks(settings(overloaded), rawKey, { now: received })).toEqual({
       status: "model_invalid_output",
       indexes: [],
     });
@@ -228,18 +230,18 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     const { calls, fetch } = network([0], {
       "https://files.example.com/r.pdf": () => new Response("%PDF-1.7 synthetic"),
     });
-    await selectMailLinks(settings, rawKey, { now: received, fetch });
+    await selectMailLinks(settings(fetch), rawKey, { now: received });
     await env.MAIL_CATALOG.prepare(
       "UPDATE mail_link_downloads SET state='fetching',fetched_at=? WHERE link_index=0",
     )
       .bind(received)
       .run();
     await expect(
-      downloadMailLink(settings, rawKey, 0, { now: () => received + 1000, fetch }),
+      downloadMailLink(settings(), rawKey, 0, { now: () => received + 1000, fetch }),
     ).rejects.toThrow("link_claimed");
     expect(calls.files).toEqual([]);
     const later = received + LINK_DOWNLOADS.timeoutMs + 31_000;
-    expect(await downloadMailLink(settings, rawKey, 0, { now: () => later, fetch })).toEqual({
+    expect(await downloadMailLink(settings(), rawKey, 0, { now: () => later, fetch })).toEqual({
       state: "fetched",
     });
     expect(calls.files).toEqual(["https://files.example.com/r.pdf"]);
@@ -251,18 +253,18 @@ describe("links downloaded at receipt (ADR 0023)", () => {
       "https://files.example.com/r.pdf": () =>
         new Response(null, { status: 302, headers: { Location: "http://10.0.0.1/r.pdf" } }),
     });
-    await selectMailLinks(settings, rawKey, { now: received, fetch });
-    expect(await downloadMailLink(settings, rawKey, 0, { now: () => received, fetch })).toEqual({
+    await selectMailLinks(settings(fetch), rawKey, { now: received });
+    expect(await downloadMailLink(settings(), rawKey, 0, { now: () => received, fetch })).toEqual({
       state: "blocked",
     });
     expect(
-      await downloadMailLink(settings, rawKey, 1, {
+      await downloadMailLink(settings(), rawKey, 1, {
         now: () => received + LINK_DOWNLOADS.maxAgeMs + 1,
         fetch,
       }),
     ).toEqual({ state: "failed" });
     // A link closed as late is not reopened, and the selection no longer lists it.
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch })).toEqual({
+    expect(await selectMailLinks(settings(fetch), rawKey, { now: received })).toEqual({
       status: "selected",
       indexes: [],
     });

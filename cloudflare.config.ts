@@ -101,10 +101,7 @@ export default defineConfig({
       ...(searchInstance
         ? { MANAGED_MAIL_SEARCH: bindings.aiSearch({ name: searchInstance }) }
         : {}),
-      // Claude without a stored key (docs/anthropic-federation.md). CLAUDE_CREDENTIAL
-      // names what real mail uses, "binding" or "key". It is set in every build, so that
-      // one without the federation cannot fall back to the key.
-      CLAUDE_CREDENTIAL: bindings.text("binding"),
+      // Claude without a stored key (docs/anthropic-federation.md).
       ...(federation
         ? { CLAUDE: bindings.federatedCredential({ provider: "anthropic", ...federation }) }
         : {}),

@@ -10,8 +10,8 @@ classifier's `ignore`), `allowSpamIgnore` (the switch for its spam answer,
 [second model before closing](#second-model-before-closing)) and
 [sender notes](#sender-notes)
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 11 and 12).
-The [credential](anthropic-federation.md#configuration) is a binding without a
-stored key, or the Worker secret `ROUTING_ANTHROPIC_API_KEY`. Absent, disabled
+The [credential](anthropic-federation.md#configuration) is the `CLAUDE`
+federated credential binding (no stored API key). Absent, disabled
 or invalid configuration holds unresolved mail without calling a provider; with
 an enabled policy and no credential the mail is
 [notified as a failure](#mail-the-classifier-cannot-judge) an hour later.
@@ -23,7 +23,7 @@ an optional `closeCheckModel` (absent when there is none),
 an optional `senderNotes` list (absent when there are none), plus an optional
 `linkSelection: { "enabled": boolean }` that routing ignores and that only
 [link selection](link-downloads.md#implemented-model-selection) reads. Link
-selection uses the same `model` and key whatever `enabled` says, and its calls
+selection uses the same `CLAUDE` binding whatever `enabled` says, and its calls
 are not counted in `maxCallsPerDay`; it is off unless `linkSelection.enabled` is
 `true`. Because the classification cache is keyed by the policy object's
 SHA-256, changing that field also stops reuse of earlier classifications.
@@ -568,63 +568,11 @@ establish safety for arbitrary mail.
 The owner chose on 2026-12-24 at 04:05 UTC to try the proposals without changing
 what production does. The trial replayed stored live mail instead of running
 beside new mail, so that it could be compared with what later happened to each
-mail. The route stays for trying another model or instructions.
-
-`POST /api/admin/routing-compare` (`src/routing-compare.ts`), behind Access with
-the `mail:routing` scope, takes up to 10 live mails and 3 models with the
-instructions to try:
-
-```json
-{
-  "mailIds": ["mail_…"],
-  "models": ["claude-haiku-5-5"],
-  "instructions": "Close only mail that …",
-  "senderNotes": []
-}
-```
-
-With `"policy": "live"` and no `senderNotes`, each model answers the
-classifier's own question under the live policy, and the response holds the
-`outcome` and `evidence_code` its answer would give, with the time but no
-tokens. Each model has 20 seconds, more than a second model gets live. That
-tries another model, such as a [second model](#second-model-before-closing),
-before it is set. `instructions` beside it replace the live policy's own while
-its sender notes and switches stay, which tries a change of the prompt before
-`update_routing_policy`. Each answer is one model's own: list `closeCheckModel`
-in `models` too, and count mail as closed only when both answer `ignore`. Only
-this form also takes `smsIds` (`sms_…`, which need the `sms:read` scope), with
-or without `mailIds` and at most 10 together; their answers are in `sms`, by
-`sms_id`:
-
-```json
-{
-  "smsIds": ["sms_…"],
-  "models": ["claude-haiku-5-5"],
-  "policy": "live",
-  "instructions": "Judge \"today\" in JST …"
-}
-```
-
-With `instructions` alone, each model reads what the classifier would have read
-(the same body, bounds, `fumiChecks` and matching of sender notes, with the
-receive time as the evaluation time) and answers with one decision and one of
-its reasons:
-
-| Decision | Reasons |
-| --- | --- |
-| `notify_now` | `security`, `deadline`, `schedule`, `payment`, `reply` |
-| `leave_for_sweep` | `action`, `information`, `offer` |
-| `close_no_action` | `promotion`, `acknowledgement`, `routine_notice`, `sender_note`, `spam` |
-| `insufficient_information` | `ambiguous_action`, `missing_fact` |
-
-The response holds, per mail and model, the decision and reason, or a fixed
-code, with the time and tokens taken; never the mail or the model's text. A
-reason of another decision is `model_invalid_answer`. The route decides nothing:
-it reads no stored classifications, and writes no
-classification, job, mail state, notification or model budget. Only the
-sender-signal cache of rules (`routing_auth_domains`) can gain or refresh a row.
-Its calls are billed to the classifier's credential and are not counted in
-`maxCallsPerDay`, so the operator bounds the run.
+mail. On 2026-12-31 at 20:15 UTC
+([issue 795](https://github.com/risu729/fumi/issues/795)), the owner approved
+retiring the temporary `POST /api/admin/routing-compare` route from the
+production Worker; future prompt/model A/B comparisons run offline against
+historical fixtures. The 2026-12-24 trial evidence is preserved below.
 
 #### Result, 2026-12-24
 

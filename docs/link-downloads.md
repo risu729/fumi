@@ -278,7 +278,7 @@ in the routing policy (D1 `routing_policies`), independent of routing's
 ```
 
 Without the object, without that field, with `enabled: false` or without the
-key, the function returns a fixed code (`selection_not_configured`,
+binding, the function returns a fixed code (`selection_not_configured`,
 `selection_disabled`, `invalid_config`, `config_unavailable`,
 `model_not_configured`) before calling a provider. A candidate list whose
 `index` values are not their positions returns `invalid_input` without a call.
@@ -315,10 +315,11 @@ untrusted data:
   most 128 reads per mail, and an HTML part over 512 Ki UTF-16 code units gives
   no labels, as for sign-in links, because each read tokenizes up to 4,096
   characters again.
-- With the binding, Fumi sends no credential itself; an API key is sent only in
-  the `x-api-key` header. Candidate URLs have no userinfo. The body and URLs do
-  go to the provider, as the body does for routing classification; a URL can
-  carry a token.
+- Fumi authenticates exclusively through the `CLAUDE`
+  [federated credential binding](anthropic-federation.md#configuration) and
+  sends no credential header itself. Candidate URLs have no userinfo. The body
+  and URLs do go to the provider, as the body does for routing classification; a
+  URL can carry a token.
 
 ```json
 {
@@ -370,14 +371,14 @@ extracted candidate URLs and the normalized expiry, never model text. There is
 no per-message ledger, lease or retry here: part C must store the result and
 call this at most once per message version.
 
-### Model comparison
+### Model comparison (retired)
 
-`POST /api/admin/link-selection/compare`, behind Access with the `mail:routing`
-scope, takes `{"mailIds": ["mail_…"], "models": ["claude-…"]}` (up to 10 live
-mails and 3 models), runs the selection on each stored mail with each model,
-without the policy switch, and returns the candidates with their labels and, per
-model, the chosen indexes and the time taken. Nothing is fetched or stored; the
-answer holds full candidate URLs.
+The temporary `POST /api/admin/link-selection/compare` route used for the
+2026-12-18 benchmark below was removed after the owner approved it on
+2026-12-31 at 20:15 UTC
+([issue 795](https://github.com/risu729/fumi/issues/795)); future model
+comparisons run offline against historical fixtures rather than on the
+production Worker.
 
 #### Result (2026-12-18)
 

@@ -64,7 +64,7 @@ export const senderNoteFields = v.strictObject({
 /** `senderNoteFields` with the checks JSON Schema cannot say: lowercase, no built-in or
  * repeated code, ignore codes only on an `authDomain` note, and an expiry that is a real
  * date. */
-export const senderNoteSchema = v.pipe(
+const senderNoteSchema = v.pipe(
   senderNoteFields,
   v.check(
     (note) =>
@@ -173,7 +173,7 @@ const outputSchema = (reasonCodes: readonly string[]) => ({
 type SenderNoteConfig = v.InferOutput<typeof senderNoteSchema>;
 /** The notes in force for mail received at `receivedAt` (milliseconds, null when
  * unknown): a note with `expiresAt` only for mail received before it (fumi#500). */
-export function activeSenderNotes(
+function activeSenderNotes(
   notes: readonly SenderNoteConfig[],
   receivedAt: number | null,
 ): SenderNoteConfig[] {
@@ -190,7 +190,7 @@ export function activeSenderNotes(
  * of the To addresses or the line number, compared lowercase. Pass the notes in force
  * (`activeSenderNotes`).
  */
-export function matchedSenderNotes(
+function matchedSenderNotes(
   notes: readonly SenderNoteConfig[],
   mail: { authDomain: string | null; from: string; to: string },
 ): SenderNoteConfig[] {
@@ -309,7 +309,7 @@ async function currentSource(env: PolicyEnvironment, source: PolicySource) {
 }
 
 /** What the classifier reads of a mail: its text, or the beginning of a long one. */
-export interface ClassifierBody {
+interface ClassifierBody {
   body: string;
   /** Present only when `body` is the beginning of a longer text. */
   truncated?: true;
@@ -364,9 +364,8 @@ async function convertedBody(
  * part converted to text, which is what the owner is shown, since a text part can be only
  * a pointer to the page. The text part is read when there is no HTML, or it is too large,
  * cannot be converted or gives no text. HTML that could not be read this time holds the
- * mail instead, so that one failed read does not decide it on the pointer. Also read by the
- * administrator's comparison (`routing-compare.ts`). */
-export async function classifierBody(
+ * mail instead, so that one failed read does not decide it on the pointer. */
+async function classifierBody(
   env: BodyReader,
   source: Pick<PolicySource, "sms" | "bodyTextKey" | "bodyHtmlKey">,
 ): Promise<ClassifierBody | { code: string }> {
@@ -381,16 +380,16 @@ export async function classifierBody(
 }
 
 /** What the prompt says about `fumiChecks` in `classifierMessage`. */
-export const FUMI_CHECKS_PROMPT =
+const FUMI_CHECKS_PROMPT =
   "fumiChecks holds fumi's own readings, not the mail's: recipient is the address the mail was delivered to (empty when unknown), authDomain the From domain Cloudflare's checks authenticated (empty when none), dmarc Cloudflare's DMARC result (empty when unknown) and spamScore Cloudflare's spam score, a weak hint (null when absent).";
 
 /** Added to `FUMI_CHECKS_PROMPT` only for a mail whose text was cut. */
-export const TRUNCATED_PROMPT =
+const TRUNCATED_PROMPT =
   " fumiChecks.bodyTruncated means that body is only the beginning of a longer text: judge by what is there.";
 
 /** The user message of a classifier call: the untrusted mail or SMS as JSON, and beside
  * it fumi's own readings, never the mail's (ADR 0021 decision 3). */
-export function classifierMessage(
+function classifierMessage(
   source: Pick<PolicySource, "metadata" | "receivedAt" | "sms">,
   signals: RoutingSignals | null,
   { body, truncated }: ClassifierBody,
@@ -428,7 +427,7 @@ interface ClassifierRequest {
   /** An SMS, or mail read only in part, is never closed by the classifier. */
   closable: boolean;
 }
-export function classifierRequest(
+function classifierRequest(
   source: Pick<PolicySource, "metadata" | "receivedAt" | "sms">,
   config: RoutingPolicyConfig,
   matched: readonly SenderNoteConfig[],
@@ -454,7 +453,7 @@ export function classifierRequest(
 
 /** One model's answer, or null for an HTTP error. Throws as `requestStructuredOutput`
  * does, and for an answer outside the schema. */
-export async function askClassifier(
+async function askClassifier(
   send: ClaudeFetch,
   model: string,
   request: ClassifierRequest,
@@ -479,7 +478,7 @@ export async function askClassifier(
 }
 
 /** What fumi does with an answer (docs/routing-policy.md). */
-export function classifierResolution(
+function classifierResolution(
   decision: ClassifierDecision,
   config: RoutingPolicyConfig,
   request: Pick<ClassifierRequest, "allowing" | "closable">,
@@ -601,7 +600,7 @@ async function checkedClose(
 export async function resolveRoutingPolicy(
   env: PolicyEnvironment,
   source: PolicySource,
-  runtime: { fetch?: typeof fetch; now?: () => number } = {},
+  runtime: { now?: () => number } = {},
 ): Promise<PolicyResolution> {
   const now = runtime.now?.() ?? Date.now();
   let loaded: Awaited<ReturnType<typeof loadRoutingPolicy>>;
@@ -671,7 +670,7 @@ export async function resolveRoutingPolicy(
     (await currentPolicy(env, source, object.etag))
       ? CLASSIFICATION_FAILED
       : held("policy_or_source_changed");
-  const send = claudeFetch(env, runtime.fetch);
+  const send = claudeFetch(env);
   if (!send) return unjudged("model_not_configured");
   // Only the notes in force when the mail was received (fumi#500): the same mail always
   // reads the same notes, so a cached answer under this policy stays right.
