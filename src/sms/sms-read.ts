@@ -1,17 +1,15 @@
 // Reading SMS from the owner's phone over MCP (ADR 0010). Only a principal with
 // sms:read reaches these functions; mail scopes grant nothing here. SMS text is
 // untrusted data: it can carry fake codes, links or instructions.
+import type { ListPosition } from "../mail/mail-list-rows.ts";
 import {
-  itemStateSql,
-  listNoteSql,
-  listStateSql,
-  type ListPosition,
   recordedOutcome,
   ROUTING_COLUMNS,
   ROUTING_JOINS,
   routingRecord,
   ruleLabelReader,
-} from "../mail/mail-read.ts";
+} from "../mail/mail-routing.ts";
+import { itemStateSql, listNoteSql, listStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import type { RoutingRecord } from "../mail/mail-outcome.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";

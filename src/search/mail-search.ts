@@ -1,0 +1,459 @@
+// The metadata search over archived mail and fumi-sent mail.
+import {
+  collapsedSql,
+  MAIL_JOINS,
+  type MailRow,
+  mailSummary,
+  NEWEST_FIRST,
+  requireRead,
+} from "../mail/mail-rows.ts";
+import { archiveFilterSql, parseSearchFilters, sentFilterSql } from "./query-parser.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import {
+  inboundMessageId,
+  type MailReadEnvironment,
+  SENT_STATES,
+  SENT_STATES_SQL,
+  SENT_TIME_SQL,
+} from "../shared/mail-record.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
+import type { SearchState } from "../shared/search-values.ts";
+
+export interface SearchArgs {
+  archive_source?: "all" | "gmail" | "email_routing" | "mailbox_export" | undefined;
+  query?: string | undefined;
+  max_results?: number | undefined;
+  next_page_token?: string | undefined;
+  label_ids?: string[] | null | undefined;
+  expand_copies?: boolean | undefined;
+}
+
+interface Cursor {
+  /** 2 since fumi-sent mail joined the search; earlier tokens are rejected. */
+  version: 2;
+  snapshot: number;
+  /** mail_identity rowid snapshot; copy groups are fixed for the whole traversal. */
+  groups: number;
+  /** The largest outbound_operations rowid of this principal when the search started. */
+  sent: number;
+  /** Order key of the last result: its time as an ISO string ('' for none) and public ID. */
+  beforeTime: string;
+  beforeId: string;
+  query: string;
+}
+
+function encodeCursor(cursor: Cursor) {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(cursor))));
+}
+
+function decodeCursor(value: string): Cursor {
+  try {
+    const cursor = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+        Uint8Array.from(atob(value), (character) => character.charCodeAt(0)),
+      ),
+    ) as Cursor;
+    if (
+      cursor.version !== 2 ||
+      [cursor.snapshot, cursor.groups, cursor.sent].some(
+        (rowid) => !Number.isSafeInteger(rowid) || rowid < 0,
+      ) ||
+      typeof cursor.beforeTime !== "string" ||
+      typeof cursor.beforeId !== "string" ||
+      !/^(?:mail|sent)_/.test(cursor.beforeId) ||
+      typeof cursor.query !== "string"
+    )
+      throw new Error();
+    return cursor;
+  } catch {
+    throw new MailReadError("invalid_page_token");
+  }
+}
+
+/**
+ * The largest created_at whose ISO time can sort at or before a token time. ISO times of
+ * created_at grow with it, so a time toISOString() writes maps to its millisecond, and ''
+ * (an archive row without a time) sorts after every send. Any other string gets no bound.
+ */
+function sentTimeBound(time: string) {
+  if (time === "") return -1;
+  const milliseconds = Date.parse(time);
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === time
+    ? milliseconds
+    : Number.MAX_SAFE_INTEGER;
+}
+
+interface SentRow {
+  operation_id: string;
+  state: string;
+  created_at: number;
+  sort_time: string;
+  from_address: string;
+  subject: string | null;
+  recipients_json: string;
+}
+
+function sentSummary(row: SentRow, collapsed: boolean) {
+  const id = `sent_${row.operation_id}`;
+  const recipients = JSON.parse(row.recipients_json) as [string, string][];
+  return {
+    id,
+    thread_id: id,
+    label_ids: ["SENT"],
+    state: row.state === "submitting" ? "unknown" : row.state,
+    operation_id: row.operation_id,
+    created_at: row.created_at,
+    metadata: {
+      subject: row.subject,
+      from_address: row.from_address,
+      to: recipients.filter(([kind]) => kind === "to").map(([, address]) => address),
+      cc: recipients.filter(([kind]) => kind === "cc").map(([, address]) => address),
+    },
+    // A sent record is never grouped with archived copies (ADR 0004 groups originals).
+    ...(collapsed ? { group_id: null, copies: 1 } : {}),
+  };
+}
+
+async function searchSentMail(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  filters: { clauses: string[]; values: (string | number)[] },
+  snapshot: number,
+  cursor: Cursor | null,
+  limit: number,
+) {
+  const clauses = ["o.principal_id=?", "o.rowid<=?", SENT_STATES_SQL, ...filters.clauses];
+  const values: (string | number)[] = [principal.id, snapshot, ...filters.values];
+  if (cursor) {
+    // The bound lets the index start at the token's position instead of scanning every
+    // newer send of the principal; the ISO comparison keeps the exact merged order.
+    clauses.push(
+      `o.created_at<=? AND (${SENT_TIME_SQL}<? OR (${SENT_TIME_SQL}=? AND 'sent_'||o.operation_id<?))`,
+    );
+    values.push(
+      sentTimeBound(cursor.beforeTime),
+      cursor.beforeTime,
+      cursor.beforeTime,
+      cursor.beforeId,
+    );
+  }
+  const [page, unavailable] = await env.MAIL_CATALOG.batch([
+    env.MAIL_CATALOG.prepare(
+      `SELECT o.operation_id,o.state,o.created_at,${SENT_TIME_SQL} AS sort_time,o.from_address,o.subject,
+       (SELECT json_group_array(json_array(r.kind,r.address)) FROM outbound_recipients r
+         WHERE r.operation_id=o.operation_id AND r.kind IN ('to','cc')) AS recipients_json
+       FROM outbound_operations o WHERE ${clauses.join(" AND ")}
+       ORDER BY o.created_at DESC,o.operation_id DESC LIMIT ?`,
+    ).bind(...values, limit + 1),
+    env.MAIL_CATALOG.prepare(
+      `SELECT COUNT(*) AS count FROM outbound_operations o
+       WHERE o.principal_id=? AND o.rowid<=? AND ${SENT_STATES_SQL}
+       AND (o.attachment_count IS NULL OR o.attachment_count<0)`,
+    ).bind(principal.id, snapshot),
+  ]);
+  return {
+    rows: page!.results as SentRow[],
+    unavailable: (unavailable!.results[0] as { count: number }).count,
+  };
+}
+
+/** Walk sizes as multiples of limit + 1. Past the last, one statement collapses everything. */
+const WALK_WINDOWS = [4, 32];
+
+interface ArchivePage {
+  /** The index the walk follows: the page order, or the page order within one source kind. */
+  index: "archive_sources_search_order" | "archive_sources_search_kind_order";
+  /** Filters over `s`, `e` and `g`, and their values starting with the archive snapshot. */
+  where: string;
+  values: (string | number)[];
+  /** The walk's source kind and the bounds of the order key that the filters and the
+   * cursor imply. */
+  range: string[];
+  rangeValues: string[];
+  /** The cursor condition and its values; empty on the first page. */
+  after: string;
+  afterValues: string[];
+  groups: number;
+  expand: boolean;
+  limit: number;
+  /** Collapse the matching originals at once, without a walk: for filters that select
+   * few rows through their own index (a Message-ID, kept mail). */
+  direct?: boolean;
+}
+
+interface WalkedRow {
+  time: string;
+  external_id: string;
+  raw_key: string;
+  group_id: string | null;
+}
+
+/**
+ * The archive rows of one search page: the first limit + 1 representatives (with expand,
+ * originals) after the cursor, newest first, as collapsedSql returns them over every
+ * matching original. Collapsing all of them reads the whole archive on every page, so
+ * this walks a window of matching originals newest first from the cursor through
+ * archive_sources_search_order (with an archive_source, archive_sources_search_kind_order
+ * within that kind), then collapses only the walked originals and every
+ * original that shares an identity group_id with one, and keeps results no older than
+ * the last walked original.
+ *
+ * The result is the same. A representative after the cursor is itself a matching
+ * original, so each one at or above the last walked original was walked. A copy group
+ * with a walked member is complete in the collapse: it is either that original alone or
+ * the group_id of its identity row, and the group_id lookup ignores version, status and
+ * snapshot, so it finds a superset of the members. Its representative and `copies` are
+ * therefore the same as over the whole archive. A walk that did not fill its window
+ * reached every matching original after the cursor, so no lower bound applies. When a
+ * full window yields too few results, a larger one runs.
+ */
+async function archivePage(env: MailReadEnvironment, page: ArchivePage): Promise<MailRow[]> {
+  const collapse = async (walked: WalkedRow[] | null, last: WalkedRow | null) =>
+    (
+      await env.MAIL_CATALOG.prepare(
+        collapsedSql(
+          walked
+            ? `${page.where} AND s.raw_key IN (SELECT value FROM json_each(?)
+    UNION SELECT raw_key FROM mail_identity WHERE group_id IN (SELECT value FROM json_each(?)))`
+            : page.where,
+          NEWEST_FIRST,
+          page.expand,
+          {
+            after: [
+              page.after,
+              last
+                ? "(COALESCE(s.received_at,'') > ? OR (COALESCE(s.received_at,'') = ? AND s.external_id >= ?))"
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" AND "),
+          },
+        ),
+      )
+        .bind(
+          page.groups,
+          ...page.values,
+          ...(walked
+            ? [
+                JSON.stringify(walked.map((row) => row.raw_key)),
+                JSON.stringify([
+                  ...new Set(
+                    walked.flatMap((row) => (row.group_id === null ? [] : [row.group_id])),
+                  ),
+                ]),
+              ]
+            : []),
+          ...page.afterValues,
+          ...(last ? [last.time, last.time, last.external_id] : []),
+          page.limit + 1,
+        )
+        .all<MailRow>()
+    ).results;
+  const walk = async (window: number) =>
+    (
+      await env.MAIL_CATALOG.prepare(
+        // Without INDEXED BY, a source_kind filter (archive_source, label_ids, in:inbox)
+        // makes SQLite read every source of that kind through the primary key and sort.
+        `SELECT COALESCE(s.received_at,'') AS time,s.external_id,s.raw_key,i.group_id
+         FROM archive_sources s INDEXED BY ${page.index} ${MAIL_JOINS}
+         LEFT JOIN mail_identity i ON i.raw_key=s.raw_key
+         WHERE ${[page.where, ...page.range, ...(page.after ? [page.after] : [])].join(" AND ")}
+         ORDER BY ${NEWEST_FIRST} LIMIT ?`,
+      )
+        .bind(...page.values, ...page.rangeValues, ...page.afterValues, window)
+        .all<WalkedRow>()
+    ).results;
+  if (page.direct) return collapse(null, null);
+  for (const factor of WALK_WINDOWS) {
+    const window = factor * (page.limit + 1);
+    // oxlint-disable-next-line no-await-in-loop -- A larger walk runs only when the last fell short.
+    const walked = await walk(window);
+    if (!walked.length) return [];
+    const last = walked.length === window ? walked.at(-1)! : null;
+    // oxlint-disable-next-line no-await-in-loop -- See the walk above.
+    const rows = await collapse(walked, last);
+    if (!last || rows.length > page.limit) return rows;
+  }
+  return collapse(null, null);
+}
+
+/** Descending by time, then by public ID; the SQL order of each source agrees with it. */
+function newerFirst(a: { time: string; id: string }, b: { time: string; id: string }) {
+  if (a.time !== b.time) return a.time < b.time ? 1 : -1;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+
+export async function searchMail(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  args: SearchArgs,
+) {
+  requireRead(principal);
+  const source = args.archive_source ?? "all";
+  if (!["all", "gmail", "email_routing", "mailbox_export"].includes(source))
+    throw new MailReadError("unsupported_archive_source");
+  const labels = [...new Set(args.label_ids ?? [])].sort();
+  if (labels.length > 10 || labels.some((label) => !/^[A-Za-z0-9_-]{1,128}$/.test(label)))
+    throw new MailReadError("unsupported_label");
+  const query = args.query ?? "";
+  const filters = parseSearchFilters(query, true);
+  const parsed = archiveFilterSql(filters);
+  // fumi-sent mail is not an archive source, so naming archive sources leaves it out;
+  // its only label is SENT.
+  const sentFilters =
+    args.archive_source === undefined && labels.every((label) => label === "SENT")
+      ? sentFilterSql(filters)
+      : null;
+  const limit = args.max_results ?? 20;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
+  const cursor = args.next_page_token ? decodeCursor(args.next_page_token) : null;
+  const expand = args.expand_copies ?? false;
+  const binding = JSON.stringify([query, args.archive_source ?? null, labels, expand]);
+  if (cursor && cursor.query !== binding) throw new MailReadError("page_query_mismatch");
+  const snapshots =
+    cursor ??
+    (await env.MAIL_CATALOG.prepare(
+      `SELECT (SELECT COALESCE(MAX(rowid),0) FROM archive_sources) AS snapshot,
+       (SELECT COALESCE(MAX(rowid),0) FROM mail_identity) AS groups,
+       (SELECT COALESCE(MAX(rowid),0) FROM outbound_operations WHERE principal_id=?) AS sent`,
+    )
+      // The token is readable by its holder, so the sent snapshot is this principal's latest
+      // rowid: it moves only with this principal's own sends, never with other principals'.
+      .bind(principal.id)
+      .first<{ snapshot: number; groups: number; sent: number }>())!;
+  // The unary `+` on source_kind here and in archiveFilterSql keeps SQLite from reading
+  // every source of the kind through the primary key instead of the page's own originals.
+  const clauses = ["s.rowid<=?", ...parsed.clauses];
+  const values: (string | number)[] = [snapshots.snapshot, ...parsed.values];
+  if (source !== "all") {
+    clauses.push("+s.source_kind=?");
+    values.push(source);
+  }
+  for (const label of labels) {
+    clauses.push(
+      "((+s.source_kind='email_routing' AND ?='INBOX') OR (+s.source_kind='gmail' AND EXISTS(SELECT 1 FROM json_each(COALESCE(g.label_ids_json,'[]')) WHERE value=?)))",
+    );
+    values.push(label, label);
+  }
+  // Bounds of the page order that the filters and the cursor imply, so the walk starts
+  // and stops in the index: received_at >= v (or < v) implies the same of the order key.
+  const range: string[] = [];
+  const rangeValues: string[] = [];
+  for (const filter of filters)
+    if (filter.kind === "date") {
+      range.push(`COALESCE(s.received_at,'') ${filter.operator === "after" ? ">=" : "<"} ?`);
+      rangeValues.push(`${filter.value}T00:00:00.000Z`);
+    }
+  if (cursor) {
+    range.push("COALESCE(s.received_at,'')<=?");
+    rangeValues.push(cursor.beforeTime);
+  }
+  // An archive_source walks the order within its kind, so a search of live captures
+  // never reads the Gmail copies around and below them. is: and (-)outcome: select live mail
+  // only, so they walk the live captures too, and is:new only those since the start time.
+  // A range or index for one state cannot constrain a union with another state.
+  const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.values] : []));
+  const requiresState = (state: SearchState) =>
+    states.some((group) => group.length === 1 && group[0] === state);
+  const liveOnly =
+    states.length > 0 ||
+    filters.some((filter) => filter.kind === "outcome" || (filter.kind === "spam" && filter.value));
+  const walkKind = source !== "all" ? source : liveOnly ? "email_routing" : null;
+  if (walkKind !== null) {
+    range.unshift("s.source_kind=?");
+    rangeValues.unshift(walkKind);
+  }
+  if (requiresState("new"))
+    range.push("COALESCE(s.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)");
+  const [archived, sent] = await Promise.all([
+    archivePage(env, {
+      index:
+        walkKind === null ? "archive_sources_search_order" : "archive_sources_search_kind_order",
+      // A Message-ID or kept mail matches a few originals found through their own
+      // indexes; a walk of the page order would read every original before them.
+      direct: filters.some((filter) => filter.kind === "message_id") || requiresState("kept"),
+      where: clauses.join(" AND "),
+      values,
+      range,
+      rangeValues,
+      // The cursor follows representatives, so it applies after the copies collapse.
+      after: cursor
+        ? "(COALESCE(s.received_at,'') < ? OR (COALESCE(s.received_at,'') = ? AND 'mail_'||s.external_id < ?))"
+        : "",
+      afterValues: cursor ? [cursor.beforeTime, cursor.beforeTime, cursor.beforeId] : [],
+      groups: snapshots.groups,
+      expand,
+      limit,
+    }),
+    sentFilters ? searchSentMail(env, principal, sentFilters, snapshots.sent, cursor, limit) : null,
+  ]);
+  // Each source returns at most limit + 1 rows after the cursor in the same order, so
+  // the first limit rows of their merge are the page and the next row proves more.
+  const merged = [
+    ...archived.map((row) => ({
+      time: row.received_at ?? "",
+      id: inboundMessageId(row.external_id),
+      archived: row,
+    })),
+    ...(sent?.rows ?? []).map((row) => ({
+      time: row.sort_time,
+      id: `sent_${row.operation_id}`,
+      sent: row,
+    })),
+  ].sort(newerFirst);
+  const page = merged.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    emails: page.map((entry) =>
+      "archived" in entry ? mailSummary(entry.archived) : sentSummary(entry.sent, !expand),
+    ),
+    next_page_token:
+      merged.length > limit && last
+        ? encodeCursor({
+            version: 2,
+            snapshot: snapshots.snapshot,
+            groups: snapshots.groups,
+            sent: snapshots.sent,
+            beforeTime: last.time,
+            beforeId: last.id,
+            query: binding,
+          })
+        : null,
+    coverage: {
+      source: "archive_catalog",
+      archive_source: source,
+      label_ids: labels,
+      searches: "extracted_metadata_only",
+      incomplete_extractions_visible: true,
+      copies: expand ? "every_original" : "one_representative_per_copy_group",
+      sent_operations: sent
+        ? {
+            searched: true,
+            principal: "this_principal_only",
+            states: SENT_STATES,
+            metadata_unavailable: sent.unavailable,
+          }
+        : { searched: false },
+    },
+    supported_query_operators: [
+      "from:",
+      "to:",
+      "subject:",
+      "after:YYYY-MM-DD",
+      "before:YYYY-MM-DD",
+      "has:attachment",
+      "in:inbox",
+      "in:sent",
+      "is:new",
+      "is:kept",
+      "is:todo",
+      "is:done",
+      "is:unmarked",
+      "is:spam",
+      "-is:spam",
+      "outcome:",
+      "-outcome:",
+      "rfc822msgid:",
+    ],
+  };
+}

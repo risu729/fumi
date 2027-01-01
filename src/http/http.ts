@@ -2,7 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "../shared/auth.ts";
 import { handleMailResource, handleMcp } from "../mcp/mcp.ts";
-import { readAttachmentConversion } from "../mail/mail-read.ts";
+import { readAttachmentConversion } from "../mail/mail-resources.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";

@@ -3,21 +3,22 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
+import { readMailRows } from "../src/mail/mail-list-rows.ts";
+import { readMail } from "../src/mail/mail-read.ts";
 import {
-  listLiveMail,
   MAIL_PAGE_LIMITS,
-  readMail,
   readMailDownload,
-  ruleLabelReader,
   readMailHtml,
   readMailInline,
+} from "../src/mail/mail-resources.ts";
+import { ruleLabelReader, outcomeResultSql } from "../src/mail/mail-routing.ts";
+import { searchMail } from "../src/search/mail-search.ts";
+import {
+  listLiveMail,
   readMailPage,
   readMailReservations,
   readMailSender,
-  readMailRows,
-  outcomeResultSql,
-  searchMail,
-} from "../src/mail/mail-read.ts";
+} from "../src/web/mail-queries.ts";
 import { MailReadError } from "../src/shared/mail-read-error.ts";
 import { indexMailContent } from "../src/search/content-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -26,7 +27,7 @@ import { mailOutcome } from "../src/mail/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
 import { listReads } from "../web/search-query.ts";
-import { listFilterSql } from "../src/mail/mail-read.ts";
+import { listFilterSql } from "../src/search/query-parser.ts";
 import { SEARCH_OUTCOMES, SEARCH_STATES } from "../src/shared/search-values.ts";
 import {
   clearMail,

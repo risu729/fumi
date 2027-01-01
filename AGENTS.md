@@ -77,7 +77,8 @@ folders above it in this list:
 - `security/`: sender authentication, BIMI and S/MIME.
 - `routing/`: rules, the classifier, owners, observers and dispatch.
 - `mail/`: reading stored mail, its conversations and its state.
-- `search/`: the full-text indexes and their queries.
+- `search/`: the query language, the metadata search, and the full-text indexes
+  with their queries.
 - `outbound/`: drafts, sending and scheduled sends.
 - `sms/`: SMS intake and reads.
 - `push/`: Web Push.

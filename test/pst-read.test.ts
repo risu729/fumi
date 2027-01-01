@@ -3,7 +3,8 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { pstConfig, runPstChunk, startPstRun } from "../src/importers/pst-import.ts";
 import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
-import { readMail, readMailThread, searchMail } from "../src/mail/mail-read.ts";
+import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { searchMail } from "../src/search/mail-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const workflow = {

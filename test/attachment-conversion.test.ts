@@ -9,13 +9,13 @@ import {
   type AttachmentConversionEnvironment,
 } from "../src/extraction/attachment-conversion.ts";
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
+import { readMail } from "../src/mail/mail-read.ts";
 import {
   listPendingDownloads,
   readAttachmentConversion,
-  readMail,
   readMailAttachment,
   readMailResource,
-} from "../src/mail/mail-read.ts";
+} from "../src/mail/mail-resources.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import {
   Uint8ArrayReader,

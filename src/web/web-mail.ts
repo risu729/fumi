@@ -9,17 +9,17 @@ import { cleanFileName } from "./mail-download.ts";
 import { partsShownInFrame } from "../mail/mail-html.ts";
 import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
 import { readHandling, readMailHandling } from "./mail-handling.ts";
+import { readMailRows } from "../mail/mail-list-rows.ts";
+import { readMailHtml } from "../mail/mail-resources.ts";
+import { searchMail } from "../search/mail-search.ts";
+import { listFilterSql } from "../search/query-parser.ts";
 import {
   countProcessingLiveMail,
-  listFilterSql,
   listLiveMail,
-  readMailHtml,
   readMailReservations,
   readMailPage,
-  readMailRows,
   readMailSender,
-  searchMail,
-} from "../mail/mail-read.ts";
+} from "./mail-queries.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { type MailReadEnvironment, SENT_ID } from "../shared/mail-record.ts";
 import { htmlToText } from "../extraction/html-text.ts";

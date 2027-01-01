@@ -6,7 +6,7 @@ import { handleHttp } from "../src/http/http.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail/mail-image.ts";
 import { clearImageMaps } from "../src/mail/mail-image-map.ts";
-import { MAIL_PAGE_LIMITS } from "../src/mail/mail-read.ts";
+import { MAIL_PAGE_LIMITS } from "../src/mail/mail-resources.ts";
 import { indexMailContent } from "../src/search/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
 import {
