@@ -87,7 +87,7 @@ design.
 - `/api/mail/sent_<id>/body` answers `{"input": …}` as JSON: the composed
   message, including Bcc, with attachment object keys removed and
   `reply_message_id` rewritten to a `mail_` ID (or `null`) by `publicResult` in
-  `src/mcp/mcp.ts` for an archived parent. A
+  `src/mcp/mcp-tool.ts` for an archived parent. A
   [sent parent](agent-mail.md#following-up-on-sent-mail) retains its `sent_`
   ID. It has no state, draft or `forward_message_id`, its bytes are
   not `input.json`, and they can change with the catalog. Any other download of

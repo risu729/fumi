@@ -4,17 +4,17 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import * as v from "valibot";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  MAX_MCP_REQUEST_BYTES,
-  dispatchMailTool,
-  handleMcp,
-  type McpEnvironment,
-} from "../src/mcp/mcp.ts";
+import { MAX_MCP_REQUEST_BYTES, dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
+import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http/http.ts";
 import { dispatchScheduledSends } from "../src/outbound/outbound-schedule.ts";
 import { createDraft } from "../src/outbound/outbound-drafts.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.ts";
+import { mailTools } from "../src/mcp/tools-mail.ts";
+import { outboundTools } from "../src/mcp/tools-outbound.ts";
+import { routingTools } from "../src/mcp/tools-routing.ts";
+import { smsTools } from "../src/mcp/tools-sms.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
@@ -55,6 +55,11 @@ async function clientFor(principal = reader, contextOverride?: McpEnvironment) {
 }
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+it("defines every tool in one file only", () => {
+  // A second definition would silently replace the first, its scopes included.
+  const names = [mailTools, outboundTools, routingTools, smsTools].flatMap(Object.keys);
+  expect(names.toSorted()).toEqual(Object.keys(toolSchemas).toSorted());
 });
 describe("official MCP HTTP transport", () => {
   it("negotiates the SDK protocol and executes a tool through its real client", async () => {
