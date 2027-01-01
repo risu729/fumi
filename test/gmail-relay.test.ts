@@ -10,7 +10,8 @@ import {
   relayedCopyOf,
 } from "../src/ingress/gmail-relay.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
-import { readMail, searchMail } from "../src/mail/mail-read.ts";
+import { readMail } from "../src/mail/mail-read.ts";
+import { searchMail } from "../src/search/mail-search.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { canonicalReceipt, parseReceipt } from "../src/catalog/receipt-schema.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";

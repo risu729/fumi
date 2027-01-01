@@ -9,15 +9,16 @@
  * proves who wrote a mail. Every lookup is by index and has its own limit, since one
  * notification's Message-ID can be named by hundreds of mails.
  */
-import {
-  conversationAnchor,
-  conversationMail,
-  HEADER_MESSAGE_ID,
-  readMailRows,
-  SENT_TIME_SQL,
-} from "./mail-read.ts";
+import { readMailRows } from "./mail-list-rows.ts";
+import { conversationAnchor, conversationMail } from "./mail-read.ts";
+import { HEADER_MESSAGE_ID } from "./mail-rows.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
-import { type MailReadEnvironment, SENT_ID, SENT_STATES_SQL } from "../shared/mail-record.ts";
+import {
+  type MailReadEnvironment,
+  SENT_ID,
+  SENT_STATES_SQL,
+  SENT_TIME_SQL,
+} from "../shared/mail-record.ts";
 import { messageIds, replyLinkIds } from "./mail-reply-links.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 

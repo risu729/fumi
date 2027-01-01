@@ -303,15 +303,15 @@ search without a word.
   `is:todo`, `is:done`, `is:unmarked`), a result (`outcome:<result>`,
   `-outcome:<result>`, including several choices per operator) and the spam flag
   (`is:spam`), the list reads it itself (`listReads` in `web/search-query.ts`,
-  `listFilterSql` in `src/mail/mail-read.ts`): live mail and SMS, newest first,
-  both ways, kept up to date, with the clauses the search tools use for those
-  operators, so `/mail?q=is:done` lists what `search_emails` with `is:done`
-  finds (copies included). Anything else (words, From, To, Date, Files,
-  `-is:spam`, `subject:`, `in:`) is the [search](#search): live and imported
-  mail, no SMS, a line above the rows says "Mail only". With SMS alone, the
-  search's conditions are not offered, words typed in the box are a search of
-  mail, and an address that has them says "SMS are found by State and Handling
-  alone." with a link to search mail.
+  `listFilterSql` in `src/search/query-parser.ts`): live mail and SMS, newest
+  first, both ways, kept up to date, with the clauses the search tools use for
+  those operators, so `/mail?q=is:done` lists what `search_emails` with
+  `is:done` finds (copies included). Anything else (words, From, To, Date,
+  Files, `-is:spam`, `subject:`, `in:`) is the [search](#search): live and
+  imported mail, no SMS, a line above the rows says "Mail only". With SMS alone,
+  the search's conditions are not offered, words typed in the box are a search
+  of mail, and an address that has them says "SMS are found by State and
+  Handling alone." with a link to search mail.
 - **Results.** They scroll on downwards as the list does (the search's own
   position in `?page=`), and a return from a mail finds the rows and the place
   it left. A pull reads the first results again in their place;
@@ -326,7 +326,7 @@ search without a word.
 
 These are the rows the MCP tool `search_emails`
 returns for `archive_source: "email_routing"` with `expand_copies: true`, but
-the list has its own query (`listLiveMail` in `src/mail/mail-read.ts`).
+the list has its own query (`listLiveMail` in `src/web/mail-queries.ts`).
 `searchMail` looks up the copy group of every row before it returns it, which
 read about 6,000 catalog rows for one page of 50 (measured on synthetic data
 in the review of the first version, 2026-12-11); this list is read again once
@@ -884,8 +884,8 @@ A result, as the server function returns it (`MailSearchResult` in
 ```
 
 The rows' fields are read in one catalog query for the page's mails
-(`readMailRows` in `src/mail/mail-read.ts`); an ID that two sources share names
-no mail and is left out.
+(`readMailRows` in `src/mail/mail-list-rows.ts`); an ID that two sources share
+names no mail and is left out.
 
 ## Sent
 
@@ -1053,7 +1053,7 @@ with what the owner began and the other way round. It needs `mail:read`,
 
 ## Mail page
 
-`/m/<id>` shows one mail (`readMailPage` in `src/mail/mail-read.ts`,
+`/m/<id>` shows one mail (`readMailPage` in `src/web/mail-queries.ts`,
 `web/routes/_panes.m.$id.tsx`): its subject, the sender's name (its address when
 it has none), the full time, the header's addresses (the sender's address when
 its name is shown above and is not the address itself, then the To, Cc and Bcc
@@ -1352,7 +1352,7 @@ opened from a row's icon and sender until 2026-12-24 are gone
 mail.
 
 - **"Authentication and delivery"** (`readMailSender` in
-  `src/mail/mail-read.ts`): one line each, with its icon and word: "Reply-To"
+  `src/web/mail-queries.ts`): one line each, with its icon and word: "Reply-To"
   when the mail has one, "Envelope from" (the SMTP `MAIL FROM` Cloudflare was
   given, from the receipt's `envelope.from`; "none, as a bounce has" for an
   empty one or `<>`), "Envelope to" (the SMTP `RCPT TO` from the receipt's
@@ -1523,8 +1523,8 @@ Folding leaves stored bodies, excerpts and search unchanged.
 A mail with an HTML part in its current extraction (`html: true`) shows that
 part in an `<iframe>` from `/api/web/mail/<id>/html`, as decided in
 [ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)
-(`src/mail/mail-html.ts`, `readMailHtml` in `src/mail/mail-read.ts`). Mail HTML
-is never part of the page's own HTML.
+(`src/mail/mail-html.ts`, `readMailHtml` in `src/mail/mail-resources.ts`). Mail
+HTML is never part of the page's own HTML.
 
 - **Frame.**
   `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`: no

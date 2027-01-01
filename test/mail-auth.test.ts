@@ -8,7 +8,8 @@ import {
   readMailAuth,
   receivedServer,
 } from "../src/security/mail-auth.ts";
-import { readMail, readMailSender } from "../src/mail/mail-read.ts";
+import { readMail } from "../src/mail/mail-read.ts";
+import { readMailSender } from "../src/web/mail-queries.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 

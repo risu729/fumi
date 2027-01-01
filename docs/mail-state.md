@@ -257,8 +257,8 @@ header from the MIME extraction, so mail whose extraction is pending or blocked
 is not found yet.
 
 `outcome:` reads the same records as the outcome line (`outcomeResultSql` in
-`src/mail/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then
-an owner that handled the mail, then the job's outcome, then its state. Its
+`src/mail/mail-routing.ts` mirrors `mailOutcome`): a delivered notification,
+then an owner that handled the mail, then the job's outcome, then its state. Its
 value takes any case. The owner asked for it on 2026-12-12 at 04:53 UTC, with
 the state and, later, spam. `outcome:none` covers mail with no routing job for
 its bytes or a record with no result. `outcome:unknown` means a recorded

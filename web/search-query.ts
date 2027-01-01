@@ -182,7 +182,7 @@ export function withTyped(text: string, filters: Filters): string {
 
 /** A token the list reads: `is:<state>`, `is:spam`, `outcome:<result>` or
  * `-outcome:<result>`, the operator in lower case and its value in any case, quoted or
- * not, as `listFilterSql` in src/mail/mail-read.ts takes them. */
+ * not, as `listFilterSql` in src/search/query-parser.ts takes them. */
 const listToken = (token: string) => {
   const operator = /^(is|-?outcome):/.exec(token)?.[1];
   if (operator === undefined) return false;

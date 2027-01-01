@@ -8,7 +8,8 @@ import {
   indexContentSearchSource,
 } from "../src/search/content-search.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
-import { MAX_SEARCH_FILTERS, readMailResource } from "../src/mail/mail-read.ts";
+import { readMailResource } from "../src/mail/mail-resources.ts";
+import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

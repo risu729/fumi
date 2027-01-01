@@ -4,7 +4,7 @@
  * change the frozen message. Only mail observed and indexed by fumi counts.
  */
 import { CONVERSATION_LIMITS, discoverConversation } from "../mail/mail-conversation.ts";
-import { HEADER_MESSAGE_ID } from "../mail/mail-read.ts";
+import { HEADER_MESSAGE_ID } from "../mail/mail-rows.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID, SENT_STATES_SQL } from "../shared/mail-record.ts";
 import { messageIds, replyLinkIds, REPLY_LINK_VERSION } from "../mail/mail-reply-links.ts";
 import { sentInput, type NormalizedMail, type OutboundContext } from "./outbound.ts";

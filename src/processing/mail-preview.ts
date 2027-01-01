@@ -65,7 +65,7 @@ const SOURCE_COLUMNS = `e.raw_key,e.manifest_key,e.body_text_key,e.body_html_key
  */
 const SOURCE_JOIN = `FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
   LEFT JOIN mail_previews p ON p.raw_key=e.raw_key`;
-/** Its name and columns are fixed by migration 0026 (src/mail/mail-read.ts names it too). */
+/** Its name and columns are fixed by migration 0026 (src/mail/mail-list-rows.ts names it too). */
 const KIND_INDEX = "archive_sources_search_kind_order";
 const CURRENT_MIME_SQL = `e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`;
 const LIVE_SQL = `s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;

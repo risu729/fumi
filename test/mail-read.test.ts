@@ -1,15 +1,11 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  MAX_SEARCH_FILTERS,
-  readMail,
-  readMailAttachment,
-  readMailResource,
-  readMailThread,
-  resolveMailRawKey,
-  searchMail,
-} from "../src/mail/mail-read.ts";
+import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { readMailAttachment, readMailResource } from "../src/mail/mail-resources.ts";
+import { resolveMailRawKey } from "../src/mail/mail-rows.ts";
+import { searchMail } from "../src/search/mail-search.ts";
+import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {

@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_SEARCH_FILTERS, searchMail, type SearchArgs } from "../src/mail/mail-read.ts";
+import { searchMail, type SearchArgs } from "../src/search/mail-search.ts";
+import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import {
   createDraft,
   projectSentSearch,
