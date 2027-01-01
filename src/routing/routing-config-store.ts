@@ -1,5 +1,5 @@
 import { readRoutingConfig, type RoutingConfig } from "./routing.ts";
-import type { NotificationAdapter } from "./plugin-offer.ts";
+import type { WebhookAdapter } from "./plugin-offer.ts";
 
 /**
  * The routing configuration and the classifier policy as D1 rows (ADR 0020, migration
@@ -40,8 +40,7 @@ export interface StoredOwner {
 }
 export interface StoredDestination {
   id: string;
-  adapter: NotificationAdapter;
-  offerFields: string[];
+  adapter: WebhookAdapter;
 }
 export type RuleSetOperation =
   | "import"
@@ -79,10 +78,9 @@ interface RuleSetRow {
   fallback: Outcome;
   notify_received_after: string | null;
   destination_id: string | null;
-  destination_kind: NotificationAdapter["kind"] | null;
+  destination_kind: string | null;
   destination_url: string | null;
   destination_auth_ref: string | null;
-  destination_service_ref: string | null;
   destination_timeout_ms: number | null;
 }
 interface RuleRow {
@@ -111,26 +109,19 @@ interface OwnerRow {
   manifest_json: string;
 }
 
-function adapterFromRow(row: RuleSetRow): NotificationAdapter {
-  const timeoutMs = row.destination_timeout_ms ?? 0;
-  switch (row.destination_kind) {
-    case "webhook":
-      return {
-        kind: "webhook",
-        url: row.destination_url ?? "",
-        authRef: row.destination_auth_ref ?? "",
-        timeoutMs,
-      };
-    case "rpc":
-      return { kind: "rpc", serviceRef: row.destination_service_ref ?? "", timeoutMs };
-    default:
-      // A kind fumi does not know is refused, never read as another kind.
-      throw new Error("Invalid destination kind");
-  }
+function adapterFromRow(row: RuleSetRow): WebhookAdapter {
+  // A kind fumi does not know is refused, never read as another kind.
+  if (row.destination_kind !== "webhook") throw new Error("Invalid destination kind");
+  return {
+    kind: "webhook",
+    url: row.destination_url ?? "",
+    authRef: row.destination_auth_ref ?? "",
+    timeoutMs: row.destination_timeout_ms ?? 0,
+  };
 }
 
 /** The rule set with this id, or the newest one; null when none is stored. A storage
- * error is thrown to the caller. The four reads are one batch, so they see one state. */
+ * error is thrown to the caller. The three reads are one batch, so they see one state. */
 export async function readRuleSet(
   database: D1Database,
   id?: number,
@@ -138,18 +129,13 @@ export async function readRuleSet(
   const db = database.withSession("first-primary");
   const which = id === undefined ? "(SELECT max(id) FROM routing_rule_sets)" : "?";
   const bind = id === undefined ? [] : [id];
-  const [sets, fields, rules, owners] = await db.batch([
+  const [sets, rules, owners] = await db.batch([
     db
       .prepare(
         `SELECT id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,
         fallback,notify_received_after,destination_id,destination_kind,destination_url,
-        destination_auth_ref,destination_service_ref,destination_timeout_ms
+        destination_auth_ref,destination_timeout_ms
         FROM routing_rule_sets WHERE id=${which}`,
-      )
-      .bind(...bind),
-    db
-      .prepare(
-        `SELECT field FROM routing_destination_fields WHERE rule_set_id=${which} ORDER BY position`,
       )
       .bind(...bind),
     db
@@ -175,13 +161,7 @@ export async function readRuleSet(
     fallback: row.fallback,
     notifyReceivedAfter: row.notify_received_after,
     destination:
-      row.destination_id === null
-        ? null
-        : {
-            id: row.destination_id,
-            adapter: adapterFromRow(row),
-            offerFields: ((fields?.results ?? []) as { field: string }[]).map((f) => f.field),
-          },
+      row.destination_id === null ? null : { id: row.destination_id, adapter: adapterFromRow(row) },
     rules: ((rules?.results ?? []) as RuleRow[]).map((rule) => ({
       id: rule.rule_id,
       priority: rule.priority,
@@ -299,11 +279,7 @@ export function ruleSetFromArtifact(
     fallback: config.fallback,
     notifyReceivedAfter: artifact.notifyReceivedAfter ?? null,
     destination: artifact.destination
-      ? {
-          id: artifact.destination.id,
-          adapter: artifact.destination.adapter,
-          offerFields: [...artifact.destination.offerFields],
-        }
+      ? { id: artifact.destination.id, adapter: artifact.destination.adapter }
       : null,
     // `readRoutingConfig` already orders rules by priority, then ID, as `readRuleSet` does.
     rules: config.rules.map((rule) => ({
@@ -351,15 +327,13 @@ export function ruleSetStatements(
 ): D1PreparedStatement[] {
   const destination = set.destination;
   const adapter = destination?.adapter;
-  const field = <K extends string>(key: K) =>
-    adapter && key in adapter ? ((adapter as Record<string, unknown>)[key] ?? null) : null;
   const condition = `(SELECT max(id) FROM routing_rule_sets) IS ?${fence ? ` AND ${fence.sql}` : ""}`;
   return [
     database
       .prepare(`INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,
       enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,
-      destination_auth_ref,destination_service_ref,destination_timeout_ms)
-      VALUES(?,CASE WHEN ${condition} THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      destination_auth_ref,destination_timeout_ms)
+      VALUES(?,CASE WHEN ${condition} THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         set.id,
         after,
@@ -375,16 +349,10 @@ export function ruleSetStatements(
         set.notifyReceivedAfter,
         destination?.id ?? null,
         adapter?.kind ?? null,
-        field("url"),
-        field("authRef"),
-        field("serviceRef"),
-        field("timeoutMs"),
+        adapter?.url ?? null,
+        adapter?.authRef ?? null,
+        adapter?.timeoutMs ?? null,
       ),
-    ...(destination?.offerFields ?? []).map((name, position) =>
-      database
-        .prepare("INSERT INTO routing_destination_fields(rule_set_id,position,field) VALUES(?,?,?)")
-        .bind(set.id, position, name),
-    ),
     ...set.rules.map((rule) =>
       database
         .prepare(`INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,

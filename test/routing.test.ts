@@ -51,7 +51,7 @@ async function adopted(
   const json = JSON.stringify({ ...manifest, ...ownerOverrides });
   const adoption = {
     pluginId: manifest.pluginId,
-    ref: "default",
+    ref: "owner",
     priority: 1,
     enabled: true,
     ...overrides,
@@ -773,7 +773,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       offerInputFields: ["subject", "channel", "signIn"],
       match: 'subject.contains("確認")',
     });
-    const named = { pluginId: manifest.pluginId, ref: "default", priority: 1, enabled: true };
+    const named = { pluginId: manifest.pluginId, ref: "owner", priority: 1, enabled: true };
     const config = { ...baseConfig, adoptions: [named] };
     // The binding authenticates a named owner, so its manifest carries no origin.
     const router = await compileShadowRouter(JSON.stringify(config), [{ json }]);
@@ -782,7 +782,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         pluginId: manifest.pluginId,
         enabled: true,
         priority: 1,
-        ref: "default",
+        ref: "owner",
         mode: "exclusive",
         version: "1.0.0",
         manifestSha256: await hash(json),

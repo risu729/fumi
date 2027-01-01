@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { withFallbackTimeout } from "../shared/bounded-io.ts";
 import { compileShadowRouter, readRoutingConfig, ROUTING_LIMITS } from "./routing.ts";
-import { notificationAdapterSchema, dispatchDigest } from "./plugin-offer.ts";
+import { dispatchDigest, webhookAdapterSchema } from "./plugin-offer.ts";
 import { artifactJson, readRuleSet } from "./routing-config-store.ts";
 
 export const offerFieldSchema = v.picklist([
@@ -16,16 +16,8 @@ export const offerFieldSchema = v.picklist([
   "authenticatedDomain",
 ]);
 export type OfferField = v.InferOutput<typeof offerFieldSchema>;
-/** Offer fields a notification destination is never granted (ADR 0014). An observer may be
- * granted `authenticatedDomain` only (ADR 0031). */
-export const OWNER_ONLY_FIELDS = ["signIn", "authenticatedDomain"] as const;
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
-const grant = v.pipe(
-  v.array(offerFieldSchema),
-  v.maxLength(9),
-  v.check((fields) => new Set(fields).size === fields.length),
-);
 /** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
 export const instant = v.pipe(
   v.string(),
@@ -47,9 +39,9 @@ const artifactSchema = v.strictObject({
       v.maxLength(16),
     ),
   }),
-  destination: v.nullable(
-    v.strictObject({ id, adapter: notificationAdapterSchema, offerFields: grant }),
-  ),
+  /** Where notifications go: a signed webhook, which carries identifiers and the
+   * classification only. Its receiver reads mail through fumi's MCP tools (ADR 0003). */
+  destination: v.nullable(v.strictObject({ id, adapter: webhookAdapterSchema })),
   /** Mail received before this instant is never notified. */
   notifyReceivedAfter: v.optional(instant),
 });
@@ -147,23 +139,12 @@ export async function parseDispatchArtifact(json: string) {
   // Without a cutoff, configuring a destination would notify every held backlog source.
   if (artifact.destination && artifact.notifyReceivedAfter === undefined)
     throw new Error("Invalid dispatch configuration");
-  // A generic webhook carries identifiers and classification only; its receiver
-  // reads mail through fumi's MCP tools (ADR 0003).
-  if (
-    artifact.destination?.adapter.kind === "webhook" &&
-    artifact.destination.offerFields.length > 0
-  )
-    throw new Error("Invalid dispatch configuration");
-  // Codes, sign-in links and the authenticated domain go only to an exclusive owner,
-  // never into a notification (ADR 0014).
-  if (
-    artifact.destination?.offerFields.some((field) =>
-      (OWNER_ONLY_FIELDS as readonly string[]).includes(field),
-    )
-  )
-    throw new Error("Invalid dispatch configuration");
-  const configurationSha256 = await dispatchDigest(JSON.stringify(artifact));
-  const destinationSha256 = await dispatchDigest(JSON.stringify(artifact.destination));
+  // A destination had a list of granted fields until 2027-01, always empty for a webhook.
+  // The digests keep it: another digest for the rule set in force, or for its destination
+  // under the same generation, would stop dispatch as `stale`.
+  const destination = artifact.destination && { ...artifact.destination, offerFields: [] };
+  const configurationSha256 = await dispatchDigest(JSON.stringify({ ...artifact, destination }));
+  const destinationSha256 = await dispatchDigest(JSON.stringify(destination));
   return {
     artifact,
     router,

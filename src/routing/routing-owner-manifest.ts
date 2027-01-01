@@ -44,19 +44,15 @@ export async function fetchOwnerManifest(
   }
 }
 
-/** The binding an adoption's `ref` names: `default` or a named RPC owner. */
+/** The binding of the RPC owner an adoption's `ref` names. */
 export function ownerBinding(env: object, ref: string): unknown {
-  if (ref === "default") return Reflect.get(env, "ROUTING_DISPATCH_RPC");
   return routingRpcOwnerBindings(env).find((owner) => owner.ref === ref)?.binding;
 }
 
 /** Only an administrator-configured RPC capability is eligible; no URL lookup. */
 export async function readRoutingOwnerManifest(
   binding: unknown,
-  reference: { serviceRef: string; name: string } = {
-    serviceRef: "default",
-    name: "ROUTING_DISPATCH_RPC",
-  },
+  reference: { serviceRef: string; name: string },
 ): Promise<Response> {
   if (
     (typeof binding !== "object" && typeof binding !== "function") ||

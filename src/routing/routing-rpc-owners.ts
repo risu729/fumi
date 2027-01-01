@@ -12,11 +12,7 @@ export const ROUTING_RPC_OWNER_REF = /^[a-z][a-z0-9-]{0,31}$/;
 const ownersSchema = v.pipe(
   v.array(
     v.strictObject({
-      ref: v.pipe(
-        v.string(),
-        v.regex(ROUTING_RPC_OWNER_REF),
-        v.check((ref) => ref !== "default"),
-      ),
+      ref: v.pipe(v.string(), v.regex(ROUTING_RPC_OWNER_REF)),
       identity: v.pipe(v.string(), v.minLength(1), v.maxLength(256)),
     }),
   ),

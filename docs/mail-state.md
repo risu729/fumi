@@ -187,7 +187,7 @@ row. A `leave` rule, a notification, any other classifier answer, the cutoff,
 the notification gate, an `ignore` fallback and dead jobs write nothing, so the
 mail stays `new`; after an [owner failure](routing-dispatch.md#owner-failures)
 the rules decide as usual. Rules run only when a notification destination is
-configured (and, for an SMS, when it is a generic webhook), so without one an
+configured, so without one an
 `ignore` rule closes nothing either. A `handled` answer that arrives after the
 job has already ended (for example after the owner's 15 minutes passed and the
 mail was notified) closes nothing; an agent or the owner closes such mail.

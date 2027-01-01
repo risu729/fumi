@@ -398,9 +398,9 @@ fields are:
   pinned owner manifests as `[{json}]`, the bytes exactly as each owner's
   binding returned them. The binding authenticates the owner; a snapshot carries
   no origin.
-- `destination: {id, adapter, offerFields}` or explicit `null`: one configured
-  generic endpoint, or owner-only dispatch without ordinary notifications. The
-  field remains required; omission is invalid.
+- `destination: {id, adapter}` or explicit `null`: one configured webhook, or
+  owner-only dispatch without ordinary notifications. The field remains
+  required; omission is invalid.
 - There is no owner list. fumi derives each enabled owner's adapter from its
   adoption: `{kind: "rpc", serviceRef: ref, timeoutMs: 5000}`, offered the
   fields its pinned manifest requests (`offerInputFields`, else `inputFields`)
@@ -432,20 +432,19 @@ configuration into D1 tables (migration 0044). Implementation status on
 objects are no longer read. A one-time MCP tool, `import_routing_configuration`,
 copied the live R2 objects into rule set 10 and policy 1 at 07:47 UTC, moving
 the dispatch control row to the hash of the rows in the same batch; it was
-removed with the R2 readers afterwards. The destination's `offerFields` are rows
-of their own table rather than one column, unlike the ADR's sketch.
+removed with the R2 readers afterwards.
 
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`,
   `retire`, `rollback`, `settings` or `manifest`), `rule_id`, `rolled_back_to`,
   `enabled`, `generation`, `fallback`, `notify_received_after` and the
   destination as columns (`destination_id`, `destination_kind`,
-  `destination_url`, `destination_auth_ref`, `destination_service_ref`,
-  `destination_timeout_ms`; legacy `destination_offer_url` and
-  `destination_status_url` columns are no longer read or written after the
-  unused `https`/`service` offer adapters were retired in
-  [#799](https://github.com/risu729/fumi/issues/799)).
-  `routing_destination_fields` keeps the destination's `offerFields` in order.
+  `destination_url`, `destination_auth_ref`, `destination_timeout_ms`). The
+  columns `destination_service_ref`, `destination_offer_url` and
+  `destination_status_url` and the table `routing_destination_fields` belonged
+  to the destination adapters retired in
+  [#799](https://github.com/risu729/fumi/issues/799); nothing reads or writes
+  them.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
   `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`,
   `label`, `push` (migration 0047), `spam` (migration 0054), `expires_at`
@@ -453,7 +452,7 @@ of their own table rather than one column, unlike the ADR's sketch.
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`,
   `ref`, `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes,
-  fallback, destination kinds and fields, priorities, labels, policy ranges) are
+  fallback, destination kind, priorities, labels, policy ranges) are
   checked by the same validator as the R2 objects were, whenever they are read,
   so renaming a value later needs no table rebuild. `operation` and the times
   are records only and decide nothing.
@@ -694,10 +693,9 @@ The details are the agent's, not confirmed by the owner one by one.
 fumi pins an owner's new manifest by itself
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md) decisions 4
 and 5). Each scheduled pass, before the dispatch repair, calls `manifest()` on
-the binding of every enabled adoption (`ref` `default` is
-`ROUTING_DISPATCH_RPC`, any other `ref` its `ROUTING_OWNER_RPC_<i>`) under the
-five-second deadline, with the same checks as the `owner-manifest` control
-below. For each owner it records one outcome:
+the binding of every enabled adoption (the `ROUTING_OWNER_RPC_<i>` its `ref`
+names) under the five-second deadline, with the same checks as the
+`owner-manifest` control below. For each owner it records one outcome:
 
 | Outcome | Meaning |
 | --- | --- |
@@ -781,59 +779,54 @@ activate private policy or perform a real OTP/provider operation; each remains a
 separate operator step.
 
 An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`.
-A destination adapter is a Standard Webhook (below) or an RPC adapter (the
-unused `https` / `service` HTTP offer adapters and `ROUTING_DISPATCH_SERVICE`
-were retired in [#799](https://github.com/risu729/fumi/issues/799)). Webhook
-signing secrets are resolved from the private optional `ROUTING_DISPATCH_AUTH`
-secret map. Bound RPC services use trusted capability mappings, never
-mail-selected bindings. A default optional `ROUTING_DISPATCH_RPC` binding maps
-to `serviceRef` `default`; named native RPC owners (below) and injected trusted
-transports map separately configured bindings. A reference resolves only to an
-entry that the secret map or capability mapping defines itself. Any other name,
-including an inherited object member such as `constructor`, is unmapped: a new
-operation is held before an outbox row or offer exists, as for a missing
-reference. No optional secret/service is declared required by deployment.
+A destination adapter is always a Standard Webhook (below). Other destination
+adapters (`rpc`, `https`, `service`) and their `offerFields` were retired in
+[#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
+receives notifications as a webhook, and one that should be an owner sits behind
+a small bridge Worker with the RPC entrypoint. Webhook signing secrets are
+resolved from the private optional `ROUTING_DISPATCH_AUTH` secret map. Bound RPC
+services use trusted capability mappings, never mail-selected bindings. A
+reference resolves only to an entry that the secret map or capability mapping
+defines itself. Any other name, including an inherited object member such as
+`constructor`, is unmapped: a new operation is held before an outbox row or
+offer exists, as for a missing reference. No optional secret/service is declared
+required by deployment.
 
-Native deployment can opt into that RPC capability with the paired production
-variables `FUMI_ROUTING_RPC_WORKER` (lowercase Worker identifier, at most 63
-characters) and `FUMI_ROUTING_RPC_ENTRYPOINT` (export identifier, at most 128
-characters). Both absent/empty omits the binding; a partial or invalid pair
-fails the build. The locked cf configuration API declares this service binding
-as `bindings.worker({worker, exportName})`. It becomes `ROUTING_DISPATCH_RPC`
-and maps to `serviceRef: "default"`; neither mail nor an owner manifest selects
-its target. The deployment workflow carries both variables so later reviewed
-deployments preserve the same declared capability. There is no default target.
-The values are set in risu729/infra, as
-[GitHub Actions variables](repository-conventions.md#github-actions-variables)
-says, and so is the list below.
-
-Further RPC owners are named in the repository variable
-`FUMI_ROUTING_RPC_OWNERS`
+RPC owners are named in the repository variable `FUMI_ROUTING_RPC_OWNERS`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), a JSON list
 of at most 16 entries such as
 `[{"ref":"kogane","worker":"<worker>","entrypoint":"FumiOffer"},{"ref":"pateat","worker":"pateat-api","entrypoint":"FumiOffer"}]`.
-A `ref` is a lowercase identifier of at most 32 characters, unique and not
-`default`; `worker` and `entrypoint` follow the paired variables' rules. Absent
-or empty adds nothing; anything malformed fails the build. The owner at index
-`i` is bound as `ROUTING_OWNER_RPC_<i>`, and the text binding
-`ROUTING_RPC_OWNERS` lists `{ref, identity}` in binding-index order, with the
-identity `JSON.stringify([worker, entrypoint])` in the same format as the
-default pair. An owner therefore keeps its credential fingerprint when its
-adoption moves from `default` to its own `ref` in a new activated revision: an
-unfinished row keeps its operation and is retried through the new binding, while
-with a different identity a row that was already offered is held as changed
-credentials, and one that was never sent is rebuilt. An adoption's `ref` picks
-the binding. Malformed runtime metadata exposes no named owner, so an adoption
-that uses one is held. Keep `default` until no unfinished outbox row uses it.
-Add an owner only after its Worker deploys the entrypoint: a missing entrypoint
-is not a quiet hold but an unknown result.
+Its value is set in risu729/infra, as
+[GitHub Actions variables](repository-conventions.md#github-actions-variables)
+says. A `ref` is a unique lowercase identifier of at most 32 characters,
+`worker` a lowercase Worker identifier of at most 63 characters, and
+`entrypoint` an export identifier of at most 128 characters. Absent or empty
+adds nothing; anything malformed fails the build. The owner at index `i` is
+bound as `ROUTING_OWNER_RPC_<i>`, and the text binding `ROUTING_RPC_OWNERS`
+lists `{ref, identity}` in binding-index order, with the identity
+`JSON.stringify([worker, entrypoint])`. An adoption's `ref` picks the binding;
+neither mail nor an owner manifest does. Malformed runtime metadata exposes no
+owner, so an adoption that uses one is held. Add an owner only after its Worker
+deploys the entrypoint: a missing entrypoint is not a quiet hold but an unknown
+result.
 
-Each native RPC binding comes with an
+An owner keeps its credential fingerprint when its adoption moves to another
+`ref` of the same Worker and entrypoint in a new activated revision: an
+unfinished row keeps its operation and is retried through the new binding. With
+a different identity, a row that was already offered is held as changed
+credentials, and one that was never sent is rebuilt. Keep the old entry until no
+unfinished outbox row uses it. Kogane's V Point owner moved this way on
+2027-01-01, from `default`, the single owner that `FUMI_ROUTING_RPC_WORKER` and
+`FUMI_ROUTING_RPC_ENTRYPOINT` once bound as `ROUTING_DISPATCH_RPC`, to
+`kogane-vpoint` (rule set 90). A rule set older than 90 names `default`, which
+no longer exists.
+
+Each RPC binding comes with an
 [OIDC token binding](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/),
-`ROUTING_DISPATCH_RPC_TOKEN` or `ROUTING_OWNER_RPC_TOKEN_<i>`. Its tokens name
-the fumi Worker and are valid for five minutes, for one audience: the receiving
-Worker's name and `/fumi-offer-v1`, such as `pateat-api/fumi-offer-v1`. Two
-entrypoints of one Worker share the audience.
+`ROUTING_OWNER_RPC_TOKEN_<i>`. Its tokens name the fumi Worker and are valid for
+five minutes, for one audience: the receiving Worker's name and
+`/fumi-offer-v1`, such as `pateat-api/fumi-offer-v1`. Two entrypoints of one
+Worker share the audience.
 
 Before owner activation, verify the target deployment and named entrypoint, read
 its manifest through the binding (below) and pin those exact bytes in a reviewed
@@ -854,9 +847,8 @@ Private RPC binding targets are opaque capabilities and must retain their
 operator-verified identity per reference; replacing their endpoint/owner
 identity requires the same deliberate generation handoff.
 
-The ordinary destination additionally accepts
-`{kind: "webhook", url, authRef, timeoutMs}` for a provider that consumes the
-bounded notification JSON without the owner receipt protocol
+The notification destination is `{kind: "webhook", url, authRef, timeoutMs}`. It
+consumes the bounded notification JSON without the owner receipt protocol
 ([ADR 0003](adr/0003-signed-notification-webhooks.md)):
 
 - **Signing.** `authRef` resolves to a `whsec_` secret (24 to 64 random bytes).
@@ -866,9 +858,8 @@ bounded notification JSON without the owner receipt protocol
   `whsec_` secret holds the notification.
 - **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
   `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
-  the classification, with `input: {}`. Configuration with a non-empty
-  `offerFields` for a webhook destination is invalid. The receiver reads mail
-  through fumi's MCP tools.
+  the classification, with `input: {}`. A destination with `offerFields` is
+  invalid. The receiver reads mail through fumi's MCP tools.
 - **Acceptance.** HTTP 2xx records the terminal state `accepted`, meaning HTTP
   acceptance only; it does not establish delivery, reading or durable downstream
   processing.
@@ -883,8 +874,8 @@ bounded notification JSON without the owner receipt protocol
   retrying it to the same destination. It is never revoked and rebuilt for
   another destination. Once a newer generation is active, it ends `dead` with
   `destination_changed` instead of re-targeting it to a receiver without the old
-  deduplication state. Only webhook bodies carry `messageId`; strict adapters
-  keep their protocol body.
+  deduplication state. Only webhook bodies carry `messageId`; an owner's offer
+  keeps its protocol body.
 
 Rows written before this change keep their frozen body; a legacy `uncertain`
 webhook row still needs a verified manual `handled` or `rejected` receipt.
@@ -992,10 +983,10 @@ hours, with a classifier call for each unresolved one.
   2026-12-12; before, the cutoff came before every rule). A `notify` rule's mail
   before the cutoff is left too, and so is one that would otherwise be held for
   a reason only a rule or a notification waits out: an `authDomain` that cannot
-  be read, invalid metadata after reading it, or an SMS for a destination that
-  is not a webhook. A source received exactly at the cutoff or later is routed
-  as before. A source without `received_at` cannot be shown to be newer and is
-  ignored too; on 2026-11-28 no live source lacked one.
+  be read, or invalid metadata after reading it. A source received exactly at
+  the cutoff or later is routed as before. A source without `received_at` cannot
+  be shown to be newer and is ignored too; on 2026-11-28 no live source lacked
+  one.
 - **What stays.** Owner offers (such as the OTP owner) run before the check and
   are unchanged. A notification that already reached `sending`, `uncertain` or
   `accepted` keeps its outcome. A `ready` or `retry` notification row for a
@@ -1095,9 +1086,7 @@ chosen over "rules only" and "notify everything").
   ([routing policy](routing-policy.md#mail-the-classifier-cannot-judge)). The 8
   long messages held on 2026-12-24 are judged after the deploy and may notify
   late.
-- **Known limits.** A future destination that grants `text` could not project an
-  HTML-only body until 2026-12-12 ([HTML-only text](#html-only-text)); the live
-  webhook destination grants no fields. tayori answers 503 while Grok account A
+- **Known limits.** tayori answers 503 while Grok account A
   is active, because `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up
   after its retries. The 1.5-hour sweep still reads every message; the Grok
   routine keys its handoff by the Gmail thread found by Message-ID, so the sweep
@@ -1119,8 +1108,8 @@ MIME outcome, success or failure, and a failure is always notified.
 - **Always notified.** No CEL rule, owner, classifier or gate runs. The
   classification is
   `{outcome: "review", category: null, urgent: false, evidenceCode: "extraction_failed"}`.
-  Its notification grants no input fields, whatever the destination's
-  `offerFields`. The cutoff and a `null` destination still apply.
+  Its notification has no input fields, as any other. The cutoff and a `null`
+  destination still apply.
 - **Triggers.** The MIME Workflow dispatches the source right after it records
   the failure (step `dispatch-routing-failure-v1`; a superseded or completed
   attempt does not). Every scheduled pass also selects failed sources without a
@@ -1201,11 +1190,9 @@ destination as live mail.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
   the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`.
   Results are kept in `routing_classifications` beside those of mail.
-- **Notification.** Only a generic webhook destination notifies an SMS: the body
-  is the ordinary notification with `messageId` = `sms_<uuid>`, the `read_sms`
-  ID, and no granted fields; the receiver reads it with `read_sms` (scope
-  `mail:read`). Any other adapter carries no message ID, so an SMS is held there
-  with `sms_destination_unsupported`. Every check before the send claims that
+- **Notification.** The body is the ordinary notification with `messageId` =
+  `sms_<uuid>`, the `read_sms` ID; the receiver reads it with `read_sms` (scope
+  `mail:read`). Every check before the send claims that
   the `sms_messages` row still holds the same original bytes. tayori accepts
   `sms_` IDs since
   [risu729/tayori#57](https://github.com/risu729/tayori/pull/57).
@@ -1234,10 +1221,8 @@ offer fields are `subject`, `from`, `to`, `hasAttachments`, `channel`,
 ([sign-in offers](#sign-in-offers)); at most nine. An owner is offered exactly
 what its pinned manifest requests
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)); no second
-list grants it. The destination's `offerFields` are its own grant. A
-notification destination is never granted `signIn` or `authenticatedDomain`: a
-configuration that grants either is refused. No arbitrary JavaScript or private
-archive credential is supplied to an owner.
+list grants it. A notification destination is granted no field. No arbitrary
+JavaScript or private archive credential is supplied to an owner.
 
 For mail, envelope fields come from a validated SMTP receipt tied to the exact
 raw object key, SHA and received time; for an SMS they are the phone's report
@@ -1285,8 +1270,7 @@ ordinary rules, and the failure is also logged as an error.
 - **Where.** The extracted-mail pass and the SMS passes record it (an SMS's text
   is at most 16 KiB on intake, so it does not happen there today). The
   [ingress offer](#owner-offers-at-ingress) checks an owner's fields before
-  offering and leaves such an owner to the extracted pass. A notification
-  destination's own grants are unchanged and still hold the notification.
+  offering and leaves such an owner to the extracted pass.
 - **Kept.** An owner payload not granted `signIn` keeps its granted fields,
   `text` included, in `routing_dispatch_outbox.payload_json` for as long as the
   row exists: only rows granted `signIn` are scrubbed
@@ -1314,8 +1298,6 @@ such mail the text a reader of its HTML sees, as the
   part it decodes from the original the same way, with the same 512 KiB and 16
   KiB bounds, so the extracted pass offers the same body under the shared
   operation ID.
-- **Destinations.** A notification destination granted `text` is given the same
-  text.
 - **Not covered.** HTML whose text is over 16 KiB, or HTML over 512 KiB, remains
   an owner failure as above.
 
@@ -1460,8 +1442,8 @@ Receipts have exactly `schemaVersion: 1`, `operationId`, `requestSha256`, and
 
 | Result | Required meaning | Host behavior |
 | --- | --- | --- |
-| `handled` | Owner durably accepted responsibility; strict notification adapter completed its declared endpoint action | Terminal; no ordinary fallback or other-endpoint replay |
-| `not_applicable` | No claim/effect; owner durably declines this operation | Advance exclusive lane; invalid as a notification success |
+| `handled` | Owner durably accepted responsibility | Terminal; no ordinary fallback or other-endpoint replay |
+| `not_applicable` | No claim/effect; owner durably declines this operation | Advance exclusive lane |
 | `retryable_error` | Guaranteed no claim/effect or pending action | Retry the same key/body within budget |
 | `rejected` | Permanent failure | Dead-letter; an owner's advances the exclusive lane as an [owner failure](#owner-failures) |
 | `uncertain` | Outcome unknown | Status reconciliation; no offer/fallback until it is exhausted or 15 minutes have passed, then ordinary routing without a later owner ([owner failures](#owner-failures)) |
@@ -1569,20 +1551,19 @@ References:
 [service bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/http/),
 [Workers Request behavior](https://developers.cloudflare.com/workers/runtime-apis/request/).
 
-The authenticated GET /api/admin/routing/owner-manifest control requires the
-mail:routing grant and accepts no query selectors or body. It reads only
-ROUTING_DISPATCH_RPC.manifest() on the default service capability under a shared
-five-second deadline. GET /api/admin/routing/owner-manifest/<ref> reads the
-named owner's `ROUTING_OWNER_RPC_<i>` the same way and attests its `serviceRef`
-and binding name; a `ref` that is not configured, `default` included, is 404,
-and a configured `ref` whose binding is missing is 503. The owner must return
-{json, sha256}; Fumi validates the bounded 8 KiB UTF-8 JSON publication with the
-existing manifest/CEL restrictions and verifies its exact-byte SHA-256 before
-returning the unchanged JSON, digest and fixed binding attestation. Missing
-capability is 503; invalid, unavailable or timed-out publication is a redacted
-502. This read invokes neither offer nor receipt and grants no adoption. The
-binding attestation identifies a private RPC capability, not an authenticated
-public website origin. The scheduled pass pins new bytes itself (see
+The authenticated GET /api/admin/routing/owner-manifest/<ref> control requires
+the mail:routing grant and accepts no query selectors or body. It reads only the
+named owner's `ROUTING_OWNER_RPC_<i>.manifest()` under a five-second deadline
+and attests its `serviceRef` and binding name; a `ref` that is not configured is
+404, and a configured `ref` whose binding is missing is 503. The owner must
+return {json, sha256}; Fumi validates the bounded 8 KiB UTF-8 JSON publication
+with the existing manifest/CEL restrictions and verifies its exact-byte SHA-256
+before returning the unchanged JSON, digest and fixed binding attestation.
+Missing capability is 503; invalid, unavailable or timed-out publication is a
+redacted 502. This read invokes neither offer nor receipt and grants no
+adoption. The binding attestation identifies a private RPC capability, not an
+authenticated public website origin. The scheduled pass pins new bytes itself
+(see
 [owner manifest updates](#owner-manifest-updates)).
 
 Each native RPC binding also emits its Worker/export identity as deploy
@@ -1591,7 +1572,6 @@ credential fence. Changing the bound Worker or export cannot query the new
 owner's status for an old uncertain operation or release it for
 re-offer/fallback. Previously handled claims stay handled. An unresolved old
 operation requires verified reconciliation with its original owner; changing the
-default binding is not evidence of non-delivery. RPC notification destination
-changes also require a generation advance. Custom injected RPC transports may
+binding is not evidence of non-delivery. Custom injected RPC transports may
 supply `rpcIdentities` under their trusted service references for the same
 protection.

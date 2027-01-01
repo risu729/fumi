@@ -42,7 +42,7 @@ const rules = (ref: string, enabled = true) =>
     rules: [{ id: "synthetic-review", priority: 1, match: "true", outcome: "review" }],
     fallback: "unresolved",
   });
-function artifact(ref = "default", enabled = true) {
+function artifact(ref = "owner", enabled = true) {
   return {
     schemaVersion: 1,
     revision: 4,
@@ -72,9 +72,12 @@ function environment(binding: unknown, bucket: R2Bucket = env.MAIL_ARCHIVE) {
   const value = {
     MAIL_ARCHIVE: bucket,
     MAIL_CATALOG: env.MAIL_CATALOG,
-    ROUTING_DISPATCH_RPC: binding,
-    ROUTING_RPC_OWNERS: JSON.stringify([{ ref: "named", identity: "synthetic" }]),
+    ROUTING_RPC_OWNERS: JSON.stringify([
+      { ref: "owner", identity: "synthetic" },
+      { ref: "named", identity: "synthetic" },
+    ]),
     ROUTING_OWNER_RPC_0: binding,
+    ROUTING_OWNER_RPC_1: binding,
   };
   return value;
 }
@@ -100,7 +103,6 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_owner_manifest_sightings"),
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_destination_fields"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
@@ -202,7 +204,7 @@ describe("owner manifest re-pin", () => {
     const set = (await readRuleSet(env.MAIL_CATALOG))!;
     expect(set).toMatchObject({ id: 5, operation: "manifest", createdBy: "fumi", generation: 2 });
     expect(set.owners).toEqual([
-      { pluginId: PLUGIN, ref: "default", priority: 1, enabled: true, manifestJson: NEXT },
+      { pluginId: PLUGIN, ref: "owner", priority: 1, enabled: true, manifestJson: NEXT },
     ]);
     const after = await stored();
     expect(after.artifact.routing.configJson).toBe(before.artifact.routing.configJson);
@@ -236,10 +238,7 @@ describe("owner manifest re-pin", () => {
                   // A settings change that keeps set 4's content, owners included.
                   await target.batch([
                     target.prepare(
-                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_service_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_service_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
-                    ),
-                    target.prepare(
-                      "INSERT INTO routing_destination_fields(rule_set_id,position,field) SELECT 6,position,field FROM routing_destination_fields WHERE rule_set_id=4",
+                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
                     ),
                     target.prepare(
                       "INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at) SELECT 6,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at FROM routing_rules WHERE rule_set_id=4",
@@ -284,7 +283,7 @@ describe("owner manifest re-pin", () => {
   it("reads a named owner through the binding its adoption names", async () => {
     await configure(artifact("named"));
     const binding = owner(NEXT);
-    const run = { ...environment(undefined), ROUTING_OWNER_RPC_0: binding };
+    const run = { ...environment(undefined), ROUTING_OWNER_RPC_1: binding };
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
     expect(binding.calls).toBe(2);
@@ -325,7 +324,7 @@ describe("owner manifest re-pin", () => {
   });
 
   it("does not read a disabled owner", async () => {
-    await configure(artifact("default", false));
+    await configure(artifact("owner", false));
     const binding = owner(NEXT);
     expect((await repinOwnerManifests(environment(binding))).owners).toEqual([]);
     expect(binding.calls).toBe(0);
@@ -448,7 +447,7 @@ describe("owner manifest re-pin", () => {
       version: "1.1.0",
       inputFields: ["subject", "channel"],
     });
-    const run = { ...environment(owner(NEXT)), ROUTING_OWNER_RPC_0: owner(invalid) };
+    const run = { ...environment(owner(NEXT)), ROUTING_OWNER_RPC_1: owner(invalid) };
     await repinOwnerManifests(run);
     expect(await repinOwnerManifests(run)).toEqual({
       status: "pinned",
@@ -466,7 +465,7 @@ describe("owner manifest re-pin", () => {
   it("forgets the sighting of an owner that is no longer enabled", async () => {
     await configure();
     await repinOwnerManifests(environment(owner(NEXT)));
-    await configure({ ...artifact("default", false), revision: 5 }, false);
+    await configure({ ...artifact("owner", false), revision: 5 }, false);
     await repinOwnerManifests(environment(owner(NEXT)));
     expect(await sightings()).toEqual([]);
   });

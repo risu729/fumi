@@ -19,7 +19,7 @@ import { parseReceipt } from "../catalog/receipt-schema.ts";
 import { inboundMessageId } from "../shared/mail-record.ts";
 import { validSigningSecret } from "./webhook-signature.ts";
 import {
-  notificationAdapterSchema,
+  offerAdapterSchema,
   canonicalOfferJson,
   dispatchDigest,
   exchangeOffer,
@@ -32,7 +32,7 @@ import type {
   OfferReceipt,
   OfferTransport,
   PluginOfferRequest,
-  NotificationAdapter,
+  OfferAdapter,
   RoutingOfferService,
 } from "./plugin-offer.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
@@ -113,9 +113,6 @@ export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
   ROUTING_DISPATCH_AUTH?: string;
-  ROUTING_DISPATCH_RPC?: Pick<Fetcher, "fetch"> | RoutingOfferService;
-  ROUTING_DISPATCH_RPC_IDENTITY?: string;
-  ROUTING_DISPATCH_RPC_TOKEN?: OidcTokenBinding;
   /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>` and
    * `ROUTING_OWNER_RPC_TOKEN_<index>`. */
   ROUTING_RPC_OWNERS?: string;
@@ -382,12 +379,7 @@ export function transportFor(
   }
   const rpcServices: Record<string, RoutingOfferService> = {};
   const rpcIdentities: Record<string, string> = {};
-  const rpc = rpcService(env.ROUTING_DISPATCH_RPC, env.ROUTING_DISPATCH_RPC_TOKEN);
-  if (rpc) rpcServices["default"] = rpc;
-  if (env.ROUTING_DISPATCH_RPC_IDENTITY)
-    rpcIdentities["default"] = env.ROUTING_DISPATCH_RPC_IDENTITY;
   for (const owner of routingRpcOwnerBindings(env)) {
-    if (owner.ref === "default") continue;
     rpcIdentities[owner.ref] = owner.identity;
     const service = rpcService(owner.binding, owner.tokens);
     if (service) rpcServices[owner.ref] = service;
@@ -447,12 +439,12 @@ function snapshotRuntime(
     },
   };
 }
-export function ready(adapter: NotificationAdapter, transport: OfferTransport) {
+export function ready(adapter: OfferAdapter, transport: OfferTransport) {
   if (adapter.kind === "rpc") return !!mappedEntry(transport.rpcServices, adapter.serviceRef);
   return validSigningSecret(mappedEntry(transport.auth, adapter.authRef));
 }
 async function credentialIdentity(
-  adapter: NotificationAdapter,
+  adapter: OfferAdapter,
   transport: OfferTransport,
 ): Promise<string | null> {
   if (adapter.kind === "rpc") {
@@ -466,11 +458,7 @@ async function credentialIdentity(
 }
 async function bindDestinationIdentity(config: DispatchConfiguration, transport: OfferTransport) {
   const destination = config.artifact.destination;
-  if (
-    destination &&
-    (destination.adapter.kind !== "rpc" ||
-      mappedEntry(transport.rpcIdentities, destination.adapter.serviceRef))
-  )
+  if (destination)
     config.destinationSha256 = await dispatchDigest(
       JSON.stringify([
         config.destinationSha256,
@@ -931,7 +919,6 @@ async function saveReceipt(
       ? "retry"
       : receipt.result;
   if (httpAcceptance && state === "handled") state = "accepted";
-  if (row.lane === "action" && receipt.result === "not_applicable") state = "rejected";
   if (state === "retry" && row.attempts >= MAX_ATTEMPTS) state = "dead";
   // A row granted `signIn` is not sent again once 15 minutes old (ADR 0014 decision 9).
   const signIn = grantsSignIn(row);
@@ -1063,7 +1050,7 @@ export async function recordRoutingDispatchReceipt(
       row.attempt_expires_at > Date.now())
   )
     throw new Error("Invalid routing receipt");
-  const adapter = v.parse(notificationAdapterSchema, JSON.parse(row.adapter_json) as unknown);
+  const adapter = v.parse(offerAdapterSchema, JSON.parse(row.adapter_json) as unknown);
   if (adapter.kind === "webhook" && !["handled", "rejected"].includes(receipt.result))
     throw new Error("Webhook outcome requires verified evidence");
   if (!(await saveReceipt(db, row, receipt, Date.now(), undefined, adapter.kind === "webhook")))
@@ -1175,7 +1162,7 @@ export async function reconcileRoutingDispatch(
   if (!rows) throw new Error("Dispatch reconciliation unavailable");
   let checked = 0;
   for (const row of rows.results) {
-    const adapter = v.parse(notificationAdapterSchema, JSON.parse(row.adapter_json) as unknown);
+    const adapter = v.parse(offerAdapterSchema, JSON.parse(row.adapter_json) as unknown);
     if (adapter.kind === "webhook") {
       // oxlint-disable-next-line no-await-in-loop -- Generic providers have no status contract and require verified manual reconciliation.
       await db
@@ -1513,7 +1500,7 @@ async function recordOwnerDead(
   lane: string,
   operationId: string,
   targetId: string,
-  adapter: NotificationAdapter,
+  adapter: OfferAdapter,
   fields: OfferField[],
   failureCode: string,
   now: number,
@@ -1599,7 +1586,7 @@ async function attempt(
   item: RoutingDispatchSource,
   lane: string,
   targetId: string,
-  adapter: NotificationAdapter,
+  adapter: OfferAdapter,
   fields: OfferField[],
   payloadExtra: Record<string, unknown>,
   runtime: RoutingDispatchRuntime,
@@ -1741,7 +1728,7 @@ async function attempt(
     try {
       return await projectedInput(env, item, fields);
     } catch (error) {
-      if (!(error instanceof GrantUnavailableError) || lane === "action") throw error;
+      if (!(error instanceof GrantUnavailableError)) throw error;
       if (item.basis !== "mime" && item.basis !== "sms") throw error;
       return INPUT_UNAVAILABLE;
     }
@@ -1894,7 +1881,7 @@ async function attempt(
       schemaVersion: 1,
       kind: lane === "action" ? "notification" : "owner",
       operationId,
-      ...(lane === "action" && adapter.kind === "webhook" ? { messageId: item.messageId } : {}),
+      ...(lane === "action" ? { messageId: item.messageId } : {}),
       source: {
         eventId: await dispatchDigest(JSON.stringify(["fumi-event-v1", item.rawKey])),
         rawSha256: item.rawSha256,
@@ -2033,15 +2020,13 @@ async function attempt(
     now,
     token,
   );
-  return lane === "action" && receipt.result === "not_applicable"
-    ? "rejected"
-    : receipt.result === "retryable_error"
-      ? row.attempts + 1 >= MAX_ATTEMPTS
-        ? "dead"
-        : "retry"
-      : receipt.result === "not_found"
-        ? "uncertain"
-        : receipt.result;
+  return receipt.result === "retryable_error"
+    ? row.attempts + 1 >= MAX_ATTEMPTS
+      ? "dead"
+      : "retry"
+    : receipt.result === "not_found"
+      ? "uncertain"
+      : receipt.result;
 }
 
 /** Owner offers built at ingress that were sent and may still be retried, as router
@@ -2146,7 +2131,7 @@ async function routeOne(
     // retrying with its own classification, no owner is offered the source after it,
     // and an owner lane that ended without handling it no longer holds it.
     db
-      .prepare(`SELECT payload_json,state,failure_code,generation,source_sha256,extraction_updated_at,manifest_key
+      .prepare(`SELECT payload_json,state,source_sha256,extraction_updated_at,manifest_key
     FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0`)
       .bind(action),
     db
@@ -2172,13 +2157,7 @@ async function routeOne(
   const sentAction = sentRows.results[0] as
     | Pick<
         Outbox,
-        | "payload_json"
-        | "state"
-        | "failure_code"
-        | "generation"
-        | "source_sha256"
-        | "extraction_updated_at"
-        | "manifest_key"
+        "payload_json" | "state" | "source_sha256" | "extraction_updated_at" | "manifest_key"
       >
     | undefined;
   const actionSent = !!sentAction;
@@ -2489,22 +2468,6 @@ async function routeOne(
     );
   };
   const destination = config.artifact.destination;
-  // An SMS is notified only by a generic webhook, whose body names it by its `sms_`
-  // ID and grants no fields. Other adapters carry no message ID or channel, so an SMS
-  // would read as mail there.
-  if (item.basis === "sms" && destination && destination.adapter.kind !== "webhook") {
-    if (beforeCutoff) return leaveBeforeCutoff();
-    await job(
-      db,
-      item,
-      config.artifact.revision,
-      "held",
-      "sms_destination_unsupported",
-      now,
-      token,
-    );
-    return;
-  }
   if (!destination) {
     // Owners remain independent of ordinary delivery. Without a destination,
     // unmatched mail is held before classification, gating, or notification IO.
@@ -2530,12 +2493,7 @@ async function routeOne(
     sentClassification &&
     !frozen &&
     !beforeCutoff &&
-    (sentAction.state === "retry" ||
-      // A new revision revokes the retry of an adapter that is not a webhook, and the
-      // same generation takes it up again. A new generation is another destination.
-      (sentAction.state === "revoked" &&
-        sentAction.failure_code === "configuration_revoked" &&
-        sentAction.generation === config.artifact.generation))
+    sentAction.state === "retry"
   ) {
     sent = {
       outcome: "notify",
@@ -2550,7 +2508,6 @@ async function routeOne(
     // changes nothing in it: like a failure notification, the retry then checks only the
     // original bytes.
     if (
-      destination.adapter.kind === "webhook" &&
       sentAction.source_sha256 === item.rawSha256 &&
       (sentAction.extraction_updated_at !== item.extractionUpdatedAt ||
         sentAction.manifest_key !== item.manifestKey)
@@ -2712,8 +2669,8 @@ async function routeOne(
     "action",
     destination.id,
     destination.adapter,
-    // A failure has no extracted content to grant: its notification carries no input.
-    fixed || legacyOwnerFailure ? [] : destination.offerFields,
+    // A notification carries no input.
+    [],
     {
       classification: {
         outcome: "review",
@@ -3047,8 +3004,8 @@ export async function repairRoutingDispatch(
   return { status: "complete", processed };
 }
 
-/** The longest a hook waits in place for one retry to come due: an owner's quick retries
- * and a strict adapter's first backoffs, not a webhook's minutes. */
+/** The longest a hook waits in place for one retry to come due: an owner's quick
+ * retries, not a webhook's minutes. */
 const RETRY_WAIT_LIMIT = 4000;
 /** The earliest due time of a retryable offer of this source (or of one operation), or
  * null. */
@@ -3064,7 +3021,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** Immediate MIME-completion hook. An offer that got a guaranteed no-effect answer is
  * retried in place while it comes due within four seconds (an owner's 1, 2 and 4 second
- * retries, a strict adapter's first backoffs), independently of the five-minute repair
+ * retries), independently of the five-minute repair
  * cadence; status reconciliation still precedes uncertain work. While another pass, such
  * as the offer at ingress, holds the source's lease, it waits up to four
  * seconds and looks again. */

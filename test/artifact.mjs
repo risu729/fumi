@@ -68,33 +68,8 @@ function syntheticOwnerWorker(name, entrypoint) {
     },
   };
 }
-const rpcWorker = process.env["FUMI_ROUTING_RPC_WORKER"];
-const rpcEntrypoint = process.env["FUMI_ROUTING_RPC_ENTRYPOINT"];
 assert.deepEqual(config.env.TAYORI, { type: "worker", worker: "tayori" });
 const workers = [{ config }, syntheticTayori(config)];
-if (rpcWorker && rpcEntrypoint) {
-  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC, {
-    type: "worker",
-    worker: rpcWorker,
-    exportName: rpcEntrypoint,
-  });
-  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC_IDENTITY, {
-    type: "text",
-    value: JSON.stringify([rpcWorker, rpcEntrypoint]),
-  });
-  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC_TOKEN, {
-    type: "oidc-token",
-    audience: `${rpcWorker}/fumi-offer-v1`,
-  });
-  // Only a deployed Worker can be issued tokens.
-  delete config.env.ROUTING_DISPATCH_RPC_TOKEN;
-  // Prove the native built binding reaches a named RPC export without contacting
-  // the configured production service. This target exists only in local workerd.
-  workers.push(syntheticOwnerWorker(rpcWorker, rpcEntrypoint));
-} else {
-  assert.equal(config.env.ROUTING_DISPATCH_RPC, undefined);
-  assert.equal(config.env.ROUTING_DISPATCH_RPC_TOKEN, undefined);
-}
 // Named RPC owners (ADR 0014): each is bound by index, and one text binding maps refs.
 const rpcOwners = JSON.parse(process.env["FUMI_ROUTING_RPC_OWNERS"] || "[]");
 if (rpcOwners.length > 0) {
@@ -231,7 +206,8 @@ try {
   const rows = await catalog.prepare("SELECT COUNT(*) AS count FROM archive_sources").first();
   assert.equal(rows.count, 1);
   const bindings = await runtime.getBindings();
-  if (rpcWorker && rpcEntrypoint) {
+  const checkOwner = async (index) => {
+    const owner = bindings[`ROUTING_OWNER_RPC_${index}`];
     const identity = {
       schemaVersion: 1,
       operationId: "a".repeat(64),
@@ -259,15 +235,15 @@ try {
       requestSha256: await value.requestSha256,
       result: await value.result,
     });
-    assert.deepEqual(await receiptValue(await bindings.ROUTING_DISPATCH_RPC.offer(ownerRequest)), {
+    assert.deepEqual(await receiptValue(await owner.offer(ownerRequest)), {
       ...identity,
       result: "not_applicable",
     });
-    assert.deepEqual(await receiptValue(await bindings.ROUTING_DISPATCH_RPC.receipt(identity)), {
+    assert.deepEqual(await receiptValue(await owner.receipt(identity)), {
       ...identity,
       result: "not_found",
     });
-    const publication = await bindings.ROUTING_DISPATCH_RPC.manifest();
+    const publication = await owner.manifest();
     const publicationJson = await publication.json;
     const actualSha256 = Array.from(
       new Uint8Array(
@@ -276,13 +252,9 @@ try {
       (n) => n.toString(16).padStart(2, "0"),
     ).join("");
     assert.equal(await publication.sha256, actualSha256);
-  }
-  for (const index of rpcOwners.keys()) {
-    // oxlint-disable-next-line no-await-in-loop -- Each named binding is checked on its own.
-    const publication = await bindings[`ROUTING_OWNER_RPC_${index}`].manifest();
-    // oxlint-disable-next-line no-await-in-loop -- Read the proxied field.
-    assert.match(await publication.json, /"pluginId":"synthetic-owner"/);
-  }
+    assert.match(publicationJson, /"pluginId":"synthetic-owner"/);
+  };
+  await Promise.all(Array.from(rpcOwners.keys(), checkOwner));
   async function waitForProcessing(rawKey) {
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
@@ -382,8 +354,9 @@ try {
   await catalog
     .prepare(
       `INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback,
-       notify_received_after,destination_id,destination_kind,destination_service_ref,destination_timeout_ms)
-       VALUES(1,0,'synthetic','import',0,1,'unresolved','2026-01-01T00:00:00.000Z','synthetic','rpc','default',5000)`,
+       notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_timeout_ms)
+       VALUES(1,0,'synthetic','import',0,1,'unresolved','2026-01-01T00:00:00.000Z','synthetic','webhook',
+       'https://destination.example.com/notify','synthetic',5000)`,
     )
     .run();
   assert.equal(

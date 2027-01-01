@@ -609,7 +609,7 @@ the job is restated only on the next routing pass.
 - **Untrusted values.** The category and the evidence code pass through the
   classifier's answer. Each code, category, rule ID and plugin ID is shown only
   when it is a symbol (`^[a-z][a-z0-9_-]{0,63}$`); of a lane's payload only the
-  classification is read, never the mail fields it grants its destination.
+  classification is read.
 
 ### Not notified
 

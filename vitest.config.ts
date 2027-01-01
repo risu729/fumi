@@ -13,10 +13,9 @@ export default defineConfig({
       remoteBindings: false,
       miniflare: {
         workerLoaders: { PDF_LOADER: {} },
-        // Never resolve an operator-configured remote owner during unit tests.
-        // Native named-export RPC wiring is exercised by test/artifact.mjs.
+        // Never resolve the relay during unit tests. The wiring of RPC owners is
+        // exercised by test/artifact.mjs.
         serviceBindings: {
-          ROUTING_DISPATCH_RPC: async () => new Response(null, { status: 503 }),
           TAYORI: async () => new Response(null, { status: 503 }),
         },
         bindings: {

@@ -33,7 +33,9 @@ lists. Amended on 2026-12-31 by the owner
 ([#807](https://github.com/risu729/fumi/issues/807)): exclusive owner failures
 no longer force an `owner_failed` notification; they fall through to ordinary
 CEL rules and the classifier and are reported as Workers Logs / Workers Issues
-errors.
+errors. Since 2027-01-01 ([#799](https://github.com/risu729/fumi/issues/799)) no
+unfinished row used `default` (decision 1), so it is removed: every RPC owner is
+an entry of `FUMI_ROUTING_RPC_OWNERS`.
 
 Date: 2026-12-11
 
