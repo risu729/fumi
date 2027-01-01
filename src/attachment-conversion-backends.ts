@@ -1,4 +1,5 @@
 import {
+  CONVERSION_LIMITS,
   conversionText,
   ConversionBlocked,
   digest,
@@ -77,6 +78,88 @@ export async function verifyOcr(binding: ManagedOcr) {
   if (record(info["indexing_options"])["use_ocr"] !== true)
     throw new ConversionBlocked("ocr_not_enabled");
 }
+export type PdfOcrFallbackReason =
+  | "empty_or_minimal_text"
+  | "garbled_text"
+  | "low_text_density"
+  | "toMarkdown_failed"
+  | "documents_disabled";
+
+/**
+ * Lightweight quality heuristic on `AI.toMarkdown()` PDF output (#813).
+ * Returns a fallback reason when the output indicates a scanned image-only PDF,
+ * garbled font / broken ToUnicode CMap, or mostly-image hybrid PDF; returns `null`
+ * when the synchronous text extraction is usable as-is without AI Search OCR.
+ *
+ * Intentionally avoids secondary PDF parsing passes in the Worker.
+ */
+const ALNUM_CHAR = /[\p{L}\p{N}]/u;
+
+export function assessPdfMarkdownQuality(
+  text: string,
+  sourceBytes: number,
+): "empty_or_minimal_text" | "garbled_text" | "low_text_density" | null {
+  // Skip scanning unbounded provider strings; conversionText() enforces output_limit next.
+  if (text.length > CONVERSION_LIMITS.outputCharacters) return null;
+  const compact = text.replace(/\s+/gu, "");
+  let total = 0;
+  let garbled = 0;
+  let alnum = 0;
+  for (const char of compact) {
+    total++;
+    const code = char.codePointAt(0)!;
+    if (
+      code === 0xfffd ||
+      (code >= 0xe000 && code <= 0xf8ff) ||
+      (code >= 0xf0000 && code <= 0x10ffff) ||
+      code < 0x20 ||
+      (code >= 0x7f && code <= 0x9f)
+    ) {
+      garbled++;
+    } else if (ALNUM_CHAR.test(char)) {
+      alnum++;
+    }
+  }
+  if (total < 24) return "empty_or_minimal_text";
+  if (garbled / total >= 0.05 || alnum / total < 0.25) return "garbled_text";
+  // Large PDF (>= 200 KiB) yielding very little text (< 400 non-whitespace code points AND
+  // < 0.5 code points/KiB) suggests a hybrid PDF (tiny digital header/footer + scanned pages).
+  if (sourceBytes >= 200 * 1024 && total < 400 && total / (sourceBytes / 1024) < 0.5)
+    return "low_text_density";
+  return null;
+}
+
+/**
+ * Run synchronous Workers AI `toMarkdown()` on a PDF without embedded image conversion,
+ * returning the raw extracted string and format so the caller can assess quality and
+ * redact any unlocked password candidates before storing.
+ */
+export async function extractPdfMarkdown(
+  binding: ManagedDocuments,
+  bytes: Uint8Array,
+  sha: string,
+): Promise<{ text: string; format: string }> {
+  const name = `fumi-${sha}.pdf`;
+  const result = record(
+    await binding.toMarkdown(
+      { name, blob: new Blob([bytes], { type: "application/pdf" }) },
+      {
+        conversionOptions: {
+          output: { format: "text" },
+          pdf: { metadata: false, images: { convert: false } },
+        },
+      },
+    ),
+  );
+  if (
+    result["name"] !== name ||
+    !["text", "markdown"].includes(String(result["format"])) ||
+    typeof result["data"] !== "string"
+  )
+    throw new ConversionBlocked("document_conversion_failed");
+  return { text: result["data"], format: String(result["format"]) };
+}
+
 export async function convertDocument(
   binding: ManagedDocuments,
   bytes: Uint8Array,

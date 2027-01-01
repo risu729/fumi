@@ -9,19 +9,21 @@ import {
   conversionText,
 } from "./attachment-conversion-io.ts";
 import {
+  assessPdfMarkdownQuality,
   collectOcr,
   convertDocument,
   convertZip,
   documentFormat,
+  extractPdfMarkdown,
   itemKey,
   ocrFormat,
   remoteId,
   verifyOcr,
   type ConversionBindings,
+  type PdfOcrFallbackReason,
   record,
 } from "./attachment-conversion-backends.ts";
-import { isEncryptedPdf } from "./attachment-conversion-pdf-encryption.ts";
-import { unlockPdf } from "./attachment-conversion-pdf.ts";
+import { probePdfEncryption, unlockPdf } from "./attachment-conversion-pdf.ts";
 import { convertRfc822 } from "./attachment-conversion-rfc822.ts";
 import { archiveCandidate } from "./archive-key.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
@@ -555,15 +557,21 @@ async function processRow(
       throw new ConversionBlocked(
         isNativeSearchTextMime(mime) ? "native_text_indexed" : "unsupported_format",
       );
+    const pdfCanRun =
+      (cfg.documents && Boolean(env.AI)) ||
+      (cfg.ocr && Boolean(env.ATTACHMENT_OCR)) ||
+      (cfg.pdf && Boolean(env.PDF_LOADER));
     if (
-      !pdf &&
-      !rfc822 &&
-      (zip ? !cfg.zip : ocr ? !cfg.ocr || !env.ATTACHMENT_OCR : !cfg.documents || !env.AI)
+      pdf
+        ? !pdfCanRun
+        : !rfc822 &&
+          (zip ? !cfg.zip : ocr ? !cfg.ocr || !env.ATTACHMENT_OCR : !cfg.documents || !env.AI)
     )
       throw new ConversionBlocked("backend_disabled");
     // What the path can take, checked before reading: a ZIP or message/rfc822 is handled
-    // locally, a PDF (also an encrypted one, once decrypted) goes to OCR, other formats to
-    // their provider.
+    // locally, a PDF tries synchronous AI.toMarkdown() first (unlocking via PDF_LOADER on
+    // failure) and falls back to OCR only when needed, raster images go to OCR, and other
+    // documents go to AI.toMarkdown().
     const cap = zip
       ? CONVERSION_LIMITS.sourceBytes
       : rfc822
@@ -576,9 +584,10 @@ async function processRow(
     if (row.state !== "submitted" && row.source_size > cap)
       throw new ConversionBlocked("source_size");
     let output;
-    let preprocessing: Record<string, unknown> = row.preprocessing_json
-      ? (JSON.parse(row.preprocessing_json) as Record<string, unknown>)
-      : {};
+    let preprocessing: Record<string, unknown> =
+      row.state === "submitted" && row.preprocessing_json
+        ? (JSON.parse(row.preprocessing_json) as Record<string, unknown>)
+        : {};
     let secrets: readonly string[] = [];
     if (row.state === "submitted") {
       if (!env.ATTACHMENT_OCR) throw new ConversionBlocked("backend_disabled");
@@ -617,25 +626,121 @@ async function processRow(
         CONVERSION_LIMITS.sourceBytes,
         row.source_size,
       );
-      if (isEncryptedPdf(bytes, mime)) {
-        if (!cfg.pdf || !env.PDF_LOADER) throw new ConversionBlocked("encrypted_pdf");
-        secrets = await lookupPasswords();
-        const clear = await unlockPdf(env.PDF_LOADER, bytes, secrets);
-        const saved = await saveConversionObject(env.MAIL_ARCHIVE, clear.bytes, "pdf");
-        preprocessing = {
-          encrypted_pdf: true,
-          service: `libpdf-${libpdfPackage.version}-isolated`,
-          reported_pages: clear.pages,
-          object_number_bound: clear.objects,
-          members: [{ index: 0, ...saved, status: "decrypted_pdf" }],
+      if (pdf) {
+        const isTransientMarkdownError = (error: unknown) => {
+          if (error instanceof Error && error.message === "conversion_timeout") return true;
+          const summary = safeErrorSummary(error);
+          return (
+            summary.httpStatus === 429 ||
+            (summary.httpStatus !== undefined &&
+              summary.httpStatus >= 500 &&
+              summary.httpStatus <= 599)
+          );
         };
-        await update("preprocessing_json=?", JSON.stringify(preprocessing));
-        bytes = clear.bytes;
-        if (!cfg.ocr || !env.ATTACHMENT_OCR)
-          output = { bytes, representation: "local_decrypted_pdf", provenance: preprocessing };
+        const tryUnlockPdf = async () => {
+          if (!cfg.pdf) return false;
+          if (!env.PDF_LOADER) throw new ConversionBlocked("backend_disabled");
+          const probe = await probePdfEncryption(env.PDF_LOADER, bytes);
+          if (probe.status === "unlocked_empty_password") {
+            const saved = await saveConversionObject(env.MAIL_ARCHIVE, probe.bytes, "pdf");
+            preprocessing = {
+              ...preprocessing,
+              owner_password_removed: true,
+              service: `libpdf-${libpdfPackage.version}-isolated`,
+              reported_pages: probe.pages,
+              object_number_bound: probe.objects,
+              members: [{ index: 0, ...saved, status: "decrypted_pdf" }],
+            };
+            await update("preprocessing_json=?", JSON.stringify(preprocessing));
+            bytes = probe.bytes;
+            return true;
+          }
+          if (probe.status !== "encrypted") return false;
+          secrets = await lookupPasswords();
+          const clear = await unlockPdf(env.PDF_LOADER, bytes, secrets);
+          const saved = await saveConversionObject(env.MAIL_ARCHIVE, clear.bytes, "pdf");
+          preprocessing = {
+            ...preprocessing,
+            encrypted_pdf: true,
+            service: `libpdf-${libpdfPackage.version}-isolated`,
+            reported_pages: clear.pages,
+            object_number_bound: clear.objects,
+            members: [{ index: 0, ...saved, status: "decrypted_pdf" }],
+          };
+          await update("preprocessing_json=?", JSON.stringify(preprocessing));
+          bytes = clear.bytes;
+          return true;
+        };
+        const tryPdfMarkdown = async (pdfBytes: Uint8Array, sha: string) => {
+          try {
+            const extracted = await boundedRpc(() => extractPdfMarkdown(env.AI!, pdfBytes, sha));
+            return { ok: true as const, ...extracted };
+          } catch (error) {
+            // Never silently spill transient Workers AI outages/timeouts into paid OCR
+            // or permanently degrade unlocked PDFs to unindexed local_decrypted_pdf.
+            if (isTransientMarkdownError(error)) throw error;
+            return { ok: false as const, error };
+          }
+        };
+        const toMarkdownOutput = (text: string, format: string) => ({
+          bytes: conversionText(text, secrets),
+          representation: "managed_document_text",
+          provenance: {
+            service: "workers-ai-toMarkdown",
+            format,
+            embedded_images: false,
+            pdf_stage: "toMarkdown",
+          },
+        });
+        let fallbackReason: PdfOcrFallbackReason | null = null;
+        if (cfg.documents && env.AI) {
+          const first = await tryPdfMarkdown(bytes, row.source_sha256);
+          const firstQuality = first.ok ? assessPdfMarkdownQuality(first.text, bytes.length) : null;
+          if (first.ok && firstQuality === null) {
+            output = toMarkdownOutput(first.text, first.format);
+          } else {
+            // Probe encryption in the isolated child Worker when AI.toMarkdown() fails or
+            // yields empty/minimal text (some providers return empty output on encrypted PDFs).
+            const unlocked =
+              !first.ok || firstQuality === "empty_or_minimal_text" ? await tryUnlockPdf() : false;
+            if (unlocked) {
+              const clearSha = await digest(bytes);
+              const second = await tryPdfMarkdown(bytes, clearSha);
+              const secondQuality = second.ok
+                ? assessPdfMarkdownQuality(second.text, bytes.length)
+                : null;
+              if (second.ok && secondQuality === null) {
+                output = toMarkdownOutput(second.text, second.format);
+              } else {
+                fallbackReason = second.ok ? secondQuality! : "toMarkdown_failed";
+                if (!cfg.ocr || !env.ATTACHMENT_OCR)
+                  output = {
+                    bytes,
+                    representation: "local_decrypted_pdf",
+                    provenance: preprocessing,
+                  };
+              }
+            } else {
+              fallbackReason = first.ok ? firstQuality! : "toMarkdown_failed";
+              if (!cfg.ocr || !env.ATTACHMENT_OCR) {
+                if (!first.ok) throw first.error;
+                throw new ConversionBlocked("backend_disabled");
+              }
+            }
+          }
+        } else {
+          const unlocked = await tryUnlockPdf();
+          if (unlocked && (!cfg.ocr || !env.ATTACHMENT_OCR)) {
+            output = { bytes, representation: "local_decrypted_pdf", provenance: preprocessing };
+          } else {
+            fallbackReason = "documents_disabled";
+          }
+        }
+        if (!output) {
+          if (!cfg.ocr || !env.ATTACHMENT_OCR) throw new ConversionBlocked("backend_disabled");
+          preprocessing = { ...preprocessing, pdf_fallback_reason: fallbackReason };
+        }
       }
-      if (pdf && !output && (!cfg.ocr || !env.ATTACHMENT_OCR))
-        throw new ConversionBlocked("backend_disabled");
       if (!output) {
         if (zip) {
           output = await convertZip(env.MAIL_ARCHIVE, bytes, lookupPasswords);
@@ -690,8 +795,9 @@ async function processRow(
               preprocessing_json: JSON.stringify(preprocessing),
             });
             await update(
-              "state='submitted',remote_item_id=?,lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?",
+              "state='submitted',remote_item_id=?,preprocessing_json=?,lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?",
               id,
+              Object.keys(preprocessing).length ? JSON.stringify(preprocessing) : null,
               now + 300000,
               now,
             );
