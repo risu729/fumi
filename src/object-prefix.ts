@@ -1,6 +1,5 @@
 // Its own module: the mail preview and the web client's mail page both read body parts
-// this way, and src/mail-preview.ts imports from src/mail-read.ts.
-
+// this way.
 /** The first bytes of an object as text; a cut multi-byte character is dropped. */
 export async function objectPrefix(bucket: R2Bucket, key: string, length: number) {
   let object: R2ObjectBody | null;
