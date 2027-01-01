@@ -49,8 +49,8 @@ The reconciler understands both `gmail-import-v1` and `gmail-takeout-v1`
 receipts, reconstructs catalog and `gmail_messages` provenance, and records
 incomplete raw/receipt pairs without fabricating forwarding. Archive health
 (`get_mail_health`) reports `gmail_sources` counts in `sections.catalog`; the
-retired `gmail_imports` and `gmail_import_items` tables are scheduled for drop
-in Release 2 of [#792](https://github.com/risu729/fumi/issues/792).
+retired `gmail_imports` and `gmail_import_items` tables were dropped in
+migration `0073` ([#792](https://github.com/risu729/fumi/issues/792)).
 
 No real mailbox or credentials belong in repository fixtures, logs or API
 errors. Keep private import configuration and acceptance evidence outside source
