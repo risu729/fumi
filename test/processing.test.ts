@@ -388,19 +388,9 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ preview: "Body", code_value: null });
-    // Remote images are not fetched at receipt while the spam boolean does not exist
-    // (ADR 0019), and this synthetic receipt is too old anyway.
-    expect(await instance.waitForStepResult({ name: "plan-remote-images-v1" })).toMatchObject({
-      keys: [],
-    });
-    // Links are selected only moments after receipt (ADR 0023): nothing to download.
-    expect(await instance.waitForStepResult({ name: "select-links-v1" })).toMatchObject({
-      indexes: [],
-    });
-    // Attachment conversion runs at receipt (ADR 0022) and does nothing without its
-    // private opt-in.
-    expect(await instance.waitForStepResult({ name: "convert-attachments-v1" })).toMatchObject({
-      processed: 0,
+    // What fetches or converts is handed over (test/mail-enrichment.test.ts).
+    expect(await instance.waitForStepResult({ name: "start-enrichment-v1" })).toEqual({
+      status: "started",
     });
     // The push step (ADR 0017 item 15) runs after the preview: this mail has no code, and
     // its status is all Workflow state keeps.

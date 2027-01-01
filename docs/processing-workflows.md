@@ -6,23 +6,26 @@ repair. Private rollout evidence is retained outside this public repository. The
 `mime-v1` pipeline adds bounded body and attachment extraction; production
 migration and byte-level acceptance were verified on 2026-11-11. Bounded lexical
 [search](content-search.md) also has bounded scheduled repair. Successful MIME
-processing attempts separate owner dispatch and lexical indexing steps, and last
-the [BIMI check](bimi.md) (`check-bimi-v1`, live mail only); optional OCR and
-model classification have separately configured pipelines. See
+processing attempts separate owner dispatch and lexical indexing steps, and
+start the [enrichment](#enrichment) of the mail last. See
 [MIME extraction](mime-extraction.md) for limits and rollout, and
-[agent mail](agent-mail.md) for outbound sending and delivery evidence. After
-routing, a live mail received in the last 30 minutes has its remote images
-fetched into R2 (`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per
-8 images; see [web client: images fetched at receipt](web-client.md#mail-html)),
-only when routing decided it and did not mark it as spam (ADR 0021 decision 6).
-Under the same conditions, the links a model selects are downloaded
-(`select-links-v1`, then `download-link-v1-<index>` per link, one after another;
-see
-[link downloads](link-downloads.md#implemented-part-c-selection-and-download-at-receipt));
-16 slow links can delay the later steps by up to about 16 minutes. Nothing
-repairs these steps. Beside routing, `copy-observers-v1-<n>` gives a live mail
-to the adopted [observers](routing-dispatch.md#observers); no other step waits
-for it, and the scheduled pass repairs it.
+[agent mail](agent-mail.md) for outbound sending and delivery evidence. Beside
+routing, `copy-observers-v1-<n>` gives a live mail to the adopted
+[observers](routing-dispatch.md#observers); no other step waits for it, and the
+scheduled pass repairs it.
+
+Two Workflows run on a mail (owner, 2027-01-01 17:53 UTC,
+[#773](https://github.com/risu729/fumi/issues/773)):
+
+| Workflow | Class | What it does |
+| --- | --- | --- |
+| `fumi-mail-processing` | `MailProcessing` | What the mail needs to be read, found, decided on and notified: catalog, MIME, routing with its classifier, preview, code, sign-in link, push, observers, identity, reply links, correspondents and the lexical index. |
+| `fumi-mail-enrichment` | `MailEnrichment` | What can take minutes or fail with another host: remote images, linked files, the BIMI and S/MIME checks, attachment conversion and OCR. |
+
+Fetches from external networks, AI or OCR other than routing's classifier, and
+optional enrichments never run inside `MailProcessing`. A new one of those
+becomes a stage of `MailEnrichment`. `test/module-layout.test.ts` checks that
+`MailProcessing` and the head start do not load that code.
 
 ## Ownership and identity
 
@@ -156,6 +159,40 @@ from 2026-12-24 15:43 UTC, when both were live, to 2026-12-26 13:00 UTC.
 - All 282 processing jobs created in that time completed, and no mail was pushed
   twice.
 
+### Enrichment
+
+`start-enrichment-v1`, the last step of a completed processing attempt that
+starts anything, creates one `MailEnrichment` instance and does not wait for it.
+It follows routing, whose decision the images and links need, and the lexical
+index, which a converted attachment writes again. The code is
+[`mail-enrichment.ts`](../src/processing/mail-enrichment.ts). Its stages run one
+after another, and each catches its own failure:
+
+| Stage | Steps | When it did not run |
+| --- | --- | --- |
+| [Remote images](web-client.md#mail-html) | `plan-remote-images-v1`, `fetch-remote-images-v1-<n>` per 8 images | The mail's images are fetched when it is opened. |
+| [Linked files](link-downloads.md#implemented-part-c-selection-and-download-at-receipt) | `select-links-v1`, `download-link-v1-<index>` per link | No linked file is stored. Nothing repairs this. |
+| [BIMI](bimi.md) | `check-bimi-v1` | The scheduled pass checks the mail. |
+| [S/MIME](smime.md) | `check-smime-v1` | The scheduled pass checks the mail. |
+| [Attachment conversion](attachment-conversion.md#private-activation) | `convert-attachments-v1`, `collect-attachments-v1-<n>`, `index-content-search-v1-converted-<n>` | The scheduled pass converts the attachments. |
+
+- Images and links are fetched only for a mail received in the last 30 minutes
+  that routing decided and did not mark as spam (ADR 0021 decision 6). 16 slow
+  links can delay the later stages by up to about 16 minutes.
+- The instance ID is `enrich-v1-<day>-<uuid>-<attempt>`, so a start that is
+  tried again makes no second instance. Its parameters are the raw key, the
+  processing attempt and whether the mail was imported.
+- When it cannot be started after the step's retries (about five minutes), the
+  processing attempt still completes, the log says `mail_enrichment` with
+  `deferred`, and the table's last column applies to every stage. There is no
+  ledger of enrichments: each stage keeps its own rows.
+- An [imported mail](#imported-mail) is enriched only when it has an S/MIME
+  signature part, and only by `check-smime-v1`. A
+  [re-extraction](#operator-re-extraction) is not enriched.
+- It has its own limit of 25 running instances, so a mail that waits for a slow
+  link or a conversion takes no slot from a mail that is to be notified.
+  Retention is three days, as for `MailProcessing`.
+
 ### Scheduled scan cadence
 
 The scheduled repairs look for catalog rows that lack a derived row: sources
@@ -260,7 +297,8 @@ cursor or pass. They fence stale scans; superseded attempts cannot write stale
 observations. Retries are idempotent, including completion writes repeated after
 a lost response.
 
-The repository declares a per-Workflow concurrency limit of 25, increased from
+The repository declares a per-Workflow concurrency limit of 25, for each of the
+two Workflows. That of `MailProcessing` was increased from
 the initial five so an authorized archive backlog can use more bounded
 processing slots. This caps running instances; it does not create additional
 jobs, increase per-instance MIME/memory/retry bounds, change paid-provider call
@@ -290,11 +328,13 @@ and the Workflow with live mail, but takes its own path after `complete-mime-v1`
 (owner, 2026-12-31, [#793](https://github.com/risu729/fumi/issues/793)):
 
 ```text
-link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - check-smime-v1
+link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - start-enrichment-v1
 ```
 
 - `read-attempt-v2` reads which path the attempt takes, before the extraction.
-- The steps are in
+- `start-enrichment-v1` starts an [enrichment](#enrichment) only for a mail with
+  an S/MIME signature part, to check it.
+- The steps before it are in
   [`src/processing/archive-indexing.ts`](../src/processing/archive-indexing.ts).
   Live mail runs the same ones among its own. That file must not reach the
   routing dispatch, observer, push, preview, sign-in link, image, link download
@@ -459,12 +499,13 @@ or configuration rollout:
    additive `0002_processing_jobs.sql` migration with separately authorized
    access and verify its table and indexes. Preserve all existing archive data.
 2. Provision/verify `fumi-mail-processing`, exported class `MailProcessing`, the
-   `MAIL_PROCESSING` binding, and three-day success/error retention. Since
-   2026-11-23 the CI deployment registers every declared Workflow with its limit
-   and retention after the version is live (ADR 0002). Before that, routine
-   deployment never created Workflows, so `fumi-gmail-takeout` was missing until
-   it was created by hand. Only the local `deploy:bootstrap` task explicitly
-   uses `--no-provision`.
+   `MAIL_PROCESSING` binding, and three-day success/error retention, and the
+   same for `fumi-mail-enrichment`, `MailEnrichment` and `MAIL_ENRICHMENT`.
+   Since 2026-11-23 the CI deployment registers every declared Workflow with its
+   limit and retention after the version is live (ADR 0002). Before that,
+   routine deployment never created Workflows, so `fumi-gmail-takeout` was
+   missing until it was created by hand. Only the local `deploy:bootstrap` task
+   explicitly uses `--no-provision`.
 3. Verify the active Worker version, binding and unchanged email routes. Run an
    approved synthetic acceptance message; independently verify forwarding, R2
    bytes, immediate catalog registration and the completed D1 job/Workflow.

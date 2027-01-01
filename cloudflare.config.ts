@@ -40,6 +40,13 @@ export default defineConfig({
         concurrency: { limit: 25 },
         defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
       }),
+      // Images, links, logos, signatures and attachment text, after MailProcessing (#773).
+      // The same limit as there, where these steps ran before.
+      MailEnrichment: exports.workflow({
+        name: "fumi-mail-enrichment",
+        concurrency: { limit: 25 },
+        defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
+      }),
       TakeoutImport: exports.workflow({
         name: "fumi-gmail-takeout",
         concurrency: { limit: 1 },
@@ -113,6 +120,11 @@ export default defineConfig({
         name: "fumi-mail-processing",
         worker: "fumi",
         exportName: "MailProcessing",
+      }),
+      MAIL_ENRICHMENT: bindings.workflow({
+        name: "fumi-mail-enrichment",
+        worker: "fumi",
+        exportName: "MailEnrichment",
       }),
       GMAIL_TAKEOUT: bindings.workflow({
         name: "fumi-gmail-takeout",
