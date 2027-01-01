@@ -8,7 +8,7 @@ export interface PushSubscriptionInput {
 }
 
 /**
- * Web Push for the signed-in principal (src/web-push.ts). The Worker passes these
+ * Web Push for the signed-in principal (src/push/web-push.ts). The Worker passes these
  * functions instead of its bindings, so the browser's program never sees Workers types
  * and the UI code cannot name another principal.
  */

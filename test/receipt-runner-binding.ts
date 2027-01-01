@@ -1,5 +1,5 @@
-import { startProcessingAtReceipt } from "../src/processing-jobs.ts";
-import { runReceipt, type StoredMail } from "../src/receipt-runner.ts";
+import { startProcessingAtReceipt } from "../src/processing/processing-jobs.ts";
+import { runReceipt, type StoredMail } from "../src/ingress/receipt-runner.ts";
 
 /**
  * `bindings` with a RECEIPT_RUNNER that runs a mail's head start (ADR 0029) with those same

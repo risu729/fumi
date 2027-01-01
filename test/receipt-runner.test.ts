@@ -13,14 +13,14 @@ import {
   processingInstanceId,
   readProcessingJob,
   startProcessingAtReceipt,
-} from "../src/processing-jobs.ts";
+} from "../src/processing/processing-jobs.ts";
 import {
   handOffReceipt,
   RECEIPT_RUNNER,
   runReceipt,
   type ReceiptRunner,
   type StoredMail,
-} from "../src/receipt-runner.ts";
+} from "../src/ingress/receipt-runner.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // The head start of a new live mail (ADR 0029). Synthetic mail, owner and subscription only.

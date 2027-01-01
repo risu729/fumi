@@ -18,7 +18,7 @@ import {
   remoteImageResponse,
   storedImageResponse,
 } from "./mail/mail-image.ts";
-import { receiptImage, recordRefusal, refusedImages } from "./mail-image-prefetch.ts";
+import { receiptImage, recordRefusal, refusedImages } from "./processing/mail-image-prefetch.ts";
 import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./security/bimi-view.ts";
 import {
   attachmentResponse,
@@ -43,7 +43,7 @@ import type { MailLiveEnvironment } from "./mail/mail-live.ts";
 import type { MailReadEnvironment } from "./shared/mail-record.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";
-import { webPush, type WebPushEnvironment } from "./web-push.ts";
+import { webPush, type WebPushEnvironment } from "./push/web-push.ts";
 import { webWrite, type WebWriteEnvironment } from "./web-write.ts";
 
 export const SERVER_FUNCTION_PREFIX = "/api/web/fn/";

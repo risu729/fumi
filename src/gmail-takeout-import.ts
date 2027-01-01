@@ -11,7 +11,7 @@ import {
   dispatchProcessingJobs,
   processingJobStatement,
   type ProcessingParams,
-} from "./processing-jobs.ts";
+} from "./processing/processing-jobs.ts";
 import type { ScanCheckpoint } from "./catalog/catalog.ts";
 import {
   GmailImportError,

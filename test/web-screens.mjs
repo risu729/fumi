@@ -6,7 +6,7 @@ import { deflateSync } from "node:zlib";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
 import { chromium } from "playwright";
-import { buildMailPreview } from "../src/mail-preview.ts";
+import { buildMailPreview } from "../src/processing/mail-preview.ts";
 import {
   readBuiltWorker,
   syntheticAccess,

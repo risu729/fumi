@@ -1739,16 +1739,16 @@ is never part of the page's own HTML.
 - **Images fetched at receipt.** A live mail's remote images are fetched once,
   right after routing, and kept in R2 (owner, 2026-12-12 04:52 UTC,
   [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decisions 2-4,
-  `src/mail-image-prefetch.ts`): only by the first processing within 30 minutes
-  of receipt, never for imported mail or a mail that may not load remote images
-  by itself. The step runs after routing and asks `mayFetchAtReceipt`
-  (`src/mail/remote-image-gate.ts`), so a mail routing marked as spam, or has
-  not decided yet, is not fetched: fetching spam's images would tell its sender
-  the address is live. The age and the gate are checked again by every fetch
-  step. A plan step cleans the HTML as the frame does and returns the image keys
-  still to fetch (never addresses); each fetch step takes 8 keys, 4 at a time,
-  with the fetcher and limits above, stores a served image at
-  `mail-images/<raw key>/<image key>` and records every outcome in
+  `src/processing/mail-image-prefetch.ts`): only by the first processing within
+  30 minutes of receipt, never for imported mail or a mail that may not load
+  remote images by itself. The step runs after routing and asks
+  `mayFetchAtReceipt` (`src/mail/remote-image-gate.ts`), so a mail routing
+  marked as spam, or has not decided yet, is not fetched: fetching spam's images
+  would tell its sender the address is live. The age and the gate are checked
+  again by every fetch step. A plan step cleans the HTML as the frame does and
+  returns the image keys still to fetch (never addresses); each fetch step takes
+  8 keys, 4 at a time, with the fetcher and limits above, stores a served image
+  at `mail-images/<raw key>/<image key>` and records every outcome in
   `mail_remote_images` (`stored`, the fetch outcome, or `mail_cap` past 16 MiB
   of stored images per mail), so a retried step skips what it did. The image
   route, after its checks and with the key still in the current cleaned map,
@@ -2068,9 +2068,9 @@ and sign-in links ([verification codes: push](verification-codes.md#push), ADR
   Both give the reason, and a tap opens its [page](#sent), where it can be sent
   again. A complaint pushes nothing (the mail arrived), and neither does a
   submission whose outcome is unknown: it may have been sent, and Sent says so.
-  `src/send-push.ts` looks for failures after each batch of delivery events and
-  every five minutes. D1 `send_failure_pushes` (migration 0066) holds how many
-  failed recipients were pushed, written before the request leaves: a send
+  `src/push/send-push.ts` looks for failures after each batch of delivery events
+  and every five minutes. D1 `send_failure_pushes` (migration 0066) holds how
+  many failed recipients were pushed, written before the request leaves: a send
   pushes once, and again in place of the older notification (`tag`) when more of
   its recipients have failed, at most every five minutes. The push service keeps
   it for 24 hours. A push it does not accept is not repeated. The text names a
@@ -2087,7 +2087,7 @@ from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 | --- | --- |
 | `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `notifications.tsx`, `push-device.ts`, `push-switch.ts` (this browser's [notifications](#notifications)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail/mail-conversation.ts`, `src/mail-handling.ts`, `src/push/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with
 `title`, `body`, `path` and the optional `tag` and `copy`, with the

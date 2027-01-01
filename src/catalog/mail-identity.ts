@@ -121,7 +121,7 @@ function headerDate(value: string | undefined): string | null {
   return Number.isFinite(time) ? new Date(time).toISOString() : bounded(text);
 }
 
-/** Header values a Gmail-forwarded delivery is checked by ([gmail-relay.ts](./gmail-relay.ts)). */
+/** Header values a Gmail-forwarded delivery is checked by ([gmail-relay.ts](../ingress/gmail-relay.ts)). */
 export interface RelayHeaders {
   messageId: string | null;
   /** Every `X-Fumi-Ingest-ID` value, trimmed, in header order. */

@@ -3,7 +3,7 @@ import { apiOrigin } from "./shared/auth.ts";
 import { archiveCandidate } from "./catalog/archive-key.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
-import { reextractProcessing, retryFailedProcessing } from "./processing-jobs.ts";
+import { reextractProcessing, retryFailedProcessing } from "./processing/processing-jobs.ts";
 
 export interface ProcessingRetryEnvironment {
   API_ORIGIN: string;

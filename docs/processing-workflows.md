@@ -73,8 +73,8 @@ That query reads only the partial index `processing_jobs_undispatched`
 Decision ([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md), owner,
 2026-12-24 11:32 UTC): a new live mail does not wait for its Workflow to start.
 The email handler hands the stored original to one of four `ReceiptRunner`
-Durable Objects (`src/receipt-runner.ts`, `locationHint: "apac-ne"`), which runs
-at once what the Workflow's first steps do:
+Durable Objects (`src/ingress/receipt-runner.ts`, `locationHint: "apac-ne"`),
+which runs at once what the Workflow's first steps do:
 
 ```text
 email() - store - accept - ReceiptRunner - mark the job running - extract - preview, sign-in link - push
@@ -277,15 +277,15 @@ Kogane's sixty-second challenge window.
 
 Since the owner's request (2026-12-11 16:33 UTC), every processing instance is
 created with `locationHint: "apac"` (`PROCESSING_LOCATION_HINT` in
-`src/processing-jobs.ts`), by the dispatch at receipt, the scheduled repair
-and the bulk importers' `dispatchProcessingJobs` alike. The catalog's D1 primary
-(served by HKG) and the `fumi-mail` bucket are in APAC, and one instance makes
-about sixty sequential D1 and R2 calls. Without the hint, 36 of the 61 live
-mails received on 2026-12-11 from 04:42 to 15:54 UTC ran slowly: sampled trace
-spans of an instance in EWR show D1 calls at a median of 249 ms and R2 reads at
-389 ms, against 66 ms and 52 ms for an instance in NRT. Those mails reached
-their preview and verification code at a median of 24.3 s after receipt, the
-other 25 at 15.4 s, and the routing step alone took 9.2 s against 4.0 s.
+`src/processing/processing-jobs.ts`), by the dispatch at receipt, the scheduled
+repair and the bulk importers' `dispatchProcessingJobs` alike. The catalog's D1
+primary (served by HKG) and the `fumi-mail` bucket are in APAC, and one instance
+makes about sixty sequential D1 and R2 calls. Without the hint, 36 of the 61
+live mails received on 2026-12-11 from 04:42 to 15:54 UTC ran slowly: sampled
+trace spans of an instance in EWR show D1 calls at a median of 249 ms and R2
+reads at 389 ms, against 66 ms and 52 ms for an instance in NRT. Those mails
+reached their preview and verification code at a median of 24.3 s after receipt,
+the other 25 at 15.4 s, and the routing step alone took 9.2 s against 4.0 s.
 
 The hint is best effort, as for the [Takeout run](gmail-import.md#import-speed).
 A `createBatch` call that throws, and any instance it refuses for another reason

@@ -15,7 +15,7 @@ import {
   dispatchProcessingJobs,
   processingJobStatement,
   type ProcessingParams,
-} from "./processing-jobs.ts";
+} from "./processing/processing-jobs.ts";
 import { MAX_RECEIPT_BYTES } from "./catalog/reconcile.ts";
 import {
   parsePstProvenance,

@@ -339,7 +339,7 @@ describe("archive and forward ingress in workerd", () => {
       archive: { status: "stored" },
       forward: { status: "skipped", reason: "not_awaited" },
     });
-    // Processing (src/receipt-runner.ts) reaches the catalog while the forward is still pending.
+    // Processing (src/ingress/receipt-runner.ts) reaches the catalog while the forward is still pending.
     await vi.waitFor(() => expect(catalog).toHaveBeenCalled());
     expect(log.mock.calls.flat().some((line) => String(line).includes('"ingest"'))).toBe(false);
     // The email event itself still waits for the forward and then logs its outcome.

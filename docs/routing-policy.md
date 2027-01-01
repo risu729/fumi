@@ -641,5 +641,5 @@ A new proposal of this kind would need what this trial lacked: labels from the
 owner on mail nobody tuned on, with copies and threads kept together. An
 abstention would also need its own check in
 [remote images](../src/mail/remote-image-gate.ts) and
-[link downloads](../src/mail-link-downloads.ts), which an ordinary `leave` can
-enable.
+[link downloads](../src/processing/mail-link-downloads.ts), which an ordinary
+`leave` can enable.

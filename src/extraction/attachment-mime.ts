@@ -1,6 +1,6 @@
 // Canonical attachment and link-download MIME resolution and non-document exclusion
 // rules shared by attachment conversion (`src/extraction/attachment-conversion.ts`), lexical search
-// (`src/search/content-search.ts`), and link downloads (`src/mail-link-downloads.ts`).
+// (`src/search/content-search.ts`), and link downloads (`src/processing/mail-link-downloads.ts`).
 
 /** Declared MIME types that carry no content type signal: filename extension decides. */
 const GENERIC_TYPE_LIST = [

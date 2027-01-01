@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations, createScheduledController } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import type { MailPushEnvironment } from "../src/mail-push.ts";
-import { pushFailedSends, SEND_PUSH } from "../src/send-push.ts";
+import type { MailPushEnvironment } from "../src/push/mail-push.ts";
+import { pushFailedSends, SEND_PUSH } from "../src/push/send-push.ts";
 import { openPush, pushDevice, vapidPair } from "./push-device.ts";
 
 // Synthetic sends and subscriptions only.

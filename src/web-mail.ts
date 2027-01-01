@@ -28,11 +28,11 @@ import {
   readSentConversation,
   sentSummaries,
 } from "./mail/mail-conversation.ts";
-import { previewText } from "./mail-preview.ts";
+import { previewText } from "./processing/mail-preview.ts";
 import { type NormalizedMail, sentMessageId, sentRecord } from "./outbound/outbound.ts";
 import { OutboundError } from "./outbound/outbound-error.ts";
 import { newerSend, waitingSend } from "./outbound/outbound-schedule.ts";
-import { whyHeld } from "./send-push.ts";
+import { whyHeld } from "./push/send-push.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import type { Reservation } from "./extraction/reservation.ts";
 import { newestFirst } from "./list-order.ts";

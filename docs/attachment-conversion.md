@@ -100,8 +100,8 @@ References:
 ## Private activation
 
 Apply migration `0011_attachment_conversion.sql`. A new live mail's receipt
-Workflow (`src/mail-processing.ts`) runs `convertMailAttachments(env, rawKey)`
-as its last steps, after BIMI:
+Workflow (`src/processing/mail-processing.ts`) runs
+`convertMailAttachments(env, rawKey)` as its last steps, after BIMI:
 
 1. `convert-attachments-v1` discovers the mail's parts and converts up to 32 of
    them, one at a time, with the same related-mail password resolver as the

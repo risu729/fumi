@@ -11,7 +11,7 @@ import {
   WEB_PUSH_LIMITS,
   webPush,
   type WebPushEnvironment,
-} from "../src/web-push.ts";
+} from "../src/push/web-push.ts";
 
 const origin = "https://mail.example.invalid";
 const owner: MailPrincipal = {

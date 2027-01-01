@@ -8,7 +8,7 @@ import {
   completeProcessing,
   processingInstanceId,
   readProcessingJob,
-} from "../src/processing-jobs.ts";
+} from "../src/processing/processing-jobs.ts";
 
 const origin = "https://mail.example.invalid";
 const id = "00000000-0000-4000-8000-000000000001";

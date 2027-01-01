@@ -10,7 +10,7 @@ import {
   recordRefusal,
   refusedImages,
   storedImageKey,
-} from "../src/mail-image-prefetch.ts";
+} from "../src/processing/mail-image-prefetch.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 const gate = vi.hoisted(() => ({ load: true }));

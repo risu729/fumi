@@ -5,7 +5,7 @@ import {
   type PushSaveResult,
   type PushSubscriptionInput,
   type WebPush,
-} from "../src/push-types.ts";
+} from "../src/push/push-types.ts";
 
 export interface Subscribed extends PushSubscriptionInput {
   unsubscribe(): Promise<unknown>;
@@ -28,7 +28,7 @@ export interface PushBrowser {
 }
 
 /** What this browser can do: `device` is the ID its subscription has in the list of devices
- * (src/web-push.ts), null without one. */
+ * (src/push/web-push.ts), null without one. */
 export type ThisDevice =
   | { status: "unsupported" | "blocked" }
   | { status: "ready"; device: string | null };

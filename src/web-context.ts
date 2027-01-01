@@ -1,7 +1,7 @@
 import type { MailPrincipal } from "./shared/principal.ts";
 import type { Reservation } from "./extraction/reservation.ts";
 import type { MailBimi, MailOutcome, MailSmime } from "./shared/mail-facts.ts";
-import type { WebPush } from "./push-types.ts";
+import type { WebPush } from "./push/push-types.ts";
 
 /**
  * A verification code as the web client shows it (docs/verification-codes.md#expiry):

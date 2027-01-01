@@ -3104,7 +3104,7 @@ export async function dispatchRoutingSource(
 }
 
 /** The metadata the router reads for a live mail, or null when it is not a complete
- * current live mail that may notify (src/mail-push.ts). With `auth`, `authDomain` is read
+ * current live mail that may notify (src/push/mail-push.ts). With `auth`, `authDomain` is read
  * too, and `AuthDomainUnavailableError` is thrown when the original cannot be read. */
 export async function liveRoutingMetadata(
   db: Session,

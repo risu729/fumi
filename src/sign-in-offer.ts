@@ -78,7 +78,7 @@ export async function signInFields(
     const body = await source.body();
     if (body) {
       // The same text the web client reads a code from: the text part, or for mail with
-      // only HTML, its HTML as text (src/mail-preview.ts).
+      // only HTML, its HTML as text (src/processing/mail-preview.ts).
       const code = extractVerificationCode(
         source.subject,
         body.text ?? (body.html === null ? "" : htmlToText(body.html)),

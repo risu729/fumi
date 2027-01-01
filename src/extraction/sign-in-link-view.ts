@@ -1,5 +1,5 @@
 /**
- * What the web client shows of a `mail_sign_in_links` row (src/mail-sign-in-link.ts
+ * What the web client shows of a `mail_sign_in_links` row (src/processing/mail-sign-in-link.ts
  * writes them) at a given time. Readers apply the expiry themselves, so nothing waits
  * for the scheduled pass that clears and deletes the rows.
  */

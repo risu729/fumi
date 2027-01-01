@@ -4,7 +4,7 @@ import {
   type ImagePrefetchEnvironment,
   planImagePrefetch,
   prefetchImages,
-} from "../src/mail-image-prefetch.ts";
+} from "../src/processing/mail-image-prefetch.ts";
 
 export default {
   async fetch(request: Request, env: ImagePrefetchEnvironment): Promise<Response> {

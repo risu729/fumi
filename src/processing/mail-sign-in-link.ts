@@ -1,6 +1,6 @@
 /**
  * The sign-in links the owner's web client shows beside a live mail
- * ([sign-in links](../docs/sign-in-links.md#in-the-web-client), ADR 0014 amendment of
+ * ([sign-in links](../../docs/sign-in-links.md#in-the-web-client), ADR 0014 amendment of
  * 2026-12-11). One short-lived `mail_sign_in_links` row per live mail whose subject
  * passes the sign-in gate and that has a link the mail page can show.
  *
@@ -17,17 +17,17 @@
  * Only the row's status leaves this module: links never enter Workflow step state or
  * logs.
  */
-import { senderAuthentication } from "./security/dkim.ts";
-import type { SenderAuthentication } from "./security/dkim.ts";
-import { htmlToText } from "./extraction/html-text.ts";
-import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "./extraction/link-expiry.ts";
-import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { readSignInLinks, signInSubject } from "./extraction/sign-in-link.ts";
-import { readSignInPart, routedOriginal } from "./sign-in-offer.ts";
+import { senderAuthentication } from "../security/dkim.ts";
+import type { SenderAuthentication } from "../security/dkim.ts";
+import { htmlToText } from "../extraction/html-text.ts";
+import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../extraction/link-expiry.ts";
+import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { readSignInLinks, signInSubject } from "../extraction/sign-in-link.ts";
+import { readSignInPart, routedOriginal } from "../sign-in-offer.ts";
 import {
   SIGN_IN_LINK_DEFAULT_MINUTES,
   SIGN_IN_LINK_EXPIRED_MS,
-} from "./extraction/sign-in-link-view.ts";
+} from "../extraction/sign-in-link-view.ts";
 
 interface SignInLinkEnvironment {
   MAIL_CATALOG: D1Database;
