@@ -12,7 +12,8 @@ Amended on 2026-12-11 by
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): an owner that
 exhausts its retries, rejects, stays unknown or is not settled 15 minutes after
 receipt is notified as an owner failure instead of holding the mail (owner,
-04:38 UTC).
+04:38 UTC). Since ADR 0014's amendment of 2026-12-31 such mail goes to the rules
+and the classifier instead.
 Amended on 2026-12-24 by [ADR 0029](0029-start-live-mail-near-the-catalog.md):
 the offer is made by a Durable Object near the catalog, to which the email
 handler hands the stored mail, and no longer in the email event's background

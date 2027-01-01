@@ -147,14 +147,11 @@ export interface RoutingAdoption {
   inputFields: Field[];
   offerInputFields: OfferField[];
 }
-/** The category of an owner failure notification (ADR 0014). Only fumi sets it: no rule
- * or classifier may, so a receiver can tell an owner failure from ordinary mail. */
-export const OWNER_FAILED_CATEGORY = "owner_failed";
 /** A notification category that a rule or the classifier may set. */
 export const routingCategorySchema = v.pipe(
   v.string(),
   // A pattern, not a check, so that the MCP tool schemas can carry it.
-  v.regex(/^(?!owner_failed$)[a-z][a-z0-9_-]{0,63}$/),
+  v.regex(/^[a-z][a-z0-9_-]{0,63}$/),
 );
 /**
  * A rule's name as a person reads it, such as "Payment failed or overdue" (the owner,
@@ -490,9 +487,6 @@ export interface ShadowDecision {
   dispatchAllowed: false;
   status: "shadow" | "historical_suppressed" | "invalid_metadata" | "evaluation_error";
   candidates: ShadowCandidate[];
-  /** A push-only rule matched, whatever decided the outcome: what still pushes when an
-   * owner failed and routing notifies that instead of applying the rule. */
-  pushOnlyMatched?: true;
   fallback: {
     outcome: Outcome;
     ruleId: string | null;
@@ -750,7 +744,6 @@ export async function compileShadowRouter(
                 return false;
               }
             });
-          if (pushOnly) decision.pushOnlyMatched = true;
           if (
             rule?.push === true ||
             (pushOnly && !suppressesPushOnlyRules(rule ?? decision.fallback))

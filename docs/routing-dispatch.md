@@ -47,8 +47,8 @@ offer of the budget is due 60 seconds later, past the window, and goes out from
 the next Cron pass after that. An owner whose code request has expired by then
 declines durably and ordinary routing goes ahead, instead of the budget running
 out inside the window. An owner that still answers `retryable_error` to the
-fifth offer exhausts the budget, its lane ends `dead`, and the source is
-notified as an [owner failure](#owner-failures). Other lanes keep their backoff.
+fifth offer exhausts the budget, its lane ends `dead`, and the source goes on as
+after any [owner failure](#owner-failures). Other lanes keep their backoff.
 The hook waits in place for a retry that is due within four seconds, and for up
 to four seconds when another pass holds the source's lease, at most four times.
 Neither helper starts a promise of its own; the only background work is the
@@ -91,7 +91,9 @@ handler itself.
   same bytes.
 - **Lanes.** Owners are offered in priority order under the source's job lease
   (45 seconds, one offer per lease), with the attempt expiry stamped before the
-  D1 claim; a durable `not_applicable` moves on to the next owner. The mail
+  D1 claim; a durable `not_applicable`, `rejected`, or guaranteed-no-effect
+  `dead` moves on to the next owner, while `uncertain` stops further exclusive
+  offers. The mail
   waits for each D1 round trip, so an offer takes few: the lease with what is
   read under it, the outbox row with its claim, and after the answer the receipt
   and the job with the lease's release. A
@@ -108,10 +110,10 @@ handler itself.
   instead, a sent ingress offer that may still be retried (`retry` or `revoked`)
   is retried from its frozen body before the failure notification, whatever the
   current rules and adoptions say: the operation already reached the owner. A
-  durable decline lets the notification go, and so does an
-  [owner failure](#owner-failures); a `handled` owner, or one still open within
-  15 minutes of receipt, stops it as in the extracted path. A message with no
-  such ingress row is notified as before.
+  durable decline or [owner failure](#owner-failures) lets the MIME failure
+  notification go; a `handled` owner, or one still open within 15 minutes of
+  receipt, stops it as in the extracted path. A message with no such ingress row
+  is notified as before.
 - **Logs.** One `owner_ingress` line for each message an owner rule matched: a
   fixed status (`offered`, `busy`, `inactive`, `not_live`, `no_owner`,
   `input_unavailable`, `late`, or `deferred` when the preparation timed out or
@@ -131,62 +133,72 @@ invocation; the targeted path reconciles only its own source. Each adapter call
 is capped at five seconds, response data at 4 KiB, and injected asynchronous
 classification at 45 seconds and gating at ten seconds per call.
 
-Specialist matches run first in deterministic CEL priority order. Only a durable
-`not_applicable` allows the next exclusive owner and normal fallback. `handled`
-stops the exclusive lane. Rejection, exhausted retries and unknown results do
-not fall through to rules or the classifier; they are notified as an
-[owner failure](#owner-failures). Existing handled or unknown owner operations
-remain authoritative when a new manifest stops matching or an adoption is
-removed.
+Specialist matches run first in deterministic CEL priority order. `handled`
+stops the exclusive lane. `not_applicable`, `rejected`, and guaranteed-no-effect
+`dead` outcomes continue to the next matching exclusive owner and then to
+ordinary CEL rules and the classifier. Timed-out or reconciliation-exhausted
+`uncertain` outcomes skip subsequent exclusive owners (to avoid double-consuming
+a single-use token) and still fall through to ordinary CEL rules and the
+classifier ([owner failures](#owner-failures)). Existing `handled` or active
+in-flight `sending`/`uncertain` owner operations remain authoritative when a new
+manifest stops matching or an adoption is removed.
 
 ### Owner failures
 
-Decision (owner, 2026-12-11 04:38 UTC,
-"always notify when it fails, Kogane included, but so that it is clear it
-failed; I can usually ignore those";
-[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). Before it,
-such a source was held and never notified.
+Decision (owner, 2026-12-31,
+[ADR 0014 amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
+[#807](https://github.com/risu729/fumi/issues/807)): adding an exclusive owner
+changes a message's routing outcome only when that owner returns `handled`.
+Plugin failures are reported as structured operational errors rather than
+forcing synthetic notifications.
 
-- **What fails.** An exclusive owner lane that ended `rejected` or `dead` (its
-  retries exhausted), an `uncertain` lane whose status reconciliation is
-  exhausted (`reconciliation_exhausted`), or a lane that was sent at least once
-  and is still open (`sending`, `retry`, `uncertain`, or withdrawn as `revoked`)
-  15 minutes after the later of the source's receipt and the lane's first row.
-  An owner that still cannot be called 15 minutes after receipt (or at once when
-  the receipt time is unknown, which the cutoff then ignores), such as one with
-  a missing binding, has failed too, and so has one whose granted text cannot be
-  built ([grants a source cannot supply](#grants-a-source-cannot-supply)).
-  Otherwise a lane that never reached the owner is not a failure, and a source
-  first routed long after receipt, such as one waiting for its extraction, still
-  gets its owner's retries.
-- **What is sent.** The source is notified once on its ordinary `action` lane
-  with the fixed classification
-  `{outcome: "review", category: "owner_failed", urgent: false, evidenceCode: "owner_failed"}`
-  (outcome `notify`; the payload keeps the word `review`) and no granted fields.
-  No rule or classifier runs, and owners are not offered again. The notification
-  gate is skipped too, as for a [failure](#failed-mime-processing): an agent's
-  choice, so that the owner's decision "always notify" holds whatever the gate's
-  policy says. The cutoff and the destination apply as to any source, and a
-  source whose MIME processing failed keeps its failure classification. Once
-  sent, the owner failure notification keeps retrying its frozen body until it
-  settles, whatever the owner lanes say by then, unless an owner lane is found
-  handled. `owner_failed` is reserved: a rule that sets it is rejected and a
-  classifier answer that names it is read as no category.
+- **What fails.** An exclusive owner lane that ends `rejected` or `dead`
+  (`retry_exhausted`, `sign_in_expired`, or `input_unavailable` when granted
+  text cannot be built), an `uncertain` lane whose status reconciliation is
+  exhausted (`reconciliation_exhausted`), a lane that was sent at least once and
+  is still open (`sending`, `retry`, `uncertain`, or withdrawn as `revoked`) 15
+  minutes after the later of the source's receipt and the lane's first row
+  (`owner_settle_timeout`), or an owner whose binding still cannot be called 15
+  minutes after receipt (or at once when the receipt time is unknown,
+  `owner_unavailable_timeout`). Otherwise a lane that never reached the owner is
+  not a failure, and a source first routed long after receipt still gets its
+  owner's retries.
+- **Routing behavior (fallthrough).**
+  - Guaranteed no-effect failures (`rejected`, `dead`,
+    `owner_unavailable_timeout`, or a `retry` lane past 15 minutes) continue to
+    the next matching exclusive owner, and if none handle the source, fall
+    through to ordinary CEL rules and the classifier.
+  - Uncertain or previously sent timed-out failures (`reconciliation_exhausted`,
+    or `sending`/`uncertain`/`revoked` past 15 minutes) skip subsequent
+    exclusive owners (avoiding double-consumption of a single-use OTP or link)
+    and fall through to ordinary CEL rules and the classifier.
+  - No synthetic `owner_failed` notification is generated, and `owner_failed` is
+    no longer reserved. The source receives the exact outcome ordinary CEL
+    rules, classifier, notification gate, cutoff, and Web Push rules would give
+    without the failing owner (and a source whose MIME processing failed keeps
+    its `extraction_failed` classification).
+- **Operational error reporting.** Owner failures emit a structured
+  `console.error` entry
+  (`{"event":"plugin_error","mode":"exclusive","ingestId":...,"pluginId":...,"failureCode":...,"state":...}`)
+  and observer failures emit
+  `{"event":"mail_observer","mode":"observer",...,"failureCode":...}` (never
+  mail content or tokens) for Cloudflare Workers Logs and Workers Issues, while
+  `routing_dispatch_outbox` / `mail_observer_copies` keep the failure state for
+  `explain_routing`.
 - **A notification already sent.** Once a source's ordinary notification has
   been sent at least once, it is the source's one notification: it keeps
   retrying with its own classification while no owner lane is handled or still
   in flight, an owner adopted afterwards is not offered the source, and an owner
-  lane that ended without handling it neither holds it nor turns it into an
-  owner failure. While it waits for a retry, a rule set, a classifier policy or
-  a classifier answer that changed since decides nothing about it: a new
-  `ignore` or `leave` rule, or another category, does not stop or alter it. A
-  webhook body carries nothing read from the extraction, so an extraction
-  written again from the same original bytes does not stop it either. The
-  [cutoff](#notification-cutoff), a new destination generation and an owner that
-  handled the source still end it.
+  lane that ended without handling it neither holds it nor alters it. While it
+  waits for a retry, a rule set, a classifier policy or a classifier answer that
+  changed since decides nothing about it: a new `ignore` or `leave` rule, or
+  another category, does not stop or alter it. A webhook body carries nothing
+  read from the extraction, so an extraction written again from the same
+  original bytes does not stop it either. The [cutoff](#notification-cutoff), a
+  new destination generation and an owner that handled the source still end it.
 - **Afterwards.** The owner rows keep their states, and status reconciliation of
   an unknown row goes on. If it later finds that the owner handled the source
-  after the failure notification was delivered, both the owner's action and the
+  after the ordinary notification was delivered, both the owner's action and the
   notification stand; a notification not yet delivered is not retried, as for
   any source an owner handled.
 
@@ -259,7 +271,7 @@ Each source ends in one of four outcomes
 
 | Outcome | Job state | Written when |
 | --- | --- | --- |
-| `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier, a [failure](#failed-mime-processing) or an [owner failure](#owner-failures) starts the notification |
+| `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier or a [failure](#failed-mime-processing) starts the notification |
 | `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), the notification gate, or an owner result that asked to suppress the notification |
 | `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), or a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`) |
 | `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
@@ -289,7 +301,7 @@ was sent with. A Worker older than the column leaves it as it is.
 with actor `rule:<id>`, and an owner that answers `handled` writes `done` with
 actor `owner:<pluginId>`, in the same batch as the job update. Everything else
 leaves the state alone: `leave`, `notify`, `unknown`, an `ignore` fallback (no
-rule decided it), the cutoff, the gate, dead jobs and owner failures.
+rule decided it), the cutoff, the gate and dead jobs.
 
 Ordinary `notify` rules may attach a bounded generic `category` identifier and
 urgency. The default has no category and is nonurgent. These values are evidence
@@ -1110,9 +1122,11 @@ destination as live mail.
   address), `to` = the owner's line number from the private line map and
   `receivedAt` = fumi's receive time; `text` is the SMS body from its D1 row. An
   SMS whose line number is unknown is offered to no owner. Owners come first in
-  priority order, as for mail; only a durable `not_applicable` lets the SMS go
-  on to rules, the classifier, the gate and the destination, and an
-  [owner failure](#owner-failures) is notified as one.
+  priority order, as for mail; a `not_applicable`, `rejected`, or `dead` owner
+  lets the SMS continue to the next exclusive owner and then to rules, the
+  classifier, the gate and the destination, while a timed-out `uncertain` owner
+  skips subsequent exclusive owners and still falls through to ordinary rules
+  and the classifier ([owner failures](#owner-failures)).
 - **Owners at once.** After the ingest endpoint answers `stored`, the same
   request's `waitUntil` offers the SMS to its matching owners
   (`offerSmsOwners`), with the same outbox rows, operation IDs and retries as
@@ -1120,9 +1134,9 @@ destination as live mail.
   starts no round later than 20 seconds after receipt. It runs only the owner
   lanes: a declined or failed SMS keeps its job `waiting` and due
   (`owner_declined`, `owner_failed`), and the next scheduled pass picks it up
-  with the new SMS and routes it to rules, the classifier and the destination,
-  or notifies the owner failure. The scheduled pass also offers owners an SMS
-  the request did not finish. It logs
+  with the new SMS and routes it to rules, the classifier and the destination.
+  The scheduled pass also offers owners an SMS the request did not finish. It
+  logs
   `{"event":"sms_owner","smsId":...,"status":...,"result":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
   with no SMS content, unless no owner matched or dispatch is inactive.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
@@ -1185,31 +1199,31 @@ granted `text` could not be built threw, and the source's job stayed `held` with
 `processing_unavailable`: no outbox row, no rule, no owner failure notification,
 and a retry every 30 seconds that took a slot from other due retries. The owner
 left the choice between a decline and an owner failure to the agent; the agent
-chose the owner failure, because a decline hands the source to the ordinary
-rules, where a static `ignore` rule (such as one for the owner's own notices)
-would drop it without a word.
+chose the owner failure. Since 2026-12-31
+([#807](https://github.com/risu729/fumi/issues/807)) both hand the source to the
+ordinary rules, and the failure is also logged as an error.
 
 - **What counts.** Mail with neither a text nor an HTML part, a text part over
   16 KiB, or an HTML part whose text is over 16 KiB or whose stored part is over
   512 KiB; a stored text or HTML part that is missing (R2 has no object) or not
   UTF-8, whose MIME manifest is missing, over 128 KiB, not UTF-8, not JSON or
-  about another source, or whose length or SHA-256 differs from that manifest.
+  about another source, or whose length or SHA-256 differs from that manifest;
+  and an offer whose JSON is over 32 KiB, such as a text of control characters.
   Derivatives are written before the extraction row and never change, so none of
   these changes on a later pass of the same extraction.
 - **What happens.** The owner is not offered the source, and nothing is sent.
   Its lane is written once as `dead` with failure code `input_unavailable`,
   payload `{}`, empty request hash and no attempts, under the pass's source
-  lease, configuration and source fence like any claim. The source is then
-  routed as an [owner failure](#owner-failures): the cutoff and the destination
-  apply as for any source, so mail received before the cutoff, or a
-  configuration with no destination, notifies nothing. A later owner of the same
-  source is not offered it either, as after any owner failure. The row is
-  settled like any `dead` row: later passes, a new extraction included, neither
-  offer the owner nor notify again.
+  lease, configuration and source fence like any claim. The source then goes on
+  as after any [owner failure](#owner-failures) without effect: to the next
+  matching owner, then to the ordinary rules and the classifier. The row is
+  settled like any `dead` row: later passes, a new extraction included, do not
+  offer the owner again.
 - **What is retried.** An R2 read that throws, a read that outlives its 5-second
   bound, and a missing trusted envelope (the receipt can be written after the
   original) keep the job `held` with `processing_unavailable`, and the next pass
-  tries again.
+  tries again. This has no time limit: such a source waits for its stored data,
+  not for an answer of the owner.
 - **Where.** The extracted-mail pass and the SMS passes record it (an SMS's text
   is at most 16 KiB on intake, so it does not happen there today). The
   [ingress offer](#owner-offers-at-ingress) checks an owner's fields before
@@ -1287,7 +1301,9 @@ fields that a notification destination is never granted, and an
   fumi sends nothing and records the decline as the owner's row
   (`not_applicable`, failure code `no_sign_in`, payload `{}`), even while the
   owner cannot be reached, and the source goes on to the next owner and the
-  ordinary rules. Like any row, the decline decides later passes, so an original
+  ordinary rules. Only a source that is no longer fresh while the owner cannot
+  be reached is recorded as `owner_unavailable_timeout` instead: a code may have
+  been missed. Like any row, the decline decides later passes, so an original
   that reads later, or parts decoded differently by the Workflow than at
   ingress, cannot offer the source to this owner after a lower one. The sender
   check runs only when the owner is granted `authenticatedDomain` and will be
@@ -1303,15 +1319,14 @@ fields that a notification destination is never granted, and an
   The body does not count, an SMS has no subject, and a mail with no text and no
   HTML part, or whose stored parts are missing, is declined as before. As for
   any offer, a failing owner or a `text` that cannot be granted (over 16 KiB) is
-  notified as an [owner failure](#owner-failures), and the mail then reaches no
-  later owner.
+  an [owner failure](#owner-failures).
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt
   (`handled`, `not_applicable`, `rejected`, `dead`), or any receipt saved once
   the row is 15 minutes old. Fifteen minutes after the row was created it is
   never sent again: a row that could still be sent (`ready`, `retry`, `revoked`)
-  becomes `dead` with failure code `sign_in_expired`, so the source is notified
-  as an [owner failure](#owner-failures), and an `uncertain` row loses the same
+  becomes `dead` with failure code `sign_in_expired`, an
+  [owner failure](#owner-failures), and an `uncertain` row loses the same
   fields while its receipt is still looked up by its unchanged request hash. A
   reconciled `not_found` then ends the row `dead` the same way. Every scheduled
   pass sweeps such rows, also while dispatch is disabled or its configuration is
@@ -1389,8 +1404,8 @@ Receipts have exactly `schemaVersion: 1`, `operationId`, `requestSha256`, and
 | `handled` | Owner durably accepted responsibility; strict notification adapter completed its declared endpoint action | Terminal; no ordinary fallback or other-endpoint replay |
 | `not_applicable` | No claim/effect; owner durably declines this operation | Advance exclusive lane; invalid as a notification success |
 | `retryable_error` | Guaranteed no claim/effect or pending action | Retry the same key/body within budget |
-| `rejected` | Permanent failure | Dead-letter; never infer unmatched; an owner's is notified as an owner failure |
-| `uncertain` | Outcome unknown | Status reconciliation; no offer/fallback |
+| `rejected` | Permanent failure | Dead-letter; an owner's advances the exclusive lane as an [owner failure](#owner-failures) |
+| `uncertain` | Outcome unknown | Status reconciliation; no offer/fallback until it is exhausted or 15 minutes have passed, then ordinary routing without a later owner ([owner failures](#owner-failures)) |
 | `not_found` | Status only: no durable claim/effect or pending action for the key/hash | Reoffer the same frozen body after expiry, within budget |
 
 Any timeout, RPC/transport error, malformed reply, or mismatched identity/hash

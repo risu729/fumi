@@ -362,7 +362,6 @@ describe("bounded shadow CEL routing in workerd", () => {
     for (const receivedAt of [deadline, deadline + 1, deadline + 86_400_000]) {
       const decision = router.evaluate(campaign, "live", receivedAt);
       expect(decision.fallback).toEqual({ outcome: "notify", ruleId: "campaign-notify" });
-      expect(decision.pushOnlyMatched).toBeUndefined();
     }
     // An unknown receive time cannot be shown to be before the expiry.
     expect(router.evaluate(campaign, "live", null).fallback.ruleId).toBe("campaign-notify");
@@ -454,8 +453,8 @@ describe("bounded shadow CEL routing in workerd", () => {
       expect(decides(router, "2026-12-31T03:00:00.000Z")).toBe(true);
     }
     const push = await compile(`${jst} < "12:00"`, { outcome: undefined, push: true });
-    expect(push.evaluate(mail, "live", null).pushOnlyMatched).toBeUndefined();
-    expect(push.evaluate(mail, "live", Date.parse("2026-12-31T16:00:00Z")).pushOnlyMatched).toBe(
+    expect(push.evaluate(mail, "live", null).fallback.push).toBeUndefined();
+    expect(push.evaluate(mail, "live", Date.parse("2026-12-31T16:00:00Z")).fallback.push).toBe(
       true,
     );
 
@@ -563,8 +562,6 @@ describe("bounded shadow CEL routing in workerd", () => {
   it.each([
     { category: "https://notification.example.com/offer" },
     { category: "a".repeat(65) },
-    // Only fumi marks an owner failure (ADR 0014).
-    { category: "owner_failed" },
     { target: "desk" },
   ])(
     "rejects destinations and legacy bot targets as classification evidence %#",

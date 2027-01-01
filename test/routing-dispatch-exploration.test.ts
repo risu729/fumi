@@ -481,7 +481,7 @@ describe("a disturbance at every step of a dispatch pass", () => {
       await prepare();
       // oxlint-disable-next-line no-await-in-loop -- As above.
       await invoke("hook", "accepts", { at, kind: "event", run: () => change("notify") });
-      // The offer's outcome stays unknown, so the mail is notified as an owner failure.
+      // The offer's outcome stays unknown, so the mail goes on to the rules.
       // oxlint-disable-next-line no-await-in-loop -- As above.
       const first = problem(await settle());
       if (first) found.push(`step ${at} (${step}): ${first}`);

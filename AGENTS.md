@@ -168,6 +168,19 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   non-Cloudflare hosts via Standard Webhooks or a thin Bridge Worker rather than
   adding custom HTTP offer adapters to fumi
   ([#799](https://github.com/risu729/fumi/issues/799)).
+- Exclusive owner and observer failures are operational errors reported to
+  Cloudflare Workers Logs and Workers Issues via structured `console.error`
+  diagnostics (`pluginId`, `mode`, `failureCode` — never mail content or tokens)
+  and recorded in `routing_dispatch_outbox` / `mail_observer_copies` for
+  `explain_routing`, never synthetic mail routing outcomes: adding a plugin only
+  alters a message's routing outcome when an exclusive owner returns `handled`;
+  `rejected` and guaranteed-no-effect `dead` lanes continue to any subsequent
+  exclusive owner and then ordinary CEL rules and the classifier, while
+  timed-out or reconciliation-exhausted `uncertain` lanes skip subsequent
+  exclusive owners (to avoid double-consuming single-use tokens) and still fall
+  through to ordinary CEL rules and the classifier
+  ([ADR 0014](docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
+  [#807](https://github.com/risu729/fumi/issues/807)).
 - Use [`src/bounded-io.ts`](src/bounded-io.ts) (`readStreamBytes`,
   `isEmptyBody`, `cancelStream`, `withTimeout`, `withFallbackTimeout`,
   `createDeadline`) for bounded stream reads and timeouts rather than adding new

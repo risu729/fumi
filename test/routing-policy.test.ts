@@ -252,7 +252,7 @@ describe("bounded private routing policy in workerd", () => {
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it("never lets the model mark mail as an owner failure (ADR 0014)", async () => {
+  it("keeps ordinary category labels from the model without reserving owner_failed (ADR 0014 amendment)", async () => {
     await configure();
     const input = await source();
     const fetcher = vi
@@ -262,7 +262,7 @@ describe("bounded private routing policy in workerd", () => {
       await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now }),
     ).toEqual({
       outcome: "notify",
-      category: null,
+      category: "owner_failed",
       urgent: false,
       evidenceCode: "model_action_required",
     });

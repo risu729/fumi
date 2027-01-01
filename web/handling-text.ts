@@ -64,7 +64,12 @@ const laneStates = new Map([
 export function offerState(lane: MailHandlingLane, owner: boolean) {
   if (owner) {
     // fumi can decline locally without ever asking the plugin.
-    if (lane.failure === "no_sign_in" || lane.failure === "input_unavailable") return "Not sent";
+    if (
+      lane.failure === "no_sign_in" ||
+      lane.failure === "input_unavailable" ||
+      lane.failure === "owner_unavailable_timeout"
+    )
+      return "Not sent";
     if (lane.state === "not_applicable") return "Declined by owner";
     if (lane.state === "handled") return "Plugin handled the message";
   }
@@ -130,6 +135,8 @@ const reasons = new Map([
   ["no_sign_in", "No fresh code or sign-in link was available for this plugin."],
   ["input_unavailable", "fumi could not prepare the input this plugin needs."],
   ["owner_failed", "A plugin failed or did not respond in time."],
+  ["owner_settle_timeout", "A plugin did not settle the message within the time limit."],
+  ["owner_unavailable_timeout", "A plugin could not be reached within the time limit."],
   ["owner_pending", "Waiting for a plugin to handle the message."],
   ["owner_uncertain", "A plugin's result could not be confirmed."],
   ["owner_declined", "The plugin did not take this message on arrival."],

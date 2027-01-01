@@ -1081,7 +1081,6 @@ describe("live rule set change validation", () => {
     const mail = { subject: "Example login code", from: "", to: "", hasAttachments: false };
     const before = await loadDispatchConfiguration(env);
     const matched = before?.router.evaluate({ ...mail, hasCode: true }, "live", null);
-    expect(matched?.pushOnlyMatched).toBe(true);
     expect(matched?.fallback).toEqual({ outcome: "ignore", ruleId: id });
     const other = { ...mail, subject: "Another subject", hasCode: true };
     expect(before?.router.evaluate(other, "live", null).fallback).toEqual({

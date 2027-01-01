@@ -183,12 +183,13 @@ agent's or the owner's mark, and nothing is written while the start time is
 unset. The principal is `fumi:routing`, the note is empty except for the
 classifier's sender note or `spam`, and `mail_state_changes` gets the matching
 row. A `leave` rule, a notification, any other classifier answer, the cutoff,
-the notification gate, an `ignore` fallback, dead jobs and owner failures write
-nothing, so the mail stays `new`. Rules run only when a notification destination
-is configured (and, for an SMS, when it is a generic webhook), so without one an
+the notification gate, an `ignore` fallback and dead jobs write nothing, so the
+mail stays `new`; after an [owner failure](routing-dispatch.md#owner-failures)
+the rules decide as usual. Rules run only when a notification destination is
+configured (and, for an SMS, when it is a generic webhook), so without one an
 `ignore` rule closes nothing either. A `handled` answer that arrives after the
-job has already ended (for example after an owner-failure notification was
-delivered) closes nothing; an agent or the owner closes such mail.
+job has already ended (for example after the owner's 15 minutes passed and the
+mail was notified) closes nothing; an agent or the owner closes such mail.
 
 ## Reading it
 

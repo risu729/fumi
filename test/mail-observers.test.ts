@@ -361,13 +361,34 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
       const { rawKey } = await mail();
       const observer = plugin(answer);
       const run = runtime({ [OBSERVER.pluginId]: observer });
-      await copyToObservers(env, rawKey, run);
-      clock += 4 * HOUR;
-      await repairMailObservers(env, run);
-      expect(observer.requests).toHaveLength(1);
-      expect(await copies()).toEqual([
-        expect.objectContaining({ state: answer, attempts: 1, payload_json: null }),
-      ]);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await copyToObservers(env, rawKey, run);
+        clock += 4 * HOUR;
+        await repairMailObservers(env, run);
+        expect(observer.requests).toHaveLength(1);
+        expect(await copies()).toEqual([
+          expect.objectContaining({ state: answer, attempts: 1, payload_json: null }),
+        ]);
+        if (answer === "rejected") {
+          const logged = errors.mock.calls.map(
+            (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+          );
+          expect(logged).toContainEqual(
+            expect.objectContaining({
+              event: "mail_observer",
+              mode: "observer",
+              pluginId: OBSERVER.pluginId,
+              result: "rejected",
+              failureCode: "adapter_rejected",
+            }),
+          );
+        } else {
+          expect(errors).not.toHaveBeenCalled();
+        }
+      } finally {
+        errors.mockRestore();
+      }
     },
   );
 
@@ -419,17 +440,34 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     const { rawKey } = await mail();
     const observer = plugin("lost");
     const run = runtime({ [OBSERVER.pluginId]: observer });
-    await copyToObservers(env, rawKey, run);
-    clock += MAIL_OBSERVERS.keepMs;
-    expect(await repairMailObservers(env, run)).toMatchObject({ expired: 1, retried: 0 });
-    expect(observer.requests).toHaveLength(1);
-    expect(await copies()).toEqual([
-      expect.objectContaining({
-        state: "dead",
-        failure_code: "retry_expired",
-        payload_json: null,
-      }),
-    ]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await copyToObservers(env, rawKey, run);
+      clock += MAIL_OBSERVERS.keepMs;
+      expect(await repairMailObservers(env, run)).toMatchObject({ expired: 1, retried: 0 });
+      expect(observer.requests).toHaveLength(1);
+      expect(await copies()).toEqual([
+        expect.objectContaining({
+          state: "dead",
+          failure_code: "retry_expired",
+          payload_json: null,
+        }),
+      ]);
+      const logged = errors.mock.calls.map(
+        (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+      );
+      expect(logged).toContainEqual(
+        expect.objectContaining({
+          event: "mail_observer",
+          mode: "observer",
+          pluginId: OBSERVER.pluginId,
+          result: "retry_expired",
+          failureCode: "retry_expired",
+        }),
+      );
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("keeps the copy while the plugin has no binding, and sends it once there is one", async () => {

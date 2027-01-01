@@ -446,17 +446,20 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(await push(pending)).toEqual({ status: "owner_pending" });
     expect(fetched).not.toHaveBeenCalled();
     expect((await push(pending, { final: true })).status).toBe("pushed");
-    // An owner that passes the mail on leaves the rule to decide; one that failed is
-    // notified instead of the rule, so the ignore rule stops no push-only rule.
+    // An owner that declines or fails passes the mail on to the ordinary rules, so an
+    // ignore rule still vetoes a push-only rule (ADR 0014 amendment).
     const declined = await mail("declined", { code, subject: "確認 Noise" });
     await ownerLane(declined, "not_applicable");
     const declinedNoise = await mail("declined-noise", { code, subject: "Noise 確認" });
     await ownerLane(declinedNoise, "not_applicable");
     const failed = await mail("failed", { code, subject: "Noise 確認です" });
     await ownerLane(failed, "dead");
+    const failedAllowed = await mail("failed-allowed", { code, subject: "確認コード 失敗" });
+    await ownerLane(failedAllowed, "dead");
     expect((await push(declined)).status).toBe("pushed");
     expect(await push(declinedNoise)).toEqual({ status: "ignore_rule" });
-    expect((await push(failed)).status).toBe("pushed");
+    expect(await push(failed)).toEqual({ status: "ignore_rule" });
+    expect((await push(failedAllowed)).status).toBe("pushed");
   });
 
   it("reads all but the owner's answer while the offer runs, and claims only after it", async () => {
@@ -607,20 +610,20 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(rawKey)).status).toBe("pushed");
   });
 
-  it("waits under an ignore rule while a failing owner could still let a push-only rule through", async () => {
+  it("does not wait under an ignore rule when a failing owner still falls through to ignore", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
     const failing = await mail("noise-failing", { code, subject: "Noise 確認" });
-    expect(await push(failing)).toEqual({ status: "owner_pending" });
+    expect(await push(failing)).toEqual({ status: "none" });
     await ownerLane(failing, "dead");
-    expect((await push(failing)).status).toBe("pushed");
+    expect(await push(failing)).toEqual({ status: "ignore_rule" });
     // Still unanswered after the last wait: the ignore rule decides, so no push.
     const silent = await mail("noise-silent", { code, subject: "Noise 確認" });
     expect(await push(silent, { final: true })).toEqual({ status: "none" });
     // Nothing could push it: no wait.
     const plain = await mail("noise-plain", { subject: "Noise 確認" });
     expect(await push(plain)).toEqual({ status: "none" });
-    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("reads lanes as routing does: revoked is offered again, accepted settles", async () => {
@@ -645,11 +648,11 @@ describe("mail push (ADR 0017 item 15)", () => {
         rulePushStored: async () => true,
       }),
     ).toEqual({ status: "owner_pending" });
-    // A failed lane of an owner that is no longer a candidate is still notified, not ignored.
+    // A failed lane of an owner that is no longer a candidate falls through to the rules.
     const failedElsewhere = await mail("failed-elsewhere", { code, subject: "Noise" });
     await ownerLane(failedElsewhere, "rejected", "synthetic-other");
-    expect((await push(failedElsewhere)).status).toBe("pushed");
-    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(await push(failedElsewhere)).toEqual({ status: "ignore_rule" });
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("pushes by rule with dispatch off, and not without a configuration or a push rule", async () => {
@@ -761,14 +764,14 @@ describe("mail push (ADR 0017 item 15)", () => {
     });
     expect(await push(pending)).toEqual({ status: "owner_pending" });
     expect((await push(pending, { final: true })).status).toBe("pushed");
-    // An owner that failed is notified instead of the rule: no rule push.
+    // An owner that failed falls through to the deciding rule, so the rule's push fires.
     const failed = await mail("failed-family", {
       from: "family@example.invalid",
       subject: "確認",
     });
     await ownerLane(failed, "dead");
-    expect(await push(failed)).toEqual({ status: "none" });
-    expect(fetched).toHaveBeenCalledTimes(1);
+    expect((await push(failed)).status).toBe("pushed");
+    expect(fetched).toHaveBeenCalledTimes(2);
   });
 
   it("pushes a copy of the same message once", async () => {

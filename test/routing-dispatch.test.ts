@@ -102,6 +102,35 @@ async function withOwner<T extends Artifact>(
   config.routing.manifests = [{ json }];
   return config;
 }
+/** Adopts one exclusive owner per ID, in priority order, each bound under its own ID. */
+function withRankedOwners<T extends Artifact>(
+  config: T,
+  pluginIds: string[],
+  fields: OfferField[] = ["subject"],
+) {
+  const rules = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
+  rules.adoptions = pluginIds.map((pluginId, index) => ({
+    pluginId,
+    ref: pluginId,
+    priority: index + 1,
+    enabled: true,
+  }));
+  config.routing.configJson = JSON.stringify(rules);
+  config.routing.manifests = pluginIds.map((pluginId) => ({
+    json: JSON.stringify({
+      schemaVersion: 1,
+      pluginId,
+      version: "1.0.0",
+      protocol: "fumi-offer-v1",
+      mode: "exclusive",
+      inputFields: ["subject"],
+      offerInputFields: fields,
+      capabilities: ["offer"],
+      match: 'subject.contains("確認")',
+    }),
+  }));
+  return config;
+}
 /** Point every adopted owner at another deploy-time binding. */
 function withRef<T extends Artifact>(config: T, ref: string) {
   const rules = JSON.parse(config.routing.configJson) as { adoptions: { ref: string }[] };
@@ -542,7 +571,7 @@ describe("durable routing dispatch in workerd", () => {
     config.destination = null;
     withRef(config, "default");
     await configure(config);
-    await source();
+    await source(1, { receivedAt: new Date(Date.now()).toISOString() });
     const owner = service();
     await repairRoutingDispatch({
       MAIL_ARCHIVE: env.MAIL_ARCHIVE,
@@ -780,7 +809,7 @@ describe("durable routing dispatch in workerd", () => {
     config.destination = null;
     withRef(config, "synthetic-b");
     await configure(config);
-    await source();
+    await source(1, { receivedAt: new Date(Date.now()).toISOString() });
     const owner = service();
     await repairRoutingDispatch({
       MAIL_ARCHIVE: env.MAIL_ARCHIVE,
@@ -4467,6 +4496,20 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     });
   });
 
+  it("offers the next owner at ingress after a rejection, but not after an unknown result", async () => {
+    await configure(withRankedOwners(artifact(), ["synthetic-first", "synthetic-second"], fields));
+    const owner1 = service("rejected"),
+      owner2 = service();
+    const run = runtime({ "synthetic-first": owner1.binding, "synthetic-second": owner2.binding });
+    const rejected = await unextracted(1, atClock());
+    expect(await offer(rejected.rawKey, run)).toMatchObject({ result: "handled", sends: 2 });
+    expect([owner1.requests.length, owner2.requests.length]).toEqual([1, 1]);
+    owner1.setOffer("uncertain");
+    const unknown = await unextracted(2, atClock());
+    expect(await offer(unknown.rawKey, run)).toMatchObject({ result: "uncertain", sends: 1 });
+    expect([owner1.requests.length, owner2.requests.length]).toEqual([2, 1]);
+  });
+
   it("retries a retryable answer as soon as it is due until the deadline, then the Workflow resends the same frozen body", async () => {
     await configure(await withOwner(artifact(), fields));
     const item = await unextracted(1, atClock());
@@ -5158,7 +5201,7 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     expect(owner.requests[0]!.input).toMatchObject({ channel: "sms" });
     expect(destination.requests).toHaveLength(0);
   });
-  it("notifies a rejected SMS as an owner failure, and starts no round after the window", async () => {
+  it("routes a rejected SMS through ordinary rules, logs the plugin error, and starts no round after the window", async () => {
     const config = await withOwners(artifact(), [signIn]);
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.destination.offerFields = [];
@@ -5176,33 +5219,57 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       transport: { ...base.transport!, rpcServices: { "synthetic-sign-in": owner.binding } },
       resolveFallback: vi.fn(),
     };
-    expect(await offerSmsOwners(env, message.rawKey, run)).toMatchObject({
-      status: "offered",
-      result: "rejected",
-    });
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
-      )
-        .bind(message.rawKey)
-        .first(),
-    ).toEqual({ state: "waiting", failure_code: "owner_failed" });
-    await advance();
-    await repairRoutingDispatch(env, run, undefined, true);
-    expect(owner.requests).toHaveLength(1);
-    expect(run.resolveFallback).not.toHaveBeenCalled();
-    expect(sent).toHaveLength(1);
-    const row = (await rows()).find((entry) => entry.lane === "action")!;
-    expect(
-      JSON.parse(await verifiedWebhook(sent[0]!, signingSecret, row.operation_id)),
-    ).toMatchObject({
-      messageId: message.id,
-      classification: { category: "owner_failed", urgent: false },
-      input: {},
-    });
-    const late = await sms("Synthetic code 000001", new Date(clock - 21_000).toISOString());
-    expect(await offerSmsOwners(env, late.rawKey, run)).toEqual({ status: "late" });
-    expect(owner.requests).toHaveLength(1);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await offerSmsOwners(env, message.rawKey, run)).toMatchObject({
+        status: "offered",
+        result: "rejected",
+      });
+      expect(
+        await env.MAIL_CATALOG.prepare(
+          "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+        )
+          .bind(message.rawKey)
+          .first(),
+      ).toEqual({ state: "waiting", failure_code: "owner_failed" });
+      await advance();
+      await repairRoutingDispatch(env, run, undefined, true);
+      expect(owner.requests).toHaveLength(1);
+      // Fallback is static `notify`, so ordinary routing notifies without invoking the classifier.
+      expect(run.resolveFallback).not.toHaveBeenCalled();
+      expect(sent).toHaveLength(1);
+      const row = (await rows()).find((entry) => entry.lane === "action")!;
+      expect(
+        JSON.parse(await verifiedWebhook(sent[0]!, signingSecret, row.operation_id)),
+      ).toMatchObject({
+        messageId: message.id,
+        classification: {
+          outcome: "review",
+          category: null,
+          urgent: false,
+          evidenceCode: "static_rule",
+        },
+        input: {},
+      });
+      const logged = errors.mock.calls.map(
+        (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+      );
+      expect(logged).toContainEqual(
+        expect.objectContaining({
+          event: "plugin_error",
+          mode: "exclusive",
+          pluginId: "synthetic-sign-in",
+          failureCode: "adapter_rejected",
+          state: "rejected",
+        }),
+      );
+      expect(errors.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain("000000");
+      const late = await sms("Synthetic code 000001", new Date(clock - 21_000).toISOString());
+      expect(await offerSmsOwners(env, late.rawKey, run)).toEqual({ status: "late" });
+      expect(owner.requests).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
   });
   it("sends nothing to an owner whose adoption is disabled", async () => {
     const config = await withOwners(artifact(), [otp, { ...signIn, enabled: false }]);
@@ -5238,7 +5305,7 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
   });
 });
 
-describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", () => {
+describe("owner failures fall through to ordinary routing and log Workers errors (ADR 0014 amendment, #807)", () => {
   /** Runs `count` passes 100 seconds apart, as Cron would. */
   async function passes(run: RoutingDispatchRuntime, count: number) {
     for (let index = 0; index < count; index++) {
@@ -5247,16 +5314,15 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       clock += 100_000;
     }
   }
-  function failureNotification(request: PluginOfferRequest) {
+  function ordinaryNotification(request: PluginOfferRequest) {
     expect(request).toMatchObject({
       kind: "notification",
       classification: {
         outcome: "review",
-        category: "owner_failed",
+        category: null,
         urgent: false,
-        evidenceCode: "owner_failed",
+        evidenceCode: "static_rule",
       },
-      input: {},
     });
   }
   async function jobState(rawKey: string) {
@@ -5269,30 +5335,454 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
   function watched(bindings: Record<string, RoutingOfferService>) {
     const run = runtime(bindings);
     run.resolveFallback = vi.fn();
-    run.gateNotification = vi.fn();
+    run.gateNotification = vi.fn(async () => ({
+      outcome: "allow" as const,
+      evidenceCode: "synthetic_allowed",
+    }));
     return run;
   }
 
   it.each(["rejected", "retryable_error"] as const)(
-    "notifies once, marked as an owner failure, when the owner's lane ends %s",
+    "falls through to ordinary routing and logs a structured error when the owner's lane ends %s",
     async (result) => {
       await configure(await withOwner(artifact()));
       await source(1, atClock());
       const owner = service(result),
         destination = service();
       const run = watched({ owner: owner.binding, "active-a": destination.binding });
-      await passes(run, 7);
-      expect(owner.requests).toHaveLength(result === "rejected" ? 1 : 5);
-      expect(destination.requests).toHaveLength(1);
-      failureNotification(destination.requests[0]!);
-      expect(run.resolveFallback).not.toHaveBeenCalled();
-      expect(run.gateNotification).not.toHaveBeenCalled();
-      expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
-        ["action", "handled"],
-        ["owner:synthetic-owner", result === "rejected" ? "rejected" : "dead"],
-      ]);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await passes(run, 7);
+        expect(owner.requests).toHaveLength(result === "rejected" ? 1 : 5);
+        expect(destination.requests).toHaveLength(1);
+        ordinaryNotification(destination.requests[0]!);
+        expect(run.resolveFallback).not.toHaveBeenCalled();
+        expect(run.gateNotification).toHaveBeenCalled();
+        expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
+          ["action", "handled"],
+          ["owner:synthetic-owner", result === "rejected" ? "rejected" : "dead"],
+        ]);
+        const logged = errors.mock.calls.map(
+          (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+        );
+        expect(logged).toContainEqual(
+          expect.objectContaining({
+            event: "plugin_error",
+            mode: "exclusive",
+            pluginId: "synthetic-owner",
+            failureCode: result === "rejected" ? "adapter_rejected" : "retry_exhausted",
+            state: result === "rejected" ? "rejected" : "dead",
+          }),
+        );
+      } finally {
+        errors.mockRestore();
+      }
     },
   );
+  it.each(["rejected", "retryable_error", "uncertain"] as const)(
+    "routes a %s owner through CEL ignore rules and Claude classifier instead of forcing notification",
+    async (result) => {
+      const config = await withOwner(artifact());
+      const parsed = JSON.parse(config.routing.configJson) as {
+        adoptions: unknown[];
+        rules: unknown[];
+        fallback: string;
+      };
+      parsed.rules = [
+        {
+          id: "ignore-quiet",
+          priority: 10,
+          match: 'subject.contains("確認")',
+          outcome: "ignore",
+        },
+      ];
+      parsed.fallback = "unresolved";
+      config.routing.configJson = JSON.stringify(parsed);
+      await configure(config);
+      const ignoredItem = await source(1, atClock());
+      const owner = service(result),
+        destination = service();
+      const run = watched({ owner: owner.binding, "active-a": destination.binding });
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await passes(run, result === "uncertain" ? 2 : 7);
+        if (result === "uncertain") {
+          clock += 15 * 60_000;
+          await passes(run, 2);
+        }
+        expect(destination.requests).toHaveLength(0);
+        expect(await jobState(ignoredItem.rawKey)).toEqual({
+          state: "ignored",
+          failure_code: "static_rule",
+        });
+
+        // Without an ignore rule, unresolved fallback invokes the classifier (`resolveFallback`).
+        config.revision = 2;
+        parsed.rules = [];
+        config.routing.configJson = JSON.stringify(parsed);
+        await configure(config);
+        const classifiedItem = await source(2, atClock());
+        run.resolveFallback = vi.fn(async () => ({
+          outcome: "leave" as const,
+          category: null,
+          urgent: false,
+          evidenceCode: "model_low_priority",
+        }));
+        await passes(run, result === "uncertain" ? 2 : 7);
+        if (result === "uncertain") {
+          clock += 15 * 60_000;
+          await passes(run, 2);
+        }
+        expect(run.resolveFallback).toHaveBeenCalledTimes(1);
+        expect(destination.requests).toHaveLength(0);
+        expect(await jobState(classifiedItem.rawKey)).toEqual({
+          state: "ignored",
+          failure_code: "model_low_priority",
+        });
+        expect(errors).toHaveBeenCalled();
+      } finally {
+        errors.mockRestore();
+      }
+    },
+  );
+  it("continues to the next exclusive owner on rejected/dead, but skips it on timed-out uncertain", async () => {
+    await configure(withRankedOwners(artifact(), ["synthetic-first", "synthetic-second"]));
+    // Case 1: owner 1 returns `rejected` -> owner 2 is offered and handles it.
+    await source(1, atClock());
+    const owner1 = service("rejected"),
+      owner2 = service("handled"),
+      destination = service();
+    const run = watched({
+      "synthetic-first": owner1.binding,
+      "synthetic-second": owner2.binding,
+      "active-a": destination.binding,
+    });
+    await passes(run, 2);
+    expect(owner1.requests).toHaveLength(1);
+    expect(owner2.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
+
+    // Case 2: owner 1 exhausts `retryable_error` (`dead`) -> owner 2 is offered and handles it.
+    await source(2, atClock());
+    owner1.setOffer("retryable_error");
+    await passes(run, 7);
+    expect(owner1.requests).toHaveLength(6);
+    expect(owner2.requests).toHaveLength(2);
+    expect(destination.requests).toHaveLength(0);
+
+    // Case 3: owner 1 times out (`uncertain`) past 15m -> owner 2 is SKIPPED (no double OTP
+    // consumption), and ordinary routing runs.
+    await source(3, atClock());
+    owner1.setOffer("uncertain");
+    await repairRoutingDispatch(env, run);
+    clock += 15 * 60_000;
+    await passes(run, 2);
+    expect(owner1.requests).toHaveLength(7);
+    expect(owner2.requests).toHaveLength(2);
+    expect(destination.requests).toHaveLength(1);
+    ordinaryNotification(destination.requests[0]!);
+  });
+  it("skips the next exclusive owner once an unknown result exhausts reconciliation", async () => {
+    await configure(withRankedOwners(artifact(), ["synthetic-first", "synthetic-second"]));
+    await source(1, atClock());
+    const owner1 = service("uncertain"),
+      owner2 = service(),
+      destination = service();
+    const run = watched({
+      "synthetic-first": owner1.binding,
+      "synthetic-second": owner2.binding,
+      "active-a": destination.binding,
+    });
+    // Five status lookups, each at least a minute apart, still inside 15 minutes.
+    await passes(run, 7);
+    expect(owner1.lookups).toHaveLength(5);
+    expect(owner2.requests).toHaveLength(0);
+    expect(destination.requests).toHaveLength(1);
+    ordinaryNotification(destination.requests[0]!);
+  });
+  it("releases a retry owner lane after 15 minutes even when the extraction was written again", async () => {
+    await configure(await withOwner(artifact()));
+    const item = await source(1, atClock());
+    const owner = service("retryable_error"),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(1);
+    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET updated_at=2 WHERE raw_key=?")
+      .bind(item.rawKey)
+      .run();
+    // The frozen offer no longer matches the extraction: it is held, not sent again.
+    clock += 100_000;
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
+    clock += 15 * 60_000;
+    await passes(run, 2);
+    expect(owner.requests).toHaveLength(1);
+    expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
+      ["action", "handled", null],
+      ["owner:synthetic-owner", "dead", "owner_settle_timeout"],
+    ]);
+    expect(destination.requests).toHaveLength(1);
+    ordinaryNotification(destination.requests[0]!);
+  });
+  it("records an unreachable owner granted signIn as unavailable, not as a decline", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    await source(1, atClock());
+    const destination = service();
+    const run = watched({ "active-a": destination.binding });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await repairRoutingDispatch(env, run);
+      expect(await rows()).toHaveLength(0);
+      clock += 15 * 60_000;
+      await passes(run, 3);
+      expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
+        ["action", "handled", null],
+        ["owner:synthetic-owner", "dead", "owner_unavailable_timeout"],
+      ]);
+      expect(destination.requests).toHaveLength(1);
+      ordinaryNotification(destination.requests[0]!);
+      const logged = errors.mock.calls
+        .map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+        .filter((entry) => entry["event"] === "plugin_error");
+      expect(logged).toEqual([
+        expect.objectContaining({
+          pluginId: "synthetic-owner",
+          failureCode: "owner_unavailable_timeout",
+        }),
+      ]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+  it("ends an owner lane whose offer would be over 32 KiB instead of holding the source", async () => {
+    await configure(await withOwner(artifact(), ["subject", "text"]));
+    // 6,000 bytes of text, within its 16 KiB, but six bytes each once escaped in JSON.
+    await source(1, { ...atClock(), text: "\u0001".repeat(6000) });
+    const owner = service(),
+      destination = service();
+    await passes(watched({ owner: owner.binding, "active-a": destination.binding }), 2);
+    expect(owner.requests).toHaveLength(0);
+    expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
+      ["action", "handled", null],
+      ["owner:synthetic-owner", "dead", "input_unavailable"],
+    ]);
+    expect(destination.requests).toHaveLength(1);
+    ordinaryNotification(destination.requests[0]!);
+  });
+  it("does not notify when a timed-out owner turns out to have handled the source during the gate", async () => {
+    await configure(await withOwner(artifact()));
+    const item = await source(1, atClock());
+    const owner = service("uncertain"),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    clock += 15 * 60_000;
+    run.gateNotification = vi.fn(async () => {
+      // A concurrent reconciliation records the owner's late answer.
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_outbox SET state='handled',failure_code=NULL WHERE lane!='action'",
+      ).run();
+      return { outcome: "allow" as const, evidenceCode: "synthetic_allowed" };
+    });
+    await passes(run, 3);
+    expect(run.gateNotification).toHaveBeenCalled();
+    expect(destination.requests).toHaveLength(0);
+    expect(await jobState(item.rawKey)).toMatchObject({ state: "complete" });
+  });
+  it("finalizes a timed-out retry owner lane as dead once and never re-offers it after advancing to owner 2", async () => {
+    await configure(withRankedOwners(artifact(), ["synthetic-first", "synthetic-second"]));
+    await source(1, atClock());
+    const owner1 = service("retryable_error"),
+      owner2 = service("retryable_error"),
+      destination = service();
+    const run = watched({
+      "synthetic-first": owner1.binding,
+      "synthetic-second": owner2.binding,
+      "active-a": destination.binding,
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await repairRoutingDispatch(env, run);
+      expect(owner1.requests).toHaveLength(1);
+      expect(owner2.requests).toHaveLength(0);
+      // 15 minutes pass while owner1 is still in `retry`; owner1 recovers, but must NOT be re-offered.
+      clock += 15 * 60_000;
+      owner1.setOffer("handled");
+      await repairRoutingDispatch(env, run);
+      expect(owner1.requests).toHaveLength(1);
+      expect(owner2.requests).toHaveLength(1);
+      expect((await rows()).find((r) => r.lane === "owner:synthetic-first")).toMatchObject({
+        state: "dead",
+        failure_code: "owner_settle_timeout",
+      });
+      // Subsequent pass retries owner2 without re-offering owner1 or re-logging owner_settle_timeout.
+      clock += 100_000;
+      owner2.setOffer("handled");
+      await repairRoutingDispatch(env, run);
+      expect(owner1.requests).toHaveLength(1);
+      expect(owner2.requests).toHaveLength(2);
+      expect(destination.requests).toHaveLength(0);
+      const timeoutLogs = errors.mock.calls
+        .map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+        .filter((entry) => entry["failureCode"] === "owner_settle_timeout");
+      expect(timeoutLogs).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+  it("retries a pre-deploy owner_failed action row with empty grant_fields_json and skips the gate", async () => {
+    const config = artifact();
+    config.destination.offerFields = ["subject"];
+    await configure(config);
+    const item = await source(1, atClock());
+    const destination = service("handled");
+    const run = watched({ "active-a": destination.binding });
+    run.gateNotification = vi.fn(async () => ({
+      outcome: "ignore" as const,
+      evidenceCode: "policy_ignore",
+    }));
+    const operationId = await routingOperationId(item.rawKey, "action");
+    const payload = canonicalOfferJson({
+      schemaVersion: 1,
+      kind: "notification",
+      operationId,
+      source: {
+        eventId: "synthetic-event",
+        rawSha256: rawSha,
+        receivedAt: new Date(clock).toISOString(),
+      },
+      classification: {
+        outcome: "review",
+        category: "owner_failed",
+        urgent: false,
+        evidenceCode: "owner_failed",
+      },
+      input: {},
+    });
+    const hash = await dispatchDigest(payload);
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,
+      source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,
+      request_sha256,grant_fields_json,state,attempts,next_attempt_at,created_at,updated_at)
+      VALUES(?,?,'action',1,1,?,1,?,'active-a',?,NULL,?,?,'[]','retry',1,?,?,?)`)
+      .bind(
+        operationId,
+        item.rawKey,
+        rawSha,
+        item.manifestKey,
+        JSON.stringify(config.destination.adapter),
+        payload,
+        hash,
+        clock,
+        clock,
+        clock,
+      )
+      .run();
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(1);
+    expect(destination.requests[0]!.classification).toMatchObject({
+      category: "owner_failed",
+      evidenceCode: "owner_failed",
+    });
+    expect(run.gateNotification).not.toHaveBeenCalled();
+    expect((await rows()).find((r) => r.lane === "action")?.state).toBe("handled");
+  });
+  it("logs owner_unavailable_timeout and owner_settle_timeout once even when ordinary routing stays held", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    await configure(config);
+    await source(1, atClock());
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      // Missing binding past 15 minutes: recorded dead once and logged once across repeated passes.
+      clock += 15 * 60_000;
+      await passes(watched({}), 4);
+      expect(await rows()).toEqual([
+        expect.objectContaining({
+          lane: "owner:synthetic-owner",
+          state: "dead",
+          failure_code: "owner_unavailable_timeout",
+          attempts: 0,
+        }),
+      ]);
+      const unavailableLogs = errors.mock.calls
+        .map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+        .filter((entry) => entry["failureCode"] === "owner_unavailable_timeout");
+      expect(unavailableLogs).toHaveLength(1);
+
+      // Uncertain owner past 15 minutes while destination is unconfigured: logged once across passes,
+      // and reconciliation polls do not repeat outcome_uncertain.
+      errors.mockClear();
+      await source(2, atClock());
+      const owner = service("uncertain");
+      const run = watched({ owner: owner.binding });
+      await repairRoutingDispatch(env, run);
+      clock += 15 * 60_000;
+      await passes(run, 4);
+      const parsed = errors.mock.calls.map(
+        (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+      );
+      expect(parsed.filter((entry) => entry["failureCode"] === "outcome_uncertain")).toHaveLength(
+        1,
+      );
+      expect(
+        parsed.filter((entry) => entry["failureCode"] === "owner_settle_timeout"),
+      ).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+  it("advances past rejected owners but stops on uncertain owners during offerSmsOwners", async () => {
+    const config = artifact();
+    const parsed = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
+    const smsManifest = (pluginId: string) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        pluginId,
+        version: "1.0.0",
+        protocol: "fumi-offer-v1",
+        mode: "exclusive",
+        inputFields: ["channel"],
+        offerInputFields: ["channel", "envelope"],
+        capabilities: ["offer"],
+        match: 'channel == "sms"',
+      });
+    config.routing.manifests = [
+      { json: smsManifest("synthetic-sms-1") },
+      { json: smsManifest("synthetic-sms-2") },
+    ];
+    parsed.adoptions = [
+      { pluginId: "synthetic-sms-1", ref: "synthetic-sms-1", priority: 1, enabled: true },
+      { pluginId: "synthetic-sms-2", ref: "synthetic-sms-2", priority: 2, enabled: true },
+    ];
+    config.routing.configJson = JSON.stringify(parsed);
+    await configure(config);
+    const owner1 = service("rejected"),
+      owner2 = service("handled");
+    const run = watched({
+      "synthetic-sms-1": owner1.binding,
+      "synthetic-sms-2": owner2.binding,
+    });
+    const rejectedSms = await sms("Code 111111");
+    expect(await offerSmsOwners(env, rejectedSms.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "handled",
+      sends: 2,
+    });
+    expect(owner1.requests).toHaveLength(1);
+    expect(owner2.requests).toHaveLength(1);
+
+    owner1.setOffer("uncertain");
+    const uncertainSms = await sms("Code 222222");
+    expect(await offerSmsOwners(env, uncertainSms.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "uncertain",
+      sends: 1,
+    });
+    expect(owner1.requests).toHaveLength(2);
+    expect(owner2.requests).toHaveLength(1);
+  });
   it.each([
     "altered",
     "tampered",
@@ -5304,7 +5794,7 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     "from HTML over the bound",
     "from an HTML part over 512 KiB",
   ] as const)(
-    "notifies an owner failure without offering the owner when its granted text is %s",
+    "records input_unavailable without offering the owner and falls through when its granted text is %s",
     async (text) => {
       await configure(await withOwner(artifact(), ["subject", "text"]));
       const item = await source(1, {
@@ -5337,21 +5827,38 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       const owner = service(),
         destination = service();
       const run = watched({ owner: owner.binding, "active-a": destination.binding });
-      await passes(run, 1);
-      expect(owner.requests).toHaveLength(0);
-      expect(destination.requests).toHaveLength(1);
-      failureNotification(destination.requests[0]!);
-      expect(run.resolveFallback).not.toHaveBeenCalled();
-      expect(
-        (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.attempts]),
-      ).toEqual([
-        ["action", "handled", null, 1],
-        ["owner:synthetic-owner", "dead", "input_unavailable", 0],
-      ]);
-      // Later passes neither offer the owner nor notify again.
-      await passes(run, 3);
-      expect(owner.requests).toHaveLength(0);
-      expect(destination.requests).toHaveLength(1);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await passes(run, 1);
+        expect(owner.requests).toHaveLength(0);
+        expect(destination.requests).toHaveLength(1);
+        ordinaryNotification(destination.requests[0]!);
+        expect(run.resolveFallback).not.toHaveBeenCalled();
+        expect(
+          (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.attempts]),
+        ).toEqual([
+          ["action", "handled", null, 1],
+          ["owner:synthetic-owner", "dead", "input_unavailable", 0],
+        ]);
+        const logged = errors.mock.calls.map(
+          (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+        );
+        expect(logged).toContainEqual(
+          expect.objectContaining({
+            event: "plugin_error",
+            mode: "exclusive",
+            pluginId: "synthetic-owner",
+            failureCode: "input_unavailable",
+            state: "dead",
+          }),
+        );
+        // Later passes neither offer the owner nor notify again.
+        await passes(run, 3);
+        expect(owner.requests).toHaveLength(0);
+        expect(destination.requests).toHaveLength(1);
+      } finally {
+        errors.mockRestore();
+      }
     },
   );
   it("offers the text a reader of the HTML part sees when the mail has no text part", async () => {
@@ -5445,21 +5952,38 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       expect(destination.requests).toHaveLength(0);
     },
   );
-  it("notifies an unknown owner result once its reconciliation is exhausted", async () => {
+  it("falls through to ordinary routing once an unknown owner result exhausts reconciliation", async () => {
     await configure(await withOwner(artifact()));
     await source(1, atClock());
     const owner = service("uncertain"),
       destination = service();
     const run = watched({ owner: owner.binding, "active-a": destination.binding });
-    await passes(run, 3);
-    expect(destination.requests).toHaveLength(0);
-    // Five status lookups, each at least a minute apart, still inside 15 minutes.
-    await passes(run, 4);
-    expect(owner.lookups).toHaveLength(5);
-    expect(destination.requests).toHaveLength(1);
-    failureNotification(destination.requests[0]!);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await passes(run, 3);
+      expect(destination.requests).toHaveLength(0);
+      // Five status lookups, each at least a minute apart, still inside 15 minutes.
+      await passes(run, 4);
+      expect(owner.lookups).toHaveLength(5);
+      expect(destination.requests).toHaveLength(1);
+      ordinaryNotification(destination.requests[0]!);
+      const logged = errors.mock.calls.map(
+        (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+      );
+      expect(logged).toContainEqual(
+        expect.objectContaining({
+          event: "plugin_error",
+          mode: "exclusive",
+          pluginId: "synthetic-owner",
+          failureCode: "reconciliation_exhausted",
+          state: "uncertain",
+        }),
+      );
+    } finally {
+      errors.mockRestore();
+    }
   });
-  it("holds an owner without a binding for 15 minutes, then notifies it as a failure", async () => {
+  it("holds an owner without a binding for 15 minutes, then falls through to ordinary routing", async () => {
     await configure(await withOwner(artifact()));
     const item = await source(1, atClock());
     const destination = service();
@@ -5474,7 +5998,7 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     clock += 15 * 60_000;
     await passes(run, 2);
     expect(destination.requests).toHaveLength(1);
-    failureNotification(destination.requests[0]!);
+    ordinaryNotification(destination.requests[0]!);
     // Nothing is sent twice.
     await passes(run, 2);
     expect(destination.requests).toHaveLength(1);
@@ -5522,7 +6046,7 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     expect(destination.requests).toHaveLength(0);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
-  it("notifies an offer still unsettled 15 minutes after it was first sent", async () => {
+  it("falls through to ordinary routing when an offer is still unsettled 15 minutes after it was first sent", async () => {
     await configure(await withOwner(artifact()));
     await source(1, atClock());
     // The owner never answers: every offer and status lookup stays unknown.
@@ -5536,10 +6060,10 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     clock += 61_000;
     await passes(run, 2);
     expect(destination.requests).toHaveLength(1);
-    failureNotification(destination.requests[0]!);
+    ordinaryNotification(destination.requests[0]!);
   });
   it.each(["rejected", "uncertain"] as const)(
-    "retries an owner failure notification until it is delivered, after a %s owner",
+    "retries the ordinary notification until it is delivered, after a %s owner",
     async (result) => {
       await configure(await withOwner(artifact()));
       await source(1, atClock());
@@ -5552,13 +6076,12 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       }
       await repairRoutingDispatch(env, run);
       expect(destination.requests).toHaveLength(1);
-      failureNotification(destination.requests[0]!);
+      ordinaryNotification(destination.requests[0]!);
       destination.setOffer("handled");
       await passes(run, 3);
       expect(destination.requests).toHaveLength(2);
       expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
       expect(run.resolveFallback).not.toHaveBeenCalled();
-      expect(run.gateNotification).not.toHaveBeenCalled();
       expect((await rows()).find((row) => row.lane === "action")?.state).toBe("handled");
     },
   );
@@ -5614,7 +6137,7 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
         .run();
       await passes(run, 2);
       expect(destination.requests).toHaveLength(notified);
-      if (notified) failureNotification(destination.requests[0]!);
+      if (notified) ordinaryNotification(destination.requests[0]!);
     },
   );
 });
@@ -5856,7 +6379,7 @@ Joe.
     expect(row!.payload_json).not.toContain("123456");
   });
 
-  it("never sends a sign-in offer again 15 minutes after it was created, and notifies the failure", async () => {
+  it("never sends a sign-in offer again 15 minutes after it was created, logs the error, and falls through to ordinary routing", async () => {
     await configure(await withOwner(artifact(), ["subject", "signIn"]));
     const item = await source(49, atClock());
     const owner = service("retryable_error"),
@@ -5864,21 +6387,43 @@ Joe.
     const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
     const waits = sleeping(run);
     const created = clock;
-    await dispatchRoutingSource(env, item.rawKey, run);
-    // The owner's quick retries run in place; the next one is not due within four seconds.
-    expect(waits).toEqual([1000, 2000, 4000]);
-    expect(owner.requests).toHaveLength(4);
-    expect((await ownerRow())?.state).toBe("retry");
-    // Exactly 15 minutes after the first offer, while the fifth is due.
-    clock = created + 15 * 60_000;
-    owner.setOffer("handled");
-    await repairRoutingDispatch(env, run);
-    expect(owner.requests).toHaveLength(4);
-    const row = await ownerRow();
-    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
-    expect(row!.payload_json).not.toContain("123456");
-    expect(destination.requests).toHaveLength(1);
-    expect(destination.requests[0]!.classification).toMatchObject({ category: "owner_failed" });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await dispatchRoutingSource(env, item.rawKey, run);
+      // The owner's quick retries run in place; the next one is not due within four seconds.
+      expect(waits).toEqual([1000, 2000, 4000]);
+      expect(owner.requests).toHaveLength(4);
+      expect((await ownerRow())?.state).toBe("retry");
+      // Exactly 15 minutes after the first offer, while the fifth is due.
+      clock = created + 15 * 60_000;
+      owner.setOffer("handled");
+      await repairRoutingDispatch(env, run);
+      expect(owner.requests).toHaveLength(4);
+      const row = await ownerRow();
+      expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+      expect(row!.payload_json).not.toContain("123456");
+      expect(destination.requests).toHaveLength(1);
+      expect(destination.requests[0]!.classification).toMatchObject({
+        outcome: "review",
+        category: null,
+        evidenceCode: "static_rule",
+      });
+      const logged = errors.mock.calls.map(
+        (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
+      );
+      expect(logged).toContainEqual(
+        expect.objectContaining({
+          event: "plugin_error",
+          mode: "exclusive",
+          pluginId: "synthetic-owner",
+          failureCode: "sign_in_expired",
+          state: "dead",
+        }),
+      );
+      expect(errors.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain("123456");
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("scrubs an unknown sign-in offer after 15 minutes and still looks up its receipt", async () => {

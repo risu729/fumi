@@ -18,7 +18,7 @@ import {
 } from "./claude-credential.ts";
 import { htmlToText } from "./html-text.ts";
 import { MIME_LIMITS } from "./mime-extraction.ts";
-import { OWNER_FAILED_CATEGORY, routingInstantSchema, routingReceivedAt } from "./routing.ts";
+import { routingInstantSchema, routingReceivedAt } from "./routing.ts";
 import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
@@ -496,8 +496,7 @@ function answerResolution(
   { allowing, closable }: Pick<ClassifierRequest, "allowing" | "closable">,
 ): PolicyResolution {
   const spam = decision.reasonCode === "spam";
-  // Only fumi marks an owner failure (ADR 0014).
-  const category = decision.category === OWNER_FAILED_CATEGORY ? null : decision.category;
+  const category = decision.category;
   const quiet = (outcome: "leave" | "ignore", evidenceCode: string): PolicyResolution => ({
     outcome,
     category: null,
