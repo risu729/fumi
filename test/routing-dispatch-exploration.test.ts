@@ -249,7 +249,6 @@ async function configure(revision: number, rule: Rule, generation = 1) {
         authRef: "synthetic",
         timeoutMs: 1000,
       },
-      offerFields: [],
     },
     notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
   });

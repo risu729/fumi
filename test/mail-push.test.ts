@@ -103,7 +103,7 @@ async function configuration(enabled = true, extra: object[] = []) {
   const router = await compileShadowRouter(
     JSON.stringify({
       schemaVersion: 1,
-      adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+      adoptions: [{ pluginId: "synthetic-owner", ref: "owner", priority: 1, enabled: true }],
       rules: [
         {
           id: "synthetic-noise",

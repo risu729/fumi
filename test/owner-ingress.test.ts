@@ -82,7 +82,7 @@ async function configure() {
     routing: {
       configJson: JSON.stringify({
         schemaVersion: 1,
-        adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+        adoptions: [{ pluginId: "synthetic-owner", ref: "owner", priority: 1, enabled: true }],
         rules: [],
         fallback: "unresolved",
       }),
@@ -135,7 +135,8 @@ async function run(bytes: Uint8Array, service: RoutingOfferService) {
   const bindings = {
     ...env,
     MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
-    ROUTING_DISPATCH_RPC: service as unknown as NonNullable<Env["ROUTING_DISPATCH_RPC"]>,
+    ROUTING_RPC_OWNERS: JSON.stringify([{ ref: "owner", identity: "synthetic" }]),
+    ROUTING_OWNER_RPC_0: service,
     MAIL_PROCESSING: { createBatch, get: vi.fn() } as unknown as Env["MAIL_PROCESSING"],
   };
   const incoming = message(bytes);

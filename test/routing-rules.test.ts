@@ -75,7 +75,7 @@ const OWNER_MANIFEST = JSON.stringify({
 });
 const ownedConfig = {
   ...config,
-  adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+  adoptions: [{ pluginId: "synthetic-owner", ref: "owner", priority: 1, enabled: true }],
 };
 
 function artifact(routing: unknown = config, revision = 3) {

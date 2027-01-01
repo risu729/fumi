@@ -102,11 +102,13 @@ describe("authenticated routing controls", () => {
     ).toBe(403);
   });
   it("rejects owner manifest methods and selectors before reading the binding", async () => {
-    expect((await handleRoutingAdmin(request("owner-manifest"), env, operator)).status).toBe(405);
+    expect((await handleRoutingAdmin(request("owner-manifest/owner"), env, operator)).status).toBe(
+      405,
+    );
     expect(
       (
         await handleRoutingAdmin(
-          request("owner-manifest?url=https://untrusted.invalid", "GET"),
+          request("owner-manifest/owner?url=https://untrusted.invalid", "GET"),
           env,
           operator,
         )
@@ -148,6 +150,7 @@ describe("authenticated routing controls", () => {
     });
     expect(unused.manifest).not.toHaveBeenCalled();
     for (const action of [
+      "owner-manifest",
       "owner-manifest/synthetic-c",
       "owner-manifest/Synthetic-b",
       "owner-manifest/default",

@@ -15,12 +15,7 @@ import { parseDispatchArtifact } from "../src/routing/routing-dispatch-config.ts
  * replacing that id and any newer one, so a test can overwrite a revision as it once
  * overwrote the object.
  */
-const TABLES = [
-  "routing_destination_fields",
-  "routing_rules",
-  "routing_owners",
-  "routing_rule_sets",
-] as const;
+const TABLES = ["routing_rules", "routing_owners", "routing_rule_sets"] as const;
 
 export async function storeRuleSet(
   artifact: unknown,

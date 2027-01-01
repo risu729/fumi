@@ -118,7 +118,6 @@ const reasons = new Map([
   ["extraction_failed", "fumi could not extract the message."],
   ["received_before_cutoff", "The receipt time was missing or before the alert cutoff."],
   ["notification_not_configured", "No notification destination was set."],
-  ["sms_destination_unsupported", "The notification destination does not take SMS."],
   ["notification_pending", "fumi has no confirmation that the request was accepted."],
   ["http_acceptance_only", "HTTP acceptance does not confirm delivery to the bot."],
   ["webhook_not_accepted", "The notification service did not confirm acceptance."],

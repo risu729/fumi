@@ -36,8 +36,9 @@ export const webhookAdapterSchema = v.strictObject({
   authRef: id,
   timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
 });
-export const notificationAdapterSchema = v.union([adapterSchema, webhookAdapterSchema]);
-export type NotificationAdapter = v.InferOutput<typeof notificationAdapterSchema>;
+/** An outbox row's adapter: RPC for an owner's offer, a webhook for a notification. */
+export const offerAdapterSchema = v.union([adapterSchema, webhookAdapterSchema]);
+export type OfferAdapter = v.InferOutput<typeof offerAdapterSchema>;
 export type WebhookAdapter = v.InferOutput<typeof webhookAdapterSchema>;
 export type OfferResult =
   | "handled"

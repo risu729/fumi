@@ -124,7 +124,8 @@ function owner(answer: () => Promise<"handled" | "not_applicable">) {
   };
   return {
     offers,
-    ROUTING_DISPATCH_RPC: service as unknown as NonNullable<Env["ROUTING_DISPATCH_RPC"]>,
+    ROUTING_RPC_OWNERS: JSON.stringify([{ ref: "owner", identity: "synthetic" }]),
+    ROUTING_OWNER_RPC_0: service,
   };
 }
 
@@ -191,7 +192,7 @@ beforeAll(async () => {
     routing: {
       configJson: JSON.stringify({
         schemaVersion: 1,
-        adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+        adoptions: [{ pluginId: "synthetic-owner", ref: "owner", priority: 1, enabled: true }],
         rules: [
           { id: "synthetic-code", priority: 1, match: "hasCode", push: true },
           // Read by the live rules too: the sender's verdict.

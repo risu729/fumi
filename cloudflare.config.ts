@@ -2,7 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import { compatibilityDate } from "./worker-runtime.ts";
-import { offerAudience, routingRpcOptions, routingRpcOwners } from "./routing-rpc-options.ts";
+import { offerAudience, routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
 
 const catalogId = loadEnv("production", ".", "FUMI_CATALOG_DATABASE_ID")[
@@ -12,7 +12,6 @@ const optional = loadEnv("production", ".", "FUMI_");
 const pdfParser = optional["FUMI_PDF_PARSER_ENABLED"] === "1";
 const documents = optional["FUMI_DOCUMENT_CONVERSION_ENABLED"] === "1";
 const ocrInstance = optional["FUMI_ATTACHMENT_OCR_INSTANCE"];
-const routingRpc = routingRpcOptions(optional);
 const federation = anthropicFederation(optional["FUMI_ANTHROPIC_FEDERATION"]);
 const routingRpcOwnerList = routingRpcOwners(optional["FUMI_ROUTING_RPC_OWNERS"]);
 if (ocrInstance && !/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/.test(ocrInstance))
@@ -51,17 +50,6 @@ export default defineConfig({
       }),
     },
     env: {
-      ...(routingRpc
-        ? {
-            ROUTING_DISPATCH_RPC: bindings.worker(routingRpc),
-            ROUTING_DISPATCH_RPC_IDENTITY: bindings.text(
-              JSON.stringify([routingRpc.worker, routingRpc.exportName]),
-            ),
-            ROUTING_DISPATCH_RPC_TOKEN: bindings.oidcToken({
-              audience: offerAudience(routingRpc.worker),
-            }),
-          }
-        : {}),
       // Named RPC owners (ADR 0014): the owner at index i is ROUTING_OWNER_RPC_<i>, and
       // ROUTING_RPC_OWNERS maps each adoption serviceRef to its index and identity.
       ...(routingRpcOwnerList.length > 0

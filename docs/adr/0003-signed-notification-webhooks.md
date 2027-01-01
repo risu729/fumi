@@ -1,12 +1,12 @@
 # ADR 0003: Signed notification webhooks with identifiers only
 
 Status: accepted, implemented for the routing webhook (points 1 to 3); amended
-2026-11-20 and 2026-12-31 (see Amendments). On 2026-11-16 the owner asked, at
-12:00 UTC, that MCP Events subscriptions carry only the routing-filtered result.
-In the same minute they asked that both webhook senders share their sending code
-("if both send webhooks in the end, that part should be shared"). At 12:01 UTC
-they asked that subscribe tools be made permanent if `events/subscribe` cannot
-be used.
+2026-11-20, 2026-12-31 and 2027-01-01 (see Amendments). On 2026-11-16 the owner
+asked, at 12:00 UTC, that MCP Events subscriptions carry only the
+routing-filtered result. In the same minute they asked that both webhook senders
+share their sending code ("if both send webhooks in the end, that part should be
+shared"). At 12:01 UTC they asked that subscribe tools be made permanent if
+`events/subscribe` cannot be used.
 
 On 2026-11-20 at 17:13 UTC the owner accepted the re-verified recommendations
 below ("yes, do that"). This ADR amends the routing dispatch decision of
@@ -182,3 +182,10 @@ webhook. Re-introducing MCP Events is tracked in
 [#789](https://github.com/risu729/fumi/issues/789), blocked on standardization
 and `mcp-portal` support, with the removed draft code preserved at commit
 [`f2e94c2`](https://github.com/risu729/fumi/commit/f2e94c278257970e26d41707642b45fef20b8bab).
+
+## Amendment 2027-01-01: a webhook is the only notification destination
+
+Point 3 kept strict notification adapters with granted mail fields beside the
+`webhook` adapter. None was ever used in production, so
+[#799](https://github.com/risu729/fumi/issues/799) removed them: a destination
+is a webhook without `offerFields`. Owner lanes keep their granted `input`.

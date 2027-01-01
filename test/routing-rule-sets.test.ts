@@ -143,7 +143,6 @@ beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.batch(
     [
-      "routing_destination_fields",
       "routing_rules",
       "routing_owners",
       "routing_rule_sets",

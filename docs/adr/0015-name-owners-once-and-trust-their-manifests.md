@@ -19,7 +19,10 @@ routes decided mail again (see
 [Amendment 2026-12-12](#amendment-2026-12-12-past-mail-is-not-routed-again)).
 Since [ADR 0031](0031-give-observers-a-copy-of-mail.md) (2026-12-25) a plugin
 with `mode: "observer"` can be adopted in the same shape; decision 3 now refuses
-a manifest whose mode differs from the pinned one.
+a manifest whose mode differs from the pinned one. Since 2027-01-01
+([#799](https://github.com/risu729/fumi/issues/799)) every `ref`, Kogane's
+included, names an entry of `FUMI_ROUTING_RPC_OWNERS`; `default` and its
+`ROUTING_DISPATCH_RPC` binding are removed.
 
 Date: 2026-12-11
 

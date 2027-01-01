@@ -39,8 +39,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # Synthetic offer receivers, so that the built bindings are checked.
-          FUMI_ROUTING_RPC_WORKER: synthetic-default
-          FUMI_ROUTING_RPC_ENTRYPOINT: FumiOffer
           FUMI_ROUTING_RPC_OWNERS: >-
             [{"ref":"synthetic-a","worker":"synthetic-a","entrypoint":"FumiOffer"},
             {"ref":"synthetic-b","worker":"synthetic-a","entrypoint":"FumiNotice"}]
@@ -152,8 +150,6 @@ jobs:
       FUMI_DOCUMENT_CONVERSION_ENABLED: >-
         ${{ vars.FUMI_DOCUMENT_CONVERSION_ENABLED }}
       FUMI_ATTACHMENT_OCR_INSTANCE: ${{ vars.FUMI_ATTACHMENT_OCR_INSTANCE }}
-      FUMI_ROUTING_RPC_WORKER: ${{ vars.FUMI_ROUTING_RPC_WORKER }}
-      FUMI_ROUTING_RPC_ENTRYPOINT: ${{ vars.FUMI_ROUTING_RPC_ENTRYPOINT }}
       FUMI_ROUTING_RPC_OWNERS: ${{ vars.FUMI_ROUTING_RPC_OWNERS }}
       FUMI_ANTHROPIC_FEDERATION: ${{ vars.FUMI_ANTHROPIC_FEDERATION }}
     steps:

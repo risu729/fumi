@@ -28,7 +28,7 @@ const MANIFEST = JSON.stringify({
 });
 const routing = {
   schemaVersion: 1,
-  adoptions: [{ pluginId: PLUGIN, ref: "default", priority: 1, enabled: true }],
+  adoptions: [{ pluginId: PLUGIN, ref: "owner", priority: 1, enabled: true }],
   rules: [
     // Out of priority order on purpose: D1 returns rules by priority.
     {
@@ -58,7 +58,6 @@ const artifact = {
       authRef: "synthetic-auth",
       timeoutMs: 3000,
     },
-    offerFields: [],
   },
   notifyReceivedAfter: "2026-01-01T00:00:00.000Z",
 };
@@ -118,7 +117,7 @@ describe("rule sets in D1", () => {
       notifyReceivedAfter: artifact.notifyReceivedAfter,
       destination: artifact.destination,
       owners: [
-        { pluginId: PLUGIN, ref: "default", priority: 1, enabled: true, manifestJson: MANIFEST },
+        { pluginId: PLUGIN, ref: "owner", priority: 1, enabled: true, manifestJson: MANIFEST },
       ],
     });
     // Rules come back in evaluation order.
@@ -137,43 +136,29 @@ describe("rule sets in D1", () => {
     expect(await readRuleLabels(env)).toEqual(new Map([["synthetic-secret", "Synthetic notice"]]));
   });
 
-  it("keeps an RPC destination with its offer fields in order and rejects retired https/service kinds", async () => {
-    const destination = {
-      id: "synthetic-rpc",
-      adapter: {
-        kind: "rpc" as const,
-        serviceRef: "default",
-        timeoutMs: 2000,
-      },
-      offerFields: ["text", "subject", "from"],
-    };
-    const value = { ...artifact, destination };
-    const original = await parseDispatchArtifact(JSON.stringify(value));
-    await activate(value);
-    const loaded = (await loadDispatchConfiguration(env))!;
-    expect(loaded.artifact.destination).toEqual(destination);
-    expect(loaded.destinationSha256).toBe(original.destinationSha256);
-
+  it("accepts only a webhook destination, without granted fields", async () => {
+    const parse = (destination: object) =>
+      parseDispatchArtifact(
+        JSON.stringify({ ...artifact, destination: { ...artifact.destination, ...destination } }),
+      );
+    await expect(parse({})).resolves.toBeDefined();
+    await expect(parse({ offerFields: [] })).rejects.toThrow();
+    await expect(
+      parse({ adapter: { kind: "rpc", serviceRef: "owner", timeoutMs: 2000 } }),
+    ).rejects.toThrow();
     await Promise.all(
       (["https", "service"] as const).map((kind) =>
         expect(
-          parseDispatchArtifact(
-            JSON.stringify({
-              ...artifact,
-              destination: {
-                id: `synthetic-${kind}`,
-                adapter: {
-                  kind,
-                  offerUrl: "https://destination.example.com/offer",
-                  statusUrl: "https://destination.example.com/status",
-                  authRef: "synthetic-auth",
-                  serviceRef: kind === "service" ? "default" : null,
-                  timeoutMs: 2000,
-                },
-                offerFields: [],
-              },
-            }),
-          ),
+          parse({
+            adapter: {
+              kind,
+              offerUrl: "https://destination.example.com/offer",
+              statusUrl: "https://destination.example.com/status",
+              authRef: "synthetic-auth",
+              serviceRef: kind === "service" ? "owner" : null,
+              timeoutMs: 2000,
+            },
+          }),
         ).rejects.toThrow(),
       ),
     );
@@ -196,7 +181,7 @@ describe("rule sets in D1", () => {
         configJson: JSON.stringify({
           ...routing,
           adoptions: [
-            { pluginId: PLUGIN, ref: "default", priority: 5, enabled: true },
+            { pluginId: PLUGIN, ref: "owner", priority: 5, enabled: true },
             { pluginId: "synthetic-alpha-owner", ref: "named", priority: 1, enabled: false },
           ],
         }),
@@ -220,7 +205,7 @@ describe("rule sets in D1", () => {
       .bind("bad\u202elabel")
       .run();
     expect(await readRuleLabels(env)).toEqual(new Map());
-    for (const kind of ["synthetic-kind", "https", "service"]) {
+    for (const kind of ["synthetic-kind", "rpc", "https", "service"]) {
       // oxlint-disable-next-line no-await-in-loop -- Each update mutates the same singleton row in place.
       await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET destination_kind=?")
         .bind(kind)
