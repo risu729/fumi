@@ -518,7 +518,11 @@ describe("official MCP HTTP transport", () => {
         input: { reply_message_id: id, quote: false },
       });
       const saved = await client.callTool({ name: "get_draft", arguments: { draft_id } });
-      expect(saved.structuredContent).toMatchObject({ input: { reply_message_id: id } });
+      expect(saved.structuredContent).toMatchObject({
+        input: { reply_message_id: id },
+        created_by: mailer.id,
+        updated_by: mailer.id,
+      });
       expect(send).toHaveBeenCalledTimes(1);
       const submitted = await client.callTool({
         name: "send_draft",

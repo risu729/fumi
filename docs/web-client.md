@@ -1000,6 +1000,12 @@ with what the owner began and the other way round. It needs `mail:read`,
   sign-in last used. These only fill the fields: what a mail says decides
   nothing without the owner. A mail without a Message-ID cannot be answered, and
   says so before anything is typed.
+- **Who wrote it.** A kept draft that somebody else began or changed last says
+  so under its text: "Written by an agent.", or "Begun by an agent, last changed
+  by you." An agent is a `service:` principal; one that works through the
+  owner's own sign-in counts as the owner. Nothing is said of a draft that is
+  all one's own, which includes one that was made here from an agent's mail
+  ("Edit and send again") or brought back after it was deleted.
 - **An answer that was begun** is what Reply opens again, whoever began it.
   Reply to all does so when that one goes to everybody it would.
 - **Addresses** are separated by a comma, a semicolon or a new line; one typed

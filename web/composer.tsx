@@ -19,6 +19,7 @@ import type {
   WrittenFile,
 } from "../src/web/web-context.ts";
 import { AddressField, Field, FIELD_TEXT } from "./address-field.tsx";
+import { authorsText } from "./draft-authors.ts";
 import { draftKeeper, type Keeping, newDraft } from "./draft-keeper.ts";
 import { say } from "./notice.tsx";
 import { useCorrespondents } from "./people.ts";
@@ -627,6 +628,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const at = (field: "from" | "to" | "cc" | "bcc") => (problem?.at === field ? problem.text : null);
   const mail = writtenOf(fields, written);
   const [notThere] = [...mail.to, ...mail.cc, ...mail.bcc].filter((one) => failed.includes(one));
+  const authors = authorsText(opening, draft);
   const fromProblem = at("from") ?? (refused?.field === "from" ? refused.text : null);
   return (
     <Frame
@@ -835,6 +837,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
           }
           className={`field-sizing-content w-full resize-none bg-transparent px-4 py-4 text-base leading-[26px] outline-none placeholder:text-faint lg:text-[15px] lg:leading-6 ${under ? "min-h-28" : "min-h-55 flex-1"}`}
         />
+        {authors !== null ? <Line>{authors}</Line> : null}
         {fields.html !== null ? (
           <Line>This draft has its own formatting, which goes once you change its text.</Line>
         ) : null}

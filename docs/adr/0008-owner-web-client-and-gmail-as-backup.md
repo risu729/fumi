@@ -123,7 +123,8 @@ Decision:
   mailbox. Every principal with the scope for an action can take it on any of
   them, whoever made them.
 - `principal_id` on these tables stays as the record of who wrote or sent, and
-  decides nothing about who sees it.
+  decides nothing about who sees it. A draft also records who changed it last,
+  and the composer says when that or its author was somebody else.
 - What a principal may do is still its own grant in `MAIL_GRANTS`: `mail:draft`
   and `mail:send`, and the From addresses and domains it may use. They are
   checked for the one who acts, so a principal cannot send another's draft from

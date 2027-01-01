@@ -5031,11 +5031,18 @@ async function writeMail(size, colorScheme) {
   await field("Message").waitFor();
   await button("Delete the draft").click();
   await said("Draft deleted");
-  // The new mail is sent with the keyboard, and goes once its seconds are over.
+  // The new mail is sent with the keyboard, and goes once its seconds are over. An agent
+  // began it, and that is said.
+  await catalog
+    .prepare("UPDATE outbound_drafts SET principal_id='service:synthetic' WHERE input_json LIKE ?")
+    .bind("%A new synthetic mail%")
+    .run();
   await page.goto(`${access.origin}/drafts`);
   await drafts.filter({ hasText: "A new synthetic mail" }).click();
   await field("Message").waitFor();
   await page.getByText("notes.txt").waitFor();
+  await page.getByText("Begun by an agent, last changed by you.").waitFor();
+  await shot("write-agent");
   await field("Message").press("Control+Enter");
   await said("Sending");
   await page.locator("output").getByText("Sent", { exact: true }).waitFor({ timeout: 25_000 });

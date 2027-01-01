@@ -81,23 +81,44 @@ describe("one mailbox for every sign-in", () => {
         attachments: [{ attachment_id: file.attachment_id, sha256: file.sha256 }],
       },
     });
-    expect((await listDrafts(ctx, both)).drafts).toMatchObject([{ draft_id: id }]);
+    expect((await listDrafts(ctx, both)).drafts).toMatchObject([
+      { draft_id: id, created_by: agent.id, updated_by: agent.id },
+    ]);
     const list = await write().drafts();
     expect(list).toMatchObject({ status: "ready", rows: [{ id, subject: "From the agent" }] });
     const opened = await write().open({ kind: "draft", id });
     if (opened.status !== "ready") throw new Error(opened.status);
+    expect(opened.authors).toEqual({ created: "agent", changed: "agent" });
     expect(opened.written).toMatchObject({
       bcc: ["hidden@two.example"],
       files: [{ name: "plan.txt", size: 6 }],
     });
     const saved = await write().save(opened.draft!, { ...opened.written, text: "The owner's" }, []);
     if (saved.status !== "saved") throw new Error(saved.status);
+    expect(await getDraft(ctx, agent, id)).toMatchObject({
+      created_by: agent.id,
+      updated_by: both.id,
+    });
+    expect(await write().open({ kind: "draft", id })).toMatchObject({
+      authors: { created: "agent", changed: "you" },
+    });
     const sent = await sendDraft(ctx, both, id, saved.draft.revision, "owner-key");
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ text: "The owner's", attachments: [expect.anything()] }),
     );
     // And the agent sees what became of it.
     expect(await getSendStatus(ctx, agent, sent.operation_id)).toMatchObject({ state: "accepted" });
+  });
+
+  it("takes who began a draft for its editor until somebody changes it", async () => {
+    const { draft_id: id } = await createDraft(ctx, agent, mail);
+    // As the Worker that runs while migration 0079 is applied leaves it.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_drafts SET updated_by_principal_id=NULL WHERE draft_id=?",
+    )
+      .bind(id)
+      .run();
+    expect(await getDraft(ctx, both, id)).toMatchObject({ updated_by: agent.id });
   });
 
   it("lists an agent's sends and scheduled sends, and lets the owner take one back", async () => {
