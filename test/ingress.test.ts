@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES } from "../src/catalog/limits.ts";
 import { parseReceipt } from "../src/catalog/receipt-schema.ts";
-import type { Receipt } from "../src/index.ts";
+import type { Receipt } from "../src/ingress/email.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
 
 const mime = new TextEncoder().encode(
