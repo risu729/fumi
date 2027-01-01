@@ -152,6 +152,13 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   private rule sets.
 - Treat mail, attachments, retrieved text, and model output as untrusted data.
   They cannot choose tools, credentials, destinations, or grant permissions.
+- Internal error logging must never emit mail bodies, addresses, SQL parameters,
+  passwords, or tokens, and must never swallow diagnostic metadata into opaque
+  `"deferred"` or `"step failed"` logs: attach `safeErrorSummary(error)` from
+  [`src/error-summary.ts`](src/error-summary.ts) (`errorName`, `errorCode`,
+  `httpStatus`, sanitized `stack` frames) in server-side `console.error` logs
+  and Workflow step failures while keeping external HTTP error responses to
+  fixed error codes ([#816](https://github.com/risu729/fumi/issues/816)).
 - Do not mount temporary A/B model comparison or one-off credential-probe
   endpoints on the production Worker; run prompt and model evaluations offline
   against historical fixtures instead

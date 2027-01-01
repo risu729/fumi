@@ -17,6 +17,7 @@ import { indexArchiveSourceAgain } from "./reconcile.ts";
 import { routingSignals } from "./routing-auth.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import { safeErrorSummary, type SafeErrorSummary } from "./error-summary.ts";
 
 export const RECEIPT_RUNNER = {
   /** Objects that share the mail, so a burst does not queue on one thread. */
@@ -89,7 +90,16 @@ export class ReceiptRunner extends DurableObject<Env> {
     );
     try {
       await started;
-    } catch {
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "receipt_runner_accept",
+          status: "failed",
+          ingestId: mail.ingestId,
+          ...safeErrorSummary(error),
+        }),
+      );
+      // oxlint-disable-next-line preserve-caught-error -- Causes can contain mail and SQL parameters.
       throw new Error("Receipt not recorded");
     }
   }
@@ -152,8 +162,9 @@ type HeadStart =
 /**
  * Everything the object does for one mail. `started` is the attempt it may run, or null
  * when another pass has the job or it could not be recorded: then the mail is left to the
- * Workflow. It never rejects, and logs fixed states and milliseconds since receipt only:
- * an error can carry mail content or SQL parameters.
+ * Workflow. It never rejects, and logs fixed states, milliseconds since receipt, and
+ * sanitized error summaries (`safeErrorSummary`) on failures: raw error messages can carry
+ * mail content or SQL parameters.
  */
 export async function runReceipt(
   env: Env,
@@ -185,8 +196,15 @@ export async function runReceipt(
   // its own does not race with it.
   const requested = catalogued
     .then(() => requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey))
-    .catch(() => {
-      console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
+    .catch((error) => {
+      console.error(
+        JSON.stringify({
+          event: "processing_dispatch",
+          status: "deferred",
+          ingestId,
+          ...safeErrorSummary(error),
+        }),
+      );
     });
   const offered = (async () => {
     // An offer of a mail that another pass routes could reopen its outcome.
@@ -230,10 +248,20 @@ export async function runReceipt(
     mark("pushedMs");
     return status;
   };
-  const status = await headStart().catch((): HeadStart => "deferred");
+  let headStartError: SafeErrorSummary | undefined;
+  const status = await headStart().catch((error): HeadStart => {
+    headStartError = safeErrorSummary(error);
+    return "deferred";
+  });
   await Promise.all([requested, offered, signals]);
   await Promise.all(notices);
-  const line = JSON.stringify({ event: "receipt_runner", ingestId, status, ...times });
+  const line = JSON.stringify({
+    event: "receipt_runner",
+    ingestId,
+    status,
+    ...times,
+    ...(headStartError ?? {}),
+  });
   if (["not_started", "not_catalogued", "deferred"].includes(status)) console.error(line);
   else console.log(line);
 }
@@ -294,8 +322,15 @@ async function offerOwner(
       }),
     );
     return offered.status === "offered";
-  } catch {
-    console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "owner_ingress",
+        status: "deferred",
+        ingestId,
+        ...safeErrorSummary(error),
+      }),
+    );
     return false;
   }
 }

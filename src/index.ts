@@ -29,6 +29,7 @@ import { repairMailIdentity } from "./mail-identity.ts";
 import { INGRESS_OWNER_LIMITS } from "./owner-ingress.ts";
 import { announceReceipt, handOffReceipt, type StoredMail } from "./receipt-runner.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
+import { safeErrorSummary } from "./error-summary.ts";
 import {
   isGmailRelay,
   recordRelay,
@@ -119,6 +120,22 @@ async function archiveRaw(
   return [await storeRaw(bytes, bucket, key, metadata), bytes];
 }
 
+function logStageError(
+  event: string,
+  status: "deferred" | "failed" | "not_accepted",
+  error: unknown,
+  extra?: Record<string, string>,
+): void {
+  console.error(
+    JSON.stringify({
+      event,
+      status,
+      ...(extra ?? {}),
+      ...safeErrorSummary(error),
+    }),
+  );
+}
+
 /**
  * Background work for a stored message. A mail with `mail` goes to an object near the
  * catalog, which starts it at once and requests its Workflow (ADR 0029). Any other mail, and
@@ -135,14 +152,14 @@ async function afterStore(
     try {
       await handOffReceipt(env, mail);
       return;
-    } catch {
-      console.error(JSON.stringify({ event: "receipt_runner", status: "not_accepted", ingestId }));
+    } catch (error) {
+      logStageError("receipt_runner", "not_accepted", error, { ingestId });
     }
   }
   try {
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey);
-  } catch {
-    console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
+  } catch (error) {
+    logStageError("processing_dispatch", "deferred", error, { ingestId });
   }
 }
 
@@ -250,21 +267,21 @@ export default {
         await applyProviderEvent(env, message.body);
         message.ack();
         stored += 1;
-      } catch {
+      } catch (error) {
         // Back off so a short D1 or R2 outage cannot spend every Queue retry
         // before the event is stored: 30 s doubling per attempt, at most 15 min.
         const attempt = Number.isSafeInteger(message.attempts) ? Math.max(message.attempts, 1) : 1;
         message.retry({ delaySeconds: Math.min(30 * 2 ** Math.min(attempt - 1, 5), 900) });
-        console.error(JSON.stringify({ event: "delivery_event", status: "deferred" }));
+        logStageError("delivery_event", "deferred", error);
       }
     }
     if (!stored) return;
     try {
       const failures = await pushFailedSends(env);
       if (failures.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
-    } catch {
+    } catch (error) {
       // The events are stored: the scheduled handler finds the failure again.
-      console.error(JSON.stringify({ event: "send_failure_push", status: "deferred" }));
+      logStageError("send_failure_push", "deferred", error);
     }
   },
   async scheduled(_controller, env): Promise<void> {
@@ -272,9 +289,9 @@ export default {
     try {
       const result = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
       console.log(JSON.stringify({ event: "archive_reconcile", ...result }));
-    } catch {
-      // Storage errors can include private keys or SQL parameters. Log only a fixed code.
-      console.error(JSON.stringify({ event: "archive_reconcile", status: "failed" }));
+    } catch (error) {
+      // Storage errors can include private keys or SQL parameters; log only sanitized diagnostics (#816).
+      logStageError("archive_reconcile", "failed", error);
       failed = true;
     }
     try {
@@ -285,15 +302,15 @@ export default {
         true,
       );
       console.log(JSON.stringify({ event: "processing_repair", ...processing }));
-    } catch {
-      console.error(JSON.stringify({ event: "processing_repair", status: "failed" }));
+    } catch (error) {
+      logStageError("processing_repair", "failed", error);
       failed = true;
     }
     try {
       const identity = await repairMailIdentity(env, undefined, undefined, true);
       console.log(JSON.stringify({ event: "mail_identity", ...identity }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_identity", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_identity", "deferred", error);
       failed = true;
     }
     try {
@@ -302,57 +319,57 @@ export default {
         resolveAttachmentPasswords: (input) => resolveAttachmentPasswords(env, input),
       });
       console.log(JSON.stringify({ event: "attachment_conversion_repair", ...conversions }));
-    } catch {
-      console.error(JSON.stringify({ event: "attachment_conversion_repair", status: "deferred" }));
+    } catch (error) {
+      logStageError("attachment_conversion_repair", "deferred", error);
       failed = true;
     }
     try {
       const previews = await repairMailPreviews(env, Date.now(), true);
       console.log(JSON.stringify({ event: "mail_preview_repair", ...previews }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_preview_repair", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_preview_repair", "deferred", error);
       failed = true;
     }
     try {
       const signIn = await scrubMailSignInLinks(env);
       console.log(JSON.stringify({ event: "mail_sign_in_links", ...signIn }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_sign_in_links", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_sign_in_links", "deferred", error);
       failed = true;
     }
     try {
       const links = await repairMailReplyLinks(env, Date.now(), true);
       console.log(JSON.stringify({ event: "mail_reply_links", ...links }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_reply_links", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_reply_links", "deferred", error);
       failed = true;
     }
     try {
       const correspondents = await repairMailCorrespondents(env, Date.now(), true);
       console.log(JSON.stringify({ event: "mail_correspondents", ...correspondents }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_correspondents", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_correspondents", "deferred", error);
       failed = true;
     }
     try {
       const search = await repairContentSearch(env, Date.now(), true);
       console.log(JSON.stringify({ event: "content_search_repair", ...search }));
-    } catch {
-      console.error(JSON.stringify({ event: "content_search_repair", status: "deferred" }));
+    } catch (error) {
+      logStageError("content_search_repair", "deferred", error);
       failed = true;
     }
     try {
       const takeout = await ensureTakeoutWorkflow(env);
       console.log(JSON.stringify({ event: "gmail_takeout", ...takeout }));
-    } catch {
-      console.error(JSON.stringify({ event: "gmail_takeout", status: "deferred" }));
+    } catch (error) {
+      logStageError("gmail_takeout", "deferred", error);
       failed = true;
     }
     try {
       const pst = await ensurePstWorkflow(env);
       console.log(JSON.stringify({ event: "pst_import", ...pst }));
-    } catch {
-      console.error(JSON.stringify({ event: "pst_import", status: "deferred" }));
+    } catch (error) {
+      logStageError("pst_import", "deferred", error);
       failed = true;
     }
     try {
@@ -366,59 +383,59 @@ export default {
       } else {
         console.log(JSON.stringify({ event: "owner_manifest_repin", ...repin }));
       }
-    } catch {
-      console.error(JSON.stringify({ event: "owner_manifest_repin", status: "deferred" }));
+    } catch (error) {
+      logStageError("owner_manifest_repin", "deferred", error);
       failed = true;
     }
     try {
       const routing = await repairRoutingDispatch(env, routingRuntime(env), undefined, true);
       if (["invalid_config", "stale", "draining"].includes(routing.status)) failed = true;
       console.log(JSON.stringify({ event: "routing_dispatch", ...routing }));
-    } catch {
-      console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
+    } catch (error) {
+      logStageError("routing_dispatch", "deferred", error);
       failed = true;
     }
     try {
       const outbound = await reconcileProviderEvents(env);
       console.log(JSON.stringify({ event: "outbound_reconcile", ...outbound }));
-    } catch {
-      console.error(JSON.stringify({ event: "outbound_reconcile", status: "deferred" }));
+    } catch (error) {
+      logStageError("outbound_reconcile", "deferred", error);
       failed = true;
     }
     try {
       const sent = await projectSentSearch(env);
       console.log(JSON.stringify({ event: "sent_search_projection", ...sent }));
-    } catch {
-      console.error(JSON.stringify({ event: "sent_search_projection", status: "deferred" }));
+    } catch (error) {
+      logStageError("sent_search_projection", "deferred", error);
       failed = true;
     }
     try {
       const sent = await projectSentReplyParents(env);
       console.log(JSON.stringify({ event: "sent_reply_projection", ...sent }));
-    } catch {
-      console.error(JSON.stringify({ event: "sent_reply_projection", status: "deferred" }));
+    } catch (error) {
+      logStageError("sent_reply_projection", "deferred", error);
       failed = true;
     }
     try {
       const schedules = await dispatchScheduledSends(env);
       console.log(JSON.stringify({ event: "scheduled_sends", ...schedules }));
       if (schedules.deferred) failed = true;
-    } catch {
-      console.error(JSON.stringify({ event: "scheduled_sends", status: "deferred" }));
+    } catch (error) {
+      logStageError("scheduled_sends", "deferred", error);
       failed = true;
     }
     try {
       const failures = await pushFailedSends(env);
       console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
-    } catch {
-      console.error(JSON.stringify({ event: "send_failure_push", status: "deferred" }));
+    } catch (error) {
+      logStageError("send_failure_push", "deferred", error);
       failed = true;
     }
     try {
       const uploads = await cleanupAttachmentUploads(env);
       console.log(JSON.stringify({ event: "attachment_upload_cleanup", ...uploads }));
-    } catch {
-      console.error(JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }));
+    } catch (error) {
+      logStageError("attachment_upload_cleanup", "deferred", error);
       failed = true;
     }
     try {
@@ -429,8 +446,8 @@ export default {
         console.error(JSON.stringify({ event: "sms_reconcile", ...sms }));
         failed = true;
       } else console.log(JSON.stringify({ event: "sms_reconcile", ...sms }));
-    } catch {
-      console.error(JSON.stringify({ event: "sms_reconcile", status: "deferred" }));
+    } catch (error) {
+      logStageError("sms_reconcile", "deferred", error);
       failed = true;
     }
     try {
@@ -441,8 +458,8 @@ export default {
         console.error(JSON.stringify({ event: "sent_body_search", ...bodies }));
         failed = true;
       } else console.log(JSON.stringify({ event: "sent_body_search", ...bodies }));
-    } catch {
-      console.error(JSON.stringify({ event: "sent_body_search", status: "deferred" }));
+    } catch (error) {
+      logStageError("sent_body_search", "deferred", error);
       failed = true;
     }
     // After the dispatch repair and everything else but the senders' checks: an observer
@@ -450,24 +467,24 @@ export default {
     try {
       const observers = await repairMailObservers(env);
       console.log(JSON.stringify({ event: "mail_observers", ...observers }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_observers", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_observers", "deferred", error);
       failed = true;
     }
     // Last: it fetches from senders' hosts and draws logos, the slowest pass here.
     try {
       const bimi = await repairMailBimi(env);
       console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_bimi", "deferred", error);
       failed = true;
     }
     // S/MIME signatures (ADR 0024): retries and mail archived before the check started.
     try {
       const smime = await repairMailSmime(env);
       console.log(JSON.stringify({ event: "mail_smime", ...smime }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_smime", status: "deferred" }));
+    } catch (error) {
+      logStageError("mail_smime", "deferred", error);
       failed = true;
     }
     if (failed) throw new Error("Archive reconciliation did not complete");
@@ -586,8 +603,8 @@ export default {
       ctx.waitUntil(
         recordRelay(env.MAIL_CATALOG, ingestId, receivedAt, stored ? "archived" : "archive_failed")
           .then(() => undefined)
-          .catch(() => {
-            console.error(JSON.stringify({ event: "gmail_relay", status: "deferred", ingestId }));
+          .catch((error) => {
+            logStageError("gmail_relay", "deferred", error, { ingestId });
           }),
       );
     }
