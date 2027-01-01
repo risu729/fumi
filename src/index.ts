@@ -63,6 +63,15 @@ export default {
   },
   async scheduled(_controller, env): Promise<void> {
     let failed = false;
+    // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
+    try {
+      const schedules = await repairScheduledSends(env);
+      console.log(JSON.stringify({ event: "scheduled_sends", by: "repair", ...schedules }));
+      if (schedules.deferred || schedules.armed === false) failed = true;
+    } catch (error) {
+      logStageError("scheduled_sends", "deferred", error);
+      failed = true;
+    }
     try {
       const result = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
       console.log(JSON.stringify({ event: "archive_reconcile", ...result }));
@@ -178,14 +187,6 @@ export default {
       console.log(JSON.stringify({ event: "sent_reply_projection", ...sent }));
     } catch (error) {
       logStageError("sent_reply_projection", "deferred", error);
-      failed = true;
-    }
-    try {
-      const schedules = await repairScheduledSends(env);
-      console.log(JSON.stringify({ event: "scheduled_sends", by: "repair", ...schedules }));
-      if (schedules.deferred || schedules.armed === false) failed = true;
-    } catch (error) {
-      logStageError("scheduled_sends", "deferred", error);
       failed = true;
     }
     try {

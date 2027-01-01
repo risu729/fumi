@@ -13,6 +13,8 @@ const AGAIN_MS = 5_000;
 const AGAIN_MOST_MS = 60_000;
 /** The pause before a wake for work that a wake left behind when its time was up. */
 const REST_MS = 1_000;
+/** An alarm that is this long past has failed and waits for the runtime to try it again. */
+const STALE_MS = 5_000;
 /** How late a send must be before the scheduled handler submits it itself. */
 const LATE_MS = 2 * 60_000;
 
@@ -24,12 +26,16 @@ export class OutboundScheduler extends DurableObject<Env> {
   async arm(at: number): Promise<void> {
     // Null also while alarm() runs, until something sets the next one.
     const alarm = await this.ctx.storage.getAlarm();
+    const now = Date.now();
     if (alarm === null || alarm > at) await this.ctx.storage.setAlarm(at);
+    // Its work is still to be done, so the new one is due at once.
+    else if (alarm < now - STALE_MS) await this.ctx.storage.setAlarm(Math.min(at, now));
   }
 
   /**
    * The runtime gives up on an alarm that throws after six retries, so a failure sets the next
-   * one itself. One that stops halfway runs again; what it claimed is never sent twice.
+   * one itself. One that stops halfway runs again, unless a later one was asked for meanwhile:
+   * then the scheduled handler wakes it. What it claimed is never sent twice.
    */
   override async alarm(): Promise<void> {
     let next: number | null;
@@ -43,8 +49,12 @@ export class OutboundScheduler extends DurableObject<Env> {
       this.failures = 0;
     } catch (error) {
       logStageError("scheduled_sends", "deferred", error);
-      next = Date.now() + Math.min(AGAIN_MS * 2 ** this.failures, AGAIN_MOST_MS);
+      const now = Date.now();
+      next = now + Math.min(AGAIN_MS * 2 ** this.failures, AGAIN_MOST_MS);
       this.failures += 1;
+      // What failed may have nothing to do with a send that is due before that.
+      const due = await nextScheduledSend(this.env).catch(() => null);
+      if (due !== null && due > now) next = Math.min(next, due);
     }
     // Not setAlarm: a send scheduled meanwhile may have asked for an earlier one.
     if (next !== null) await this.arm(next);

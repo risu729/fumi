@@ -49,7 +49,7 @@ const alarm = () => runInDurableObject(object(), (_object, state) => state.stora
 /** Gives the object the synthetic provider and grants, with `over` in place of theirs. */
 const use = (over: Partial<Env> = {}) =>
   runInDurableObject(object(), (scheduler) => {
-    (scheduler as unknown as { env: Env }).env = { ...env, ...bindings, ...over } as Env;
+    Object.assign(scheduler, { env: { ...env, ...bindings, ...over }, failures: 0 });
   });
 /** Moves a stored send, and with it the time it is due, as if its time had come. */
 const due = (id: string, at: number) =>
@@ -134,6 +134,59 @@ describe("the alarm of scheduled sends", () => {
     });
     await runDurableObjectAlarm(object());
     expect(await alarm()).toBe(earlier);
+  });
+
+  it("wakes again soon for a send that met a transient failure", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { operation_id } = await later("transient", Date.now() + 60 * MINUTE);
+    await vi.waitFor(async () => expect(await alarm()).not.toBeNull());
+    await due(operation_id, Date.now());
+    const get = async () => {
+      throw new Error("private storage diagnostic");
+    };
+    await use({ MAIL_ARCHIVE: { get } as unknown as R2Bucket });
+    const before = Date.now();
+    await runDurableObjectAlarm(object());
+    expect(await alarm()).toBeGreaterThanOrEqual(before + 5_000);
+    expect(await alarm()).toBeLessThanOrEqual(Date.now() + 5_000);
+    expect(JSON.stringify(error.mock.calls)).toContain(operation_id);
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/private storage/);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not make the next send wait for a cleanup that failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const gone = await later("gone", Date.now() + 60 * MINUTE, bindings);
+    await cancelScheduledSend(bindings, owner, gone.operation_id);
+    const next = await later("next", Date.now() + 60 * MINUTE, bindings);
+    const at = Date.now() + 3_000;
+    await due(next.operation_id, at);
+    await use({
+      MAIL_ARCHIVE: {
+        delete: async () => {
+          throw new Error("synthetic");
+        },
+      } as unknown as R2Bucket,
+    });
+    await object().arm(Date.now() + 60 * MINUTE);
+    await runDurableObjectAlarm(object());
+    expect(await alarm()).toBe(at);
+  });
+
+  it("does not wait behind an alarm that failed and was left in the past", async () => {
+    await runInDurableObject(object(), async (scheduler, { storage }) => {
+      const set = vi.spyOn(storage, "setAlarm").mockResolvedValue();
+      const get = vi.spyOn(storage, "getAlarm");
+      const at = Date.now() + MINUTE;
+      get.mockResolvedValueOnce(Date.now() - MINUTE);
+      await scheduler.arm(at);
+      expect(set).toHaveBeenCalledOnce();
+      expect(set.mock.calls[0]![0]).toBeLessThanOrEqual(Date.now());
+      // One that is only just due is about to run.
+      get.mockResolvedValueOnce(Date.now() - 100);
+      await scheduler.arm(at);
+      expect(set).toHaveBeenCalledOnce();
+    });
   });
 
   it("tries again by itself, later each time, when the catalog cannot be read", async () => {

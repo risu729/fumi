@@ -18,6 +18,7 @@ import {
   validateSendKey,
   type ScheduledStatus,
 } from "./outbound-submission.ts";
+import { logStageError } from "../shared/error-summary.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
@@ -114,15 +115,7 @@ const sendUndoable = (
   draft: { id: string; revision: number },
 ) => reserve(ctx, principal, key, () => ({ undo: true }), { draft });
 
-async function reserve(...request: Parameters<typeof reserved>) {
-  const status = await reserved(...request);
-  // Also for one that was stored before: the call that set its alarm may have been lost.
-  if (status.state === "scheduled" && "send_at" in status)
-    armScheduledSendsLater(request[0], Date.parse(status.send_at));
-  return status;
-}
-
-async function reserved(
+async function reserve(
   ctx: OutboundContext,
   principal: MailPrincipal,
   key: string,
@@ -151,7 +144,11 @@ async function reserved(
     const row = scheduled?.results[0];
     if (row) {
       if (row.request_hash !== hash) fail("idempotency_conflict");
-      return getSendStatus(ctx, principal, row.operation_id);
+      const status = await getSendStatus(ctx, principal, row.operation_id);
+      // The call that set its alarm may have been lost.
+      if (status.state === "scheduled" && "send_at" in status)
+        armScheduledSendsLater(ctx, Date.parse(status.send_at));
+      return status;
     }
     if (immediate?.results.length) fail("idempotency_conflict");
     return null;
@@ -223,7 +220,11 @@ async function reserved(
       ...(draft ? [draft.id, draft.revision] : []),
     )
     .run();
-  if (inserted.meta.changes) return getSendStatus(ctx, principal, operation);
+  if (inserted.meta.changes) {
+    // Before anything else can fail.
+    armScheduledSendsLater(ctx, at);
+    return getSendStatus(ctx, principal, operation);
+  }
   // Only delete on a definite lost race, never after an ambiguous D1 error.
   await ctx.MAIL_ARCHIVE.delete(inputKey);
   const winner = await existing();
@@ -544,9 +545,10 @@ export async function dispatchScheduledSends(
       try {
         // oxlint-disable-next-line no-await-in-loop -- One message's attachment bytes in memory at a time.
         totals[await dispatch(ctx, db, row, clock)] += 1;
-      } catch {
-        // Storage errors can contain mail. Keep only a count. If the batch committed
-        // the state guard excludes this operation from every subsequent attempt.
+      } catch (error) {
+        // Storage errors can contain mail: the log gets no message of theirs. If the batch
+        // committed, the state guard excludes this operation from every subsequent attempt.
+        logStageError("scheduled_send", "deferred", error, { operationId: row.operation_id });
         // oxlint-disable-next-line no-await-in-loop -- Move this row behind other due work before continuing.
         await db
           .prepare(`UPDATE outbound_schedules SET next_attempt_at=?

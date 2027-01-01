@@ -98,7 +98,8 @@ left the send to the cron when it was not under way after 13.
 - Storing the row and setting the alarm are two steps, and the second can fail.
   The Worker tries it three times after its answer, and again when the same key
   is used again. The five-minute cron asks for the alarm of the earliest row
-  each time, and submits by itself what is more than two minutes late. A send
+  each time, before its other stages, and submits by itself what is more than
+  two minutes late. A send
   whose alarm was lost goes within about seven minutes, inside the 15.
 - A send that meets a transient failure is tried again after 5 seconds, then at
   doubling pauses up to a minute, until it is held as `too_late`. When a whole
@@ -111,15 +112,17 @@ left the send to the cron when it was not under way after 13.
 ### Consequences
 
 - A send goes at its time, usually within a second or two, and no longer waits
-  for the other stages of the cron. The cron keeps a repair, which reads one
-  index when nothing waits.
+  for the other stages of the cron. The cron keeps a repair, which only
+  reads indexes when nothing waits.
 - **Rollback:** Cloudflare cannot roll back past the release that added the
   class
   ([ADR 0002](0002-continuous-deployment.md#amendment-2026-12-23-one-full-deployment)).
   To stop the alarm, release a version that keeps the class and its binding,
   with an empty `alarm()`, and in which `repairScheduledSends` calls only
-  `dispatchScheduledSends` without a delay. The cron then sends everything as
-  before. The rows need no change in either direction. Single sends can always
+  `dispatchScheduledSends` without a delay. The cron then sends everything.
+  That includes a send by hand in the web client, which then goes up to five
+  minutes after its ten seconds, because its request no longer sends it. The
+  rows need no change in either direction. Single sends can always
   be stopped with `cancel_scheduled_send`.
 - The push that tells of a held send still comes from the cron, within five
   minutes.
