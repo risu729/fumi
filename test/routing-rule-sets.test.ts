@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { readRuleSet } from "../src/routing/routing-config-store.ts";
+import { readRuleSet, ruleSetStatements } from "../src/routing/routing-config-store.ts";
 import { digestInput, loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
@@ -531,52 +531,48 @@ describe("live rule set changes", () => {
     ).toBe("sending");
   });
 
-  it("still turns dispatch off while a notification is uncertain", async () => {
+  it("changes rules while an unrelated notification is uncertain, and leaves that one alone (#785)", async () => {
     await seed();
     await outbox("uncertain");
+    const changes: [WriteTool, Record<string, unknown>][] = [
+      ["propose_routing_rule", { rule: secretRule }],
+      [
+        "update_routing_rule",
+        {
+          rule_id: "synthetic-beta",
+          rule: { priority: 20, match: 'subject.contains("b")', outcome: "ignore" },
+        },
+      ],
+      ["retire_routing_rule", { rule_id: "synthetic-secret" }],
+      ["rollback_routing_rules", { to_rule_set_id: 3 }],
+      ["update_routing_settings", { fallback: "leave" }],
+    ];
+    for (const [index, [name, input]] of changes.entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- Each change builds on the one before.
+      const result = await call(name, { expected_rule_set_id: 3 + index, ...input });
+      expect(result).toMatchObject({ rule_set_id: 4 + index, dispatch: "active" });
+    }
+    expect(await control()).toMatchObject({ revision: 8, accepting: 1 });
     expect(
-      await rejected(
-        call("update_routing_settings", {
-          expected_rule_set_id: 3,
-          enabled: false,
-          fallback: "ignore",
-        }),
-      ),
-    ).toMatchObject({ code: "dispatch_uncertain" });
+      await call("update_routing_settings", { expected_rule_set_id: 8, enabled: false }),
+    ).toMatchObject({ rule_set_id: 9, dispatch: "disabled" });
     expect(
-      await call("update_routing_settings", { expected_rule_set_id: 3, enabled: false }),
-    ).toMatchObject({ rule_set_id: 4, dispatch: "disabled" });
-    expect(await control()).toMatchObject({ accepting: 0 });
+      await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_outbox").first("state"),
+    ).toBe("uncertain");
   });
 
-  it("refuses while a notification is uncertain, writing nothing", async () => {
+  it("holds a new generation back while a notification is uncertain", async () => {
     await seed();
     await outbox("uncertain");
-    expect(
-      await rejected(call("propose_routing_rule", { expected_rule_set_id: 3, rule: secretRule })),
-    ).toMatchObject({ code: "dispatch_uncertain" });
-    expect(await setCount()).toBe(1);
-  });
-
-  it("refuses a row that turns uncertain between the check and the insert", async () => {
-    await seed();
-    // The first batch reads the rule set; the second is the insert.
-    const catalog = catalogWith({
-      batch: async (run, n) => {
-        if (n === 2) await outbox("uncertain");
-        return run();
-      },
-    });
-    expect(
-      await rejected(
-        changeRuleSet({ ...env, MAIL_CATALOG: catalog }, operator, {
-          operation: "propose",
-          expectedRuleSetId: 3,
-          rule: secretRule as never,
-        }),
-      ),
-    ).toMatchObject({ code: "dispatch_uncertain" });
-    expect(await setCount()).toBe(1);
+    const current = await newest();
+    await env.MAIL_CATALOG.batch(
+      ruleSetStatements(env.MAIL_CATALOG, { ...current, id: 4, generation: 2 }, 3),
+    );
+    expect(await observeRoutingDispatch(env, {})).toBe("draining");
+    expect(await control()).toMatchObject({ revision: 3, accepting: 0 });
+    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET state='handled'").run();
+    expect(await observeRoutingDispatch(env, {})).toBe("active");
+    expect(await control()).toMatchObject({ revision: 4, accepting: 1 });
   });
 
   it("refuses while no rule set is stored", async () => {
@@ -1382,27 +1378,6 @@ describe("live rule set change concurrency", () => {
           expectedRuleSetId: 3,
           rule: secretRule as never,
         }),
-      ),
-    ).toMatchObject({ code: "configuration_unavailable" });
-    expect(await setCount()).toBe(1);
-  });
-
-  it("reports storage unavailable, not uncertain, when a disable fails to store", async () => {
-    await seed();
-    await outbox("uncertain");
-    const catalog = catalogWith({
-      batch: async (run, n) => {
-        if (n === 2) throw new Error("synthetic storage failure");
-        return run();
-      },
-    });
-    expect(
-      await rejected(
-        changeRuleSet({ ...env, MAIL_CATALOG: catalog }, operator, {
-          operation: "settings",
-          expectedRuleSetId: 3,
-          enabled: false,
-        } as never),
       ),
     ).toMatchObject({ code: "configuration_unavailable" });
     expect(await setCount()).toBe(1);

@@ -23,8 +23,7 @@ export type RuleChangeCode =
   | "rule_expiry_past"
   | "rule_set_not_found"
   | "policy_not_found"
-  | "configuration_unchanged"
-  | "dispatch_uncertain";
+  | "configuration_unchanged";
 
 /** A fixed code and the key path of the input it concerns, never a value. */
 export class RuleChangeError extends Error {

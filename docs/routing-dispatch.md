@@ -427,9 +427,10 @@ holds:
 The configuration is bounded to 256 KiB, its rules to 128 KiB. A revision is
 immutable: a change is a new rule set with a larger revision. A destination
 change requires a larger generation as well. Lower/stale revisions, generation
-rollback and same-generation destination changes are rejected. The D1 statements
-that close acceptance before activation and then activate a revision repeat the
-revision, generation and destination check against the stored control row. Two
+rollback and same-generation destination changes are rejected. The D1 statement
+that activates a revision repeats the revision, generation and destination check
+against the stored control row, and the one that closes acceptance before it
+touches only a lower generation. Two
 Workers holding different rule sets cannot both activate one generation with
 different destinations, and a Worker that finds the row already at its revision
 or replaced by a competing activation leaves that row's acceptance open.
@@ -537,7 +538,8 @@ each change is a new rule set whose principal and time are kept.
   destination it moves dispatch to the new set at once (`active`), also while a
   row is `sending`: that row was built for the same destination and keeps its
   operation ID ([handoff](#handoff-revocation-and-recovery)). Only a new
-  generation closes acceptance until no row is in flight (`draining`). It never
+  generation closes acceptance until no row is in flight (`draining`), and no
+  tool writes one. It never
   calls the activation route, so an operator's drain stays
   (`paused`); a set with `enabled: false` closes acceptance (`disabled`), fenced
   so that a pass holding an older disabled set cannot close a newer enabled one.
@@ -547,12 +549,11 @@ each change is a new rule set whose principal and time are kept.
   that is still `held` or `waiting` be notified when it is routed again. Mail
   already decided is not routed again
   ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
-- **Refused while uncertain.** Every change is refused with
-  `dispatch_uncertain` while a row is `uncertain`, checked again in the insert
-  itself. `update_routing_settings` with only `enabled: false` stays possible.
-  The refusal dates from when such a row kept dispatch closed behind a new set.
-  It no longer does, so the refusal protects nothing in dispatch any more; it
-  stays until a separate change removes it.
+- **While a row is `uncertain`** every change works as usual. No tool changes
+  the destination or the generation, so none has to wait for that row's receipt,
+  unless a hand-written new generation is already waiting for it (`draining`).
+  Until 2027-01-01 every change was refused with `dispatch_uncertain`
+  ([#785](https://github.com/risu729/fumi/issues/785)).
 - **Not yet.** The destination is not changed by a tool (a generation change
   keeps the administrator's steps), and a rollback does not route again the mail
   ignored in between.
@@ -639,7 +640,6 @@ each change is a new rule set whose principal and time are kept.
 | `configuration_too_large`, `configuration_invalid` | The new set exceeds a byte bound or fails the loader |
 | `configuration_absent`, `configuration_unavailable` | No rule set in D1 yet (before the import), or D1 unreachable |
 | `configuration_conflict` | `expected_rule_set_id` is not the newest, or another write won the race |
-| `dispatch_uncertain` | An outbox row is `uncertain` |
 
 A rollback keeps each rule's times when it equals the live one, and marks a rule
 it changes as changed now (and one it brings back as added now).
@@ -650,9 +650,8 @@ expressions and addresses are never logged. When the insert fails, the tool
 reads the set at the ID it tried to write. If that set is its own, with the same
 author, time, operation and content (the error came after the commit), it
 carries on. Otherwise it reports `configuration_conflict` (another change took
-that ID or is newest), `dispatch_uncertain` (not for a change that only turns
-dispatch off), or `configuration_unavailable`, after which `list_routing_rules`
-shows whether the change committed.
+that ID or is newest) or `configuration_unavailable`, after which
+`list_routing_rules` shows whether the change committed.
 
 ### Keeping Web Push when triage ignores mail
 
@@ -1484,20 +1483,21 @@ consumption.
 
 ## Handoff, revocation and recovery
 
-Observing a new desired revision first closes new claims. Ready/retry operations
-from the old revision are revoked without action, except attempted generic
-webhook rows, which stay bound to their generation as described above. A
-revision with the same generation and destination then becomes active in the
-same step, whatever is in flight: an operation that is `sending` or `uncertain`
-keeps its lane, so the source it belongs to is neither offered nor notified past
-it, and its receipt is still reconciled. Until 2026-12-24 it waited for such
-rows, and one owner answer that never came kept dispatch closed for all later
-mail. A new generation cannot activate while any previous operation is sending
-or uncertain. Both activation and claim conditions are enforced in D1
-statements. The source, extraction revision, manifest, live provenance, active
-config and exact source lease are checked again after asynchronous policy work.
-New configuration is reloaded just before the final claim. The destination never
-comes from a payload or classifier result.
+Observing a new desired revision is one D1 batch, so nobody sees dispatch
+halfway. Ready/retry operations from the old revision are revoked without
+action, except attempted generic webhook rows, which stay bound to their
+generation as described above. A revision with the same generation and
+destination becomes active in that batch, whatever is in flight, and acceptance
+never closes: an operation that is `sending` or `uncertain` keeps its lane, so
+the source it belongs to is neither offered nor notified past it, and its
+receipt is still reconciled. Until 2026-12-24 it waited for such rows, and one
+owner answer that never came kept dispatch closed for all later mail. A new
+generation closes new claims first and cannot activate while any previous
+operation is sending or uncertain. Both activation and claim conditions are
+enforced in D1 statements. The source, extraction revision, manifest, live
+provenance, active config and exact source lease are checked again after
+asynchronous policy work. New configuration is reloaded just before the final
+claim. The destination never comes from a payload or classifier result.
 
 Already transmitted actions cannot be recalled. Revocation stops new offers,
 while minimal identity/hash status queries may reconcile a previous uncertain

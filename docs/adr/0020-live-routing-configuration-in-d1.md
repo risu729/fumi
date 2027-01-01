@@ -20,7 +20,9 @@ Dropping the two empty shadow tables (a later release) and step 4 are not yet.
 Amended on 2026-12-19: a rule set holds at most 128 rules instead of 32
 ([amendment](#amendment-2026-12-19-at-most-128-rules)). Amended on 2027-01-01:
 the rows are compiled directly, once per isolate
-([amendment](#amendment-2027-01-01-compile-the-rows-directly-and-once)). The
+([amendment](#amendment-2027-01-01-compile-the-rows-directly-and-once)), and a
+rule change neither closes dispatch nor is refused while a row is `uncertain`
+([amendment](#amendment-2027-01-01-rule-changes-never-close-dispatch)). The
 owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live
@@ -174,7 +176,7 @@ Tool names are kept where they exist, so the Portal's aliases
 | `update_routing_rule` | New rule set with one rule's fields replaced |
 | `retire_routing_rule` | New rule set without that rule |
 | `rollback_routing_rules` (new) | New rule set whose rules and fallback are copied from `to_rule_set_id`; owners, destination, cutoff and generation stay as now. Optionally routes again the decided mail that rules changed after `to_rule_set_id` ignored (see decision 3) |
-| `update_routing_settings` (new) | New rule set with `enabled`, `fallback`, `notify_received_after` or the destination changed; a destination change takes the next generation by itself |
+| `update_routing_settings` (new) | New rule set with `enabled`, `fallback`, `notify_received_after` or the destination changed; a destination change takes the next generation by itself (not built: no tool changes the destination) |
 | `get_routing_policy` (new) | The newest policy (or `policy_id`) and the last 20 policies |
 | `update_routing_policy` (new) | New policy with the given fields replaced, the rest kept |
 | `rollback_routing_policy` (new) | New policy copied from `to_policy_id` |
@@ -196,10 +198,10 @@ Tool names are kept where they exist, so the Portal's aliases
     row was built for the same destination and credentials, and keeps its
     operation id. Implemented on 2026-12-24, with the
     [exploration test](../routing-dispatch.md#exploration-test) as the proof;
-    until then a write moved only once no row was in flight. Acceptance still
-    closes between two statements of the same observation step, and the next
-    pass finishes a step that stopped there.
-  - A generation change (only `update_routing_settings`) keeps today's handoff:
+    until then a write moved only once no row was in flight. Since 2027-01-01
+    acceptance never closes in such a step
+    ([amendment](#amendment-2027-01-01-rule-changes-never-close-dispatch)).
+  - A generation change (by hand; no tool makes one) keeps today's handoff:
     close, wait for rows in flight, then move.
 - **Policy writes** are in force for the next classification.
 - **Authorization unchanged.** The tools keep the existing scopes
@@ -403,3 +405,29 @@ received mail, each dispatch pass and each push.
   weeks are a few thousand small rows. Storing changes instead of copies is
   [#808](https://github.com/risu729/fumi/issues/808), which replaces any
   pruning.
+
+## Amendment 2027-01-01: rule changes never close dispatch
+
+Status: approved by the owner on 2027-01-01 at 17:53 UTC
+([#785](https://github.com/risu729/fumi/issues/785), items 1 and 2; item 3 is
+replaced by [#814](https://github.com/risu729/fumi/issues/814)).
+
+**Context.** A rule set with the same generation already became active without
+waiting for rows in flight, but in two D1 calls: the first set `accepting=0`,
+the second set the new revision and `accepting=1`. An offer between them found
+dispatch closed, and an error between them left it closed until the next pass.
+The rule tools also still refused every change with `dispatch_uncertain` while a
+row was `uncertain`, a rule from when such a row kept dispatch closed.
+
+**Decision.**
+
+- The observation step moves dispatch in one D1 batch. Among enabled sets, only
+  a higher generation sets `accepting=0`, and it keeps today's handoff: dispatch
+  stays closed until no row is `sending` or `uncertain`. A destination change
+  without a higher generation is still refused as `stale`.
+- The rule tools no longer look at `uncertain` rows, and the error
+  `dispatch_uncertain` is gone. They never change the generation or the
+  destination, so there is no change left for it to refuse. A hand-written set
+  with a new generation is held back by the observation step itself.
+- Unchanged: once a newer set is stored, no claim is made under the older one. A
+  mail whose offer loaded the older set just before is offered by the next pass.
