@@ -18,7 +18,8 @@ Each authorized invocation awaits these existing helpers once, in this order:
    jobs.
 2. `repairAttachmentConversions`: advance the existing conversion ledger, with
    the canonical authorized related-mail password resolver used by Cron.
-3. `repairContentSearch`: rebuild the next bounded local lexical projections.
+3. `repairContentSearch`: rebuild the next bounded local lexical projections,
+   and check the stored [coverage counts](content-search.md#coverage-counts).
 
 Their existing caps, leases, budgets, source fences and unknown-outcome rules
 are unchanged. Starting a Workflow does not wait for MIME completion. Repeat

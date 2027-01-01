@@ -186,6 +186,9 @@ reads only the cheap part:
 | `repairMailReplyLinks` | sources with `rowid` above `scanned_rowid` ([web client: conversation](web-client.md#conversation)) |
 | `repairMailObservers` | copies in `mail_observer_copies` that are due, through `mail_observer_copies_due` ([observers](routing-dispatch.md#observers)) |
 
+The same table holds `content_search_coverage`, the daily check of the stored
+[coverage counts](content-search.md#coverage-counts).
+
 A full content-search or routing pass looks only for rows without a current
 derived row (no projection or another manifest; no job or a stale one) and fills
 its remaining budget from the cheap query, so retries that stay due cannot keep

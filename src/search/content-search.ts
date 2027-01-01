@@ -439,7 +439,38 @@ export async function repairContentSearch(
     if (window.full && missing < REPAIR_LIMIT)
       await closeScan(db, "content_search", "", window, now);
   }
+  await repairSearchCoverage(db, now, scheduled);
   return { indexed, deferred };
+}
+
+const COVERAGE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+
+/**
+ * Triggers keep the coverage counts right (migration 0081), so this check should never
+ * find them wrong. It reads every extraction, so a scheduled run makes it once a day.
+ */
+async function repairSearchCoverage(db: D1Database, now: number, scheduled: boolean) {
+  const window = scheduled ? await openScan(db, "content_search_coverage", "", now) : FULL_SCAN;
+  if (!window.full) return;
+  if (await reconcileSearchCoverage(db))
+    console.warn(JSON.stringify({ event: "content_search_coverage", status: "corrected" }));
+  if (scheduled)
+    await closeScan(db, "content_search_coverage", "", window, now, COVERAGE_CHECK_INTERVAL);
+}
+
+/** Sets the counts to what the tables say, and returns whether they were wrong. */
+async function reconcileSearchCoverage(db: D1Database) {
+  const results = await db.batch([
+    db.prepare(`DELETE FROM mail_search_coverage WHERE indexed IS NOT
+      (SELECT v.indexed FROM mail_search_current v WHERE v.raw_key=mail_search_coverage.raw_key)`),
+    db.prepare(`INSERT INTO mail_search_coverage(raw_key,indexed) SELECT raw_key,indexed FROM mail_search_current v
+      WHERE NOT EXISTS (SELECT 1 FROM mail_search_coverage c WHERE c.raw_key=v.raw_key)`),
+    db.prepare(`INSERT INTO mail_search_coverage_totals(id,extracted,indexed)
+      SELECT 1,COUNT(*),COALESCE(SUM(indexed),0) FROM mail_search_coverage WHERE true
+      ON CONFLICT(id) DO UPDATE SET extracted=excluded.extracted,indexed=excluded.indexed
+      WHERE extracted!=excluded.extracted OR indexed!=excluded.indexed`),
+  ]);
+  return results.some((result) => result.meta.changes > 0);
 }
 
 interface SearchInput {
@@ -591,11 +622,9 @@ export async function searchMailContent(
     return true;
   });
   const [coverage, sentCoverage] = await Promise.all([
-    env.MAIL_CATALOG.prepare(`SELECT
-    COUNT(*) AS extracted_messages,
-    SUM(CASE WHEN d.status='ready' AND d.manifest_key=e.manifest_key THEN 1 ELSE 0 END) AS indexed_messages
-    FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
-    LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}`).first(),
+    env.MAIL_CATALOG.prepare(
+      "SELECT extracted AS extracted_messages,indexed AS indexed_messages FROM mail_search_coverage_totals WHERE id=1",
+    ).first(),
     sentFilter ? sentBodyCoverage(env.MAIL_CATALOG) : { searched: false },
   ]);
   return {

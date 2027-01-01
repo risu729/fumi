@@ -15,6 +15,7 @@ export type ScanName =
   | "processing_ledger"
   | "mail_identity"
   | "content_search"
+  | "content_search_coverage"
   | "routing_dispatch"
   | "mail_previews"
   | "mail_reply_links"
@@ -80,6 +81,7 @@ export async function closeScan(
   fingerprint: string,
   window: ScanWindow,
   now: number,
+  interval = FULL_SCAN_INTERVAL,
 ) {
   if (window.full) {
     await db
@@ -89,7 +91,7 @@ export async function closeScan(
         WHERE ? IS NULL OR catalog_scans.next_full_at=?`)
       .bind(
         name,
-        now + FULL_SCAN_INTERVAL,
+        now + interval,
         window.through,
         fingerprint,
         window.due ?? null,
