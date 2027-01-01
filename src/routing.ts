@@ -1,4 +1,4 @@
-import { CelScalar, celEnv, parse, plan } from "@bufbuild/cel";
+import { CelScalar, celEnv, celMethod, parse, plan } from "@bufbuild/cel";
 import * as v from "valibot";
 import { ROUTING_RPC_OWNER_REF } from "./routing-rpc-owners.ts";
 
@@ -22,7 +22,9 @@ type Field = v.InferOutput<typeof fieldSchema>;
  * get as `authenticatedDomain`), else empty. A rule is evaluated for an SMS only when it
  * names `channel`, so a mail rule never decides an SMS by accident. `recipient`, the
  * address the mail was delivered to, and `dmarc`, Cloudflare's DMARC result word, are the
- * spam signals of ADR 0021 decision 2 (empty when unknown).
+ * spam signals of ADR 0021 decision 2 (empty when unknown). `receivedAt` is when fumi
+ * received the mail or SMS, read only as a time of day in a named zone:
+ * `receivedAt.timeIn("Asia/Tokyo") >= "01:54"`.
  */
 const RULE_FIELDS = [
   "subject",
@@ -33,6 +35,7 @@ const RULE_FIELDS = [
   "authDomain",
   "recipient",
   "dmarc",
+  "receivedAt",
 ] as const;
 /**
  * What a push-only rule (no outcome, `push: true`) may read besides: `hasCode`, an
@@ -216,7 +219,9 @@ const metadataSchema = v.strictObject({
 export type RoutingMetadata = v.InferInput<typeof metadataSchema>;
 type ParsedMetadata = v.InferOutput<typeof metadataSchema>;
 type Expr = ReturnType<typeof parse>["expr"];
-type ValueType = "string" | "bool";
+/** `instant` is `receivedAt` itself and `time` what `timeIn` reads from it; neither mixes
+ * with other values, so a time is compared with an `HH:MM` literal only. */
+type ValueType = "string" | "bool" | "instant" | "time";
 const encoder = new TextEncoder();
 const fieldTypes: Record<RuleField, ValueType> = {
   subject: "string",
@@ -227,6 +232,7 @@ const fieldTypes: Record<RuleField, ValueType> = {
   authDomain: "string",
   recipient: "string",
   dmarc: "string",
+  receivedAt: "instant",
   hasCode: "bool",
   hasSignInLink: "bool",
 };
@@ -263,7 +269,7 @@ function order(a: { priority: number; id: string }, b: { priority: number; id: s
 // Strings are double quoted literals whose escapes mean the same in JSON and CEL
 // (\" \\ \b \f \n \r \t \uXXXX); JSON's \/ is not a CEL escape. The CEL parser then
 // rejects surrogate escapes (\uD800-\uDFFF), which JSON would pair. Comments,
-// collections, selectors, macros, numeric operations and regular expressions are excluded.
+// collections, selectors, macros, numbers and regular expressions are excluded.
 function preflight(expression: string) {
   if (
     expression.length > ROUTING_LIMITS.expressionBytes ||
@@ -274,7 +280,7 @@ function preflight(expression: string) {
   let depth = 0;
   let count = 0;
   const token =
-    /\s+|"(?:[^"\\\p{Cc}]|\\["\\bfnrt]|\\u[a-fA-F0-9]{4})*"|[a-zA-Z][a-zA-Z0-9]*|&&|\|\||==|!=|[!().,]/uy;
+    /\s+|"(?:[^"\\\p{Cc}]|\\["\\bfnrt]|\\u[a-fA-F0-9]{4})*"|[a-zA-Z][a-zA-Z0-9]*|&&|\|\||==|!=|<=|>=|[<>!().,]/uy;
   while (offset < expression.length) {
     token.lastIndex = offset;
     const match = token.exec(expression);
@@ -293,6 +299,7 @@ function preflight(expression: string) {
         "authDomain",
         "recipient",
         "dmarc",
+        "receivedAt",
         "hasCode",
         "hasSignInLink",
         "true",
@@ -300,6 +307,7 @@ function preflight(expression: string) {
         "contains",
         "startsWith",
         "endsWith",
+        "timeIn",
       ].includes(value)
     )
       throw new RoutingConfigError();
@@ -318,6 +326,22 @@ function preflight(expression: string) {
   if (depth !== 0) throw new RoutingConfigError();
 }
 
+/** What a predicate reads: the metadata, and the receive time the caller vouches for. */
+type PredicateInput = ParsedMetadata & { receivedAt: bigint };
+const TIME_OF_DAY = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/** `UTC` or an `Area/City` name. `Intl` also takes abbreviations and offsets, which
+ * mislead: `BST` is Bangladesh there, and `Etc/GMT+9` is nine hours behind UTC. */
+const TIME_ZONE = /^(?:UTC|[A-Za-z]+(?:\/[A-Za-z_-]+)+)$/;
+const TIME_COMPARISONS = ["_==_", "_!=_", "_<_", "_<=_", "_>_", "_>=_"];
+
+/** The string a literal node holds, or null for any other node. */
+function stringLiteral(expr: Expr | undefined): string | null {
+  const node = expr?.exprKind;
+  return node?.case === "constExpr" && node.value.constantKind.case === "stringValue"
+    ? node.value.constantKind.value
+    : null;
+}
+
 function compilePredicate(
   expression: string,
   allowed: readonly RuleField[],
@@ -327,6 +351,8 @@ function compilePredicate(
   preflight(expression);
   const ast = parse(expression);
   let count = 0;
+  /** A clock for each zone the expression names, made once; an unknown zone throws here. */
+  const clocks = new Map<string, Intl.DateTimeFormat>();
   function check(expr: Expr, depth: number): ValueType {
     count++;
     if (count > ROUTING_LIMITS.expressionNodes || depth > ROUTING_LIMITS.expressionDepth)
@@ -358,15 +384,41 @@ function compilePredicate(
         check(args[0], depth + 1) === "bool"
       )
         return "bool";
+      if (!call.target && TIME_COMPARISONS.includes(call.function) && args.length === 2) {
+        const [left, right] = args.map((arg) => check(arg, depth + 1));
+        // `HH:MM` in both: the order of the strings is the order of the day.
+        if (left === "time" || right === "time") {
+          const literal = stringLiteral(left === "time" ? args[1] : args[0]);
+          if (literal !== null && TIME_OF_DAY.test(literal)) return "bool";
+        } else if (
+          (call.function === "_==_" || call.function === "_!=_") &&
+          left === right &&
+          left !== "instant"
+        )
+          return "bool";
+      }
       if (
-        !call.target &&
-        (call.function === "_==_" || call.function === "_!=_") &&
-        args.length === 2 &&
+        call.target &&
+        call.function === "timeIn" &&
+        args.length === 1 &&
         args[0] &&
-        args[1] &&
-        check(args[0], depth + 1) === check(args[1], depth + 1)
-      )
-        return "bool";
+        check(call.target, depth + 1) === "instant" &&
+        check(args[0], depth + 1) === "string"
+      ) {
+        const zone = stringLiteral(args[0]);
+        if (zone === null || !TIME_ZONE.test(zone)) throw new RoutingConfigError();
+        if (!clocks.has(zone))
+          clocks.set(
+            zone,
+            new Intl.DateTimeFormat("en-GB", {
+              timeZone: zone,
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            }),
+          );
+        return "time";
+      }
       if (
         call.target &&
         ["contains", "startsWith", "endsWith"].includes(call.function) &&
@@ -391,17 +443,29 @@ function compilePredicate(
         authDomain: CelScalar.STRING,
         recipient: CelScalar.STRING,
         dmarc: CelScalar.STRING,
+        receivedAt: CelScalar.INT,
         hasCode: CelScalar.BOOL,
         hasSignInLink: CelScalar.BOOL,
       },
+      funcs: [
+        celMethod(
+          "timeIn",
+          CelScalar.INT,
+          [CelScalar.STRING],
+          CelScalar.STRING,
+          function timeIn(this: bigint, zone: string) {
+            return clocks.get(zone)!.format(Number(this));
+          },
+        ),
+      ],
     }),
     ast,
   );
-  return (mail: ParsedMetadata) => {
+  return (mail: PredicateInput) => {
     // Build a separate activation: withheld fields and any prototype properties
     // are never exposed to the interpreter, even when the caller has more data.
     const activation = Object.fromEntries(allowed.map((field) => [field, mail[field]]));
-    const result = evaluate(activation as ParsedMetadata);
+    const result = evaluate(activation as PredicateInput);
     if (typeof result !== "boolean") throw new RoutingConfigError();
     return result;
   };
@@ -451,7 +515,8 @@ export interface ShadowRouter {
    * original's signals (`routingSignals`) and supply them. */
   readsSignals: boolean;
   /** `receivedAt` is when fumi received the mail or SMS (milliseconds), null when
-   * unknown: a rule with `expiresAt` applies only to mail received before it. */
+   * unknown: a rule with `expiresAt` applies only to mail received before it, and one
+   * that names `receivedAt` only when it is known. */
   evaluate(
     metadata: unknown,
     provenance: "live" | "historical",
@@ -502,7 +567,7 @@ export async function compileShadowRouter(
       candidate: ShadowCandidate;
       /** Only a manifest that reads `channel` is evaluated for an SMS (ADR 0014). */
       channel: boolean;
-      matches: (mail: ParsedMetadata) => boolean;
+      matches: (mail: PredicateInput) => boolean;
     }[] = [];
     const adoptions: RoutingAdoption[] = [];
     for (const adoption of config.adoptions) {
@@ -581,9 +646,12 @@ export async function compileShadowRouter(
           sms: used.has("channel"),
           matches,
           // Expiry is decided from the mail's own receive time, so a decision never
-          // depends on when it is made or on a cleanup having run (fumi#500).
+          // depends on when it is made or on a cleanup having run (fumi#500). A rule that
+          // reads the receive time does not apply when it is unknown, whatever it says.
           activeFor: (receivedAt: number | null) =>
-            expires === null || (receivedAt !== null && receivedAt < expires),
+            receivedAt === null
+              ? expires === null && !used.has("receivedAt")
+              : expires === null || receivedAt < expires,
         };
       })
       .sort(order);
@@ -642,13 +710,15 @@ export async function compileShadowRouter(
         )
           return { ...decision, status: "invalid_metadata" };
         try {
+          // 0 stands for an unknown time and is never read: activeFor leaves such a rule out.
+          const input: PredicateInput = { ...parsed.output, receivedAt: BigInt(receivedAt ?? 0) };
           decision.candidates = plugins
             .filter((plugin) => {
               if (parsed.output.channel !== "mail" && !plugin.channel) return false;
-              if (plugin.candidate.mode === "exclusive") return plugin.matches(parsed.output);
+              if (plugin.candidate.mode === "exclusive") return plugin.matches(input);
               // An observer's error is no match: it never holds the decision.
               try {
-                return plugin.matches(parsed.output);
+                return plugin.matches(input);
               } catch {
                 return false;
               }
@@ -658,7 +728,7 @@ export async function compileShadowRouter(
             (item) =>
               (parsed.output.channel === "mail" || item.sms) &&
               item.activeFor(receivedAt) &&
-              item.matches(parsed.output),
+              item.matches(input),
           );
           if (rule)
             decision.fallback = {
@@ -675,7 +745,7 @@ export async function compileShadowRouter(
             parsed.output.channel === "mail" &&
             pushRules.some((item) => {
               try {
-                return item.activeFor(receivedAt) && item.matches(parsed.output);
+                return item.activeFor(receivedAt) && item.matches(input);
               } catch {
                 return false;
               }

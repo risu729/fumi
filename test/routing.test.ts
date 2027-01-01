@@ -400,6 +400,112 @@ describe("bounded shadow CEL routing in workerd", () => {
       ),
     );
   });
+  it("lets rules read the time of day fumi received the mail", async () => {
+    const compile = (match: string, more: Record<string, unknown> = {}) =>
+      compileShadowRouter(
+        JSON.stringify({
+          ...baseConfig,
+          rules: [{ id: "timed", priority: 1, match, outcome: "ignore", ...more }],
+        }),
+        [],
+      );
+    const decides = (router: Awaited<ReturnType<typeof compile>>, time: string | null) =>
+      router.evaluate(mail, "live", time === null ? null : Date.parse(time)).fallback.ruleId ===
+      "timed";
+    const jst = 'receivedAt.timeIn("Asia/Tokyo")';
+
+    const reboot = await compile(`hasAttachments && ${jst} >= "01:54" && ${jst} < "02:00"`);
+    expect(reboot.readsSignals).toBe(false);
+    for (const [time, expected] of [
+      ["2026-12-31T16:53:59.999Z", false],
+      ["2026-12-31T16:54:00.000Z", true],
+      ["2026-12-31T16:55:23.779Z", true],
+      ["2026-12-31T16:59:59.999Z", true],
+      ["2026-12-31T17:00:00.000Z", false],
+      // 01:55 in UTC is not 01:55 in Japan.
+      ["2026-12-31T01:55:00.000Z", false],
+    ] as const)
+      expect([time, decides(reboot, time)]).toEqual([time, expected]);
+
+    // Over midnight, and midnight itself is 00:00, never 24:00.
+    const midnight = await compile(`${jst} >= "23:50" || ${jst} < "00:10"`);
+    for (const [time, expected] of [
+      ["2026-12-31T14:49:59.999Z", false],
+      ["2026-12-31T14:50:00.000Z", true],
+      ["2026-12-31T15:00:00.000Z", true],
+      ["2026-12-31T15:10:00.000Z", false],
+    ] as const)
+      expect([time, decides(midnight, time)]).toEqual([time, expected]);
+    expect(decides(await compile(`${jst} == "00:00"`), "2026-12-31T15:00:30.000Z")).toBe(true);
+
+    // Daylight saving time moves the same wall clock: UTC+11 in January, UTC+10 in July.
+    const sydney = await compile('"09:00" == receivedAt.timeIn("Australia/Sydney")');
+    expect(decides(sydney, "2027-01-15T22:00:00.000Z")).toBe(true);
+    expect(decides(sydney, "2027-07-15T22:00:00.000Z")).toBe(false);
+    expect(decides(sydney, "2027-07-15T23:00:00.000Z")).toBe(true);
+    const utc = await compile('receivedAt.timeIn("UTC") == "16:55"');
+    expect(decides(utc, "2026-12-31T16:55:23.779Z")).toBe(true);
+
+    // An unknown receive time matches no such rule, a negated or push-only one included.
+    for (const match of [`${jst} < "23:59"`, `!(${jst} == "01:55")`, `true || ${jst} == "01:55"`]) {
+      // oxlint-disable-next-line no-await-in-loop
+      const router = await compile(match);
+      expect(decides(router, null)).toBe(false);
+      expect(decides(router, "2026-12-31T03:00:00.000Z")).toBe(true);
+    }
+    const push = await compile(`${jst} < "12:00"`, { outcome: undefined, push: true });
+    expect(push.evaluate(mail, "live", null).pushOnlyMatched).toBeUndefined();
+    expect(push.evaluate(mail, "live", Date.parse("2026-12-31T16:00:00Z")).pushOnlyMatched).toBe(
+      true,
+    );
+
+    // An SMS too, for a rule that names channel.
+    const sms = await compile(`channel == "sms" && ${jst} < "06:00"`);
+    expect(
+      sms.evaluate({ ...mail, channel: "sms" }, "live", Date.parse("2026-12-31T16:00:00Z")).fallback
+        .ruleId,
+    ).toBe("timed");
+
+    // The metadata cannot supply it.
+    expect(reboot.evaluate({ ...mail, receivedAt: 0 }, "live", 0).status).toBe("invalid_metadata");
+  });
+  it.each([
+    'receivedAt.timeIn("Asia/Tokyo")',
+    "receivedAt == receivedAt",
+    'receivedAt > "01:54"',
+    'receivedAt.timeIn("Mars/Olympus") < "01:54"',
+    'receivedAt.timeIn("") < "01:54"',
+    'receivedAt.timeIn("JST") < "01:54"',
+    'receivedAt.timeIn("BST") < "01:54"',
+    'receivedAt.timeIn("+09:00") < "01:54"',
+    'receivedAt.timeIn("Etc/GMT+9") < "01:54"',
+    'receivedAt.timeIn(subject) < "01:54"',
+    'receivedAt.timeIn("Asia/Tokyo", "UTC") < "01:54"',
+    'receivedAt.timeIn() < "01:54"',
+    'subject.timeIn("Asia/Tokyo") < "01:54"',
+    'timeIn("Asia/Tokyo") < "01:54"',
+    'receivedAt.timeIn("Asia/Tokyo") < "1:54"',
+    'receivedAt.timeIn("Asia/Tokyo") < "24:00"',
+    'receivedAt.timeIn("Asia/Tokyo") < "01:54:00"',
+    'receivedAt.timeIn("Asia/Tokyo") < subject',
+    'receivedAt.timeIn("Asia/Tokyo") == receivedAt.timeIn("UTC")',
+    'receivedAt.timeIn("Asia/Tokyo").startsWith("01")',
+    'receivedAt.contains("01")',
+    'subject < "b"',
+    "hasAttachments >= false",
+  ])("rejects a time of day outside its one form: %s", (match) => {
+    expect(isValidRoutingRuleMatch(match)).toBe(false);
+    expect(isValidRoutingRuleMatch(match, true)).toBe(false);
+  });
+  it("does not let an owner manifest read the receive time", async () => {
+    const match = 'receivedAt.timeIn("Asia/Tokyo") < "06:00"';
+    await expect((await adopted({}, { match })).router()).rejects.toBeInstanceOf(
+      RoutingConfigError,
+    );
+    await expect(
+      (await adopted({}, { match, inputFields: ["subject", "receivedAt"] })).router(),
+    ).rejects.toBeInstanceOf(RoutingConfigError);
+  });
   it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
     expect(legacy.evaluate(mail, "live", null).fallback).toEqual({

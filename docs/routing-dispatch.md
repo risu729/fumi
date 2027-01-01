@@ -435,10 +435,11 @@ each change is a new rule set whose principal and time are kept.
 - **Validation.** The whole next set is built from the newest rows plus the
   change and checked with the dispatch loader (at most 128 rules, the bounded
   CEL subset over `subject`, `from`, `to`, `hasAttachments`, `channel`,
-  `authDomain`, `recipient` and `dmarc`, plus `hasCode` and `hasSignInLink` in a
-  push-only rule, labels as below). Errors are `{"error": {"code", "path"}}`
-  with an input key path such as `rule.match`, never a value; for a key the
-  caller added, the path stops at the parent.
+  `authDomain`, `recipient`, `dmarc` and
+  [`receivedAt`](#matching-the-time-of-day), plus `hasCode` and `hasSignInLink`
+  in a push-only rule, labels as below). Errors are
+  `{"error": {"code", "path"}}` with an input key path such as `rule.match`,
+  never a value; for a key the caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a
   dispatch pass (`dispatch` in the result): with the same generation and
   destination it moves dispatch to the new set at once (`active`), also while a
@@ -583,6 +584,41 @@ only when that rule decides the mail. An `ignore` fallback also suppresses
 push-only matches (`fallback_suppresses_push_only_rules` in the list).
 Both fields are read-only. [Owner handling and device
 delivery](verification-codes.md#push) still apply.
+
+### Matching the time of day
+
+Implemented 2027-01-01 (owner, 09:45 UTC, on rules that could not see the time:
+"It is odd that this can't be done, so have fumi fix it"). A rule's `match` may
+read `receivedAt`, when fumi received the mail or SMS, as a 24-hour `HH:MM` in a
+named time zone. This matches mail received from 01:54:00 to 01:59:59 in Japan:
+
+```text
+receivedAt.timeIn("Asia/Tokyo") >= "01:54" && receivedAt.timeIn("Asia/Tokyo") < "02:00"
+```
+
+A range over midnight takes `||`, because each comparison is within one day:
+
+```text
+receivedAt.timeIn("Asia/Tokyo") >= "23:50" || receivedAt.timeIn("Asia/Tokyo") < "00:10"
+```
+
+- The time is fumi's own `received_at`, as for an expiry, never the `Date`
+  header (the sender writes it) or a time in the body. A mail arrives after the
+  event it reports, so leave room at the end of the range: the first real mail
+  this was made for named a change at 16:55:11 UTC and arrived at 16:55:23.
+- The time alone says nothing about the sender. A rule should also name one,
+  preferably by `authDomain`.
+- The zone is always written, as `UTC` or an IANA `Area/City` name, and daylight
+  saving time is followed. An abbreviation (`JST`), an offset (`+09:00`), an
+  unknown zone or a time not written as `HH:MM` is `rule_match_invalid`.
+- A rule that names `receivedAt` does not apply to mail whose receive time is
+  unknown, whatever the rest of its expression says.
+- Owner and observer manifests cannot read it. The day of the week and the date
+  are not offered.
+- A Worker older than this input refuses a rule set that names it and routes
+  nothing: retire or update such rules before rolling back past it.
+
+The details are the agent's, not confirmed by the owner one by one.
 
 ### Owner manifest updates
 
@@ -1057,10 +1093,11 @@ destination as live mail.
   the routing key). The router sees `subject: ""`, `from` = the sender as the
   phone reported it, `to` = the owner's `line_number` (empty when unknown) and
   `hasAttachments: false`, `channel: "sms"`, and `authDomain`, `recipient` and
-  `dmarc` empty. A rule is evaluated for an SMS only when it names `channel`
-  ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9), so a
-  mail rule, even a negated or catch-all one, never decides an SMS. A rule for
-  SMS names the channel and a sender number, such as
+  `dmarc` empty. `receivedAt` is when fumi received it, not the phone's
+  `device_received_at`. A rule is evaluated for an SMS only when it names
+  `channel` ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
+  9), so a mail rule, even a negated or catch-all one, never decides an SMS. A
+  rule for SMS names the channel and a sender number, such as
   `channel == "sms" && from == "+81..."`.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
   An SMS is evaluated only against owner manifests whose `inputFields` list
