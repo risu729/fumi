@@ -45,6 +45,7 @@ const EXTENSION_TYPES: Readonly<Record<string, string>> = {
   csv: "text/csv",
   htm: "text/html",
   html: "text/html",
+  eml: "message/rfc822",
   txt: "text/plain",
   md: "text/markdown",
   markdown: "text/markdown",

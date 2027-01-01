@@ -35,6 +35,9 @@ describe("attachment-mime", () => {
       "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     );
     expect(resolveAttachmentMime("application/octet-stream", "dir/notes.md")).toBe("text/markdown");
+    expect(resolveAttachmentMime("application/octet-stream", "forwarded.eml")).toBe(
+      "message/rfc822",
+    );
     expect(resolveAttachmentMime("application/octet-stream", "dir\\readme.TXT")).toBe("text/plain");
     expect(resolveAttachmentMime("application/octet-stream", "dir/.txt")).toBe(
       "application/octet-stream",
@@ -114,6 +117,8 @@ describe("attachment-mime", () => {
       ["application/pdf", "notes.txt"],
       ["image/jpg", "notes.md"],
       ["application/x-zip", "archive.zip"],
+      ["message/rfc822", "forwarded.eml"],
+      ["application/octet-stream", "forwarded.eml"],
       ["application/octet-stream", "foo.toString"],
     ];
     const predicate = excludedConversionSql("?1", "?2");
