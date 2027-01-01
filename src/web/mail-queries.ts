@@ -1,5 +1,4 @@
 // The web client's own reads of the mail catalog: its live list and its mail page.
-import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
 import { htmlToText } from "../extraction/html-text.ts";
 import {
   extractReservations,
@@ -7,16 +6,21 @@ import {
   type Reservation,
   RESERVATION_LIMITS,
 } from "../extraction/reservation.ts";
-import { readMailSignInCandidates } from "../extraction/sign-in-link-view.ts";
 import {
+  readMailSignInCandidates,
+  SIGN_IN_LINK_COLUMNS,
+  signInLinkJoin,
+} from "../extraction/sign-in-link-view.ts";
+import {
+  itemOrder,
+  listedMail,
   type ListPosition,
   WEB_COLUMNS,
   WEB_JOINS,
   webFields,
-  webRow,
   type WebRow,
 } from "../mail/mail-list-rows.ts";
-import { UNEXTRACTED_LIVE_MAIL_SQL } from "../mail/mail-list-items.ts";
+import { listedStateSql } from "../mail/mail-state-sql.ts";
 import { mailBimi, mailSmime } from "../mail/mail-read.ts";
 import { imagePart, MAIL_PAGE_LIMITS, pdfPart } from "../mail/mail-resources.ts";
 import {
@@ -28,8 +32,6 @@ import {
   mailMetadata,
   mailRow,
   mailSummary,
-  NEWEST_FIRST,
-  OLDEST_FIRST,
   requireRead,
   shownParts,
   sourceRow,
@@ -46,8 +48,9 @@ const PROCESSING_SCAN_LIMIT = 20;
 /**
  * Bounded count of recent live mail currently awaiting MIME extraction (no extraction row,
  * no header identity row, and no terminal failed `mime-v1` job). Walks at most
- * `PROCESSING_SCAN_LIMIT` newest `email_routing` rows so catalog reads stay O(1)
- * (https://github.com/risu729/fumi/issues/803).
+ * `PROCESSING_SCAN_LIMIT` newest live items so catalog reads stay O(1)
+ * (https://github.com/risu729/fumi/issues/803). An item whose values were never computed
+ * (`extracting` null) arrived this moment and counts as one.
  */
 export async function countProcessingLiveMail(
   env: MailReadEnvironment,
@@ -56,26 +59,10 @@ export async function countProcessingLiveMail(
   requireRead(principal);
   const row = await env.MAIL_CATALOG.prepare(
     `SELECT COUNT(*) AS count FROM (
-       SELECT s.raw_key, s.raw_state, s.raw_sha256
-       FROM archive_sources s INDEXED BY archive_sources_search_kind_order
-       WHERE s.source_kind='email_routing'
-       ORDER BY ${NEWEST_FIRST}
-       LIMIT ?
-     ) s
-     WHERE s.raw_state='present'
-       AND NOT EXISTS (
-         SELECT 1 FROM mail_extractions e
-         WHERE e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM mail_identity hi
-         WHERE hi.raw_key=s.raw_key AND hi.identity_version='${IDENTITY_VERSION}'
-           AND hi.status='complete' AND hi.raw_sha256=s.raw_sha256
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM processing_jobs pj
-         WHERE pj.raw_key=s.raw_key AND pj.pipeline_version='mime-v1' AND pj.state='failed'
-       )`,
+       SELECT li.extracting FROM mail_list_items li INDEXED BY mail_list_items_order
+       WHERE li.source_kind='email_routing'
+       ORDER BY ${itemOrder("DESC")} LIMIT ?
+     ) WHERE extracting IS NOT 0`,
   )
     .bind(PROCESSING_SCAN_LIMIT)
     .first<{ count: number }>();
@@ -86,12 +73,11 @@ export async function countProcessingLiveMail(
  * Live mail (`email_routing` originals) newest first, one row per original, for the web
  * client's list. `before` is the time and ID of the last row of the page before.
  *
- * `searchMail` returns the same rows for `archive_source: "email_routing"` with
- * `expand_copies: true`, but looks up every row's copy group first, which reads about
- * a hundred catalog rows for each one returned. This list is read again once a minute
- * and shows no copies, so it walks the index of the page order and, for each row it
- * returns, reads what the list shows beside the mail: the preview and verification code
- * of the current extraction and the routing dispatch's record.
+ * It reads `mail_list_items` alone (docs/archive-catalog.md, "The list table"), and the
+ * sign-in link of each row it returns. `searchMail` returns the same rows for
+ * `archive_source: "email_routing"` with `expand_copies: true`, but looks up every row's
+ * copy group first, and this list, which shows no copies, is read again once a minute.
+ * The caller brings the items up to date first (`freshMailListItems`).
  */
 export async function listLiveMail(
   env: MailReadEnvironment,
@@ -112,24 +98,22 @@ export async function listLiveMail(
   const { before } = args;
   const after = args.after ?? null;
   const { results } = await env.MAIL_CATALOG.prepare(
-    `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS}
-     FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
-     ${WEB_JOINS}
-     WHERE s.source_kind='email_routing' AND NOT (${UNEXTRACTED_LIVE_MAIL_SQL})${
+    `SELECT li.*,${listedStateSql("li")} AS list_state,${SIGN_IN_LINK_COLUMNS}
+     FROM mail_list_items li ${signInLinkJoin("li")}
+     WHERE li.source_kind='email_routing' AND li.extracting=0${
        // The first bound on the time lets the walk start in the index; the second places
        // it among rows of the same time.
        before
-         ? " AND COALESCE(s.received_at,'')<=? AND (COALESCE(s.received_at,'')<? OR s.external_id<?)"
+         ? " AND COALESCE(li.received_at,'')<=? AND (COALESCE(li.received_at,'')<? OR li.external_id<?)"
          : after
-           ? " AND COALESCE(s.received_at,'')>=? AND (COALESCE(s.received_at,'')>? OR s.external_id>?)"
+           ? " AND COALESCE(li.received_at,'')>=? AND (COALESCE(li.received_at,'')>? OR li.external_id>?)"
            : ""
      }${
-       // Only the mail the query's filters select; the walk skips the other rows. It
-       // reads every live mail below the page when few match; live mail is a few
-       // thousand rows, read with a few index lookups each.
+       // Only the mail the query's filters select. Where no index of one state or outcome
+       // applies, the walk skips the other rows, one row read each.
        (args.where ?? []).map((clause) => ` AND ${clause}`).join("")
      }
-     ORDER BY ${after ? OLDEST_FIRST : NEWEST_FIRST} LIMIT ?`,
+     ORDER BY ${itemOrder(after ? "ASC" : "DESC")} LIMIT ?`,
   )
     .bind(
       // No external ID is below '', so a place at an SMS (no mail ID) leaves out the mail
@@ -141,8 +125,8 @@ export async function listLiveMail(
           : []),
       args.limit,
     )
-    .all<WebRow>();
-  const rows = results.map(webRow);
+    .all<Parameters<typeof listedMail>[0]>();
+  const rows = results.map(listedMail);
   return after ? rows.reverse() : rows;
 }
 

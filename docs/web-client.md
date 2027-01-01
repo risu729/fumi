@@ -324,14 +324,15 @@ search without a word.
 - **The box** opens what can narrow the list, and lists every operator it takes
   behind "Search operators".
 
-These are the rows the MCP tool `search_emails`
-returns for `archive_source: "email_routing"` with `expand_copies: true`, but
-the list has its own query (`listLiveMail` in `src/web/mail-queries.ts`).
-`searchMail` looks up the copy group of every row before it returns it, which
-read about 6,000 catalog rows for one page of 50 (measured on synthetic data
-in the review of the first version, 2026-12-11); this list is read again once
-a minute and shows no copies, so it walks the index of the page order
-(`archive_sources_search_kind_order`) and reads about 400.
+These are the rows the MCP tool `search_emails` returns for
+`archive_source: "email_routing"` with `expand_copies: true`, but the list has
+its own query (`listLiveMail` in `src/web/mail-queries.ts`). `searchMail` looks
+up the copy group of every row before it returns it, which read about 6,000
+catalog rows for one page of 50 (measured on synthetic data in the review of the
+first version, 2026-12-11); this list is read again once a minute and shows no
+copies, so it reads the [list table](archive-catalog.md#the-list-table) in the
+order of the page, about 75 rows for a page (about 300 while it joined the
+tables behind it).
 
 A row, as the server function returns it:
 
@@ -544,17 +545,17 @@ words again, as the line is a sentence. An icon that stands for a word (`Glyph`
 in `web/mail-parts.tsx`) keeps it for a screen reader, and as a tooltip, which a
 phone does not show.
 
-It is read with the row from the [routing dispatch](routing-dispatch.md)'s own
-records (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the
-`action` lane of `routing_dispatch_outbox` (the notification) and an
-`owner:<plugin>` lane in state `handled`. `mailOutcome` in
-`src/mail/mail-outcome.ts` turns them into `outcome`, which the MCP
-`read_email`, `batch_read_email` and `read_email_thread` tools also return as
-`routing_outcome` in full and metadata. The owner asked, on seeing how the mail
-page shows how fumi handled a mail and its DKIM results, for the MCP read to
-show them too (2026-12-11 15:33 UTC: "make replies and so on show in the MCP
-response too, as related mail? DKIM and the like too"); the read carries the
-list's summary, not the `mail:routing` details:
+It comes with the row from the [list table](archive-catalog.md#the-list-table),
+which keeps what the [routing dispatch](routing-dispatch.md)'s own records say:
+the mail's row in `routing_dispatch_jobs`, the `action` lane of
+`routing_dispatch_outbox` (the notification) and an `owner:<plugin>` lane in
+state `handled`. `mailOutcome` in `src/mail/mail-outcome.ts` turns them into
+`outcome`, which the MCP `read_email`, `batch_read_email` and
+`read_email_thread` tools also return as `routing_outcome` in full and metadata.
+The owner asked, on seeing how the mail page shows how fumi handled a mail and
+its DKIM results, for the MCP read to show them too (2026-12-11 15:33 UTC: "make
+replies and so on show in the MCP response too, as related mail? DKIM and the
+like too"); the read carries the list's summary, not the `mail:routing` details:
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
@@ -618,19 +619,19 @@ cross on "Not notified" leads back to all mail (keeping the [type](#sms), if one
 is set). The full list shows no such condition: the owner asked for "Not
 notified" not to be shown by default (2026-12-11 16:25 UTC); the
 [Handling line](#conditions) chooses it. It leaves out the mail whose result is
-`notified` (the first row of the table above), read with `outcomeResultSql`, the
-outcome line's own reading, so no row it lists says "Notified". Everything else
-stays: handled by an owner, left, ignored, undecided, pending and failed mail,
-and mail without an outcome. The owner chose on 2026-12-18 at 15:30 UTC that it
-counts mail an owner handled too (before, the list left it out), as fumi did not
-notify the owner of it.
+`notified` (the first row of the table above), the stored result the outcome
+line itself shows, so no row it lists says "Notified". Everything else stays:
+handled by an owner, left, ignored, undecided, pending and failed mail, and mail
+without an outcome. The owner chose on 2026-12-18 at 15:30 UTC that it counts
+mail an owner handled too (before, the list left it out), as fumi did not notify
+the owner of it.
 
 - **Address.** `q` is kept by "Older mail", "Newest mail" and the once-a-minute
   read. The old `/?show=not-notified` leads here.
 - **Pages** work as on the full list: a position is a mail's time and ID, so a
   position from one list is valid in the other.
 - **Cost.** The walk of the page order skips the left-out mail, so a page reads
-  about six catalog rows for each mail it passes, kept or not: about 900 for a
+  about one catalog row for each mail it passes, kept or not: about 180 for a
   page with two notified mails between every two rows. A page that fills ends at
   its last row, so older and imported mail adds nothing. A page with fewer than
   51 rows left, which is the last one, reads on to the oldest live mail, in one
@@ -770,8 +771,8 @@ SMS from the owner's phone ([SMS](sms.md)) among the mail, newest first, for a
 sign-in with `mail:read`.
 
 - **Rows.** `listSmsRows` in `src/sms/sms-read.ts` reads them as `listLiveMail`
-  reads mail, with the routing dispatch's record of each (an SMS is routed as
-  mail is, [routing dispatch](routing-dispatch.md#sms)), and
+  reads mail, with the outcome and state of each from the same table (an SMS is
+  routed as mail is, [routing dispatch](routing-dispatch.md#sms)), and
   `src/web/web-mail.ts` merges the two. A row is a `MailListRow` with
   `sms: { line }` (the owner's number of the line it came to, or null), the
   sender as the phone reported it in `from`, its first 300 characters with runs

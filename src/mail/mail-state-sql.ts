@@ -1,42 +1,45 @@
 // The mail state (ADR 0017) as SQL, for the lists and the search.
 import type { SearchState } from "../shared/search-values.ts";
 
+const START_SQL = "(SELECT start_at FROM mail_state_start WHERE id=1)";
+
 /**
- * The mail state of a live original `s` (ADR 0017): `kept` and `done` are stored rows,
- * `new` is no row on mail received at or after the start time (none while it is unset).
- * Bound values: none.
+ * The mail state from a stored decision and a receive time, both given as SQL: the
+ * decision, `new` when there is none and the item arrived at or after the start time (none
+ * while that is unset), else null.
  */
-export const stateRow = (alias: string, state: "kept" | "done") =>
-  `${alias}.raw_key IN (SELECT raw_key FROM mail_states WHERE state='${state}')`;
+const stateSql = (stored: string, receivedAt: string) =>
+  `COALESCE(${stored},CASE WHEN COALESCE(${receivedAt},'')>=${START_SQL} THEN 'new' END)`;
 
-const newSql = (alias: string) =>
-  `(NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=${alias}.raw_key)
-    AND ${alias}.received_at>=(SELECT start_at FROM mail_state_start WHERE id=1))`;
+/** The mail state of an item `alias` of `mail_list_items` as the list marks it. */
+export const listedStateSql = (alias: string) =>
+  stateSql(`${alias}.stored_state`, `${alias}.received_at`);
 
-export const todoSql = (alias: string) => `(${stateRow(alias, "kept")} OR ${newSql(alias)})`;
-
-/** The condition that an item of table or alias `alias` holds `value`, ignoring copies. */
-export function itemStateSql(alias: string, value: SearchState | "todo") {
-  if (value === "unmarked") return `${listStateSql(alias, "1")} IS NULL`;
-  if (value === "new") return newSql(alias);
-  if (value === "todo") return todoSql(alias);
-  return stateRow(alias, value);
+/**
+ * The condition that an item `alias` of `mail_list_items` holds `value`, ignoring copies,
+ * written so that the index of the stored state and the time applies. Bound values: none.
+ */
+export function itemStateSql(alias: string, value: SearchState | "todo"): string {
+  if (value === "unmarked") return `${listedStateSql(alias)} IS NULL`;
+  if (value === "new")
+    return `(${alias}.stored_state IS NULL AND COALESCE(${alias}.received_at,'')>=${START_SQL})`;
+  if (value === "todo") return `(${itemStateSql(alias, "kept")} OR ${itemStateSql(alias, "new")})`;
+  return `${alias}.stored_state='${value}'`;
 }
 
 /**
- * The mail state of an item `alias` as the list marks it (ADR 0017): its stored decision,
- * `new` when it has none and arrived since the start time, else null. `live` says
- * whether the item can have a state (imported mail cannot).
+ * The same state for a source `alias` read without its item, from `mail_states`. `live`
+ * says whether the source can have a state (imported mail cannot).
  */
 export const listStateSql = (alias: string, live: string) =>
-  `CASE WHEN ${live} THEN COALESCE(
-    (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key),
-    CASE WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
-      THEN 'new' END) END`;
+  `CASE WHEN ${live} THEN ${stateSql(
+    `(SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key)`,
+    `${alias}.received_at`,
+  )} END`;
 
 /**
- * The note of item `alias`. The list shows a kept one's, what is still owed on it; an Undo
- * writes back the one its item had.
+ * The note of source `alias`. The list shows a kept one's, what is still owed on it; an
+ * Undo writes back the one its item had.
  */
 export const listNoteSql = (alias: string) =>
   `(SELECT note FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key)`;

@@ -3,6 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
+import { repairMailListItems } from "../src/mail/mail-list-items.ts";
 import { readMailRows } from "../src/mail/mail-list-rows.ts";
 import { readMail } from "../src/mail/mail-read.ts";
 import {
@@ -11,7 +12,7 @@ import {
   readMailHtml,
   readMailInline,
 } from "../src/mail/mail-resources.ts";
-import { ruleLabelReader, outcomeResultSql } from "../src/mail/mail-routing.ts";
+import { ruleLabelReader } from "../src/mail/mail-routing.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import {
   listLiveMail,
@@ -717,20 +718,20 @@ describe("web mail list", () => {
     );
     // Nothing a notification granted of the mail comes with its classification.
     expect(JSON.stringify(result)).not.toContain("granted");
-    // The search's outcome: operator reads the same result from the same rows. An owner
-    // ID that is not a symbol, which configuration never stores, is the one difference.
-    const searched = await env.MAIL_CATALOG.prepare(
-      `SELECT 'mail_'||s.external_id AS id,${outcomeResultSql("s")} AS result
-       FROM archive_sources s WHERE s.source_kind='email_routing'`,
-    ).all<{ id: string; result: string | null }>();
-    const byId = new Map(searched.results.map((row) => [row.id, row.result]));
-    for (const [name, , outcome] of cases)
-      expect([name, byId.get(`mail_synthetic-${name}`)]).toEqual([
-        name,
-        name === "hostile-owner"
-          ? "owner"
-          : ((outcome as { result?: string } | null)?.result ?? null),
-      ]);
+    // The outcome: operator of the list and of the search selects by the same result.
+    for (const value of SEARCH_OUTCOMES) {
+      const ids = cases.flatMap(([name, , outcome]) =>
+        ((outcome as { result?: string } | null)?.result ?? "none") === value
+          ? [`mail_synthetic-${name}`]
+          : [],
+      );
+      // oxlint-disable-next-line no-await-in-loop -- A handful of results in turn.
+      const listed = ready(await mail().list(null, `outcome:${value}`));
+      expect([value, listed.rows.map((row) => row.id)]).toEqual([value, ids]);
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      const searched = await searchMail(env, reader, { query: `outcome:${value}` });
+      expect([value, searched.emails.map((row) => row.id)]).toEqual([value, ids]);
+    }
     // A state this code does not know says nothing.
     expect(
       mailOutcome({
@@ -999,6 +1000,7 @@ describe("web mail list", () => {
       );
       return { rowsRead: counter.rowsRead, older: result.older };
     };
+    await repairMailListItems(env, Infinity);
     const { rowsRead: before, older: second } = await cost();
     const last = (await cost(second)).rowsRead;
     await insertManyMail(
@@ -1007,15 +1009,15 @@ describe("web mail list", () => {
       numbered("synthetic-older", 400, "2026-11-01T00:00:00.000Z"),
     );
     await insertManyMail(env.MAIL_CATALOG, "gmail", numbered("synthetic-import", 300, newest));
+    await repairMailListItems(env, Infinity);
     expect((await cost()).rowsRead).toBe(before);
     // A page that does not fill reads on to the oldest live mail: the 400 older
-    // notified ones here, six catalog rows each.
+    // notified ones here, one row each.
     const longer = (await cost(second)).rowsRead;
     expect(longer).toBeGreaterThan(last);
-    expect(longer - last).toBeLessThan(400 * 7);
-    // About 900: 51 rows kept and the 100 notified ones between them, six catalog rows
-    // each.
-    expect(before).toBeLessThan(1200);
+    expect(longer - last).toBeLessThan(400 * 1.5);
+    // About 180: 51 rows kept and the 100 notified ones between them.
+    expect(before).toBeLessThan(250);
   });
 
   it("keeps one row per original, also for two deliveries of one message", async () => {
@@ -1244,6 +1246,8 @@ describe("web mail list", () => {
       const result = ready(await webMail(environment, reader, "UTC").list(page));
       return { rowsRead: counter.rowsRead, older: result.older };
     };
+    // Marked items are brought up to date once; the reads below measure the list alone.
+    await repairMailListItems(env, Infinity);
     const first = await cost(null);
     const second = await cost(first.older);
     await insertManyMail(
@@ -1262,11 +1266,11 @@ describe("web mail list", () => {
       "email_routing",
       numbered("synthetic-newer", 400, "2026-12-03T00:00:00.000Z"),
     );
+    await repairMailListItems(env, Infinity);
     expect((await cost(null)).rowsRead).toBe(first.rowsRead);
     expect((await cost(first.older)).rowsRead).toBe(second.rowsRead);
-    // About 300: 51 rows walked, each with its extraction, identity, preview, routing
-    // job and notification lane.
-    expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(400);
+    // About 75: 51 items, and the few reads beside them.
+    expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(120);
   });
 
   it("says of a mail whether it answers another one", async () => {
@@ -1934,6 +1938,8 @@ describe("web mail list", () => {
     // screens name rules by their IDs.
     const labels = [JSON.stringify({ event: "rule_labels_read_failed", error: "TypeError" })];
     expect(logged.mock.calls).toEqual([
+      // The list goes on without bringing its items up to date, and then fails itself.
+      [expect.stringContaining('{"event":"mail_list_item","status":"refresh_failed"')],
       labels,
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
       labels,

@@ -218,8 +218,9 @@ agents
   filter queries that need mail with `MAIL_SOURCE_SQL`
   ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
 - The inbox list's table `mail_list_items` is derived: D1 triggers mark its
-  rows, and `src/mail/mail-list-items.ts` alone computes them. Change what the
-  list shows there, raise its version, and keep the triggers complete. Never
+  rows, and `src/mail/mail-list-items.ts` alone computes them. Call
+  `freshMailListItems` before you read it. Change what the list shows there,
+  raise its version, and keep the triggers complete. Never
   repeat a TypeScript rule such as `mailOutcome` as an SQL `CASE`
   ([archive catalog](docs/archive-catalog.md#the-list-table)).
 - Keep tasks in mise rather than package.json scripts. Reference CI actions by

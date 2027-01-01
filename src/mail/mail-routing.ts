@@ -43,31 +43,12 @@ export const ROUTING_COLUMNS = `j.state AS job_state,
        j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,j.outcome AS job_outcome,j.spam AS job_spam,
        a.state AS action_state,
        a.rule_id AS action_rule_id,
-       json_extract(a.payload_json,'$.classification.category') AS action_category,
-       json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
+       CASE WHEN json_valid(a.payload_json)
+         THEN json_extract(a.payload_json,'$.classification.category') END AS action_category,
+       CASE WHEN json_valid(a.payload_json)
+         THEN json_extract(a.payload_json,'$.classification.evidenceCode') END AS action_evidence,
        (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner`;
-
-/**
- * The routing result of the live original `alias` as `mailOutcome` (src/mail/mail-outcome.ts)
- * reads it from `ROUTING_COLUMNS`, so `outcome:` and the list's outcome line agree: a
- * delivered notification, then an owner that handled it, then the job's outcome
- * (`jobOutcome`: the stored column, else its state and code), then its state. NULL with
- * no job for these bytes, or a finished job with neither lane. Bound values: none.
- */
-export const outcomeResultSql = (alias: string) => `(SELECT CASE
-    WHEN a.state IN ('accepted','handled') THEN 'notified'
-    WHEN EXISTS(SELECT 1 FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
-      AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled') THEN 'owner'
-    ELSE CASE CASE WHEN j.outcome IN ('notify','leave','ignore','unknown') THEN j.outcome
-        WHEN j.state='ignored' THEN CASE WHEN j.failure_code='static_rule' THEN 'ignore' ELSE 'leave' END
-        WHEN j.state='held' THEN 'unknown' END
-      WHEN 'leave' THEN 'left' WHEN 'ignore' THEN 'ignored' WHEN 'unknown' THEN 'unknown'
-      ELSE CASE WHEN j.state IN ('waiting','held') THEN 'pending'
-        WHEN j.state='dead' THEN 'failed' END END END
-  FROM routing_dispatch_jobs j
-  LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'
-  WHERE j.raw_key=${alias}.raw_key AND j.source_sha256=${alias}.raw_sha256)`;
 
 /** Joins the routing records of the original `s` (a mail's source or an SMS row). */
 export const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256

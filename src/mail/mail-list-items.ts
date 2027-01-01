@@ -4,11 +4,14 @@
 // The values are computed here alone, from the tables that own them. Triggers mark an item
 // as out of date whenever one of those tables changes, whoever wrote; this file brings
 // marked items up to date. It therefore needs no call from a writer.
-import * as v from "valibot";
-import { webFields, WEB_COLUMNS, WEB_JOINS, type WebRow } from "./mail-list-rows.ts";
-import { mailOutcome } from "./mail-outcome.ts";
-import { routingRecord } from "./mail-routing.ts";
-import { MAIL_COLUMNS, MAIL_JOINS, mailMetadata } from "./mail-rows.ts";
+import {
+  type ListedValues,
+  listedValues,
+  WEB_COLUMNS,
+  WEB_JOINS,
+  type WebRow,
+} from "./mail-list-rows.ts";
+import { MAIL_COLUMNS, MAIL_JOINS } from "./mail-rows.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 
 /**
@@ -24,6 +27,8 @@ const REFRESH_ITEMS = 50;
 const WRITE_BYTES = 1_000_000;
 /** Reads of one scheduled pass: a rebuild of the whole table takes a few passes. */
 const REPAIR_ROUNDS = 20;
+/** Reads before a reader of the table continues with what it has. */
+const FRESH_ROUNDS = 4;
 
 interface ListEnvironment {
   MAIL_CATALOG: Pick<D1Database, "prepare">;
@@ -39,47 +44,12 @@ export const UNEXTRACTED_LIVE_MAIL_SQL =
   "s.raw_state='present' AND e.raw_key IS NULL AND hi.raw_key IS NULL" +
   " AND NOT EXISTS (SELECT 1 FROM processing_jobs pj WHERE pj.raw_key=s.raw_key AND pj.pipeline_version='mime-v1' AND pj.state='failed')";
 
-// Extraction metadata is JSON built from the mail's headers: every field is checked
-// before it reaches a screen.
-const text = v.fallback(v.nullable(v.string()), null);
-// The header fields of the identity row (ADR 0007) carry an address without a name.
-const address = v.fallback(
-  v.nullable(v.object({ name: v.optional(text, null), address: text })),
-  null,
-);
-const listedMetadata = v.fallback(
-  v.object({ subject: text, from: address, to: v.fallback(v.array(address), []) }),
-  { subject: null, from: null, to: [] },
-);
-
 /** The columns of an item that are computed, as its row holds them. */
-export interface ListItemValues {
+export interface ListItemValues extends ListedValues {
   raw_state: string;
   raw_sha256: string | null;
-  received_at: string | null;
   extracting: 0 | 1;
-  subject: string | null;
-  from_name: string | null;
-  from_address: string | null;
-  to_address: string | null;
-  to_others: number | null;
-  envelope_from: string | null;
-  preview: string | null;
-  file_count: number;
-  code_value: string | null;
-  code_display: string | null;
-  code_expires_at: number | null;
-  code_lifetime_stated: number | null;
-  outcome: string | null;
-  outcome_by: string | null;
-  outcome_rule: string | null;
-  outcome_category: string | null;
-  outcome_owner: string | null;
-  outcome_reason: string | null;
-  spam: 0 | 1;
   stored_state: string | null;
-  note: string | null;
-  logo_sha256: string | null;
 }
 
 /** The names of those columns, each once: a missing or unknown one does not compile. */
@@ -130,44 +100,14 @@ const sourceSql = (items: string) =>
    FROM (${items}) i JOIN archive_sources s ON s.raw_key=i.raw_key ${MAIL_JOINS} ${WEB_JOINS}
    LEFT JOIN mail_states st ON st.raw_key=s.raw_key`;
 
-/** A lone surrogate, which SQLite would not give back as it was. */
-const wellFormed = (value: string | null) => value?.toWellFormed() ?? null;
-
-function valuesOf(row: SourceRow): ListItemValues {
-  const metadata = v.parse(listedMetadata, mailMetadata(row).metadata);
-  const to = metadata.to.flatMap((entry) => (entry?.address ? [entry.address] : []));
-  const record = routingRecord(row);
-  const outcome = record && mailOutcome(record);
-  return {
-    raw_state: row.source_state,
-    raw_sha256: row.source_sha256,
-    received_at: row.received_at,
-    extracting: row.extracting,
-    subject: wellFormed(metadata.subject),
-    from_name: wellFormed(metadata.from?.name ?? null),
-    from_address: wellFormed(metadata.from?.address ?? null),
-    to_address: wellFormed(to[0] ?? null),
-    to_others: to.length === 0 ? null : to.length - 1,
-    envelope_from: wellFormed(row.envelope_from),
-    preview: row.list_preview,
-    file_count: webFields(row).files,
-    code_value: row.list_code_value,
-    code_display: row.list_code_display,
-    code_expires_at: row.list_code_expires_at,
-    code_lifetime_stated: row.list_code_lifetime_stated,
-    outcome: outcome?.result ?? null,
-    outcome_by: outcome?.by ?? null,
-    outcome_rule: outcome?.rule ?? null,
-    outcome_category: outcome?.category ?? null,
-    outcome_owner: outcome?.owner ?? null,
-    outcome_reason: outcome?.reason ?? null,
-    // The decision's own flag, also where the record says no outcome.
-    spam: row.job_spam === 1 ? 1 : 0,
-    stored_state: row.stored_state,
-    note: row.stored_note,
-    logo_sha256: row.list_logo,
-  };
-}
+const valuesOf = (row: SourceRow): ListItemValues => ({
+  ...listedValues(row),
+  raw_state: row.source_state,
+  raw_sha256: row.source_sha256,
+  extracting: row.extracting,
+  stored_state: row.stored_state,
+  note: row.stored_note,
+});
 
 /** One bad row must not keep the others out of date: it is logged and left marked. */
 function computed(row: SourceRow): ListItemValues | null {
@@ -236,10 +176,23 @@ async function refreshOnce(env: ListEnvironment, skip: ReadonlySet<string>) {
     )
       .bind(LIST_PROJECTION_VERSION, batch)
       .run();
+  // An item never computed, or computed before its mail was read, is hidden as being read.
+  // One that cannot be computed is shown instead, with what it has: no mail stays hidden.
+  if (failed.length > 0)
+    await env.MAIL_CATALOG.prepare(
+      `UPDATE mail_list_items SET extracting=0
+       WHERE extracting IS NOT 0 AND raw_key IN (SELECT value FROM json_each(?))`,
+    )
+      .bind(JSON.stringify(failed))
+      .run();
   return { read: results.length, refreshed: items.length, failed };
 }
 
-/** The scheduled pass: brings every marked item up to date, a bounded number at a time. */
+/**
+ * The scheduled pass: brings every marked item up to date, a bounded number at a time. It
+ * ends when a round finds none, so an item that changed while it was computed is computed
+ * again at once.
+ */
 export async function repairMailListItems(env: ListEnvironment, rounds = REPAIR_ROUNDS) {
   const failed = new Set<string>();
   let refreshed = 0;
@@ -248,9 +201,33 @@ export async function repairMailListItems(env: ListEnvironment, rounds = REPAIR_
     const result = await refreshOnce(env, failed);
     refreshed += result.refreshed;
     for (const key of result.failed) failed.add(key);
-    if (result.read < REFRESH_ITEMS) break;
+    if (result.read === 0) break;
   }
   return { refreshed, failed: failed.size };
+}
+
+/**
+ * Called once before the reads of the table by one request: items marked since the last
+ * read are brought up to date, so the reader sees what the other tables hold. Mostly none
+ * is marked, which costs one indexed lookup. More than `FRESH_ROUNDS` rounds' worth, as
+ * after a new `LIST_PROJECTION_VERSION`, is left to the scheduled pass: the newest come
+ * first, and the others still hold their last values.
+ *
+ * A failed write never fails the read: a catalog that refuses writes still shows the mail
+ * computed before, and counts newer mail as being read.
+ */
+export async function freshMailListItems(env: ListEnvironment) {
+  try {
+    await repairMailListItems(env, FRESH_ROUNDS);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "mail_list_item",
+        status: "refresh_failed",
+        ...safeErrorSummary(error),
+      }),
+    );
+  }
 }
 
 /**

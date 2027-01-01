@@ -18,9 +18,11 @@ export const SIGN_IN_LINK_EXPIRED_MS = EXPIRED_SHOWN_MS;
 export const SIGN_IN_LINK_COLUMNS = `sl.link_url AS sign_in_url,sl.link_host AS sign_in_host,
        sl.domain AS sign_in_domain,sl.expires_at AS sign_in_expires_at,
        sl.lifetime_stated AS sign_in_lifetime_stated`;
-/** Joined on the source, only while the row was read from the bytes held now. */
-export const SIGN_IN_LINK_JOIN = `LEFT JOIN mail_sign_in_links sl ON sl.raw_key=s.raw_key
-       AND sl.raw_sha256=s.raw_sha256`;
+/** Joined on the source or list item `alias`, only while the row was read from the bytes
+ * held now. */
+export const signInLinkJoin = (alias: string) =>
+  `LEFT JOIN mail_sign_in_links sl ON sl.raw_key=${alias}.raw_key
+       AND sl.raw_sha256=${alias}.raw_sha256`;
 export interface SignInLinkRow {
   sign_in_url: string | null;
   sign_in_host: string | null;

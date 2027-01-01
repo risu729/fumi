@@ -9,7 +9,8 @@ import { cleanFileName } from "./mail-download.ts";
 import { partsShownInFrame } from "../mail/mail-html.ts";
 import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
 import { readHandling, readMailHandling } from "./mail-handling.ts";
-import { readMailRows } from "../mail/mail-list-rows.ts";
+import { freshMailListItems } from "../mail/mail-list-items.ts";
+import { type ListedMail, readMailRows } from "../mail/mail-list-rows.ts";
 import { readMailHtml } from "../mail/mail-resources.ts";
 import { searchMail } from "../search/mail-search.ts";
 import { listFilterSql } from "../search/query-parser.ts";
@@ -182,18 +183,18 @@ function envelopeSenderFallback(value: string | null): string | null {
   return trimmed === "" || trimmed === "<>" ? null : bounded(trimmed);
 }
 
-type Listed = Awaited<ReturnType<typeof listLiveMail>>[number];
 /** A mail as a row of the list or of search results shows it. */
-function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map()): MailListRow {
-  const metadata = v.parse(metadataSchema, mail.metadata);
-  const to = addresses(metadata.to);
+function listRow(
+  mail: ListedMail,
+  at: number,
+  labels: Map<string, string> = new Map(),
+): MailListRow {
   return {
     id: mail.id,
     receivedAt: mail.received_at,
-    from:
-      metadata.from?.name || metadata.from?.address || envelopeSenderFallback(mail.envelope_from),
-    to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
-    subject: metadata.subject,
+    from: mail.from.name || mail.from.address || envelopeSenderFallback(mail.envelope_from),
+    to: mail.to,
+    subject: mail.subject,
     preview: mail.preview,
     code: webCode(mail.code, mail.received_at, at),
     signInLink: mail.sign_in_link && {
@@ -204,7 +205,7 @@ function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map
       stated: mail.sign_in_link.stated,
       expired: mail.sign_in_link.expired,
     },
-    outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
+    outcome: labelled(mail.outcome, labels),
     files: mail.files,
     sms: null,
     state: mail.state,
@@ -278,7 +279,7 @@ function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): Ma
     preview,
     code: smsCode(sms.text, sms.received_at, at),
     signInLink: null,
-    outcome: labelled(sms.routing ? mailOutcome(sms.routing) : null, labels),
+    outcome: labelled(sms.outcome, labels),
     files: 0,
     sms: { line: sms.line_number },
     state: sms.state,
@@ -308,6 +309,7 @@ async function list(
   // Each query reads from the position as its own kind sees it (`ListPosition`).
   const mailAt = at && { time: at.time, id: at.id.startsWith("mail_") ? at.id : null };
   const smsAt = at && { time: at.time, id: at.id.startsWith("sms_") ? at.id : null };
+  await freshMailListItems(env);
   // One more than a page shows, to know whether the list goes on that way. SMS are read
   // beside mail, and the two merged.
   // The rules' labels are read beside the rows; without them rules show by ID. `kind`

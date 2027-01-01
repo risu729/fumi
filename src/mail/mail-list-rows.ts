@@ -1,16 +1,20 @@
-// A mail as the web client's lists show it.
+// A mail as the web client's lists show it, from its item of the list table or, for mail
+// that has none there or is looked up by ID, from the tables that own the values.
+import * as v from "valibot";
 import {
   SIGN_IN_LINK_COLUMNS,
-  SIGN_IN_LINK_JOIN,
+  signInLinkJoin,
   type SignInLinkRow,
   signInLinkView,
 } from "../extraction/sign-in-link-view.ts";
+import { mailOutcome } from "./mail-outcome.ts";
 import { ROUTING_COLUMNS, ROUTING_JOINS, routingRecord, type RoutingRow } from "./mail-routing.ts";
 import {
   type Attachment,
   externalId,
   MAIL_COLUMNS,
   MAIL_JOINS,
+  mailMetadata,
   mailSummary,
   requireRead,
   shownParts,
@@ -24,6 +28,7 @@ import {
   MAIL_SOURCE_SQL,
   type MailReadEnvironment,
 } from "../shared/mail-record.ts";
+import type { MailOutcome } from "../shared/mail-facts.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 
 /**
@@ -42,7 +47,7 @@ export const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_cod
 export const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
      ${ROUTING_JOINS}
-     ${SIGN_IN_LINK_JOIN}`;
+     ${signInLinkJoin("s")}`;
 
 export type WebRow = RoutingRow & {
   list_preview: string | null;
@@ -71,34 +76,184 @@ function filesOf(row: WebRow) {
 /** Names of a mail's files a search row carries; the row shows one line of them. */
 const ROW_FILE_NAMES = 5;
 
+// Extraction metadata is JSON built from the mail's headers: every field is checked
+// before it reaches a screen.
+const text = v.fallback(v.nullable(v.string()), null);
+// The header fields of the identity row (ADR 0007) carry an address without a name.
+const address = v.fallback(
+  v.nullable(v.object({ name: v.optional(text, null), address: text })),
+  null,
+);
+const listedMetadata = v.fallback(
+  v.object({ subject: text, from: address, to: v.fallback(v.array(address), []) }),
+  { subject: null, from: null, to: [] },
+);
+
+/** What a list row shows of a mail, as the columns of `mail_list_items` hold it. */
+export interface ListedValues {
+  received_at: string | null;
+  subject: string | null;
+  from_name: string | null;
+  from_address: string | null;
+  /** The first To address, and how many follow it. */
+  to_address: string | null;
+  to_others: number | null;
+  envelope_from: string | null;
+  preview: string | null;
+  file_count: number | null;
+  code_value: string | null;
+  code_display: string | null;
+  code_expires_at: number | null;
+  code_lifetime_stated: number | null;
+  /** `mailOutcome`, one column for each of its fields but the label. */
+  outcome: MailOutcome["result"] | null;
+  outcome_by: MailOutcome["by"];
+  outcome_rule: string | null;
+  outcome_category: string | null;
+  outcome_owner: string | null;
+  outcome_reason: string | null;
+  spam: 0 | 1;
+  note: string | null;
+  logo_sha256: string | null;
+}
+
+/** A lone surrogate, which SQLite would not give back as it was. */
+const wellFormed = (value: string | null) => value?.toWellFormed() ?? null;
+
+/** Those values from the tables that own them. */
+export function listedValues(row: WebRow): ListedValues {
+  const metadata = v.parse(listedMetadata, mailMetadata(row).metadata);
+  const to = metadata.to.flatMap((entry) => (entry?.address ? [entry.address] : []));
+  const record = routingRecord(row);
+  const outcome = record && mailOutcome(record);
+  return {
+    received_at: row.received_at,
+    subject: wellFormed(metadata.subject),
+    from_name: wellFormed(metadata.from?.name ?? null),
+    from_address: wellFormed(metadata.from?.address ?? null),
+    to_address: wellFormed(to[0] ?? null),
+    to_others: to.length === 0 ? null : to.length - 1,
+    envelope_from: wellFormed(row.envelope_from),
+    preview: row.list_preview,
+    file_count: filesOf(row).length,
+    code_value: row.list_code_value,
+    code_display: row.list_code_display,
+    code_expires_at: row.list_code_expires_at,
+    code_lifetime_stated: row.list_code_lifetime_stated,
+    outcome: outcome?.result ?? null,
+    outcome_by: outcome?.by ?? null,
+    outcome_rule: outcome?.rule ?? null,
+    outcome_category: outcome?.category ?? null,
+    outcome_owner: outcome?.owner ?? null,
+    outcome_reason: outcome?.reason ?? null,
+    // The decision's own flag, also where the record says no outcome.
+    spam: row.job_spam === 1 ? 1 : 0,
+    note: row.list_note,
+    logo_sha256: row.list_logo,
+  };
+}
+
+/** The columns that hold an item's outcome. */
+export type OutcomeValues = Pick<
+  ListedValues,
+  | "outcome"
+  | "outcome_by"
+  | "outcome_rule"
+  | "outcome_category"
+  | "outcome_owner"
+  | "outcome_reason"
+  | "spam"
+>;
+
+/** The outcome those columns hold, without the label of its rule (`labelled`). */
+export const listedOutcome = (row: OutcomeValues): MailOutcome | null =>
+  row.outcome && {
+    result: row.outcome,
+    by: row.outcome_by,
+    rule: row.outcome_rule,
+    label: null,
+    category: row.outcome_category,
+    owner: row.outcome_owner,
+    reason: row.outcome_reason,
+    spam: row.spam === 1,
+  };
+
+/**
+ * The stored code of a mail: both fields or neither (a check of `mail_previews`). The web
+ * client applies the expiry (docs/verification-codes.md#expiry, `codeView`).
+ */
+const storedCode = (
+  value: string | null,
+  display: string | null,
+  expiresAt: number | null,
+  stated: number | null,
+) =>
+  value === null || display === null
+    ? null
+    : { value, display, expires_at: expiresAt, stated: stated === 1 };
+
+/** A mail as a list row shows it. */
+export function listedMail(
+  values: ListedValues &
+    SignInLinkRow & { external_id: string; list_state: "new" | "kept" | "done" | null },
+) {
+  return {
+    id: inboundMessageId(values.external_id),
+    received_at: values.received_at,
+    from: { name: values.from_name, address: values.from_address },
+    to:
+      values.to_address === null
+        ? null
+        : { address: values.to_address, others: values.to_others ?? 0 },
+    subject: values.subject,
+    envelope_from: values.envelope_from,
+    preview: values.preview,
+    files: values.file_count ?? 0,
+    code: storedCode(
+      values.code_value,
+      values.code_display,
+      values.code_expires_at,
+      values.code_lifetime_stated,
+    ),
+    // The one sign-in link the list shows (docs/sign-in-links.md#in-the-web-client), read
+    // from its own row at every request: the list table never holds its URL.
+    sign_in_link: signInLinkView(values),
+    outcome: listedOutcome(values),
+    state: values.list_state,
+    note: values.note,
+    logo: values.logo_sha256 && bimiLogoPath(values.logo_sha256),
+  };
+}
+
+export type ListedMail = ReturnType<typeof listedMail>;
+
+/** What the mail page shows beside the mail. */
 export function webFields(row: WebRow) {
-  const files = filesOf(row);
   return {
     preview: row.list_preview,
-    files: files.length,
-    file_names: files.slice(0, ROW_FILE_NAMES).map((entry) => entry.filename),
-    // Both or neither (a check of `mail_previews`). The web client applies the expiry
-    // (docs/verification-codes.md#expiry, `codeView`).
-    code:
-      row.list_code_value === null || row.list_code_display === null
-        ? null
-        : {
-            value: row.list_code_value,
-            display: row.list_code_display,
-            expires_at: row.list_code_expires_at,
-            stated: row.list_code_lifetime_stated === 1,
-          },
-    // The one sign-in link the list shows (docs/sign-in-links.md#in-the-web-client).
-    sign_in_link: signInLinkView(row),
+    code: storedCode(
+      row.list_code_value,
+      row.list_code_display,
+      row.list_code_expires_at,
+      row.list_code_lifetime_stated,
+    ),
     routing: routingRecord(row),
-    state: row.list_state,
-    note: row.list_note,
     logo: row.list_logo && bimiLogoPath(row.list_logo),
     envelope_from: row.envelope_from,
   };
 }
 
-export const webRow = (row: WebRow) => ({ ...mailSummary(row), ...webFields(row) });
+const webRow = (row: WebRow) => ({
+  ...mailSummary(row),
+  file_names: filesOf(row)
+    .slice(0, ROW_FILE_NAMES)
+    .map((entry) => entry.filename),
+  ...listedMail({ ...row, ...listedValues(row) }),
+});
+
+/** The order of the list, over items `li`: that of the indexes of `mail_list_items`. */
+export const itemOrder = (direction: "ASC" | "DESC") =>
+  `COALESCE(li.received_at,'') ${direction},li.external_id ${direction}`;
 
 /**
  * A place in the list: the time and ID of a row. The list holds SMS too, and where a

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { freshMailListItems } from "../src/mail/mail-list-items.ts";
 import { listLiveMail, readMailPage } from "../src/web/mail-queries.ts";
 import type { SenderAuthentication } from "../src/security/dkim.ts";
 import { buildMailSignInLink, scrubMailSignInLinks } from "../src/processing/mail-sign-in-link.ts";
@@ -391,7 +392,9 @@ describe("sign-in links of live mail", () => {
     const page = await readMailPage(env, principal, "mail_served");
     // The page reads at the real time, long after the synthetic receipt.
     expect(page.sign_in).toBeNull();
-    expect(page.sign_in_link).toBeNull();
+    await freshMailListItems(env);
+    const [old] = await listLiveMail(env, principal, { limit: 1, before: null });
+    expect(old).toMatchObject({ id: "mail_served", sign_in_link: null });
     expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toEqual({
       candidates: [{ url, host: "app.example.com", label: "sign_in", words: [], offered: true }],
       cross_device: null,
