@@ -1,7 +1,6 @@
 // Writing mail in the web client (ADR 0030, docs/web-client.md "Writing"): drafts and sends
 // are those of the MCP tools (src/outbound/), checked against the request's principal. Nothing a mail
 // says decides who gets an answer without the owner: its addresses only fill the fields.
-import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
 import { htmlToText } from "../extraction/html-text.ts";
 import { mailAddress } from "../shared/mail-address.ts";
@@ -14,7 +13,6 @@ import { forwardSubject, replySubject } from "../outbound/outbound-compose.ts";
 import { controlFree, truncateBytes } from "../shared/plain-text.ts";
 import {
   cancelScheduledSend,
-  dispatchUndoable,
   scheduleSend,
   sendWithUndo,
   UNDO_SECONDS,
@@ -488,7 +486,6 @@ async function send(
   principal: MailPrincipal,
   key: string,
   draft: DraftRevision,
-  dispatch: (operation: string) => void,
   at: string | null,
 ): Promise<SendDraftResult> {
   const { operation_id: operation, state } = await (at === null
@@ -496,7 +493,6 @@ async function send(
     : scheduleSend(env, principal, key, at, { draft }));
   if (state === "scheduled") {
     if (at !== null) return { status: "scheduled", operation };
-    dispatch(operation);
     return { status: "waiting", operation, seconds: UNDO_SECONDS };
   }
   // Asked again with the key of one that is over.
@@ -733,9 +729,6 @@ export function webWrite(
   principal: MailPrincipal,
   timeZone: string,
   now: () => number = Date.now,
-  /** Sends it once its seconds are over, after the answer. */
-  dispatch: (operation: string) => void = (operation) =>
-    waitUntil(dispatchUndoable(env, operation)),
 ): WebWrite {
   /** An error's message can quote the catalog's rows or SQL: the screen gets a state, and
    * the log the error's name. */
@@ -815,8 +808,7 @@ export function webWrite(
         const { attachment_id: id, sha256, filename: name, size } = stored;
         return { status: "stored", file: { id, sha256, name, size } } as const;
       }),
-    send: (key, draft, at = null) =>
-      guarded("send", () => send(env, principal, key, draft, dispatch, at)),
+    send: (key, draft, at = null) => guarded("send", () => send(env, principal, key, draft, at)),
     async takeBack(operation) {
       const answer = await guarded("take_back", async () => {
         await cancelScheduledSend(env, principal, operation);

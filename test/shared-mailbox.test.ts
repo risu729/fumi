@@ -44,12 +44,14 @@ const send = vi.fn(async (_message: EmailMessage | EmailMessageBuilder) => ({
 const ctx = {
   ...env,
   EMAIL: { send },
+  // No alarm of the Worker's own bindings goes off behind a test.
+  OUTBOUND_SCHEDULER: { getByName: () => ({ arm: async () => undefined }) },
   MAIL_GRANTS: JSON.stringify({
     [both.id]: { scopes, fromAddresses: both.fromAddresses },
     [agent.id]: { scopes, fromAddresses: agent.fromAddresses },
   }),
 } as unknown as WebWriteEnvironment;
-const write = (principal = both) => webWrite(ctx, principal, "UTC", Date.now, () => undefined);
+const write = (principal = both) => webWrite(ctx, principal, "UTC");
 const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));

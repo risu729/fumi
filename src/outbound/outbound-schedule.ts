@@ -1,5 +1,6 @@
 /** Send at or after the approved time (ADR 0025). No session or provider
- * credential is stored. The scheduled handler resolves the current grant. */
+ * credential is stored. The dispatch resolves the current grant. Its time comes by the alarm
+ * of outbound-scheduler.ts. */
 import { resolveGrant } from "../shared/auth.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { getDraft } from "./outbound-drafts.ts";
@@ -17,9 +18,11 @@ import {
   validateSendKey,
   type ScheduledStatus,
 } from "./outbound-submission.ts";
+import { logStageError } from "../shared/error-summary.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
+import { armScheduledSendsLater } from "./schedule-alarm.ts";
 import { scheduledReply } from "./scheduled-reply.ts";
 
 const HORIZON = 30 * 24 * 60 * 60 * 1000;
@@ -29,10 +32,9 @@ const MINUTE = 60_000;
 const HELD_KEPT = 30 * 24 * 60 * 60 * 1000;
 /** How long a send by hand waits before it goes, so that it can be taken back. */
 export const UNDO_SECONDS = 10;
-/** A Worker runs on for 30 seconds after its answer, and a submission can take 15 of them and
- * then has its result to store: one that is not under way this long after is left to the pass. */
-const UNDO_LATEST = 13_000;
-// Bounded reads and a time budget for the shared cron, no limit on pending mail.
+/** The shortest pause after a send met a transient failure; it grows with how late the send is. */
+const RETRY = 5_000;
+// Bounded reads and a time budget for one pass, no limit on pending mail.
 const PAGE = 20;
 
 function fail(code: string): never {
@@ -105,7 +107,7 @@ const schedule = (
 ) => reserve(ctx, principal, key, () => ({ at: instant(sendAt) }), request);
 
 /** Send a draft now, but let it be taken back with `cancelScheduledSend` for a few seconds.
- * The caller runs `dispatchUndoable`; the scheduled pass sends what that one missed. */
+ * The alarm sends it once they have passed. */
 const sendUndoable = (
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -142,7 +144,11 @@ async function reserve(
     const row = scheduled?.results[0];
     if (row) {
       if (row.request_hash !== hash) fail("idempotency_conflict");
-      return getSendStatus(ctx, principal, row.operation_id);
+      const status = await getSendStatus(ctx, principal, row.operation_id);
+      // The call that set its alarm may have been lost.
+      if (status.state === "scheduled" && "send_at" in status)
+        armScheduledSendsLater(ctx, Date.parse(status.send_at));
+      return status;
     }
     if (immediate?.results.length) fail("idempotency_conflict");
     return null;
@@ -214,7 +220,11 @@ async function reserve(
       ...(draft ? [draft.id, draft.revision] : []),
     )
     .run();
-  if (inserted.meta.changes) return getSendStatus(ctx, principal, operation);
+  if (inserted.meta.changes) {
+    // Before anything else can fail.
+    armScheduledSendsLater(ctx, at);
+    return getSendStatus(ctx, principal, operation);
+  }
   // Only delete on a definite lost race, never after an ambiguous D1 error.
   await ctx.MAIL_ARCHIVE.delete(inputKey);
   const winner = await existing();
@@ -396,14 +406,7 @@ interface Pending extends ScheduledStatus {
 type Environment = OutboundContext & { MAIL_GRANTS: string };
 type Clock = () => number;
 
-async function dispatch(
-  ctx: Environment,
-  db: D1DatabaseSession,
-  row: Pending,
-  clock: Clock,
-  /** Whether there is still time to submit it; asked last, before it is claimed. */
-  inTime: () => boolean = () => true,
-) {
+async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, clock: Clock) {
   const operationId = row.operation_id;
   const hold = async (code: string) => {
     const changed = await db
@@ -448,7 +451,6 @@ async function dispatch(
   if (reply.hash !== row.reply_hash) return hold("reply_changed");
   const now = clock();
   if (now > row.send_at + GRACE) return hold("too_late");
-  if (!inTime()) return "deferred" as const;
   const receiptKey = `outbound/sent/${operationId}/receipt.json`;
   const insert = prepareOperation(
     db,
@@ -500,56 +502,25 @@ async function dispatch(
   return "submitted" as const;
 }
 
-/** Send one that can be taken back, once its seconds have passed. What fails, or is not ready
- * in time, before it is claimed is left to the scheduled pass. Never throws: a storage error
- * can contain mail, and nobody waits for this one. */
-export async function dispatchUndoable(
-  ctx: Environment,
-  operationId: string,
-  wait: (ms: number) => Promise<unknown> = (ms) => scheduler.wait(ms),
-  clock: Clock = Date.now,
-) {
-  try {
-    return await afterUndo(ctx, operationId, wait, clock);
-  } catch {
-    return "deferred" as const;
-  }
+/** When the next send is to be tried; null when none waits. */
+export async function nextScheduledSend(ctx: OutboundContext) {
+  return ctx.MAIL_CATALOG.withSession("first-primary")
+    .prepare("SELECT MIN(next_attempt_at) AS at FROM outbound_schedules WHERE state='scheduled'")
+    .first<number>("at");
 }
 
-async function afterUndo(
-  ctx: Environment,
-  operationId: string,
-  wait: (ms: number) => Promise<unknown>,
-  clock: Clock,
-) {
-  const start = clock();
-  const db = ctx.MAIL_CATALOG.withSession("first-primary");
-  const read = () =>
-    db
-      .prepare(
-        "SELECT * FROM outbound_schedules WHERE operation_id=? AND undo=1 AND state='scheduled'",
-      )
-      .bind(operationId)
-      .first<Pending>();
-  const waiting = await read();
-  if (!waiting) return "skipped" as const;
-  await wait(Math.max(0, waiting.send_at - clock()));
-  // Read again: it may have been taken back, or sent by a pass.
-  const row = await read();
-  if (!row) return "skipped" as const;
-  // A timer may end a moment before the clock reaches the time, which the claim compares.
-  return dispatch(
-    ctx,
-    db,
-    row,
-    () => Math.max(clock(), row.send_at),
-    () => clock() - start <= UNDO_LATEST,
-  );
-}
+/** Doubles how late the send is, in steps of 5 seconds to a minute. */
+const retryAt = (now: number, sendAt: number) =>
+  now + Math.min(Math.max(now - sendAt, RETRY), MINUTE);
 
 /** A full page is followed by another while this stage has time. A transient
  * read failure goes behind other due work. A claimed operation never comes back. */
-export async function dispatchScheduledSends(ctx: Environment, clock: Clock = Date.now) {
+export async function dispatchScheduledSends(
+  ctx: Environment,
+  clock: Clock = Date.now,
+  /** Leaves what is due for less than this to the alarm. */
+  late = 0,
+) {
   // The next page must see every claim, hold and deferral from the previous
   // page, even when D1 serves subsequent reads from a replica.
   const db = ctx.MAIL_CATALOG.withSession("first-primary");
@@ -567,21 +538,22 @@ export async function dispatchScheduledSends(ctx: Environment, clock: Clock = Da
     const { results } = await db
       .prepare(`SELECT * FROM outbound_schedules WHERE state='scheduled' AND next_attempt_at<=?
       ORDER BY next_attempt_at,send_at,rowid LIMIT ?`)
-      .bind(start, PAGE)
+      .bind(start - late, PAGE)
       .all<Pending>();
     for (const row of results) {
       if (clock() - start >= MINUTE) break;
       try {
         // oxlint-disable-next-line no-await-in-loop -- One message's attachment bytes in memory at a time.
         totals[await dispatch(ctx, db, row, clock)] += 1;
-      } catch {
-        // Storage errors can contain mail. Keep only a count. If the batch committed
-        // the state guard excludes this operation from every subsequent attempt.
+      } catch (error) {
+        // Storage errors can contain mail: the log gets no message of theirs. If the batch
+        // committed, the state guard excludes this operation from every subsequent attempt.
+        logStageError("scheduled_send", "deferred", error, { operationId: row.operation_id });
         // oxlint-disable-next-line no-await-in-loop -- Move this row behind other due work before continuing.
         await db
           .prepare(`UPDATE outbound_schedules SET next_attempt_at=?
           WHERE operation_id=? AND state='scheduled'`)
-          .bind(clock() + MINUTE, row.operation_id)
+          .bind(retryAt(clock(), row.send_at), row.operation_id)
           .run();
         totals.deferred += 1;
       }

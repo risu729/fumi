@@ -34,6 +34,8 @@ export default defineConfig({
       MailLive: exports.durableObject({ storage: "sqlite" }),
       // The first steps of a new live mail (ADR 0029). It stores nothing.
       ReceiptRunner: exports.durableObject({ storage: "sqlite" }),
+      // Submits scheduled sends at their time (ADR 0025). It stores nothing but its alarm.
+      OutboundScheduler: exports.durableObject({ storage: "sqlite" }),
       MailProcessing: exports.workflow({
         name: "fumi-mail-processing",
         concurrency: { limit: 25 },
@@ -115,6 +117,10 @@ export default defineConfig({
       MAIL_GRANTS: bindings.secret(),
       MAIL_LIVE: bindings.durableObject({ worker: "fumi", exportName: "MailLive" }),
       RECEIPT_RUNNER: bindings.durableObject({ worker: "fumi", exportName: "ReceiptRunner" }),
+      OUTBOUND_SCHEDULER: bindings.durableObject({
+        worker: "fumi",
+        exportName: "OutboundScheduler",
+      }),
       MAIL_PROCESSING: bindings.workflow({
         name: "fumi-mail-processing",
         worker: "fumi",

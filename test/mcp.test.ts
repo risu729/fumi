@@ -26,6 +26,10 @@ const mailer: MailPrincipal = {
 };
 const context = () => ({
   ...env,
+  // No alarm of the Worker's own bindings goes off behind a test.
+  OUTBOUND_SCHEDULER: {
+    getByName: () => ({ arm: async () => undefined }),
+  } as unknown as DurableObjectNamespace,
   EMAIL: {
     send: vi.fn(async () => ({ messageId: "synthetic-provider-id" })),
   } as unknown as SendEmail,
