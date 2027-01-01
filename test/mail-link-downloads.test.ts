@@ -6,7 +6,7 @@ import {
   downloadObjectKey,
   LINK_DOWNLOADS,
   selectMailLinks,
-} from "../src/mail-link-downloads.ts";
+} from "../src/processing/mail-link-downloads.ts";
 import { indexContentSearchSource, searchMailContent } from "../src/search/content-search.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";

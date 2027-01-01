@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/mail-push.ts";
+import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/push/mail-push.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import { countTrips } from "./count-trips.ts";
 import { openPush, pushDevice, vapidPair } from "./push-device.ts";

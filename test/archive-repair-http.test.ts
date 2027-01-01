@@ -9,7 +9,7 @@ const repair = vi.hoisted(() => ({
   content: vi.fn(),
   passwords: vi.fn(),
 }));
-vi.mock("../src/processing-jobs.ts", () => ({ repairProcessing: repair.processing }));
+vi.mock("../src/processing/processing-jobs.ts", () => ({ repairProcessing: repair.processing }));
 vi.mock("../src/extraction/attachment-conversion.ts", () => ({
   repairAttachmentConversions: repair.attachments,
 }));

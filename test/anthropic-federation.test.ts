@@ -8,7 +8,7 @@ import {
   LINK_SELECTION_LIMITS,
   LINK_SELECTION_MODEL,
   selectLinkDownloads,
-} from "../src/link-selection.ts";
+} from "../src/processing/link-selection.ts";
 import { resolveRoutingPolicy, type PolicySource } from "../src/routing-policy.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 

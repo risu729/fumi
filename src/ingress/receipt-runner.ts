@@ -5,21 +5,21 @@
 // the notification webhook. The Workflow is created for every mail as before and repeats
 // whatever this did not finish.
 import { DurableObject } from "cloudflare:workers";
-import { withTimeout } from "./shared/bounded-io.ts";
-import { indexMailIdentity } from "./catalog/mail-identity.ts";
-import { notifyMailLive } from "./mail/mail-live.ts";
-import { buildMailPreview } from "./mail-preview.ts";
-import { pushMail } from "./mail-push.ts";
-import { buildMailSignInLink } from "./mail-sign-in-link.ts";
-import { extractArchiveMail } from "./extraction/mime-extraction.ts";
-import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "./owner-ingress.ts";
-import type { PreparedOwnerOffer } from "./owner-ingress.ts";
-import { requestProcessing, startProcessingAtReceipt } from "./processing-jobs.ts";
-import { indexArchiveSourceAgain } from "./catalog/reconcile.ts";
-import { routingSignals } from "./routing-auth.ts";
-import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
-import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
-import { safeErrorSummary, type SafeErrorSummary } from "./shared/error-summary.ts";
+import { withTimeout } from "../shared/bounded-io.ts";
+import { indexMailIdentity } from "../catalog/mail-identity.ts";
+import { notifyMailLive } from "../mail/mail-live.ts";
+import { buildMailPreview } from "../processing/mail-preview.ts";
+import { pushMail } from "../push/mail-push.ts";
+import { buildMailSignInLink } from "../processing/mail-sign-in-link.ts";
+import { extractArchiveMail } from "../extraction/mime-extraction.ts";
+import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "../owner-ingress.ts";
+import type { PreparedOwnerOffer } from "../owner-ingress.ts";
+import { requestProcessing, startProcessingAtReceipt } from "../processing/processing-jobs.ts";
+import { indexArchiveSourceAgain } from "../catalog/reconcile.ts";
+import { routingSignals } from "../routing-auth.ts";
+import { loadDispatchConfiguration } from "../routing-dispatch-config.ts";
+import type { DispatchConfiguration } from "../routing-dispatch-config.ts";
+import { safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary.ts";
 
 export const RECEIPT_RUNNER = {
   /** Objects that share the mail, so a burst does not queue on one thread. */

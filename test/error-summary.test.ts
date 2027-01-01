@@ -134,7 +134,7 @@ describe("safeErrorSummary", () => {
     error.stack = [
       "Error: sensitive",
       "    at Object.scheduled [as scheduled] (src/index.ts:289:11)",
-      "    at async MailProcessing.#runStep (src/mail-processing.ts:120:7)",
+      "    at async MailProcessing.#runStep (src/processing/mail-processing.ts:120:7)",
       "    at new HelperClass (src/helper.ts:14:3)",
       "    at Object.<anonymous> (<anonymous>)",
       "    at frame5 (src/e.ts:5:5)",
@@ -145,7 +145,7 @@ describe("safeErrorSummary", () => {
     const summary = safeErrorSummary(error);
     expect(summary.stack).toEqual([
       "at Object.scheduled [as scheduled] (src/index.ts:289:11)",
-      "at async MailProcessing.#runStep (src/mail-processing.ts:120:7)",
+      "at async MailProcessing.#runStep (src/processing/mail-processing.ts:120:7)",
       "at new HelperClass (src/helper.ts:14:3)",
       "at Object.<anonymous> (<anonymous>)",
       "at frame5 (src/e.ts:5:5)",

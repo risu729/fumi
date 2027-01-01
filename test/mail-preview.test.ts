@@ -1,7 +1,11 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { buildMailPreview, previewText, repairMailPreviews } from "../src/mail-preview.ts";
+import {
+  buildMailPreview,
+  previewText,
+  repairMailPreviews,
+} from "../src/processing/mail-preview.ts";
 import { objectPrefix } from "../src/shared/object-prefix.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 

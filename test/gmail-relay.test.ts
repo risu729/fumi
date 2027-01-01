@@ -4,7 +4,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index.ts";
 import { MAX_RAW_BYTES } from "../src/catalog/limits.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
-import { isGmailRelay, RELAY_LOOKUP_TIMEOUT_MS, relayedCopyOf } from "../src/gmail-relay.ts";
+import {
+  isGmailRelay,
+  RELAY_LOOKUP_TIMEOUT_MS,
+  relayedCopyOf,
+} from "../src/ingress/gmail-relay.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { readMail, searchMail } from "../src/mail/mail-read.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";

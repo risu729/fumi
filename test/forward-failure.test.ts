@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyForwardError } from "../src/forward-failure.ts";
+import { classifyForwardError } from "../src/ingress/forward-failure.ts";
 import {
   canonicalReceipt,
   parseReceipt,

@@ -1,6 +1,6 @@
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { isEmptyBody } from "./shared/bounded-io.ts";
-import { repairProcessing } from "./processing-jobs.ts";
+import { repairProcessing } from "./processing/processing-jobs.ts";
 import {
   repairAttachmentConversions,
   type AttachmentConversionEnvironment,

@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { listLiveMail, readMailPage } from "../src/mail/mail-read.ts";
 import type { SenderAuthentication } from "../src/security/dkim.ts";
-import { buildMailSignInLink, scrubMailSignInLinks } from "../src/mail-sign-in-link.ts";
+import { buildMailSignInLink, scrubMailSignInLinks } from "../src/processing/mail-sign-in-link.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { readMailSignInCandidates, signInLinkView } from "../src/extraction/sign-in-link-view.ts";
 

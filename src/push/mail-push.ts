@@ -1,31 +1,31 @@
 /**
  * Web Push of a new live mail a routing rule asks for (a rule with `push`, such as the
  * owner's push-only rule for codes and sign-in links), to the owner's devices
- * ([ADR 0017](../docs/adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16, [ADR 0011](../docs/adr/0011-verification-codes-in-the-web-client.md)
- * decisions 4 and 5; [web client: notifications](../docs/web-client.md#notifications)).
+ * ([ADR 0017](../../docs/adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16, [ADR 0011](../../docs/adr/0011-verification-codes-in-the-web-client.md)
+ * decisions 4 and 5; [web client: notifications](../../docs/web-client.md#notifications)).
  *
  * Runs after the preview and the sign-in link are built, first in the head start at receipt
- * (src/receipt-runner.ts) and then as a Workflow step beside routing: it reads
+ * (src/ingress/receipt-runner.ts) and then as a Workflow step beside routing: it reads
  * the stored code and link, the routing configuration's owners and rule for the mail,
  * and the owner lanes routing has written, and never waits for or calls the
  * classifier. Each mail is pushed at most once (`mail_pushes`). Only a status leaves
  * this module: the code, the link and the sender never enter Workflow step state or
  * logs.
  */
-import { resolveGrant } from "./shared/auth.ts";
-import { codeView } from "./extraction/code-expiry.ts";
-import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
-import { liveRoutingMetadata } from "./routing-dispatch.ts";
-import { AuthDomainUnavailableError } from "./routing-auth.ts";
+import { resolveGrant } from "../shared/auth.ts";
+import { codeView } from "../extraction/code-expiry.ts";
+import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { loadDispatchConfiguration } from "../routing-dispatch-config.ts";
+import { liveRoutingMetadata } from "../routing-dispatch.ts";
+import { AuthDomainUnavailableError } from "../routing-auth.ts";
 import {
   signInLinkView,
   SIGN_IN_LINK_COLUMNS,
   SIGN_IN_LINK_JOIN,
-} from "./extraction/sign-in-link-view.ts";
-import type { SignInLinkRow } from "./extraction/sign-in-link-view.ts";
-import type { ShadowRouter } from "./routing.ts";
+} from "../extraction/sign-in-link-view.ts";
+import type { SignInLinkRow } from "../extraction/sign-in-link-view.ts";
+import type { ShadowRouter } from "../routing.ts";
 import {
   pushDevices,
   pushToDevices,

@@ -7,7 +7,7 @@ import {
   LINK_SELECTION_MODEL,
   selectLinkDownloads,
   type LinkSelectionInput,
-} from "../src/link-selection.ts";
+} from "../src/processing/link-selection.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const now = Date.parse("2026-11-22T09:20:00Z");

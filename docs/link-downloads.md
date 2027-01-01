@@ -259,10 +259,10 @@ Other residual risks:
 
 ## Implemented: model selection
 
-`selectLinkDownloads(env, input, runtime)` in `src/link-selection.ts` asks a
-model which extracted candidates download a file. No per-sender allowlist exists
-(owner, 2026-11-21 19:55 UTC). The input is the subject, the plain-text body and
-the `extractLinkCandidates` result. Part C supplies them at receipt.
+`selectLinkDownloads(env, input, runtime)` in `src/processing/link-selection.ts`
+asks a model which extracted candidates download a file. No per-sender allowlist
+exists (owner, 2026-11-21 19:55 UTC). The input is the subject, the plain-text
+body and the `extractLinkCandidates` result. Part C supplies them at receipt.
 
 The model is the code constant `LINK_SELECTION_MODEL`, Haiku
 (`claude-haiku-5-5`), the fastest adequate model in the
@@ -414,7 +414,7 @@ link an attacker wrote into the mail and talked the model into choosing.
 
 ## Implemented: part C, selection and download at receipt
 
-`src/mail-link-downloads.ts` runs as steps of the receipt workflow
+`src/processing/mail-link-downloads.ts` runs as steps of the receipt workflow
 ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)), after the
 remote-image step and before attachment conversion:
 

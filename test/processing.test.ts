@@ -21,7 +21,7 @@ import {
   parseProcessingParams,
   dispatchProcessingJobs,
   PROCESSING_LOCATION_HINT,
-} from "../src/processing-jobs.ts";
+} from "../src/processing/processing-jobs.ts";
 import { reconcileArchive, indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
 import worker from "../src/index.ts";

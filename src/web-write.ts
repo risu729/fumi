@@ -42,7 +42,7 @@ import {
 } from "./outbound/outbound.ts";
 import { OutboundError } from "./outbound/outbound-error.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { whyHeld } from "./send-push.ts";
+import { whyHeld } from "./push/send-push.ts";
 import type {
   DraftRevision,
   DraftRow,

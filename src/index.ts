@@ -2,11 +2,11 @@
 import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS } from "./catalog/limits.ts";
 import { BoundedReadError, readStreamBytes } from "./shared/bounded-io.ts";
 import { reconcileArchive } from "./catalog/reconcile.ts";
-import { repairProcessing, requestProcessing } from "./processing-jobs.ts";
+import { repairProcessing, requestProcessing } from "./processing/processing-jobs.ts";
 import { handleHttp } from "./http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
 import { dispatchScheduledSends } from "./outbound/outbound-schedule.ts";
-import { pushFailedSends } from "./send-push.ts";
+import { pushFailedSends } from "./push/send-push.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound/outbound.ts";
 import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
 import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
@@ -17,8 +17,8 @@ import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
 import { repairContentSearch } from "./search/content-search.ts";
 import { repairMailObservers } from "./mail-observers.ts";
-import { repairMailPreviews } from "./mail-preview.ts";
-import { scrubMailSignInLinks } from "./mail-sign-in-link.ts";
+import { repairMailPreviews } from "./processing/mail-preview.ts";
+import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
 import { repairAttachmentConversions } from "./extraction/attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
 import { repairRoutingDispatch } from "./routing-dispatch.ts";
@@ -28,19 +28,19 @@ import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
 import { ensurePstWorkflow } from "./pst-import.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { INGRESS_OWNER_LIMITS } from "./owner-ingress.ts";
-import { announceReceipt, handOffReceipt, type StoredMail } from "./receipt-runner.ts";
-import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
+import { announceReceipt, handOffReceipt, type StoredMail } from "./ingress/receipt-runner.ts";
+import { classifyForwardError, type ForwardErrorReason } from "./ingress/forward-failure.ts";
 import { safeErrorSummary } from "./shared/error-summary.ts";
 import {
   isGmailRelay,
   recordRelay,
   relayedCopyOf,
   RELAY_LOOKUP_TIMEOUT_MS,
-} from "./gmail-relay.ts";
+} from "./ingress/gmail-relay.ts";
 
 export { MailLive } from "./mail/mail-live.ts";
-export { MailProcessing } from "./mail-processing.ts";
-export { ReceiptRunner } from "./receipt-runner.ts";
+export { MailProcessing } from "./processing/mail-processing.ts";
+export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { TakeoutImport } from "./gmail-takeout-workflow.ts";
 export { PstImport } from "./pst-import-workflow.ts";
 import type { ArchiveReceipt } from "./catalog/receipt-schema.ts";

@@ -141,8 +141,8 @@ West, NTT docomo and one more sender.
 
 ## Storage
 
-`src/mail-preview.ts` keeps one `mail_previews` row (migration `0033`) per live
-(`email_routing`) original:
+`src/processing/mail-preview.ts` keeps one `mail_previews` row (migration
+`0033`) per live (`email_routing`) original:
 
 ```json
 {
@@ -214,8 +214,8 @@ set 11, added 12:48 UTC), not fixed code
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16 as
 amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions
 4 and 5; [web client: notifications](web-client.md#notifications)).
-`src/mail-push.ts`, D1 `mail_pushes` (migration `0046`). Without such a rule
-nothing pushes.
+`src/push/mail-push.ts`, D1 `mail_pushes` (migration `0046`). Without such a
+rule nothing pushes.
 
 - **First try.** The [head start](processing-workflows.md#head-start) (ADR 0029)
   pushes most mail before the Workflow starts, under the rules below. It asks

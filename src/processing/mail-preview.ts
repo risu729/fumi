@@ -1,23 +1,23 @@
 /**
  * The list preview and verification code of each live mail, for the owner's web client
- * ([ADR 0011](../docs/adr/0011-verification-codes-in-the-web-client.md),
- * [verification codes](../docs/verification-codes.md)). One `mail_previews` row per
+ * ([ADR 0011](../../docs/adr/0011-verification-codes-in-the-web-client.md),
+ * [verification codes](../../docs/verification-codes.md)). One `mail_previews` row per
  * live (`email_routing`) original, built from its current MIME extraction.
  *
  * Only the row's status leaves this module: the preview and the code never enter
  * Workflow step state or logs.
  */
-import { codeExpiresAt } from "./extraction/code-expiry.ts";
-import { DEFAULT_LIFETIME_MINUTES } from "./extraction/expiry.ts";
-import { htmlToText } from "./extraction/html-text.ts";
-import { objectPrefix } from "./shared/object-prefix.ts";
-import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
+import { codeExpiresAt } from "../extraction/code-expiry.ts";
+import { DEFAULT_LIFETIME_MINUTES } from "../extraction/expiry.ts";
+import { htmlToText } from "../extraction/html-text.ts";
+import { objectPrefix } from "../shared/object-prefix.ts";
+import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 import {
   extractVerificationCode,
   VERIFICATION_CODE_BODY_CHARACTERS,
   VERIFICATION_CODE_VERSION,
-} from "./extraction/verification-code.ts";
+} from "../extraction/verification-code.ts";
 
 interface PreviewEnvironment {
   MAIL_CATALOG: D1Database;

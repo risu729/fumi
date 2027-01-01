@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { WEB_PUSH_DEVICES } from "../src/push-types.ts";
-import { webPush } from "../src/web-push.ts";
+import { WEB_PUSH_DEVICES } from "../src/push/push-types.ts";
+import { webPush } from "../src/push/web-push.ts";
 import { type PushBrowser, pushSwitch } from "../web/push-switch.ts";
 import { pushDevice, vapidPair } from "./push-device.ts";
 

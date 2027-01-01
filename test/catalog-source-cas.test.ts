@@ -8,7 +8,7 @@ import {
   type SourceObservation,
 } from "../src/catalog/catalog.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
-import { beginProcessing, processingInstanceId } from "../src/processing-jobs.ts";
+import { beginProcessing, processingInstanceId } from "../src/processing/processing-jobs.ts";
 import { gmailIngestId, storeGmailSource } from "../src/gmail-archive-store.ts";
 
 const day = "2026-11-08";

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROCESSING_REPAIR_LIMIT, repairProcessing } from "../src/processing-jobs.ts";
+import { PROCESSING_REPAIR_LIMIT, repairProcessing } from "../src/processing/processing-jobs.ts";
 import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
 import {
   closeScan,

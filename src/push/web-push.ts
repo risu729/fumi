@@ -2,10 +2,10 @@
 // principal's browsers in D1, and sending to them with the VAPID key pair.
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 import * as v from "valibot";
-import { apiOrigin } from "./shared/auth.ts";
-import { controlFree, truncateBytes } from "./shared/plain-text.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { sha256Hex } from "./shared/sha256.ts";
+import { apiOrigin } from "../shared/auth.ts";
+import { controlFree, truncateBytes } from "../shared/plain-text.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { sha256Hex } from "../shared/sha256.ts";
 import {
   WEB_PUSH_DEVICES,
   type PushDevice,

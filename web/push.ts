@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { PushSubscriptionInput } from "../src/push-types.ts";
+import type { PushSubscriptionInput } from "../src/push/push-types.ts";
 import { requestContext } from "./request-context.ts";
 
-// The Worker checks every value (src/web-push.ts); the validators here only state their shape.
+// The Worker checks every value (src/push/web-push.ts); the validators here only state their shape.
 
 /** Whether notifications can be used, and if so the key to subscribe with and the devices. */
 export const getPushState = createServerFn({ method: "GET" }).handler(() =>

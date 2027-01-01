@@ -180,7 +180,7 @@ export const routingRuleSchema = v.strictObject({
   urgent: v.optional(v.boolean()),
   label: v.optional(routingLabelSchema),
   /** Web Push to the owner's devices for new mail this rule decides, with any outcome
-   * (ADR 0017 item 16, src/mail-push.ts). */
+   * (ADR 0017 item 16, src/push/mail-push.ts). */
   push: v.optional(v.boolean()),
   /** Marks the mail this `ignore` rule decides as spam (ADR 0021 decisions 2 and 4); only
    * an `ignore` rule may set it. */
