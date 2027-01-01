@@ -697,7 +697,7 @@ describe("web mail list", () => {
                 counted((inner as D1Database).withSession(constraint as never));
             if (key === "prepare")
               return (query: string) => {
-                if (query.startsWith("SELECT * FROM routing_rule_sets")) reads += 1;
+                if (query.includes("FROM routing_rule_sets WHERE id=")) reads += 1;
                 return inner.prepare(query);
               };
             return typeof member === "function" ? member.bind(inner) : member;
