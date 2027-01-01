@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { anthropicFederation } from "../anthropic-federation-options.ts";
 import type { ClaudeBinding } from "../src/shared/claude-credential.ts";
-import { extractLinkCandidates } from "../src/link-extraction.ts";
+import { extractLinkCandidates } from "../src/extraction/link-extraction.ts";
 import {
   LINK_SELECTION_LIMITS,
   LINK_SELECTION_MODEL,

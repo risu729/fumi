@@ -1,6 +1,6 @@
 import PostalMime from "postal-mime";
 import { describe, expect, it } from "vitest";
-import { dropEmptyEscapes, isIso2022Jp } from "../src/iso-2022-jp.ts";
+import { dropEmptyEscapes, isIso2022Jp } from "../src/extraction/iso-2022-jp.ts";
 
 const bytes = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer;
 const read = (content: ArrayBuffer) => new TextDecoder("iso-2022-jp").decode(content);

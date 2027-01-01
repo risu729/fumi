@@ -8,8 +8,8 @@ field can use them
 Codes come from the [verification code](verification-codes.md) extractor
 instead.
 
-Status: the extractor (`extractSignInLinks` in `src/sign-in-link.ts`) is
-implemented and tested, and its links are offered in the `signIn` field to an
+Status: the extractor (`extractSignInLinks` in `src/extraction/sign-in-link.ts`)
+is implemented and tested, and its links are offered in the `signIn` field to an
 owner granted both `signIn` and `authenticatedDomain`, only when the sender's
 domain is authenticated and its passing signatures sign `To`
 ([sender authentication](dkim.md),
@@ -236,13 +236,13 @@ a sign-in link, and approved the design at 17:38 UTC (see the
   shows a link
   only when `links` has exactly one entry; that check is the caller's.
 
-`linkLifetimeMinutes` (`src/link-expiry.ts`) reads how long the link is valid
-from the first 8,000 characters of the text, with fixed patterns: "This link
-expires in 10 minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`. Only a
-sentence that names the link (link, URL, button, `リンク`) counts, so "Offer
-valid for 24 hours" or `24時間以内に発送` are not read, and a time of day such
-as `18時30分` is not a lifetime. The expiry word and the amount must be in one
-clause, and a clause about another period (the session after sign-in, a new
+`linkLifetimeMinutes` (`src/extraction/link-expiry.ts`) reads how long the link
+is valid from the first 8,000 characters of the text, with fixed patterns: "This
+link expires in 10 minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`.
+Only a sentence that names the link (link, URL, button, `リンク`) counts, so
+"Offer valid for 24 hours" or `24時間以内に発送` are not read, and a time of day
+such as `18時30分` is not a lifetime. The expiry word and the amount must be in
+one clause, and a clause about another period (the session after sign-in, a new
 link, `場合`, `再発行`) is skipped: "If the link expires, request a new one
 within 24 hours" states none. A mail that says "Click the link below. It expires
 in 10 minutes." also states none, since the second sentence does not name the
@@ -292,9 +292,9 @@ The row also keeps the verified `domain` (or `NULL`), the candidates with their
 URLs, the same without URLs for the expired line, and the cross-device word. The
 scheduled pass (`scrubMailSignInLinks`, every five minutes) clears the URLs at
 `expires_at` and deletes the row 12 hours later. Readers
-(`src/sign-in-link-view.ts`) apply the same times and use a row only while its
-`raw_sha256` is the source's, so nothing waits for the pass. They also show a
-URL only when it starts with `https://`.
+(`src/extraction/sign-in-link-view.ts`) apply the same times and use a row only
+while its `raw_sha256` is the source's, so nothing waits for the pass. They also
+show a URL only when it starts with `https://`.
 
 The web client's server functions return `signInLink` on list rows and `signIn`
 on the mail page ([web client](web-client.md#mail-list)). MCP tools never return

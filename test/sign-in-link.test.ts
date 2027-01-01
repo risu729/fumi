@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { htmlAnchors, textLinks } from "../src/link-extraction.ts";
-import { ACTION_STEMS } from "../src/link-policy.ts";
+import { htmlAnchors, textLinks } from "../src/extraction/link-extraction.ts";
+import { ACTION_STEMS } from "../src/extraction/link-policy.ts";
 import {
   extractSignInLinks,
   readSignInLinks,
   SIGN_IN_ACTION_STEMS,
   SIGN_IN_LINK_LIMITS,
-} from "../src/sign-in-link.ts";
+} from "../src/extraction/sign-in-link.ts";
 
 // Synthetic senders and tokens only.
 const token = "a1".repeat(10);

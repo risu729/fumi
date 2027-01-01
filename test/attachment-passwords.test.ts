@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveAttachmentPasswords } from "../src/attachment-passwords.ts";
+import { resolveAttachmentPasswords } from "../src/extraction/attachment-passwords.ts";
 
 const attachmentSha256 = "a".repeat(64);
 const rawSha256 = "b".repeat(64);

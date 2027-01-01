@@ -7,8 +7,8 @@
  * outcome codes never contain a URL, header or body.
  */
 import { type LinkPolicyResult, checkLinkUrl } from "./link-policy.ts";
-import { BoundedReadError, cancelStream, readStreamBytes } from "./shared/bounded-io.ts";
-import { truncateCodeUnits } from "./shared/utf16.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
+import { truncateCodeUnits } from "../shared/utf16.ts";
 
 export const LINK_FETCH_LIMITS = {
   /** Response body cap. Equal to the decoded MIME part cap for attachments. */

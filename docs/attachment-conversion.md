@@ -39,7 +39,7 @@ policy, as part `1000 + <link index>` of `attachment_conversions` (migration
 current while its `mail_link_downloads` row is `fetched` with the same object,
 hash and size, and the mail's extraction is current. Both email attachments and
 downloaded files share one MIME resolution and exclusion module
-([`src/attachment-mime.ts`](../src/attachment-mime.ts);
+([`src/extraction/attachment-mime.ts`](../src/extraction/attachment-mime.ts);
 [#811](https://github.com/risu729/fumi/issues/811)): non-standard aliases
 (`image/jpg`, `image/pjpeg`, `application/x-pdf`,
 `application/x-zip-compressed`, `application/x-zip`, `text/x-markdown`,
@@ -64,7 +64,7 @@ attachment of its mail.
 | PDF | Two-stage ([#813](https://github.com/risu729/fumi/issues/813)): synchronous `AI.toMarkdown()` first (`pdf: { metadata: false, images: { convert: false } }`); on failure or empty text, probe/unlock encrypted PDFs in an isolated LibPDF child (`PDF_LOADER`) and retry `AI.toMarkdown()`; fall back to AI Search OCR only when unencrypted parsing fails or lightweight quality checks detect scanned, garbled-font, or low-density hybrid output | `managed_document_text`, `managed_ocr_indexed_text`, or `local_decrypted_pdf` |
 | PNG, JPEG, WebP | Dedicated AI Search instance with OCR enabled (never `AI.toMarkdown()`): upload original Blob, poll item, retrieve indexed chunks | `managed_ocr_indexed_text` |
 | ZIP, including AES and ZipCrypto | Local `@zip.js/zip.js` custom core at the version locked in `bun.lock`; verify authentication/CRC before saving members | `local_zip_text` or `local_zip_manifest` |
-| `message/rfc822` (`.eml`) | Local depth-1 `postal-mime` parse (never recursive; HTML-only bodies converted via `src/html-text.ts`), bounded by `CONVERSION_LIMITS` | `local_rfc822_text` |
+| `message/rfc822` (`.eml`) | Local depth-1 `postal-mime` parse (never recursive; HTML-only bodies converted via `src/extraction/html-text.ts`), bounded by `CONVERSION_LIMITS` | `local_rfc822_text` |
 | Other or oversized input | Explicit fixed coverage reason | Blocked, never claimed indexed |
 
 PDF Stage 1 (`AI.toMarkdown()`) avoids remote AI Search copies, async polling,

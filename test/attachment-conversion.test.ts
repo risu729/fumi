@@ -7,7 +7,7 @@ import {
   repairAttachmentConversions,
   resolveAttachmentMime,
   type AttachmentConversionEnvironment,
-} from "../src/attachment-conversion.ts";
+} from "../src/extraction/attachment-conversion.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
 import {
   listPendingDownloads,
@@ -16,17 +16,17 @@ import {
   readMailAttachment,
   readMailResource,
 } from "../src/mail-read.ts";
-import { digest } from "../src/attachment-conversion-io.ts";
+import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import {
   Uint8ArrayReader,
   Uint8ArrayWriter,
   ZipWriter,
 } from "@zip.js/zip.js/lib/zip-core-custom.js";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { extractArchiveMail } from "../src/mime-extraction.ts";
+import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { encryptedPdf, ownerOnlyPdf, syntheticPdfPassword } from "./fixtures/encrypted-pdf.ts";
-import { resolveAttachmentPasswords } from "../src/attachment-passwords.ts";
+import { resolveAttachmentPasswords } from "../src/extraction/attachment-passwords.ts";
 import zipPackage from "@zip.js/zip.js/package.json" with { type: "json" };
 
 const reader: MailPrincipal = { id: "synthetic-reader", scopes: ["mail:read"], fromAddresses: [] };
@@ -1381,7 +1381,7 @@ describe("private bounded attachment conversion", () => {
     );
     const clearBytes = (
       await (async () => {
-        const { unlockPdf } = await import("../src/attachment-conversion-pdf.ts");
+        const { unlockPdf } = await import("../src/extraction/attachment-conversion-pdf.ts");
         return unlockPdf(
           env.PDF_LOADER!,
           Uint8Array.from(atob(encryptedPdf), (c) => c.charCodeAt(0)),

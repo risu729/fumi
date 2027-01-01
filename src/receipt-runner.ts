@@ -10,7 +10,7 @@ import { notifyMailLive } from "./mail-live.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { pushMail } from "./mail-push.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
-import { extractArchiveMail } from "./mime-extraction.ts";
+import { extractArchiveMail } from "./extraction/mime-extraction.ts";
 import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "./owner-ingress.ts";
 import type { PreparedOwnerOffer } from "./owner-ingress.ts";
 import { requestProcessing, startProcessingAtReceipt } from "./processing-jobs.ts";

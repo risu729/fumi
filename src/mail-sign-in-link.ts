@@ -19,12 +19,15 @@
  */
 import { senderAuthentication } from "./dkim.ts";
 import type { SenderAuthentication } from "./dkim.ts";
-import { htmlToText } from "./html-text.ts";
-import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "./link-expiry.ts";
+import { htmlToText } from "./extraction/html-text.ts";
+import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "./extraction/link-expiry.ts";
 import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { readSignInLinks, signInSubject } from "./sign-in-link.ts";
+import { readSignInLinks, signInSubject } from "./extraction/sign-in-link.ts";
 import { readSignInPart, routedOriginal } from "./sign-in-offer.ts";
-import { SIGN_IN_LINK_DEFAULT_MINUTES, SIGN_IN_LINK_EXPIRED_MS } from "./sign-in-link-view.ts";
+import {
+  SIGN_IN_LINK_DEFAULT_MINUTES,
+  SIGN_IN_LINK_EXPIRED_MS,
+} from "./extraction/sign-in-link-view.ts";
 
 interface SignInLinkEnvironment {
   MAIL_CATALOG: D1Database;

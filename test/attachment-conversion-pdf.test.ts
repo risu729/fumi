@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { assessPdfMarkdownQuality } from "../src/attachment-conversion-backends.ts";
-import { probePdfEncryption, unlockPdf } from "../src/attachment-conversion-pdf.ts";
+import { assessPdfMarkdownQuality } from "../src/extraction/attachment-conversion-backends.ts";
+import { probePdfEncryption, unlockPdf } from "../src/extraction/attachment-conversion-pdf.ts";
 import {
   encryptedPdf,
   overPageLimitPdf,

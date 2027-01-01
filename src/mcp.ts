@@ -8,7 +8,7 @@ import {
 import * as v from "valibot";
 import { bridge, toolSchemas, toolOutputSchemas } from "./mcp-schemas.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
+import { DOWNLOAD_PART_BASE } from "./extraction/conversion-part.ts";
 import {
   MAX_SEARCH_FILTERS,
   linkIndex,

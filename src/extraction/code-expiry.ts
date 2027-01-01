@@ -4,7 +4,7 @@
  * `このワンタイム パスワードは 10 分後に使えなくなります`, or as a time of day:
  * `有効期限：2026/11/12 18:49:37`, `有効期間： 11月12日17時19分まで`. The web client shows
  * the code until then, then 12 hours as expired, then not at all
- * ([verification codes](../docs/verification-codes.md#expiry); owner, 2026-12-12 05:34
+ * ([verification codes](../../docs/verification-codes.md#expiry); owner, 2026-12-12 05:34
  * UTC). Fixed patterns, no model.
  *
  * Unlike a sign-in link's, the sentence need not name the code: code mail often says

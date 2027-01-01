@@ -5,17 +5,21 @@ import {
   SIGN_IN_LINK_COLUMNS,
   SIGN_IN_LINK_JOIN,
   signInLinkView,
-} from "./sign-in-link-view.ts";
-import type { SignInLinkRow } from "./sign-in-link-view.ts";
-import { CONVERSION_LIMITS, ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
-import { htmlToText } from "./html-text.ts";
+} from "./extraction/sign-in-link-view.ts";
+import type { SignInLinkRow } from "./extraction/sign-in-link-view.ts";
+import {
+  CONVERSION_LIMITS,
+  ConversionBlocked,
+  readVerified,
+} from "./extraction/attachment-conversion-io.ts";
+import { htmlToText } from "./extraction/html-text.ts";
 import { senderAuthentication } from "./dkim.ts";
 import {
   extractReservations,
   mayStateReservations,
   RESERVATION_LIMITS,
   type Reservation,
-} from "./reservation.ts";
+} from "./extraction/reservation.ts";
 import { imageType } from "./mail-image.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
@@ -30,7 +34,7 @@ import {
 import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./shared/object-prefix.ts";
 import { truncateCodeUnits } from "./shared/utf16.ts";
-import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
+import { conversionPartId, DOWNLOAD_PART_BASE } from "./extraction/conversion-part.ts";
 import { decodeWords } from "postal-mime";
 import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./catalog/mail-identity.ts";
 import { MailReadError } from "./shared/mail-read-error.ts";

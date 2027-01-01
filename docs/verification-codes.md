@@ -8,7 +8,7 @@ button and pushes code mail to the owner's devices
 
 | Part | State |
 | --- | --- |
-| Extractor `src/verification-code.ts` | implemented, tested on synthetic texts |
+| Extractor `src/extraction/verification-code.ts` | implemented, tested on synthetic texts |
 | D1 table `mail_previews` and Workflow step beside routing | implemented |
 | Scheduled fill and backfill since 2026-11-11 | implemented; the backfill runs through the scheduled fill (owner approved it, 2026-12-11 03:34 UTC) |
 | `code` with a copy button at the top of To do | implemented ([web client: To do](web-client.md#to-do)); on every row of the list until 2026-12-24 |
@@ -104,9 +104,9 @@ expired without Copy on the mail's page, then not at all;
 [To do](web-client.md#to-do) shows only those that work. The mail keeps its
 text: only the code's line goes.
 
-`codeExpiresAt(subject, text, receivedAt)` (`src/code-expiry.ts`) reads when the
-code stops working from the first 8,000 characters of the subject and the text
-(for HTML-only mail, the HTML's text), with fixed patterns:
+`codeExpiresAt(subject, text, receivedAt)` (`src/extraction/code-expiry.ts`)
+reads when the code stops working from the first 8,000 characters of the subject
+and the text (for HTML-only mail, the HTML's text), with fixed patterns:
 
 - A lifetime, by the sign-in link patterns
   ([sign-in links](sign-in-links.md#in-the-web-client)): "Your code will expire

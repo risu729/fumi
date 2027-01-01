@@ -4,7 +4,7 @@ import {
   cancelStream,
   createDeadline,
   readStreamBytes,
-} from "./shared/bounded-io.ts";
+} from "../shared/bounded-io.ts";
 
 interface PasswordEnvironment {
   MAIL_ARCHIVE: R2Bucket;

@@ -10,10 +10,12 @@ const repair = vi.hoisted(() => ({
   passwords: vi.fn(),
 }));
 vi.mock("../src/processing-jobs.ts", () => ({ repairProcessing: repair.processing }));
-vi.mock("../src/attachment-conversion.ts", () => ({
+vi.mock("../src/extraction/attachment-conversion.ts", () => ({
   repairAttachmentConversions: repair.attachments,
 }));
-vi.mock("../src/attachment-passwords.ts", () => ({ resolveAttachmentPasswords: repair.passwords }));
+vi.mock("../src/extraction/attachment-passwords.ts", () => ({
+  resolveAttachmentPasswords: repair.passwords,
+}));
 vi.mock("../src/content-search.ts", () => ({ repairContentSearch: repair.content }));
 
 const url = "https://mail.example.invalid/api/admin/archive/repair";

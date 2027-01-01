@@ -6,7 +6,7 @@ import {
   isNativeSearchTextMime,
   isNonDocumentMime,
   resolveAttachmentMime,
-} from "../src/attachment-mime.ts";
+} from "../src/extraction/attachment-mime.ts";
 
 describe("attachment-mime", () => {
   it("normalizes aliases, parameters, legacy Office mismatches, and generic extensions", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codeExpiresAt, codeView } from "../src/code-expiry.ts";
+import { codeExpiresAt, codeView } from "../src/extraction/code-expiry.ts";
 
 const RECEIVED = Date.parse("2026-12-11T03:00:00.000Z");
 const MINUTE = 60_000;

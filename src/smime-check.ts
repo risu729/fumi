@@ -11,8 +11,8 @@ import {
   parseCrl,
   pemBlocks,
 } from "./bimi-certificate.ts";
-import { type LinkFetchResult, fetchLinkFile } from "./link-fetch.ts";
-import { checkBimiUrl } from "./link-policy.ts";
+import { type LinkFetchResult, fetchLinkFile } from "./extraction/link-fetch.ts";
+import { checkBimiUrl } from "./extraction/link-policy.ts";
 import { type CrlEntry, type CrlLookup, type SmimeResult, checkSmime } from "./smime.ts";
 import type { SmimeRoot } from "./smime-roots.ts";
 

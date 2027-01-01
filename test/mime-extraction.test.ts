@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { extractArchiveMail, MIME_LIMITS } from "../src/mime-extraction.ts";
+import { extractArchiveMail, MIME_LIMITS } from "../src/extraction/mime-extraction.ts";
 
 const encoder = new TextEncoder();
 const day = "2026-11-11";

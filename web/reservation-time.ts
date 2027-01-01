@@ -1,4 +1,4 @@
-import type { ReservationTime } from "../src/reservation.ts";
+import type { ReservationTime } from "../src/extraction/reservation.ts";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

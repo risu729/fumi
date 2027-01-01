@@ -1663,9 +1663,9 @@ part of the page's own HTML.
   `/api/web/mail/<id>/image/<key>`, where `<key>` is the first 128 bits of the
   address's SHA-256 in hex, for an absolute `http(s)` address (`//host/x` is
   read as https) that has no user name, is not fumi's own host and passes the
-  image policy (`checkImageUrl`, `src/link-policy.ts`: no private or reserved
-  host, fumi's zone, `workers.dev` or port). Words that stop a link, such as
-  `login` or `confirm`, stop no image since 2026-12-24
+  image policy (`checkImageUrl`, `src/extraction/link-policy.ts`: no private or
+  reserved host, fumi's zone, `workers.dev` or port). Words that stop a link,
+  such as `login` or `confirm`, stop no image since 2026-12-24
   ([ADR 0016 amendment](adr/0016-remote-mail-images-through-fumi.md#amendment-2026-12-24)).
   Other addresses go (`none` in CSS). A remote image gets `loading="lazy"`. Of
   two attributes with one name, the first is read and kept, as a browser does.
@@ -1700,8 +1700,8 @@ part of the page's own HTML.
   one read and clean, which is then kept, instead of cleaning once each
   ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 1, so
   a mail with 22 images no longer queues 22 cleans: 3.9 s measured on
-  2026-12-11). The Worker fetches it with `src/link-fetch.ts`: `Accept` for the
-  image types below,
+  2026-12-11). The Worker fetches it with `src/extraction/link-fetch.ts`:
+  `Accept` for the image types below,
   `User-Agent: fumi-image/1 (+https://github.com/risu729/fumi)` and no cookie,
   referrer or other request header, at most 5 redirects, each checked by the
   policy, 10 s and 4 MiB (`MAIL_IMAGE_LIMITS`). It serves the image only when

@@ -51,9 +51,13 @@ run = "cf workers types"
 
 [tasks."build:attachment-parser"]
 description = "Bundle the pinned PDF parser for an isolated, network-disabled Dynamic Worker."
-sources = ["bun.lock", "mise.toml", "src/attachment-conversion-pdf-worker.ts"]
+sources = [
+  "bun.lock",
+  "mise.toml",
+  "src/extraction/attachment-conversion-pdf-worker.ts",
+]
 outputs = [".cloudflare/attachment-parser.js"]
-run = "bun build src/attachment-conversion-pdf-worker.ts --target browser --external cloudflare:workers --drop console --minify --outfile .cloudflare/attachment-parser.js"
+run = "bun build src/extraction/attachment-conversion-pdf-worker.ts --target browser --external cloudflare:workers --drop console --minify --outfile .cloudflare/attachment-parser.js"
 
 [tasks."build:attachment-fixtures"]
 description = "Generate bounded synthetic encrypted PDF fixtures with ephemeral test keys."

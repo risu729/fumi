@@ -7,9 +7,9 @@
  * Only the row's status leaves this module: the preview and the code never enter
  * Workflow step state or logs.
  */
-import { codeExpiresAt } from "./code-expiry.ts";
-import { DEFAULT_LIFETIME_MINUTES } from "./expiry.ts";
-import { htmlToText } from "./html-text.ts";
+import { codeExpiresAt } from "./extraction/code-expiry.ts";
+import { DEFAULT_LIFETIME_MINUTES } from "./extraction/expiry.ts";
+import { htmlToText } from "./extraction/html-text.ts";
 import { objectPrefix } from "./shared/object-prefix.ts";
 import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
 import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
@@ -17,7 +17,7 @@ import {
   extractVerificationCode,
   VERIFICATION_CODE_BODY_CHARACTERS,
   VERIFICATION_CODE_VERSION,
-} from "./verification-code.ts";
+} from "./extraction/verification-code.ts";
 
 interface PreviewEnvironment {
   MAIL_CATALOG: D1Database;

@@ -4,8 +4,8 @@ import { repairProcessing } from "./processing-jobs.ts";
 import {
   repairAttachmentConversions,
   type AttachmentConversionEnvironment,
-} from "./attachment-conversion.ts";
-import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
+} from "./extraction/attachment-conversion.ts";
+import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
 import { repairContentSearch } from "./content-search.ts";
 
 export interface ArchiveRepairEnvironment extends AttachmentConversionEnvironment {

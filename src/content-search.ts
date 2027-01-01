@@ -4,12 +4,12 @@ import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./shared/mail-
 import { MailReadError } from "./shared/mail-read-error.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { pairBoundary, truncateCodeUnits } from "./shared/utf16.ts";
-import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
+import { conversionPartId, DOWNLOAD_PART_BASE } from "./extraction/conversion-part.ts";
 import {
   isNativeSearchTextMime,
   isNonDocumentMime,
   resolveAttachmentMime,
-} from "./attachment-mime.ts";
+} from "./extraction/attachment-mime.ts";
 import {
   BODY_SEARCH_CHARACTERS,
   chunks,

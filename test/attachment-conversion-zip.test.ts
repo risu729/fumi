@@ -4,8 +4,8 @@ import {
   Uint8ArrayWriter,
   ZipWriter,
 } from "@zip.js/zip.js/lib/zip-core-custom.js";
-import { unlockZip } from "../src/attachment-conversion-zip.ts";
-import { redactCandidates } from "../src/attachment-conversion-io.ts";
+import { unlockZip } from "../src/extraction/attachment-conversion-zip.ts";
+import { redactCandidates } from "../src/extraction/attachment-conversion-io.ts";
 
 const text = new TextEncoder().encode("Synthetic encrypted invoice: 12,345 yen.");
 async function archive(options: { zipCrypto?: boolean; password?: string; level?: number } = {}) {

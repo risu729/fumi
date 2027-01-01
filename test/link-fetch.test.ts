@@ -4,7 +4,7 @@ import {
   fetchLinkFile,
   LINK_FETCH_LIMITS,
   mediaTypeEssence,
-} from "../src/link-fetch.ts";
+} from "../src/extraction/link-fetch.ts";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 

@@ -3,7 +3,7 @@
 // says decides who gets an answer without the owner: its addresses only fill the fields.
 import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
-import { htmlToText } from "./html-text.ts";
+import { htmlToText } from "./extraction/html-text.ts";
 import { mailAddress } from "./shared/mail-address.ts";
 import { readMailSender, resolveMailRawKey } from "./mail-read.ts";
 import { inboundMessageId, type MailReadEnvironment, SENT_ID } from "./shared/mail-record.ts";

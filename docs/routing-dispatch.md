@@ -1247,12 +1247,12 @@ such mail the text a reader of its HTML sees, as the
 `text` (an owner that needs the field would refuse such an offer for good).
 
 - **What is granted.** For mail without a text part, `text` is `htmlToText`
-  (`src/html-text.ts`) of the stored HTML part. The part is read only as the
-  MIME manifest describes it (no text part, the same key, at most 512 KiB, the
-  same length and SHA-256) and the text must fit the 16 KiB of any granted text.
-  Mail with a text part keeps using it, even one over 16 KiB. An empty
-  text/plain part counts as none: the MIME parser drops it, so such mail is
-  granted its HTML's text.
+  (`src/extraction/html-text.ts`) of the stored HTML part. The part is read only
+  as the MIME manifest describes it (no text part, the same key, at most 512
+  KiB, the same length and SHA-256) and the text must fit the 16 KiB of any
+  granted text. Mail with a text part keeps using it, even one over 16 KiB. An
+  empty text/plain part counts as none: the MIME parser drops it, so such mail
+  is granted its HTML's text.
 - **Ingress.** The [ingress offer](#owner-offers-at-ingress) converts the HTML
   part it decodes from the original the same way, with the same 512 KiB and 16
   KiB bounds, so the extracted pass offers the same body under the shared
@@ -1316,11 +1316,11 @@ fields that a notification destination is never granted, and an
   [ADR 0014 amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md#amendment-2026-12-30-mail-whose-subject-names-a-code-that-is-not-found-owner)):
   the code can be a picture, as in
   `ANAマイレージクラブ-ワンタイムパスワード通知`. `subjectNamesCode`
-  (`src/verification-code.ts`) decides, for every owner granted `signIn` alike.
-  The body does not count, an SMS has no subject, and a mail with no text and no
-  HTML part, or whose stored parts are missing, is declined as before. As for
-  any offer, a failing owner or a `text` that cannot be granted (over 16 KiB) is
-  an [owner failure](#owner-failures).
+  (`src/extraction/verification-code.ts`) decides, for every owner granted
+  `signIn` alike. The body does not count, an SMS has no subject, and a mail
+  with no text and no HTML part, or whose stored parts are missing, is declined
+  as before. As for any offer, a failing owner or a `text` that cannot be
+  granted (over 16 KiB) is an [owner failure](#owner-failures).
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt
   (`handled`, `not_applicable`, `rejected`, `dead`), or any receipt saved once

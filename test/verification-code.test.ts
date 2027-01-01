@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { htmlToText } from "../src/html-text.ts";
+import { htmlToText } from "../src/extraction/html-text.ts";
 import {
   extractVerificationCode,
   subjectNamesCode,
   VERIFICATION_CODE_BODY_CHARACTERS,
-} from "../src/verification-code.ts";
+} from "../src/extraction/verification-code.ts";
 
 // Synthetic texts in the shapes seen in live mail and SMS (2026-11-11 to 2026-12-11).
 const code = (subject: string, body: string) => extractVerificationCode(subject, body);
