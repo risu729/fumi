@@ -1423,10 +1423,10 @@ from. The owner asked for the DKIM results with the rest (2026-12-11 15:03 UTC:
 "the results of DKIM and the like too"), and chose Cloudflare's verdict over a
 check of fumi's own when offered both (15:19 UTC: "can't we just trust
 Cloudflare?"), and asked for the same in the MCP read results (15:33 UTC). No
-field is stored: `readMailAuth` (`src/mail-auth.ts`) reads the first 64 KiB of
-the original when the sender details or `read_email` (`full` and `metadata`, as
-`authentication`, beside the receipt's `envelope_from`) are read. Since
-2026-12-12 the same field, read the same way, also gives owners'
+field is stored: `readMailAuth` (`src/security/mail-auth.ts`) reads the first 64
+KiB of the original when the sender details or `read_email` (`full` and
+`metadata`, as `authentication`, beside the receipt's `envelope_from`) are read.
+Since 2026-12-12 the same field, read the same way, also gives owners'
 `authenticatedDomain` and the list's sign-in links
 ([sender authentication](dkim.md),
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of

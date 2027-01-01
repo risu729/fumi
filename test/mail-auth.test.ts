@@ -7,7 +7,7 @@ import {
   parseAuthenticationResults,
   readMailAuth,
   receivedServer,
-} from "../src/mail-auth.ts";
+} from "../src/security/mail-auth.ts";
 import { readMail, readMailSender } from "../src/mail-read.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";

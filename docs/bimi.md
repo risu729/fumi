@@ -5,10 +5,10 @@ Decision: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) (owner,
 
 ## Status
 
-- Implemented: the check of each live mail on arrival (`src/bimi.ts`, the
-  Workflow step `check-bimi-v1`), the per-mail record in D1, the scheduled pass
-  that retries temporary failures and checks live mail received before the check
-  started, and what shows it (below).
+- Implemented: the check of each live mail on arrival (`src/security/bimi.ts`,
+  the Workflow step `check-bimi-v1`), the per-mail record in D1, the scheduled
+  pass that retries temporary failures and checks live mail received before the
+  check started, and what shows it (below).
 
 ## The check
 
@@ -20,12 +20,12 @@ mail. Each step below that fails ends the check with the reason in
 | --- | --- | --- |
 | Mail Gmail forwarded to fumi | the receipt's `forward.reason` | `forwarded` |
 | Cloudflare's `Authentication-Results`, found by position as [web client: authentication](web-client.md#authentication) finds it | the first 64 KiB of the original | `no_authentication` |
-| Exactly one `From` field with exactly one mailbox, on the raw bytes (`singleFromDomain` in `src/dkim.ts`) | the same bytes | `from_unusable` |
+| Exactly one `From` field with exactly one mailbox, on the raw bytes (`singleFromDomain` in `src/security/dkim.ts`) | the same bytes | `from_unusable` |
 | `dmarc=pass` with `header.from` equal to that domain | Cloudflare's field | `dmarc_not_pass` |
-| DMARC enforced under RFC 9989 (`dmarcFacts` in `src/bimi-dns.ts`) | `_dmarc` TXT records up the tree, at most 8 names, never the TLD alone | `dmarc_not_enforced` |
+| DMARC enforced under RFC 9989 (`dmarcFacts` in `src/security/bimi-dns.ts`) | `_dmarc` TXT records up the tree, at most 8 names, never the TLD alone | `dmarc_not_enforced` |
 | A `dkim=pass` or `spf=pass` whose domain is under the From domain's organizational domain | Cloudflare's field | `not_aligned` |
 | The record at `default._bimi.<From domain>`, else at the organizational domain (`discoverBimi`) | TXT | `no_record`, `declined`, `ambiguous_record` |
-| With `a=`: the certificate (`checkMarkCertificate` in `src/bimi-certificate.ts`) and its revocation lists (`checkRevocation`) | the PEM, the CRLs | `certificate_revoked`; any other failure goes on to `l=` |
+| With `a=`: the certificate (`checkMarkCertificate` in `src/security/bimi-certificate.ts`) and its revocation lists (`checkRevocation`) | the PEM, the CRLs | `certificate_revoked`; any other failure goes on to `l=` |
 | The logo: the certificate's, else the record's `l=` | the SVG | `no_logo`, `logo_unavailable`, `logo_not_svg`, `logo_not_tiny_ps`, `logo_unsafe`, `logo_too_complex`, `logo_render` |
 
 A logo that shows gives `vmc`, `cmc` or `self_asserted`. A DNS lookup or fetch
@@ -45,18 +45,18 @@ mail, also when the domain's result is cached, so a domain that drops to
   when that policy and the organizational domain's own `p` are `quarantine` or
   `reject`, neither record has `t=y`, and neither has a legacy `pct` below 100.
 - **Certificate.** A path of at most four certificates to one of the roots
-  pinned in `src/bimi-roots.ts` (DigiCert, GlobalSign, SSL.com RSA and ECC, from
-  the BIMI Group's list of 2026-12-12; a test checks each SHA-256 against its
-  PEM). The PEM may leave the root out. Every certificate in the path is inside
-  its validity period; the CAs have `cA` true, their path length and
-  `keyCertSign`; the leaf is not a CA; signatures are RSA (2,048 to 8,192 bits)
-  or ECDSA P-256/P-384, with SHA-256 or SHA-384; the leaf and its issuing CA
-  carry the BIMI usage `1.3.6.1.5.5.7.3.31`; no unknown critical extension; the
-  mark type `Registered Mark` or `Government Mark` (VMC, without the CMC pilot
-  extension) or `Prior Use Mark` or `Modified Registered Mark` (CMC); a DNS name
-  equal to the From domain, the record's domain, the organizational domain or
-  `default._bimi.` before one of them; embedded SCTs present (not verified). The
-  logo is the logotype extension's `subjectLogo` (RFC 3709), a
+  pinned in `src/security/bimi-roots.ts` (DigiCert, GlobalSign, SSL.com RSA and
+  ECC, from the BIMI Group's list of 2026-12-12; a test checks each SHA-256
+  against its PEM). The PEM may leave the root out. Every certificate in the
+  path is inside its validity period; the CAs have `cA` true, their path length
+  and `keyCertSign`; the leaf is not a CA; signatures are RSA (2,048 to 8,192
+  bits) or ECDSA P-256/P-384, with SHA-256 or SHA-384; the leaf and its issuing
+  CA carry the BIMI usage `1.3.6.1.5.5.7.3.31`; no unknown critical extension;
+  the mark type `Registered Mark` or `Government Mark` (VMC, without the CMC
+  pilot extension) or `Prior Use Mark` or `Modified Registered Mark` (CMC); a
+  DNS name equal to the From domain, the record's domain, the organizational
+  domain or `default._bimi.` before one of them; embedded SCTs present (not
+  verified). The logo is the logotype extension's `subjectLogo` (RFC 3709), a
   `data:image/svg+xml;base64,` URI, gunzipped to at most 32 KiB, whose SHA-1 or
   SHA-256 hashes must all match.
 - **Revocation.** The leaf and each CA below the root against the CRLs their
@@ -70,26 +70,26 @@ mail, also when the domain's result is cached, so a domain that drops to
   or is past its `nextUpdate`, makes the revocation `unchecked`; the logo still
   shows. A CRL that failed for now keeps the domain's result for 10 minutes
   instead of a day.
-- **Logo.** `checkTinyPs` (`src/bimi-logo.ts`) reads the SVG with fumi's own
-  strict XML reader: no DTD, entity other than the predefined and numeric ones,
-  processing instruction (the XML declaration aside) or CDATA; a `svg` root in
-  the SVG namespace with `baseProfile="tiny-ps"` and a `title`. `script`,
-  `foreignObject`, `image`, animation, `style`, `a` and event attributes reject
-  the logo; other unknown elements and attributes are dropped, and so is any
-  address other than `#id` (the attribute is dropped, the logo kept); `xmlns` is
-  kept on the root only. A logo that would draw more than 2,000 elements with
-  every `use` expanded, or has a `use` that refers to itself, gives
-  `logo_too_complex`. The checked tree is written out again and drawn by
-  `@resvg/resvg-wasm` into a PNG whose longer side is 256 px (a square logo
-  gives 256 × 256), stored in `bimi_logos` by its SHA-256. No font is loaded, so
-  `text` is not drawn.
+- **Logo.** `checkTinyPs` (`src/security/bimi-logo.ts`) reads the SVG with
+  fumi's own strict XML reader: no DTD, entity other than the predefined and
+  numeric ones, processing instruction (the XML declaration aside) or CDATA; a
+  `svg` root in the SVG namespace with `baseProfile="tiny-ps"` and a `title`.
+  `script`, `foreignObject`, `image`, animation, `style`, `a` and event
+  attributes reject the logo; other unknown elements and attributes are dropped,
+  and so is any address other than `#id` (the attribute is dropped, the logo
+  kept); `xmlns` is kept on the root only. A logo that would draw more than
+  2,000 elements with every `use` expanded, or has a `use` that refers to
+  itself, gives `logo_too_complex`. The checked tree is written out again and
+  drawn by `@resvg/resvg-wasm` into a PNG whose longer side is 256 px (a square
+  logo gives 256 × 256), stored in `bimi_logos` by its SHA-256. No font is
+  loaded, so `text` is not drawn.
 - **Fetching.** `fetchLinkFile` with `checkBimiUrl`
   (`src/extraction/link-policy.ts`): the link policy's destination rules without
   its action-word rule, `https` only (`http` for CRLs), no user name; at most 5
   redirects each checked, 10 seconds, 64 KiB of PEM, 32 KiB of SVG, 1 MiB of
   CRL, and all of one domain's fetches within 40 seconds;
   `User-Agent: fumi-bimi/1 (+https://github.com/risu729/fumi)`. DNS through the
-  DNS over HTTPS resolver of `src/dkim.ts`.
+  DNS over HTTPS resolver of `src/security/dkim.ts`.
 - **Caches.** One From domain's DNS and fetch results are kept in `bimi_domains`
   for 24 hours; a check that failed is kept as `check_failed` for 10 minutes, so
   later mail of that domain waits for the retry instead of fetching again.
@@ -128,8 +128,8 @@ is set and the pass stops looking for them. The log has `mail_bimi` with
 
 ## Showing it
 
-`src/bimi-view.ts` reads the records; it never loads the certificate or SVG
-code.
+`src/security/bimi-view.ts` reads the records; it never loads the certificate or
+SVG code.
 
 - **Logo route.** `/api/web/bimi/<sha256>.png` serves a logo from `bimi_logos`
   under `mail:read`, only to an image request of fumi's own pages

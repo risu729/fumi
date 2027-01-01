@@ -17,8 +17,8 @@
  * `authenticatedDomain` that will be offered the source. Nothing here is logged: codes
  * and links are secrets.
  */
-import { senderAuthentication } from "./dkim.ts";
-import type { SenderAuthentication } from "./dkim.ts";
+import { senderAuthentication } from "./security/dkim.ts";
+import type { SenderAuthentication } from "./security/dkim.ts";
 import { htmlToText } from "./extraction/html-text.ts";
 import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "./extraction/sign-in-link.ts";
 import type { SignInLink } from "./extraction/sign-in-link.ts";

@@ -5,8 +5,8 @@ import {
   parseBimiRecord,
   parseDmarcRecord,
   walkNames,
-} from "../src/bimi-dns.ts";
-import type { ResolveTxt } from "../src/dkim.ts";
+} from "../src/security/bimi-dns.ts";
+import type { ResolveTxt } from "../src/security/dkim.ts";
 
 function resolver(records: Record<string, string[]>, failing: string[] = []): ResolveTxt {
   return async (name) => {

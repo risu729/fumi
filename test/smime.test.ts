@@ -2,16 +2,21 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import PostalMime from "postal-mime";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type CrlLookup, checkSmime, contentType } from "../src/smime.ts";
+import { type CrlLookup, checkSmime, contentType } from "../src/security/smime.ts";
 import {
   type SmimeRuntime,
   SMIME_USER_AGENT,
   checkMailSmime,
   readSmimeCrl,
   repairMailSmime,
-} from "../src/smime-check.ts";
-import { basicConstraints, parseCertificate, parseCrl, readCrl } from "../src/bimi-certificate.ts";
-import { SMIME_ROOTS } from "../src/smime-roots.ts";
+} from "../src/security/smime-check.ts";
+import {
+  basicConstraints,
+  parseCertificate,
+  parseCrl,
+  readCrl,
+} from "../src/security/bimi-certificate.ts";
+import { SMIME_ROOTS } from "../src/security/smime-roots.ts";
 import {
   type Authority,
   BODY,

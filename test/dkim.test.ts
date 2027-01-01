@@ -7,7 +7,7 @@ import {
   senderAuthentication,
   singleMailboxDomain,
   txtData,
-} from "../src/dkim.ts";
+} from "../src/security/dkim.ts";
 
 // Synthetic headers only (example.com, football.example.com). Cloudflare's block is
 // written the way its MX writes it on live mail (2026-12-12): its `Received`, an ARC set,

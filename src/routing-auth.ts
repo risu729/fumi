@@ -1,10 +1,10 @@
 // The `authDomain` rule input (ADR 0017 item 9): the From domain when Cloudflare's
 // verdict at receipt authenticates it, read by the same function as owners'
-// `authenticatedDomain` (src/dkim.ts), so rules and owners agree. Empty when it does not.
+// `authenticatedDomain` (src/security/dkim.ts), so rules and owners agree. Empty when it does not.
 // An SMS has none. Each original is read once; the result is kept in
 // `routing_auth_domains` (migration 0049) for its bytes, with the DMARC result and spam
 // score Cloudflare recorded (ADR 0021 decision 1, migration 0053).
-import { senderSignals } from "./dkim.ts";
+import { senderSignals } from "./security/dkim.ts";
 import { routedOriginal } from "./sign-in-offer.ts";
 
 export interface RoutingAuthEnvironment {

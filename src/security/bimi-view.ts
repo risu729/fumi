@@ -1,11 +1,11 @@
 // What fumi shows of a mail's BIMI check (ADR 0018 decisions 4 and 5, docs/bimi.md): the
 // logo route, and the record of one mail as the web client and `read_email` show it. The
-// check itself is src/bimi.ts; this module reads its tables only, so the web client never
+// check itself is src/security/bimi.ts; this module reads its tables only, so the web client never
 // loads the certificate or SVG code.
 
-import { HttpError } from "./shared/auth.ts";
+import { HttpError } from "../shared/auth.ts";
 import type { CertificateSummary } from "./bimi-certificate.ts";
-import type { MailBimi } from "./shared/mail-facts.ts";
+import type { MailBimi } from "../shared/mail-facts.ts";
 
 /** `/api/web/bimi/<sha256>.png`: a logo drawn by the check, by its PNG's SHA-256. */
 export const BIMI_LOGO_ROUTE = /^\/api\/web\/bimi\/([0-9a-f]{64})\.png$/;

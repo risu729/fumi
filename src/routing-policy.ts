@@ -78,7 +78,7 @@ const senderNoteSchema = v.pipe(
           !code.startsWith("note_"),
       ) &&
       (note.ignore.length === 0 || note.field === "authDomain") &&
-      // `authDomain` is lowercase punycode (src/dkim.ts): anything else never matches.
+      // `authDomain` is lowercase punycode (src/security/dkim.ts): anything else never matches.
       (note.field !== "authDomain" || /^[a-z0-9.-]+$/.test(note.value)) &&
       (note.expiresAt === undefined || v.is(routingInstantSchema, note.expiresAt)),
   ),

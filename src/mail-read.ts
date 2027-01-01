@@ -13,7 +13,7 @@ import {
   readVerified,
 } from "./extraction/attachment-conversion-io.ts";
 import { htmlToText } from "./extraction/html-text.ts";
-import { senderAuthentication } from "./dkim.ts";
+import { senderAuthentication } from "./security/dkim.ts";
 import {
   extractReservations,
   mayStateReservations,
@@ -21,9 +21,14 @@ import {
   type Reservation,
 } from "./extraction/reservation.ts";
 import { imageType } from "./mail-image.ts";
-import { type MailAuth, readMailAuth } from "./mail-auth.ts";
-import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
-import { isSmimeSignature, readMailSmime, smimeForMcp, smimeSignatureSql } from "./smime-view.ts";
+import { type MailAuth, readMailAuth } from "./security/mail-auth.ts";
+import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./security/bimi-view.ts";
+import {
+  isSmimeSignature,
+  readMailSmime,
+  smimeForMcp,
+  smimeSignatureSql,
+} from "./security/smime-view.ts";
 import { labelled, mailOutcome, type RoutingRecord } from "./mail-outcome.ts";
 import {
   searchStates,

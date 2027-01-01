@@ -4,8 +4,8 @@ import {
   checkRevocation,
   pemBlocks,
   readCrl,
-} from "../src/bimi-certificate.ts";
-import { BIMI_ROOTS } from "../src/bimi-roots.ts";
+} from "../src/security/bimi-certificate.ts";
+import { BIMI_ROOTS } from "../src/security/bimi-roots.ts";
 import {
   NOW,
   TINY_PS_LOGO,

@@ -17,8 +17,8 @@
  * Only the row's status leaves this module: links never enter Workflow step state or
  * logs.
  */
-import { senderAuthentication } from "./dkim.ts";
-import type { SenderAuthentication } from "./dkim.ts";
+import { senderAuthentication } from "./security/dkim.ts";
+import type { SenderAuthentication } from "./security/dkim.ts";
 import { htmlToText } from "./extraction/html-text.ts";
 import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "./extraction/link-expiry.ts";
 import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";

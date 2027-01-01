@@ -1,4 +1,4 @@
-// Writes src/smime-roots.ts from CCADB's report of the CAs in Mozilla's root store (ADR
+// Writes src/security/smime-roots.ts from CCADB's report of the CAs in Mozilla's root store (ADR
 // 0024): every root with the Email trust bit, with its SHA-256 and its "Distrust for
 // S/MIME After" date. `--check` writes nothing; when the file differs from the report it
 // prints the roots that changed and exits 3, for the monthly workflow.
@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 
 const REPORT = "https://ccadb.my.salesforce-sites.com/mozilla/IncludedCACertificateReportPEMCSV";
-const OUTPUT = new URL("../src/smime-roots.ts", import.meta.url);
+const OUTPUT = new URL("../src/security/smime-roots.ts", import.meta.url);
 
 /** RFC 4180 CSV, quoted fields may hold line breaks. */
 function parseCsv(text) {
@@ -146,11 +146,13 @@ if (process.argv.includes("--check")) {
         );
     }
     console.log(lines.length ? lines.join("\n") : "- The file's text differs (no root changed).");
-    console.error("src/smime-roots.ts differs from Mozilla's root store: run mise run smime:roots");
+    console.error(
+      "src/security/smime-roots.ts differs from Mozilla's root store: run mise run smime:roots",
+    );
     process.exit(3);
   }
-  console.log("src/smime-roots.ts matches Mozilla's root store");
+  console.log("src/security/smime-roots.ts matches Mozilla's root store");
 } else {
   await writeFile(OUTPUT, generated);
-  console.log("wrote src/smime-roots.ts");
+  console.log("wrote src/security/smime-roots.ts");
 }

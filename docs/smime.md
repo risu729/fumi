@@ -6,10 +6,10 @@ Decision: [ADR 0024](adr/0024-verify-smime-signatures.md) (owner, 2026-12-12
 ## Status
 
 - Implemented: the check of each mail with a PKCS #7 signature part on arrival
-  (`src/smime.ts`, `src/smime-check.ts`, the Workflow step `check-smime-v1`),
-  the per-mail record in D1, the scheduled pass that retries temporary failures
-  and checks live and imported mail received before the check started, the roots
-  file and its monthly check.
+  (`src/security/smime.ts`, `src/security/smime-check.ts`, the Workflow step
+  `check-smime-v1`), the per-mail record in D1, the scheduled pass that retries
+  temporary failures and checks live and imported mail received before the check
+  started, the roots file and its monthly check.
 - Implemented: what shows it (below): the S/MIME row under "How it arrived",
   `smime` in `read_email`, and the signature part left out of the attachments.
 
@@ -37,7 +37,7 @@ the check with its result:
 | The signature over the signed attributes with the signer's key: RSA PKCS #1 v1.5 or PSS (2,048 to 8,192 bits), ECDSA P-256 or P-384 | `bad_signature` |
 | A path to a root (below) | `untrusted`, `expired`, `weak_algorithm` |
 | Revocation (below) | `revoked` |
-| The single `From` mailbox (`singleFromMailbox` in `src/dkim.ts`, first 256 KiB) among the signer's addresses | `address_mismatch` |
+| The single `From` mailbox (`singleFromMailbox` in `src/security/dkim.ts`, first 256 KiB) among the signer's addresses | `address_mismatch` |
 
 All passed gives `signed`. Any unexpected error gives `bad_structure`; a read of
 the original or a CRL that fails for now gives `check_failed` (below).
@@ -53,22 +53,22 @@ the original or a CRL that fails for now gives `check_failed` (below).
   the boundary, optionally `--`, then optional spaces or tabs, as postal-mime
   reads it. A test runs both on the same mail.
 - **Path.** From the signer through the signature's other certificates (in any
-  order, self-issued ones left out) to one of the roots in `src/smime-roots.ts`,
-  depth first, trying each candidate issuer (each pair verified once), at most 5
-  certificates; the first path that passes counts. Every certificate in the path
-  and the root is inside its validity period at receipt
-  (`archive_sources.received_at`), not at the check. Certificate signatures are
-  RSA, RSA-PSS or ECDSA with SHA-256, SHA-384 or SHA-512 (SHA-1 and MD5 give
-  `weak_algorithm`). No unknown critical extension. The signer is not a CA, has
-  the `emailProtection` extended key usage and may sign (`digitalSignature` or
-  `nonRepudiation`, or no key usage). Each CA has `cA` true, `keyCertSign`, its
-  path length (the root's too), and, when it has an extended key usage,
-  `emailProtection` or `anyExtendedKeyUsage`. The signer's addresses are within
-  each CA's and the root's `rfc822Name` name constraints. A root with a
-  "Distrust for S/MIME After" date trusts only signers whose `notBefore` is not
-  later than that date.
-- **Roots.** `src/smime-roots.ts` holds the roots of Mozilla's root store with
-  the Email trust bit, from CCADB's report
+  order, self-issued ones left out) to one of the roots in
+  `src/security/smime-roots.ts`, depth first, trying each candidate issuer (each
+  pair verified once), at most 5 certificates; the first path that passes
+  counts. Every certificate in the path and the root is inside its validity
+  period at receipt (`archive_sources.received_at`), not at the check.
+  Certificate signatures are RSA, RSA-PSS or ECDSA with SHA-256, SHA-384 or
+  SHA-512 (SHA-1 and MD5 give `weak_algorithm`). No unknown critical extension.
+  The signer is not a CA, has the `emailProtection` extended key usage and may
+  sign (`digitalSignature` or `nonRepudiation`, or no key usage). Each CA has
+  `cA` true, `keyCertSign`, its path length (the root's too), and, when it has
+  an extended key usage, `emailProtection` or `anyExtendedKeyUsage`. The
+  signer's addresses are within each CA's and the root's `rfc822Name` name
+  constraints. A root with a "Distrust for S/MIME After" date trusts only
+  signers whose `notBefore` is not later than that date.
+- **Roots.** `src/security/smime-roots.ts` holds the roots of Mozilla's root
+  store with the Email trust bit, from CCADB's report
   (`IncludedCACertificateReportPEMCSV`), with each one's SHA-256 (checked
   against the DER by the script and by a test) and distrust date.
   `mise run smime:roots` writes it again. The workflow `S/MIME roots` runs
@@ -142,9 +142,9 @@ reads every complete extraction's `attachments_json` to find signed mail (about
 
 ## Showing it
 
-`src/smime-view.ts` reads `mail_smime`; it never loads the certificate code. A
-mail whose check still fails for now, was not checked yet, or is `not_signed`
-shows nothing.
+`src/security/smime-view.ts` reads `mail_smime`; it never loads the certificate
+code. A mail whose check still fails for now, was not checked yet, or is
+`not_signed` shows nothing.
 
 - **Details.** "How it arrived" (the mail page's details) ends with an S/MIME
   row (`MailSender.smime`), below BIMI, for live and imported mail: "Body signed
