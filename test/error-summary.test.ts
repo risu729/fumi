@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../src/error-summary.ts";
-import { HttpError } from "../src/auth.ts";
+import {
+  formatSafeError,
+  safeErrorSummary,
+  safeRawKeyContext,
+} from "../src/shared/error-summary.ts";
+import { HttpError } from "../src/shared/auth.ts";
 
 describe("safeErrorSummary", () => {
   it("strips sensitive message text while keeping errorName, code, httpStatus, and sanitized frames", () => {

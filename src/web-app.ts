@@ -2,7 +2,7 @@
 // JWT before it imports this module, so the email, queue, cron and Workflow handlers
 // never load the UI code.
 import start from "@tanstack/react-start/server-entry";
-import { HttpError } from "./auth.ts";
+import { HttpError } from "./shared/auth.ts";
 import {
   type RemoteImages,
   SHOWN_IMAGE,
@@ -37,10 +37,10 @@ import {
   readMailInline,
   readMailPdf,
 } from "./mail-read.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailLiveEnvironment } from "./mail-live.ts";
-import type { MailReadEnvironment } from "./mail-record.ts";
+import type { MailReadEnvironment } from "./shared/mail-record.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";
 import { webPush, type WebPushEnvironment } from "./web-push.ts";

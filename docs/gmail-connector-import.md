@@ -11,6 +11,6 @@ Takeout superseded them
 ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)).
 
 Historical Gmail originals imported before retirement remain in `MAIL_ARCHIVE`
-and `gmail_messages` (parsed by `src/gmail-provenance.ts`). For ongoing
+and `gmail_messages` (parsed by `src/catalog/gmail-provenance.ts`). For ongoing
 historical Gmail imports, see
 [historical Gmail import](gmail-import.md#google-takeout-transport).

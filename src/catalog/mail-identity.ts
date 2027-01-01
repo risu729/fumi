@@ -1,6 +1,6 @@
 import { addressParser } from "postal-mime";
 import type { Address } from "postal-mime";
-import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
+import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 
 /**
  * Header-only identity of one original and its copy group (ADR 0004). The same mail

@@ -4,13 +4,13 @@
 import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
 import { htmlToText } from "./html-text.ts";
-import { mailAddress } from "./mail-address.ts";
+import { mailAddress } from "./shared/mail-address.ts";
 import { readMailSender, resolveMailRawKey } from "./mail-read.ts";
-import { inboundMessageId, type MailReadEnvironment, SENT_ID } from "./mail-record.ts";
-import { MailReadError } from "./mail-read-error.ts";
+import { inboundMessageId, type MailReadEnvironment, SENT_ID } from "./shared/mail-record.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
 import type { MailLiveEnvironment } from "./mail-live.ts";
 import { forwardSubject, replySubject } from "./outbound-compose.ts";
-import { controlFree, truncateBytes } from "./plain-text.ts";
+import { controlFree, truncateBytes } from "./shared/plain-text.ts";
 import {
   cancelScheduledSend,
   dispatchUndoable,
@@ -41,7 +41,7 @@ import {
   uploadFile,
 } from "./outbound.ts";
 import { OutboundError } from "./outbound-error.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { whyHeld } from "./send-push.ts";
 import type {
   DraftRevision,

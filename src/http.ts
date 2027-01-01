@@ -1,9 +1,9 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
-import { apiOrigin, authenticate, HttpError } from "./auth.ts";
+import { apiOrigin, authenticate, HttpError } from "./shared/auth.ts";
 import { handleMailResource, handleMcp } from "./mcp.ts";
 import { readAttachmentConversion } from "./mail-read.ts";
-import { MailReadError } from "./mail-read-error.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
@@ -11,9 +11,9 @@ import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./attachment-dow
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
-import type { MailPrincipal } from "./principal.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
 import { MAIL_LIVE_PATH, notifyMailLive, notifyMailLiveLater, openMailLive } from "./mail-live.ts";
-import { safeErrorSummary } from "./error-summary.ts";
+import { safeErrorSummary } from "./shared/error-summary.ts";
 
 type App = { Bindings: Env };
 // Only a route that lists accessJwt can read c.var.principal: without it the route does

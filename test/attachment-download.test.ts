@@ -9,7 +9,7 @@ import {
 } from "../src/attachment-download.ts";
 import { handleHttp } from "../src/http.ts";
 import { handleMcp, type McpEnvironment } from "../src/mcp.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const origin = "https://mail.example.invalid";
 const reader: MailPrincipal = {

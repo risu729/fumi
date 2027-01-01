@@ -2,9 +2,9 @@ import { env as runtimeEnv } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { pstConfig, runPstChunk, startPstRun } from "../src/pst-import.ts";
-import { repairMailIdentity } from "../src/mail-identity.ts";
+import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
 import { readMail, readMailThread, searchMail } from "../src/mail-read.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const workflow = {
   createBatch: vi

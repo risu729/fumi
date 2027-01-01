@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { BoundedReadError, cancelStream, createDeadline, readStreamBytes } from "./bounded-io.ts";
+import {
+  BoundedReadError,
+  cancelStream,
+  createDeadline,
+  readStreamBytes,
+} from "./shared/bounded-io.ts";
 
 interface PasswordEnvironment {
   MAIL_ARCHIVE: R2Bucket;

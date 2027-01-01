@@ -1,6 +1,6 @@
 import * as v from "valibot";
-import { sha256Hex } from "./model-request.ts";
-import type { MailPrincipal } from "./principal.ts";
+import { sha256Hex } from "./shared/model-request.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
 import {
   listPolicies,
   policyJson,

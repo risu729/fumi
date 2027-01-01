@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
-import { MAIL_SCOPES } from "../src/principal.ts";
+import { MAIL_SCOPES } from "../src/shared/principal.ts";
 
 // The order of the checks in src/http.ts is part of the contract: unknown path under the
 // API's own paths, then origin, then Access JWT and grant, then the route's own method and

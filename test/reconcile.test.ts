@@ -1,10 +1,18 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { commitPage, readCheckpoint } from "../src/catalog.ts";
-import { indexArchiveSource, MAX_RECEIPT_BYTES, reconcileArchive } from "../src/reconcile.ts";
-import type { SourceObservation } from "../src/catalog.ts";
-import { canonicalReceipt, parseReceipt, type ArchiveReceipt } from "../src/receipt-schema.ts";
+import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
+import {
+  indexArchiveSource,
+  MAX_RECEIPT_BYTES,
+  reconcileArchive,
+} from "../src/catalog/reconcile.ts";
+import type { SourceObservation } from "../src/catalog/catalog.ts";
+import {
+  canonicalReceipt,
+  parseReceipt,
+  type ArchiveReceipt,
+} from "../src/catalog/receipt-schema.ts";
 
 const day = "2026-11-08";
 const receivedAt = `${day}T00:00:00.000Z`;

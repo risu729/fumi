@@ -11,8 +11,8 @@ import {
   TAKEOUT_CHUNK_ENTRIES,
   type TakeoutConfig,
 } from "../src/gmail-takeout-import.ts";
-import { parseGmailProvenance } from "../src/gmail-provenance.ts";
-import { reconcileArchive } from "../src/reconcile.ts";
+import { parseGmailProvenance } from "../src/catalog/gmail-provenance.ts";
+import { reconcileArchive } from "../src/catalog/reconcile.ts";
 import { GmailImportError } from "../src/gmail-archive-store.ts";
 import { TAKEOUT_BUFFER_BYTES } from "../src/gmail-takeout-mbox.ts";
 import { takeoutStepError } from "../src/gmail-takeout-workflow.ts";

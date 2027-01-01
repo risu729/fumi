@@ -9,7 +9,7 @@ import {
   receivedServer,
 } from "../src/mail-auth.ts";
 import { readMail, readMailSender } from "../src/mail-read.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };

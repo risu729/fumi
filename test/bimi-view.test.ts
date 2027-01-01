@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bimiForMcp, readMailBimi } from "../src/bimi-view.ts";
 import { readMail } from "../src/mail-read.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { webMail } from "../src/web-mail.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 

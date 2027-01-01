@@ -1,5 +1,5 @@
 import { commitPage, commitSource, readCheckpoint } from "./catalog.ts";
-import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 import type { ArchiveCandidate as Candidate } from "./archive-key.ts";
 import { MAX_RAW_BYTES } from "./limits.ts";

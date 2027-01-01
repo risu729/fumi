@@ -1,5 +1,5 @@
-import { sha256Hex } from "./sha256.ts";
-import { pairBoundary } from "./utf16.ts";
+import { sha256Hex } from "./shared/sha256.ts";
+import { pairBoundary } from "./shared/utf16.ts";
 
 /** Chunk length and overlap, in UTF-16 code units, of every lexical index. */
 const CHUNK = 3500;

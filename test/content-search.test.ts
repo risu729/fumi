@@ -9,8 +9,8 @@ import {
 } from "../src/content-search.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
 import { MAX_SEARCH_FILTERS, readMailResource } from "../src/mail-read.ts";
-import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const reader: MailPrincipal = { id: "synthetic-reader", scopes: ["mail:read"], fromAddresses: [] };
 const base = "https://mail.example.invalid";

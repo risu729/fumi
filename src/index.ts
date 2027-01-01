@@ -1,7 +1,7 @@
 // Mail content cannot choose actions; HTTP tools require server-resolved grants.
-import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS } from "./limits.ts";
-import { BoundedReadError, readStreamBytes } from "./bounded-io.ts";
-import { reconcileArchive } from "./reconcile.ts";
+import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS } from "./catalog/limits.ts";
+import { BoundedReadError, readStreamBytes } from "./shared/bounded-io.ts";
+import { reconcileArchive } from "./catalog/reconcile.ts";
 import { repairProcessing, requestProcessing } from "./processing-jobs.ts";
 import { handleHttp } from "./http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.ts";
@@ -26,11 +26,11 @@ import { repinOwnerManifests } from "./routing-owner-repin.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
 import { ensurePstWorkflow } from "./pst-import.ts";
-import { repairMailIdentity } from "./mail-identity.ts";
+import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { INGRESS_OWNER_LIMITS } from "./owner-ingress.ts";
 import { announceReceipt, handOffReceipt, type StoredMail } from "./receipt-runner.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
-import { safeErrorSummary } from "./error-summary.ts";
+import { safeErrorSummary } from "./shared/error-summary.ts";
 import {
   isGmailRelay,
   recordRelay,
@@ -43,7 +43,7 @@ export { MailProcessing } from "./mail-processing.ts";
 export { ReceiptRunner } from "./receipt-runner.ts";
 export { TakeoutImport } from "./gmail-takeout-workflow.ts";
 export { PstImport } from "./pst-import-workflow.ts";
-import type { ArchiveReceipt } from "./receipt-schema.ts";
+import type { ArchiveReceipt } from "./catalog/receipt-schema.ts";
 
 export type Receipt = ArchiveReceipt;
 type ArchiveOutcome = Receipt["archive"];

@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildMailPreview, previewText, repairMailPreviews } from "../src/mail-preview.ts";
-import { objectPrefix } from "../src/object-prefix.ts";
-import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
+import { objectPrefix } from "../src/shared/object-prefix.ts";
+import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 
 // Synthetic live mail only.
 async function object(text: string, kind: string) {

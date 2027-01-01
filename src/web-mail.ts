@@ -20,8 +20,8 @@ import {
   readMailSender,
   searchMail,
 } from "./mail-read.ts";
-import { MailReadError } from "./mail-read-error.ts";
-import { type MailReadEnvironment, SENT_ID } from "./mail-record.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
+import { type MailReadEnvironment, SENT_ID } from "./shared/mail-record.ts";
 import { htmlToText } from "./html-text.ts";
 import { readMailConversation, readSentConversation, sentSummaries } from "./mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
@@ -29,7 +29,7 @@ import { type NormalizedMail, sentMessageId, sentRecord } from "./outbound.ts";
 import { OutboundError } from "./outbound-error.ts";
 import { newerSend, waitingSend } from "./outbound-schedule.ts";
 import { whyHeld } from "./send-push.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import type { Reservation } from "./reservation.ts";
 import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";

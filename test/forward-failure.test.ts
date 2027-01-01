@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { classifyForwardError } from "../src/forward-failure.ts";
-import { canonicalReceipt, parseReceipt, type ArchiveReceipt } from "../src/receipt-schema.ts";
+import {
+  canonicalReceipt,
+  parseReceipt,
+  type ArchiveReceipt,
+} from "../src/catalog/receipt-schema.ts";
 
 const timeoutError = Object.assign(new Error("private diagnostic"), { name: "TimeoutError" });
 

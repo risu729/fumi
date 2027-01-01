@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { repairMailIdentity } from "../src/mail-identity.ts";
+import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
 
 beforeAll(async () => {
   await applyD1Migrations(

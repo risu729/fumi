@@ -5,7 +5,7 @@ import * as v from "valibot";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp-schemas.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { readRuleSet } from "../src/routing-config-store.ts";
 import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import {

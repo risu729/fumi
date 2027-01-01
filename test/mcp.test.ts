@@ -16,7 +16,7 @@ import { dispatchScheduledSends } from "../src/outbound-schedule.ts";
 import { createDraft } from "../src/outbound.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const reader: MailPrincipal = { id: "synthetic-reader", scopes: ["mail:read"], fromAddresses: [] };
 const mailer: MailPrincipal = {

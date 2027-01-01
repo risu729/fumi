@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp.ts";
 import { readMailState, setMailStates } from "../src/mail-state.ts";
 import { toolOutputSchemas } from "../src/mcp-schemas.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic rows only.

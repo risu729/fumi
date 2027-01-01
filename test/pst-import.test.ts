@@ -12,9 +12,9 @@ import {
   stopPstRun,
   type PstConfig,
 } from "../src/pst-import.ts";
-import { parsePstProvenance, pstIngestId } from "../src/pst-provenance.ts";
+import { parsePstProvenance, pstIngestId } from "../src/catalog/pst-provenance.ts";
 import { pstStepError } from "../src/pst-import-workflow.ts";
-import { reconcileArchive } from "../src/reconcile.ts";
+import { reconcileArchive } from "../src/catalog/reconcile.ts";
 
 const workflow = {
   createBatch: vi

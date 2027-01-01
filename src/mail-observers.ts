@@ -14,7 +14,7 @@
  * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
 import { canonicalOfferJson, dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
-import { safeErrorSummary, type SafeErrorSummary } from "./error-summary.ts";
+import { safeErrorSummary, type SafeErrorSummary } from "./shared/error-summary.ts";
 import { routingSignals } from "./routing-auth.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { DispatchConfiguration, DispatchOwner } from "./routing-dispatch-config.ts";
@@ -34,7 +34,7 @@ import type {
   RoutingDispatchSource,
 } from "./routing-dispatch.ts";
 import type { RoutingMetadata, ShadowCandidate } from "./routing.ts";
-import { closeScan, openScan, requestFullScan } from "./scan-schedule.ts";
+import { closeScan, openScan, requestFullScan } from "./shared/scan-schedule.ts";
 
 export const MAIL_OBSERVERS = {
   /** Mail received longer ago is never copied, and a copy is given up this long after it

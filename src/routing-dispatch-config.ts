@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { withFallbackTimeout } from "./bounded-io.ts";
+import { withFallbackTimeout } from "./shared/bounded-io.ts";
 import { compileShadowRouter, readRoutingConfig, ROUTING_LIMITS } from "./routing.ts";
 import { notificationAdapterSchema, dispatchDigest } from "./plugin-offer.ts";
 import { artifactJson, readRuleSet } from "./routing-config-store.ts";

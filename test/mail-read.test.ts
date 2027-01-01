@@ -10,7 +10,7 @@ import {
   resolveMailRawKey,
   searchMail,
 } from "../src/mail-read.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {
   id: "synthetic-reader",

@@ -293,7 +293,7 @@ links, private or internal hosts, or login links, the result is `no_candidates`
 and no provider is called.
 
 Request: the same request code as the routing classifier
-(`src/model-request.ts`). One `POST` to the fixed origin
+(`src/shared/model-request.ts`). One `POST` to the fixed origin
 `https://api.anthropic.com/v1/messages` with `redirect: "manual"`, no tools, a
 JSON-schema output format and a twenty-second deadline over the request and the
 whole response body, read up to 64 KiB (thinking blocks come first). Mail is

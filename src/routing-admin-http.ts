@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { handleRoutingPolicy } from "./routing-policy-http.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import {

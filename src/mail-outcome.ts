@@ -3,7 +3,7 @@
 // dispatch's record, safe for `mail:read` and `sms:read` because it holds no match
 // expression.
 import { jobOutcome, NOTE_IGNORE_PREFIX } from "./routing-outcome.ts";
-import type { MailOutcome } from "./mail-facts.ts";
+import type { MailOutcome } from "./shared/mail-facts.ts";
 
 /**
  * What the routing dispatch recorded for an original: its job, its notification's lane

@@ -1,7 +1,12 @@
 import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import X from "lucide-react/icons/x";
 import { type ReactNode, type Ref, useState } from "react";
-import { NOT_NOTIFIED, type SearchOutcome, type SearchState, TODO } from "../src/search-values.ts";
+import {
+  NOT_NOTIFIED,
+  type SearchOutcome,
+  type SearchState,
+  TODO,
+} from "../src/shared/search-values.ts";
 import {
   daysBefore,
   type Filters,

@@ -7,7 +7,7 @@ import {
   readCorrespondents,
   repairMailCorrespondents,
 } from "../src/mail-correspondents.ts";
-import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
+import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 
 // Synthetic addresses only.
 async function insert(

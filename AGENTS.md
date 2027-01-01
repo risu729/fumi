@@ -61,6 +61,43 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
 - Keep implementation status, proposed decisions and dated evidence distinct in
   docs. Update the owning document in the same PR as the change.
 
+## Source layout
+
+The Worker's code lives in folders of `src/`, by domain
+([#762](https://github.com/risu729/fumi/issues/762)). `src/index.ts` is the
+entry point that wires them together. A folder imports only from itself and the
+folders above it in this list:
+
+- `shared/`: small helpers and facts that any folder may use, such as
+  `bounded-io.ts`, `auth.ts` and `mail-record.ts`.
+- `catalog/`: receipts, archive keys, the catalog's rows and their
+  reconciliation, and the identity that groups copies.
+- `extraction/`: what fumi reads out of a message: MIME, attachments, links,
+  codes and reservations.
+- `security/`: sender authentication, BIMI and S/MIME.
+- `routing/`: rules, the classifier, owners, observers and dispatch.
+- `mail/`: reading stored mail, its conversations and its state.
+- `search/`: the full-text indexes and their queries.
+- `outbound/`: drafts, sending and scheduled sends.
+- `sms/`: SMS intake and reads.
+- `push/`: Web Push.
+- `processing/`: the steps that run on a stored mail, and their Workflow.
+- `ingress/`: receiving a mail, up to the first steps after it is stored.
+- `web/`: the Worker's side of the web client, whose own code is in the
+  top-level `web/`.
+- `mcp/`: the MCP tools.
+- `http/`: the HTTP routes, including the operator's.
+- `importers/`: bulk imports from Google Takeout and Outlook. No other folder
+  may import them.
+
+[`test/module-layout.test.ts`](test/module-layout.test.ts) enforces the list,
+for the top-level `web/` as for `src/web/`, and keeps heavy modules
+(certificate, image and archive code) out of both, `mcp/`, `ingress/` and every
+`*-view.ts`. Put a new file in the folder it belongs to, never directly in
+`src/`. When an import would go the wrong way, move the shared piece to a folder
+above both instead of weakening the test. The files that the test lists as not
+yet moved are still directly in `src/`, and their imports are not checked.
+
 ## Configuration defaults
 
 - Do not set a configuration option to the value its tool already uses. Leave it
@@ -155,10 +192,11 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
 - Internal error logging must never emit mail bodies, addresses, SQL parameters,
   passwords, or tokens, and must never swallow diagnostic metadata into opaque
   `"deferred"` or `"step failed"` logs: attach `safeErrorSummary(error)` from
-  [`src/error-summary.ts`](src/error-summary.ts) (`errorName`, `errorCode`,
-  `httpStatus`, sanitized `stack` frames) in server-side `console.error` logs
-  and Workflow step failures while keeping external HTTP error responses to
-  fixed error codes ([#816](https://github.com/risu729/fumi/issues/816)).
+  [`src/shared/error-summary.ts`](src/shared/error-summary.ts) (`errorName`,
+  `errorCode`, `httpStatus`, sanitized `stack` frames) in server-side
+  `console.error` logs and Workflow step failures while keeping external HTTP
+  error responses to fixed error codes
+  ([#816](https://github.com/risu729/fumi/issues/816)).
 - Do not mount temporary A/B model comparison or one-off credential-probe
   endpoints on the production Worker; run prompt and model evaluations offline
   against historical fixtures instead
@@ -181,13 +219,14 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   through to ordinary CEL rules and the classifier
   ([ADR 0014](docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
   [#807](https://github.com/risu729/fumi/issues/807)).
-- Use [`src/bounded-io.ts`](src/bounded-io.ts) (`readStreamBytes`,
+- Use [`src/shared/bounded-io.ts`](src/shared/bounded-io.ts) (`readStreamBytes`,
   `isEmptyBody`, `cancelStream`, `withTimeout`, `withFallbackTimeout`,
   `createDeadline`) for bounded stream reads and timeouts rather than adding new
   ad-hoc `getReader()` or `setTimeout`/`Promise.race` loops (except explicit
   streaming parsers such as [`src/dkim.ts`](src/dkim.ts)). Keep static
-  `MAIL_GRANTS` caching in [`src/auth.ts`](src/auth.ts) single-slot and
-  deep-frozen; never cache JWTs, verification outcomes, or per-request auth
-  decisions ([#763](https://github.com/risu729/fumi/issues/763)).
+  `MAIL_GRANTS` caching in [`src/shared/auth.ts`](src/shared/auth.ts)
+  single-slot and deep-frozen; never cache JWTs, verification outcomes, or
+  per-request auth decisions
+  ([#763](https://github.com/risu729/fumi/issues/763)).
 - Keep production route snapshots and acceptance evidence private. A passing
   test or deployment does not prove Gmail receipt or R2 production capture.

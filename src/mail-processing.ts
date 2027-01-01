@@ -8,7 +8,7 @@ import {
   processingInstanceId,
   readProcessingJob,
 } from "./processing-jobs.ts";
-import { indexArchiveSourceAgain } from "./reconcile.ts";
+import { indexArchiveSourceAgain } from "./catalog/reconcile.ts";
 import { extractArchiveMail } from "./mime-extraction.ts";
 import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
@@ -22,14 +22,14 @@ import { copyToObservers } from "./mail-observers.ts";
 import { MAIL_PUSH, pushMail } from "./mail-push.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
-import { IDENTITY_VERSION, indexMailIdentity } from "./mail-identity.ts";
+import { IDENTITY_VERSION, indexMailIdentity } from "./catalog/mail-identity.ts";
 import { checkMailBimi } from "./bimi.ts";
 import { checkMailSmime } from "./smime-check.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { notifyMailLive } from "./mail-live.ts";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import type { ProcessingParams } from "./processing-jobs.ts";
-import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "./error-summary.ts";
+import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "./shared/error-summary.ts";
 
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },

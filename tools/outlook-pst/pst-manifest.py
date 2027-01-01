@@ -90,7 +90,7 @@ def item_kind(message_class):
 
 
 def normalize_message_id(value):
-    """fumi's normalization (src/mail-identity.ts): first <id>, else one bare token."""
+    """fumi's normalization (src/catalog/mail-identity.ts): first <id>, else one bare token."""
     if value is None:
         return None
     text = re.sub(r"\s+", " ", value).strip()

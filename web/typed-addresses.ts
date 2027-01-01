@@ -1,4 +1,4 @@
-import { mailAddress } from "../src/mail-address.ts";
+import { mailAddress } from "../src/shared/mail-address.ts";
 
 /** Where one address ends and the next begins; also the marks a Japanese keyboard gives. */
 const BETWEEN = new Set([",", ";", "\n", "\u3001", "\uff0c", "\uff1b"]);

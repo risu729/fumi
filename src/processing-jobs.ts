@@ -1,6 +1,6 @@
 import { NonRetryableError } from "cloudflare:workflows";
-import { archiveCandidate } from "./archive-key.ts";
-import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
+import { archiveCandidate } from "./catalog/archive-key.ts";
+import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
 
 export const PIPELINE_VERSION = "mime-v1";
 export type PipelineVersion = typeof PIPELINE_VERSION;

@@ -1,4 +1,4 @@
-import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-record.ts";
+import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./shared/mail-record.ts";
 import * as v from "valibot";
 import {
   CONVERSION_LIMITS,
@@ -25,7 +25,7 @@ import {
 } from "./attachment-conversion-backends.ts";
 import { probePdfEncryption, unlockPdf } from "./attachment-conversion-pdf.ts";
 import { convertRfc822 } from "./attachment-conversion-rfc822.ts";
-import { archiveCandidate } from "./archive-key.ts";
+import { archiveCandidate } from "./catalog/archive-key.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
   excludedConversionSql,
@@ -33,7 +33,7 @@ import {
   isNativeSearchTextMime,
   resolveAttachmentMime,
 } from "./attachment-mime.ts";
-import { safeErrorSummary, safeRawKeyContext } from "./error-summary.ts";
+import { safeErrorSummary, safeRawKeyContext } from "./shared/error-summary.ts";
 import libpdfPackage from "@libpdf/core/package.json" with { type: "json" };
 
 declare global {

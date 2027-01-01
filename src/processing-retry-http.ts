@@ -1,7 +1,7 @@
 import * as v from "valibot";
-import { apiOrigin } from "./auth.ts";
-import { archiveCandidate } from "./archive-key.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { apiOrigin } from "./shared/auth.ts";
+import { archiveCandidate } from "./catalog/archive-key.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
 import { reextractProcessing, retryFailedProcessing } from "./processing-jobs.ts";
 

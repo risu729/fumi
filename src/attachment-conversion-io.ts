@@ -1,4 +1,4 @@
-import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "./shared/bounded-io.ts";
 
 export const CONVERSION_LIMITS = {
   /** Any source read into memory, and each ZIP member: MIME extraction's attachment limit

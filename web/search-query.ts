@@ -5,7 +5,7 @@ import {
   searchOutcomes,
   type SearchState,
   type SearchOutcome,
-} from "../src/search-values.ts";
+} from "../src/shared/search-values.ts";
 
 /**
  * The filters of the search box as the operators of the search tools (docs/web-client.md,

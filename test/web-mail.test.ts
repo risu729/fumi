@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { digest } from "../src/attachment-conversion-io.ts";
-import { IDENTITY_VERSION } from "../src/mail-identity.ts";
+import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import {
   listLiveMail,
   MAIL_PAGE_LIMITS,
@@ -18,16 +18,16 @@ import {
   outcomeResultSql,
   searchMail,
 } from "../src/mail-read.ts";
-import { MailReadError } from "../src/mail-read-error.ts";
+import { MailReadError } from "../src/shared/mail-read-error.ts";
 import { indexMailContent } from "../src/content-search.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
 import { mailOutcome } from "../src/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
 import { listReads } from "../web/search-query.ts";
 import { listFilterSql } from "../src/mail-read.ts";
-import { SEARCH_OUTCOMES, SEARCH_STATES } from "../src/search-values.ts";
+import { SEARCH_OUTCOMES, SEARCH_STATES } from "../src/shared/search-values.ts";
 import {
   clearMail,
   insertMail,

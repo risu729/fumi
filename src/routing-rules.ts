@@ -16,8 +16,8 @@ import {
   parseDispatchArtifact,
 } from "./routing-dispatch-config.ts";
 import { routingMetadata, routingRecipient } from "./routing-dispatch.ts";
-import { MailReadError } from "./mail-read-error.ts";
-import { sha256Hex } from "./model-request.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
+import { sha256Hex } from "./shared/model-request.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
 import {
   artifactJson,

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { searchMail } from "../src/mail-read.ts";
-import { sha256Hex } from "../src/model-request.ts";
+import { sha256Hex } from "../src/shared/model-request.ts";
 import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/remote-image-gate.ts";
 import { resolveRoutingPolicy, type PolicySource } from "../src/routing-policy.ts";
 import { contractTrial, examples, replay, scores, type Example } from "./routing-evaluation.ts";

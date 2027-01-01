@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readMail } from "../src/mail-read.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { readMailSmime, smimeForMcp } from "../src/smime-view.ts";
 import { webMail } from "../src/web-mail.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";

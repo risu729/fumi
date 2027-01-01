@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import {
   readMailSignInCandidates,
   SIGN_IN_LINK_COLUMNS,
@@ -26,21 +26,21 @@ import {
   searchOutcomes,
   type SearchState,
   type SearchOutcome,
-} from "./search-values.ts";
+} from "./shared/search-values.ts";
 import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
-import { objectPrefix } from "./object-prefix.ts";
-import { truncateCodeUnits } from "./utf16.ts";
+import { objectPrefix } from "./shared/object-prefix.ts";
+import { truncateCodeUnits } from "./shared/utf16.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { decodeWords } from "postal-mime";
-import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
-import { MailReadError } from "./mail-read-error.ts";
+import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./catalog/mail-identity.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
 import {
   type MailReadEnvironment,
   CURRENT_EXTRACTION_SQL,
   inboundMessageId,
   SENT_STATES,
   SENT_STATES_SQL,
-} from "./mail-record.ts";
+} from "./shared/mail-record.ts";
 
 interface MailRow {
   source_kind: "email_routing" | "gmail" | "mailbox_export";

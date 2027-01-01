@@ -16,10 +16,10 @@ import {
   readMailRows,
   SENT_TIME_SQL,
 } from "./mail-read.ts";
-import { MailReadError } from "./mail-read-error.ts";
-import { type MailReadEnvironment, SENT_ID, SENT_STATES_SQL } from "./mail-record.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
+import { type MailReadEnvironment, SENT_ID, SENT_STATES_SQL } from "./shared/mail-record.ts";
 import { messageIds, replyLinkIds } from "./mail-reply-links.ts";
-import type { MailPrincipal } from "./principal.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
 
 export const CONVERSATION_LIMITS = {
   /** Mails and sends shown, kept nearest the anchor in time. */
