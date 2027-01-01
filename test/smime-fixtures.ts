@@ -4,7 +4,7 @@
 
 import * as asn1js from "asn1js";
 import * as pkijs from "pkijs";
-import type { SmimeRoot } from "../src/smime-roots.ts";
+import type { SmimeRoot } from "../src/security/smime-roots.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const NOW = new Date("2026-12-18T00:00:00Z");

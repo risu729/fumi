@@ -290,7 +290,7 @@ describe("bounded-io shared stream and deadline utilities (#763)", () => {
     const allowlist = new Set([
       "../src/shared/bounded-io.ts",
       // Streaming DKIM canonicalizer operates incrementally on email chunks.
-      "../src/dkim.ts",
+      "../src/security/dkim.ts",
     ]);
     const offenders = Object.entries(sources)
       .filter(([path, content]) => !allowlist.has(path) && /\.getReader\s*\(/.test(content))

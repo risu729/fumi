@@ -19,7 +19,7 @@ import {
   storedImageResponse,
 } from "./mail-image.ts";
 import { receiptImage, recordRefusal, refusedImages } from "./mail-image-prefetch.ts";
-import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./bimi-view.ts";
+import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./security/bimi-view.ts";
 import {
   attachmentResponse,
   downloadName,

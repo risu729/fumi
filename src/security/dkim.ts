@@ -1,7 +1,7 @@
 /**
  * The authenticated sender domain of a live mail, from Cloudflare's verdict at receipt
- * ([ADR 0014](../docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
- * 2026-12-12, [sender authentication](../docs/dkim.md)). fumi no longer verifies DKIM
+ * ([ADR 0014](../../docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
+ * 2026-12-12, [sender authentication](../../docs/dkim.md)). fumi no longer verifies DKIM
  * signatures itself: Cloudflare's MX checked DKIM, SPF, DMARC and ARC, and its
  * `Authentication-Results` field (read by position, `mail-auth.ts`) says so.
  *

@@ -1,10 +1,10 @@
 // What fumi shows of a mail's S/MIME check (ADR 0024 decisions 5 and 6, docs/smime.md):
 // the record of one mail as the web client and `read_email` show it, and which part is
-// its signature. The check itself is src/smime.ts; this module reads `mail_smime` only, so
+// its signature. The check itself is src/security/smime.ts; this module reads `mail_smime` only, so
 // the web client never loads the certificate code.
 
 import type { SmimeSigner } from "./smime.ts";
-import type { MailSmime } from "./shared/mail-facts.ts";
+import type { MailSmime } from "../shared/mail-facts.ts";
 
 /**
  * Results whose signature part is the one checked: the mail is a top-level

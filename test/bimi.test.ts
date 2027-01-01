@@ -1,8 +1,13 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type BimiRuntime, BIMI_USER_AGENT, checkMailBimi, repairMailBimi } from "../src/bimi.ts";
-import type { ResolveTxt } from "../src/dkim.ts";
+import {
+  type BimiRuntime,
+  BIMI_USER_AGENT,
+  checkMailBimi,
+  repairMailBimi,
+} from "../src/security/bimi.ts";
+import type { ResolveTxt } from "../src/security/dkim.ts";
 import {
   NOW,
   TINY_PS_LOGO,

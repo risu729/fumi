@@ -223,10 +223,10 @@ yet moved are still directly in `src/`, and their imports are not checked.
   `isEmptyBody`, `cancelStream`, `withTimeout`, `withFallbackTimeout`,
   `createDeadline`) for bounded stream reads and timeouts rather than adding new
   ad-hoc `getReader()` or `setTimeout`/`Promise.race` loops (except explicit
-  streaming parsers such as [`src/dkim.ts`](src/dkim.ts)). Keep static
-  `MAIL_GRANTS` caching in [`src/shared/auth.ts`](src/shared/auth.ts)
-  single-slot and deep-frozen; never cache JWTs, verification outcomes, or
-  per-request auth decisions
+  streaming parsers such as [`src/security/dkim.ts`](src/security/dkim.ts)).
+  Keep static `MAIL_GRANTS` caching in
+  [`src/shared/auth.ts`](src/shared/auth.ts) single-slot and deep-frozen; never
+  cache JWTs, verification outcomes, or per-request auth decisions
   ([#763](https://github.com/risu729/fumi/issues/763)).
 - Keep production route snapshots and acceptance evidence private. A passing
   test or deployment does not prove Gmail receipt or R2 production capture.

@@ -1,8 +1,8 @@
 # Sender authentication
 
-Status: implemented in [`src/dkim.ts`](../src/dkim.ts) (2026-12-12), with tests
-on synthetic headers. It gives the `authenticatedDomain` offer field of an
-exclusive owner offer
+Status: implemented in [`src/security/dkim.ts`](../src/security/dkim.ts)
+(2026-12-12), with tests on synthetic headers. It gives the
+`authenticatedDomain` offer field of an exclusive owner offer
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), decision 7 and
 its amendment of 2026-12-12;
 [sign-in offers](routing-dispatch.md#sign-in-offers)) and decides whether the
@@ -63,14 +63,14 @@ else `null`:
 Cloudflare's field is found by position and fails closed: the original's first
 field must be Cloudflare's `Received`, and the unbroken run of its own fields
 after it must hold exactly one `Authentication-Results` with the authserv-id
-`mx.cloudflare.net` (`cloudflareSenderResults` in `src/mail-auth.ts`). A run
-with more than 64 results reads nothing. Cloudflare writes the field before
-`X-CF-SpamH-Score`; on about 2% of live mail the score field is missing and the
-field ends the run. A sender's first line that starts with whitespace would then
-fold into it. Such text comes after Cloudflare's own `dmarc` result, which every
-one of the 2,638 live mails measured had, so it can add only results after it,
-and a second `dmarc` result reads nothing: a `dmarc=pass` still gives the
-domain; `dmarc=none` and `signed` do not.
+`mx.cloudflare.net` (`cloudflareSenderResults` in `src/security/mail-auth.ts`).
+A run with more than 64 results reads nothing. Cloudflare writes the field
+before `X-CF-SpamH-Score`; on about 2% of live mail the score field is missing
+and the field ends the run. A sender's first line that starts with whitespace
+would then fold into it. Such text comes after Cloudflare's own `dmarc` result,
+which every one of the 2,638 live mails measured had, so it can add only results
+after it, and a second `dmarc` result reads nothing: a `dmarc=pass` still gives
+the domain; `dmarc=none` and `signed` do not.
 
 Cloudflare echoes sender text inside its field: the MAIL FROM address in its SPF
 comment, and a signature's `header.i`. So no comment or quoted string may run
@@ -115,10 +115,10 @@ checks the recipient reads the signed `To` (only when `signed`), not `Cc` or
 
 ## Header helpers and DNS over HTTPS
 
-`src/dkim.ts` also keeps the header reader (`headerEnd`, `parseHeaderFields`,
-`singleMailboxDomain`, `asciiDomain`, `parseTags`) and the DNS over HTTPS
-resolver (`createDohResolver`) for other checks of the original. The resolver
-asks Cloudflare's JSON API
+`src/security/dkim.ts` also keeps the header reader (`headerEnd`,
+`parseHeaderFields`, `singleMailboxDomain`, `asciiDomain`, `parseTags`) and the
+DNS over HTTPS resolver (`createDohResolver`) for other checks of the original.
+The resolver asks Cloudflare's JSON API
 (`https://cloudflare-dns.com/dns-query?name=<name>&type=TXT`) with a 3-second
 timeout, joins each record's strings, caches an answer in the isolate for its
 TTL (at most one hour) and a missing record for one minute, and keeps at most

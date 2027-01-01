@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkTinyPs, renderLogo } from "../src/bimi-logo.ts";
+import { checkTinyPs, renderLogo } from "../src/security/bimi-logo.ts";
 import { TINY_PS_LOGO } from "./bimi-fixtures.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
