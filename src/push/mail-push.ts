@@ -17,7 +17,7 @@ import { codeView } from "../extraction/code-expiry.ts";
 import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
-import { liveRoutingMetadata } from "../routing/routing-dispatch.ts";
+import { liveRoutingMetadata } from "../routing/routing-dispatch-source.ts";
 import { AuthDomainUnavailableError } from "../routing/routing-auth.ts";
 import {
   signInLinkView,

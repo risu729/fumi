@@ -2,16 +2,11 @@
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import PostalMime from "postal-mime";
 import { readEscapePairs } from "../extraction/iso-2022-jp.ts";
-import {
-  addressList,
-  boundedAddress,
-  boundedRecipients,
-  GRANTED_HTML_BYTES,
-  grantedHtmlText,
-  ingressOwnerMatches,
-  offerOwnerAtIngress,
-} from "./routing-dispatch.ts";
-import type { IngressOwnerResult, RoutingDispatchRuntime } from "./routing-dispatch.ts";
+import { ingressOwnerMatches, offerOwnerAtIngress } from "./routing-dispatch-ingress.ts";
+import { GRANTED_HTML_BYTES, grantedHtmlText } from "./routing-dispatch-input.ts";
+import { addressList, boundedAddress, boundedRecipients } from "./routing-dispatch-source.ts";
+import type { IngressOwnerResult } from "./routing-dispatch-ingress.ts";
+import type { RoutingDispatchRuntime } from "./routing-dispatch-transport.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingMetadata } from "./routing.ts";
 

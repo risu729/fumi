@@ -7,9 +7,9 @@ import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-confi
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
-  repairRoutingDispatch,
   routingDispatchStatus,
-} from "../src/routing/routing-dispatch.ts";
+} from "../src/routing/routing-dispatch-control.ts";
+import { repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
 import {
   compareManifestVersions,
   repinOwnerManifests,

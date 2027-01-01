@@ -9,8 +9,8 @@ import {
   routingDispatchStatus,
   reconcileRoutingDispatch,
   recordRoutingDispatchReceipt,
-  dispatchRoutingSource,
-} from "../routing/routing-dispatch.ts";
+} from "../routing/routing-dispatch-control.ts";
+import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import { readDispatchBytes } from "../routing/plugin-offer.ts";
 import { readRoutingOwnerManifest } from "../routing/routing-owner-manifest.ts";
 import { routingRpcOwnerBindings } from "../routing/routing-rpc-owners.ts";

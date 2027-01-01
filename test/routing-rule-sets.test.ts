@@ -12,8 +12,8 @@ import {
   activateRoutingDispatch,
   drainRoutingDispatch,
   observeRoutingDispatch,
-  repairRoutingDispatch,
-} from "../src/routing/routing-dispatch.ts";
+} from "../src/routing/routing-dispatch-control.ts";
+import { repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
 import { compileShadowRouter, ROUTING_LIMITS, routingLabelSchema } from "../src/routing/routing.ts";
 import { listRoutingRules } from "../src/routing/routing-rules.ts";
 import { changeRuleSet } from "../src/routing/routing-rule-sets.ts";

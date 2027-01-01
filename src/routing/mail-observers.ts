@@ -18,21 +18,15 @@ import { safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary
 import { routingSignals } from "./routing-auth.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { DispatchConfiguration, DispatchOwner } from "./routing-dispatch-config.ts";
-import {
-  GrantUnavailableError,
-  LIVE_SOURCE_SQL,
-  liveMailSource,
-  projectedInput,
-  ready,
-  routingMetadata,
-  routingOperationId,
-  transportFor,
-} from "./routing-dispatch.ts";
+import { GrantUnavailableError, projectedInput } from "./routing-dispatch-input.ts";
+import { routingOperationId } from "./routing-dispatch-outbox.ts";
+import { LIVE_SOURCE_SQL, liveMailSource, routingMetadata } from "./routing-dispatch-source.ts";
+import { ready, transportFor } from "./routing-dispatch-transport.ts";
+import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type {
   RoutingDispatchEnvironment,
   RoutingDispatchRuntime,
-  RoutingDispatchSource,
-} from "./routing-dispatch.ts";
+} from "./routing-dispatch-transport.ts";
 import type { RoutingMetadata, ShadowCandidate } from "./routing.ts";
 import { closeScan, openScan, requestFullScan } from "../shared/scan-schedule.ts";
 

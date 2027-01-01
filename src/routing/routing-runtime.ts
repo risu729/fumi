@@ -1,4 +1,4 @@
-import type { RoutingDispatchRuntime } from "./routing-dispatch.ts";
+import type { RoutingDispatchRuntime } from "./routing-dispatch-transport.ts";
 import { gateRoutingNotification, resolveRoutingPolicy } from "./routing-policy.ts";
 
 /** Trusted host wiring; neither mail nor classification selects a transport. */
