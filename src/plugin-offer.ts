@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
 import { standardWebhookHeaders, validSigningSecret } from "./webhook-signature.ts";
 
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
@@ -147,39 +148,26 @@ export async function readDispatchBytes(
   deadlineMs: number,
 ): Promise<string> {
   if (!body) throw new Error("Missing bounded data");
-  const reader = body.getReader();
-  const bytes = new Uint8Array(limit);
-  let offset = 0;
-  let emptyChunks = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Bounded read deadline")), deadlineMs);
-  });
+  let bytes: Uint8Array;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- A byte cap and one shared deadline bound streaming.
-      const chunk = await Promise.race([reader.read(), deadline]);
-      if (chunk.done) break;
-      if (chunk.value.byteLength === 0) {
-        if (++emptyChunks > 8) throw new Error("Bounded stream stalled");
-        continue;
-      }
-      emptyChunks = 0;
-      if (chunk.value.byteLength > limit - offset) throw new Error("Bounded data too large");
-      bytes.set(chunk.value, offset);
-      offset += chunk.value.byteLength;
+    bytes = await readStreamBytes(body, {
+      maxBytes: limit,
+      initialCapacity: limit,
+      timeoutMs: deadlineMs,
+      maxEmptyChunks: 8,
+    });
+  } catch (error) {
+    if (error instanceof BoundedReadError) {
+      if (error.code === "timeout") throw new Error("Bounded read deadline", { cause: error });
+      if (error.code === "stalled") throw new Error("Bounded stream stalled", { cause: error });
+      if (error.code === "too_large") throw new Error("Bounded data too large", { cause: error });
     }
-    try {
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-        bytes.subarray(0, offset),
-      );
-    } catch {
-      throw new DispatchDecodeError("Bounded data is not UTF-8");
-    }
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    reader.releaseLock();
+    throw error;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DispatchDecodeError("Bounded data is not UTF-8");
   }
 }
 
@@ -224,7 +212,7 @@ export async function exchangeWebhook(
       service ? service.fetch(adapter.url, init) : (transport.fetch ?? fetch)(adapter.url, init),
       deadline,
     ]);
-    await Promise.race([response.body?.cancel().catch(() => undefined), Promise.resolve()]);
+    await cancelStream(response.body);
     return response.status >= 200 && response.status < 300 ? "accepted" : "retry";
   } catch {
     return "retry";

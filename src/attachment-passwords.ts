@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { BoundedReadError, cancelStream, createDeadline, readStreamBytes } from "./bounded-io.ts";
 
 interface PasswordEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -60,50 +61,43 @@ function ids(item: Metadata) {
   return result;
 }
 async function text(env: PasswordEnvironment, key: string): Promise<string | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let expired = false;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Password source unavailable")), 1000);
-  });
+  const deadline = createDeadline(1000, () => new Error("Password source unavailable"));
   try {
     const pending = env.MAIL_ARCHIVE.get(key).then((item) => {
-      if (expired) {
+      if (deadline.expired()) {
         void item?.body.cancel().catch(() => undefined);
         return null;
       }
       return item;
     });
-    const item = await Promise.race([pending, deadline]);
+    const item = await deadline.race(pending);
     if (!item) return null;
     if (item.size > 24 * 1024) {
-      await Promise.race([item.body.cancel().catch(() => undefined), Promise.resolve()]);
+      await cancelStream(item.body);
       return null;
     }
-    reader = item.body.getReader();
-    const bytes = new Uint8Array(item.size);
-    let length = 0;
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- Fixed byte and whole-stream bounds; never read mail-selected URLs.
-      const part = await Promise.race([reader.read(), deadline]);
-      if (part.done) break;
-      if (part.value.byteLength > bytes.length - length) return null;
-      bytes.set(part.value, length);
-      length += part.value.byteLength;
+    let bytes: Uint8Array;
+    try {
+      bytes = await readStreamBytes(item.body, {
+        maxBytes: 24 * 1024,
+        exactBytes: item.size,
+        deadline: deadline.promise,
+      });
+    } catch (error) {
+      if (
+        error instanceof BoundedReadError &&
+        (error.code === "size_mismatch" || error.code === "too_large")
+      )
+        return null;
+      throw error;
     }
-    if (length !== bytes.length) return null;
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
       .map((x) => x.toString(16).padStart(2, "0"))
       .join("");
     if (digest !== key.split("/").at(-1)) return null;
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   } finally {
-    expired = true;
-    if (timer !== undefined) clearTimeout(timer);
-    if (reader) {
-      await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-      reader.releaseLock();
-    }
+    deadline.dispose();
   }
 }
 function candidates(body: string, limit: number): string[] {

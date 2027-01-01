@@ -7,6 +7,7 @@
  * Nothing here logs. Errors carry fixed messages, never a prompt, response or credential.
  */
 import * as v from "valibot";
+import { BoundedReadError, readStreamBytes } from "./bounded-io.ts";
 import type { ClaudeFetch } from "./claude-credential.ts";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
@@ -83,45 +84,27 @@ export async function boundedText(
   limit: number,
   signal: AbortSignal,
 ) {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  let emptyChunks = 0;
-  let onAbort: () => void = () => {};
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new Error("Policy input unavailable"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
-  });
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- One bounded stream is read sequentially.
-      const part = await Promise.race([reader.read(), aborted]);
-      if (part.done) break;
-      if (part.value.byteLength === 0) {
-        if (++emptyChunks > 8) throw new Error("Policy input stalled");
-        continue;
-      }
-      emptyChunks = 0;
-      length += part.value.byteLength;
-      if (length > limit) throw new Error("Policy input exceeds bound");
-      chunks.push(part.value);
+    bytes = await readStreamBytes(stream, {
+      maxBytes: limit,
+      initialCapacity: Math.min(limit, 64 * 1024),
+      signal,
+      maxEmptyChunks: 8,
+    });
+  } catch (error) {
+    if (error instanceof BoundedReadError) {
+      if (error.code === "aborted") throw new Error("Policy input unavailable", { cause: error });
+      if (error.code === "stalled") throw new Error("Policy input stalled", { cause: error });
+      if (error.code === "too_large")
+        throw new Error("Policy input exceeds bound", { cause: error });
     }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return {
-      bytes,
-      text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
-    };
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    reader.releaseLock();
+    throw error;
   }
+  return {
+    bytes,
+    text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+  };
 }
 
 /**

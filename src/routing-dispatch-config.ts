@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { withFallbackTimeout } from "./bounded-io.ts";
 import { compileShadowRouter, readRoutingConfig, ROUTING_LIMITS } from "./routing.ts";
 import { notificationAdapterSchema, dispatchDigest } from "./plugin-offer.ts";
 import { artifactJson, readRuleSet } from "./routing-config-store.ts";
@@ -93,15 +94,7 @@ export async function readRuleLabels(
   env: DispatchConfigurationSource,
 ): Promise<Map<string, string>> {
   // The screens wait for it, so a slow read gives up and they show the IDs.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<Map<string, string>>((resolve) => {
-    timer = setTimeout(() => resolve(new Map()), RULE_LABELS_WAIT_MS);
-  });
-  try {
-    return await Promise.race([readLabels(env), late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withFallbackTimeout(readLabels(env), RULE_LABELS_WAIT_MS, () => new Map());
 }
 /** How long a screen waits for the rules' labels. */
 const RULE_LABELS_WAIT_MS = 1000;

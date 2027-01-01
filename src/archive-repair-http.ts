@@ -1,4 +1,5 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import { isEmptyBody } from "./bounded-io.ts";
 import { repairProcessing } from "./processing-jobs.ts";
 import {
   repairAttachmentConversions,
@@ -31,28 +32,7 @@ async function stage(name: StageName, run: () => Promise<StageResult>): Promise<
 /** An HTTP POST can expose a stream containing no bytes instead of a null body. */
 async function emptyInput(request: Request): Promise<boolean> {
   if (new URL(request.url).search) return false;
-  if (!request.body) return true;
-  if (request.bodyUsed || request.body.locked) return false;
-  const reader = request.body.getReader();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Archive repair input deadline")), 1000);
-  });
-  try {
-    for (let reads = 0; reads < 8; reads++) {
-      // oxlint-disable-next-line no-await-in-loop -- Reject the first byte; cap empty reads and total elapsed time.
-      const part = await Promise.race([reader.read(), deadline]);
-      if (part.done) return true;
-      if (part.value.byteLength) return false;
-    }
-    return false;
-  } catch {
-    return false;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    reader.releaseLock();
-  }
+  return isEmptyBody(request, { timeoutMs: 1000, maxReads: 8 });
 }
 /** Mount only behind the parent's same-origin and Access/JWT authentication. */
 export async function handleArchiveRepair(

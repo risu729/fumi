@@ -4,6 +4,8 @@
 // first. A verified body is kept byte for byte in R2 before its shape is trusted, and a
 // row in sms_messages makes it readable. SMS never becomes mail.
 
+import { BoundedReadError, readStreamBytes } from "./bounded-io.ts";
+
 declare global {
   namespace Cloudflare {
     interface Env {
@@ -237,29 +239,12 @@ function log(fields: Record<string, unknown>, alert = false) {
 /** Reads at most `limit` bytes; null when the body is longer. */
 async function readBounded(body: ReadableStream<Uint8Array> | null, limit: number) {
   if (!body) return new Uint8Array();
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- Stream reads are sequential and bounded by size.
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) return null;
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    return await readStreamBytes(body, { maxBytes: limit, initialCapacity: Math.min(limit, 8192) });
+  } catch (error) {
+    if (error instanceof BoundedReadError && error.code === "too_large") return null;
+    throw error;
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 async function verifySignature(

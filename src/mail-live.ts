@@ -4,6 +4,7 @@
 import { DurableObject, waitUntil } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { HttpError } from "./auth.ts";
+import { withTimeout } from "./bounded-io.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 
 export const MAIL_LIVE_PATH = "/api/web/live";
@@ -124,18 +125,14 @@ export async function openMailLive(
  */
 export async function notifyMailLive(env: MailLiveEnvironment): Promise<void> {
   if (!env.MAIL_LIVE) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
+    await withTimeout(
       lists(env.MAIL_LIVE).changed(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Notice deadline")), NOTIFY_TIMEOUT_MS);
-      }),
-    ]);
+      NOTIFY_TIMEOUT_MS,
+      () => new Error("Notice deadline"),
+    );
   } catch {
     console.error(JSON.stringify({ event: "mail_live", status: "not_notified" }));
-  } finally {
-    clearTimeout(timer);
   }
 }
 

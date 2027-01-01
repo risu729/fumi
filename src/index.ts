@@ -1,5 +1,6 @@
 // Mail content cannot choose actions; HTTP tools require server-resolved grants.
 import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS } from "./limits.ts";
+import { BoundedReadError, readStreamBytes } from "./bounded-io.ts";
 import { reconcileArchive } from "./reconcile.ts";
 import { repairProcessing, requestProcessing } from "./processing-jobs.ts";
 import { handleHttp } from "./http.ts";
@@ -66,32 +67,19 @@ async function capture(message: ForwardableEmailMessage): Promise<Uint8Array<Arr
   const size = message.rawSize;
   if (!Number.isSafeInteger(size) || size < 0) throw new CaptureError("invalid_size");
   if (size > MAX_RAW_BYTES) throw new CaptureError("oversize");
-  const bytes = new Uint8Array(size);
-  const reader = message.raw.getReader();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CaptureError("capture_timeout")), CAPTURE_TIMEOUT_MS);
-  });
-  let offset = 0;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- Read each MIME chunk before enforcing the byte limit and deadline.
-      const { value, done } = await Promise.race([reader.read(), deadline]);
-      if (done) break;
-      if (value.byteLength > size - offset) throw new CaptureError("size_mismatch");
-      bytes.set(value, offset);
-      offset += value.byteLength;
-    }
-    if (offset !== size) throw new CaptureError("size_mismatch");
-    return bytes;
+    return await readStreamBytes(message.raw, {
+      maxBytes: MAX_RAW_BYTES,
+      exactBytes: size,
+      timeoutMs: CAPTURE_TIMEOUT_MS,
+    });
   } catch (error) {
-    // Cancellation must not extend the capture deadline if an underlying source stalls.
-    // Observe cancellation rejection while bounding cleanup to the current microtask.
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    throw error instanceof CaptureError ? error : new CaptureError("read_failed");
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    reader.releaseLock();
+    if (error instanceof BoundedReadError) {
+      if (error.code === "timeout") throw new CaptureError("capture_timeout");
+      if (error.code === "size_mismatch" || error.code === "too_large")
+        throw new CaptureError("size_mismatch");
+    }
+    throw new CaptureError("read_failed");
   }
 }
 

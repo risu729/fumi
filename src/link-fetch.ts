@@ -7,6 +7,7 @@
  * outcome codes never contain a URL, header or body.
  */
 import { type LinkPolicyResult, checkLinkUrl } from "./link-policy.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 
 export const LINK_FETCH_LIMITS = {
@@ -145,7 +146,7 @@ function hex(bytes: ArrayBuffer): string {
 /** Cancel a body without waiting for it: a cancellation that never settles must not
  * outlive the deadline. */
 async function discard(response: Response): Promise<void> {
-  await Promise.race([response.body?.cancel().catch(() => undefined), Promise.resolve()]);
+  await cancelStream(response.body);
 }
 
 function aborted(signal: AbortSignal): Promise<never> {
@@ -168,29 +169,16 @@ async function readCapped(
   deadline: Promise<never>,
   expected: number,
 ): Promise<Uint8Array | null> {
-  const reader = body.getReader();
-  let buffer = new Uint8Array(Math.min(maxBytes, expected > 0 ? expected : 64 * 1024));
-  let size = 0;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- One bounded stream, read in order.
-      const chunk = await Promise.race([reader.read(), deadline]);
-      if (chunk.done) break;
-      const end = size + chunk.value.byteLength;
-      if (end > maxBytes) return null;
-      if (end > buffer.byteLength) {
-        const grown = new Uint8Array(Math.min(maxBytes, Math.max(end, buffer.byteLength * 2)));
-        grown.set(buffer.subarray(0, size));
-        buffer = grown;
-      }
-      buffer.set(chunk.value, size);
-      size = end;
-    }
-  } finally {
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    reader.releaseLock();
+    return await readStreamBytes(body, {
+      maxBytes,
+      initialCapacity: expected > 0 ? expected : 64 * 1024,
+      deadline,
+    });
+  } catch (error) {
+    if (error instanceof BoundedReadError && error.code === "too_large") return null;
+    throw error;
   }
-  return buffer.subarray(0, size);
 }
 
 async function follow(
