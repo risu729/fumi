@@ -24,8 +24,8 @@ import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts
 import { repairRoutingDispatch } from "./routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing-owner-repin.ts";
 import { routingRuntime } from "./routing-runtime.ts";
-import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
-import { ensurePstWorkflow } from "./pst-import.ts";
+import { ensureTakeoutWorkflow } from "./importers/gmail-takeout-import.ts";
+import { ensurePstWorkflow } from "./importers/pst-import.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { INGRESS_OWNER_LIMITS } from "./owner-ingress.ts";
 import { announceReceipt, handOffReceipt, type StoredMail } from "./ingress/receipt-runner.ts";
@@ -41,8 +41,8 @@ import {
 export { MailLive } from "./mail/mail-live.ts";
 export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
-export { TakeoutImport } from "./gmail-takeout-workflow.ts";
-export { PstImport } from "./pst-import-workflow.ts";
+export { TakeoutImport } from "./importers/gmail-takeout-workflow.ts";
+export { PstImport } from "./importers/pst-import-workflow.ts";
 import type { ArchiveReceipt } from "./catalog/receipt-schema.ts";
 
 export type Receipt = ArchiveReceipt;
