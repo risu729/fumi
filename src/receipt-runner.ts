@@ -5,6 +5,7 @@
 // the notification webhook. The Workflow is created for every mail as before and repeats
 // whatever this did not finish.
 import { DurableObject } from "cloudflare:workers";
+import { withTimeout } from "./bounded-io.ts";
 import { notifyMailLive } from "./mail-live.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { pushMail } from "./mail-push.ts";
@@ -106,13 +107,7 @@ export class ReceiptRunner extends DurableObject<Env> {
 }
 
 function deadline<T>(ms: number, operation: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    operation,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Receipt deadline")), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
+  return withTimeout(operation, ms, () => new Error("Receipt deadline"));
 }
 
 /** The object near the catalog that a mail goes to. */

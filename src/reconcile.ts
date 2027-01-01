@@ -1,4 +1,5 @@
 import { commitPage, commitSource, readCheckpoint } from "./catalog.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 import type { ArchiveCandidate as Candidate } from "./archive-key.ts";
 import { MAX_RAW_BYTES } from "./limits.ts";
@@ -75,40 +76,26 @@ async function readReceipt(bucket: R2Bucket, candidate: Candidate): Promise<Rece
   const object = await bucket.get(`${candidate.prefix}/receipt.json`);
   if (!object) return { state: "missing" };
   if (object.size > MAX_RECEIPT_BYTES) {
-    await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
+    await cancelStream(object.body);
     return { state: "invalid", code: "receipt_too_large" };
   }
-  const reader = object.body.getReader();
-  const bytes = new Uint8Array(MAX_RECEIPT_BYTES);
-  let offset = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("Receipt read did not complete")),
-      RECEIPT_READ_TIMEOUT_MS,
-    );
-  });
+  let bytes: Uint8Array;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- Bound each stream read by bytes and a shared deadline.
-      const chunk = await Promise.race([reader.read(), timeout]);
-      if (chunk.done) break;
-      if (chunk.value.byteLength > MAX_RECEIPT_BYTES - offset) {
-        return { state: "invalid", code: "receipt_too_large" };
-      }
-      bytes.set(chunk.value, offset);
-      offset += chunk.value.byteLength;
-    }
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    reader.releaseLock();
+    bytes = await readStreamBytes(object.body, {
+      maxBytes: MAX_RECEIPT_BYTES,
+      initialCapacity: object.size || MAX_RECEIPT_BYTES,
+      timeoutMs: RECEIPT_READ_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (error instanceof BoundedReadError && error.code === "too_large")
+      return { state: "invalid", code: "receipt_too_large" };
+    if (error instanceof BoundedReadError && error.code === "timeout")
+      throw new Error("Receipt read did not complete", { cause: error });
+    throw error;
   }
   let value: unknown;
   try {
-    value = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes.subarray(0, offset)),
-    );
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
   } catch {
     return { state: "invalid", code: "invalid_receipt" };
   }

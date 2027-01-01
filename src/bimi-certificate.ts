@@ -6,6 +6,7 @@
 // function the caller gives.
 
 import * as asn1js from "asn1js";
+import { readStreamBytes } from "./bounded-io.ts";
 import * as pkijs from "pkijs";
 import { asciiDomain } from "./dkim.ts";
 import { type BimiRoot, BIMI_ROOTS } from "./bimi-roots.ts";
@@ -425,30 +426,11 @@ export async function gunzipCapped(
   maxBytes: number,
 ): Promise<Uint8Array | null> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
   try {
-    for (;;) {
-      // oxlint-disable-next-line no-await-in-loop -- One bounded stream, read in order.
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > maxBytes) return null;
-      chunks.push(chunk.value);
-    }
+    return await readStreamBytes(stream, { maxBytes });
   } catch {
     return null;
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
-  const out = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 const DATA_SVG = /^data:image\/svg\+xml(?:;[a-z-]+=[^;,]*)*;base64,([A-Za-z0-9+/=\s]+)$/i;

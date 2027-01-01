@@ -1,4 +1,5 @@
 import { CURRENT_EXTRACTION_SQL, inboundMessageId, MailReadError } from "./mail-read.ts";
+import { createDeadline } from "./bounded-io.ts";
 import { CURRENT_IDENTITY_SQL } from "./mail-identity.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { FORWARD_FAILURE_CODES, SMTP_ENHANCED_STATUS } from "./receipt-schema.ts";
@@ -87,18 +88,9 @@ export async function getMailHealth(
   now = Date.now(),
 ) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");
-  let expired = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      expired = true;
-      reject(new Error("Health query deadline"));
-    }, 5000);
-  });
-  const bounded = <T>(read: () => Promise<T>): Promise<T> => {
-    if (expired) return Promise.reject(new Error("Health query deadline"));
-    return Promise.race([read(), deadline]);
-  };
+  const deadline = createDeadline(5000, () => new Error("Health query deadline"));
+  const bounded = <T>(read: () => Promise<T>): Promise<T> =>
+    deadline.expired() ? Promise.reject(new Error("Health query deadline")) : deadline.race(read());
   try {
     let tables = new Set<string>();
     let schemaAvailable = false;
@@ -439,6 +431,6 @@ export async function getMailHealth(
       },
     };
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    deadline.dispose();
   }
 }

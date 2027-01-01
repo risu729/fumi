@@ -1,6 +1,7 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
 import { readEscapePairs } from "./iso-2022-jp.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
@@ -155,32 +156,23 @@ function headerMetadata(mail: Email): string {
 
 async function readBounded(object: R2ObjectBody): Promise<Uint8Array<ArrayBuffer>> {
   if (object.size > MIME_LIMITS.rawBytes) {
-    await object.body.cancel();
+    await cancelStream(object.body);
     throw new ExtractionBlocked("input_too_large");
   }
-  const buffer = new Uint8Array(object.size);
-  const reader = object.body.getReader();
-  let length = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("MIME extraction unavailable")), 10_000);
-  });
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- Bounded stream and shared read deadline.
-      const chunk = await Promise.race([reader.read(), deadline]);
-      if (chunk.done) break;
-      if (chunk.value.byteLength > buffer.byteLength - length)
+    return await readStreamBytes(object.body, {
+      maxBytes: MIME_LIMITS.rawBytes,
+      exactBytes: object.size,
+      timeoutMs: 10_000,
+    });
+  } catch (error) {
+    if (error instanceof BoundedReadError) {
+      if (error.code === "timeout")
+        throw new Error("MIME extraction unavailable", { cause: error });
+      if (error.code === "size_mismatch" || error.code === "too_large")
         throw new ExtractionBlocked("source_changed");
-      buffer.set(chunk.value, length);
-      length += chunk.value.byteLength;
     }
-    if (length !== object.size) throw new ExtractionBlocked("source_changed");
-    return buffer;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
-    reader.releaseLock();
+    throw error;
   }
 }
 

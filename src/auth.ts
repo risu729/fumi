@@ -44,28 +44,46 @@ const grantsSchema = v.record(
     ),
   }),
 );
-export function resolveGrant(serialized: string, id: string): MailPrincipal | null {
-  if (typeof serialized !== "string" || serialized.length > 32_768) return null;
-  try {
-    const parsed = v.safeParse(grantsSchema, JSON.parse(serialized));
-    if (
-      !parsed.success ||
-      Object.keys(parsed.output).length > 64 ||
-      !Object.hasOwn(parsed.output, id)
-    )
-      return null;
-    const grant = parsed.output[id];
-    return grant
-      ? {
-          id,
-          scopes: grant.scopes.filter((scope) => scope !== "mail:events"),
-          fromAddresses: grant.fromAddresses,
-          ...(grant.fromDomains ? { fromDomains: grant.fromDomains } : {}),
-        }
-      : null;
-  } catch {
+// Single-slot memoization of the static MAIL_GRANTS configuration bound to exact string
+// equality: rotated-out secrets are overwritten immediately and never retained in a map,
+// and every cached MailPrincipal and its arrays are deep-frozen so callers cannot mutate
+// shared state. Never cache JWTs, verification outcomes, or per-request auth decisions.
+let cachedGrants: { raw: string; grants: ReadonlyMap<string, MailPrincipal> } | null = null;
+
+function parseGrants(serialized: string): ReadonlyMap<string, MailPrincipal> | null {
+  if (typeof serialized !== "string" || serialized.length > 32_768) {
+    cachedGrants = null;
     return null;
   }
+  if (cachedGrants && cachedGrants.raw === serialized) return cachedGrants.grants;
+  try {
+    const parsed = v.safeParse(grantsSchema, JSON.parse(serialized));
+    if (!parsed.success || Object.keys(parsed.output).length > 64) {
+      cachedGrants = null;
+      return null;
+    }
+    const grants = new Map<string, MailPrincipal>();
+    for (const [id, grant] of Object.entries(parsed.output)) {
+      const scopes = Object.freeze(grant.scopes.filter((scope) => scope !== "mail:events"));
+      const fromAddresses = Object.freeze([...grant.fromAddresses]);
+      const principal: MailPrincipal = Object.freeze({
+        id,
+        scopes,
+        fromAddresses,
+        ...(grant.fromDomains ? { fromDomains: Object.freeze([...grant.fromDomains]) } : {}),
+      });
+      grants.set(id, principal);
+    }
+    cachedGrants = { raw: serialized, grants };
+    return grants;
+  } catch {
+    cachedGrants = null;
+    return null;
+  }
+}
+
+export function resolveGrant(serialized: string, id: string): MailPrincipal | null {
+  return parseGrants(serialized)?.get(id) ?? null;
 }
 export function apiOrigin(env: Pick<AuthEnvironment, "API_ORIGIN">): string {
   try {
@@ -77,7 +95,8 @@ export function apiOrigin(env: Pick<AuthEnvironment, "API_ORIGIN">): string {
     throw new HttpError(503, "api_not_configured");
   }
 }
-// Cache public verification keys only, never tokens or resolved grants.
+// Cache public verification keys only (never JWTs, verification outcomes, or per-request
+// auth decisions); static MAIL_GRANTS parsing uses single-slot exact-equality memoization above.
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 export async function authenticate(
   request: Request,

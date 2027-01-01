@@ -1,3 +1,5 @@
+import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
+
 export const CONVERSION_LIMITS = {
   /** Any source read into memory, and each ZIP member: MIME extraction's attachment limit
    * (ADR 0022, ADR 0023: as far as the Worker's memory allows). */
@@ -42,32 +44,25 @@ export async function readVerified(
   const object = await bucket.get(key);
   if (!object) throw new ConversionBlocked("source_missing");
   if (object.size > maximum || (expectedSize !== undefined && object.size !== expectedSize)) {
-    await object.body.cancel();
+    await cancelStream(object.body);
     throw new ConversionBlocked("source_size");
   }
-  const bytes = new Uint8Array(object.size);
-  let offset = 0;
-  const reader = object.body.getReader();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Source unavailable")), 5000);
-  });
+  let bytes: Uint8Array;
   try {
-    while (true) {
-      // oxlint-disable-next-line no-await-in-loop -- Bound every stream read by size and a shared deadline.
-      const part = await Promise.race([reader.read(), deadline]);
-      if (part.done) break;
-      if (part.value.length > bytes.length - offset) throw new ConversionBlocked("source_size");
-      bytes.set(part.value, offset);
-      offset += part.value.length;
+    bytes = await readStreamBytes(object.body, {
+      maxBytes: maximum,
+      exactBytes: object.size,
+      timeoutMs: 5000,
+    });
+  } catch (error) {
+    if (error instanceof BoundedReadError) {
+      if (error.code === "timeout") throw new Error("Source unavailable", { cause: error });
+      if (error.code === "too_large") throw new ConversionBlocked("source_size");
+      if (error.code === "size_mismatch") throw new ConversionBlocked("source_changed");
     }
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    throw error;
   }
-  if (offset !== bytes.length || (await digest(bytes)) !== sha256)
-    throw new ConversionBlocked("source_changed");
+  if ((await digest(bytes)) !== sha256) throw new ConversionBlocked("source_changed");
   return bytes;
 }
 
