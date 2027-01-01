@@ -236,7 +236,7 @@ describe("owner manifest re-pin", () => {
                   // A settings change that keeps set 4's content, owners included.
                   await target.batch([
                     target.prepare(
-                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
+                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_service_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_service_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
                     ),
                     target.prepare(
                       "INSERT INTO routing_destination_fields(rule_set_id,position,field) SELECT 6,position,field FROM routing_destination_fields WHERE rule_set_id=4",

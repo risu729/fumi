@@ -23,22 +23,11 @@ const url = v.pipe(
     }
   }),
 );
-const httpAdapterSchema = v.strictObject({
-  kind: v.picklist(["https", "service"]),
-  offerUrl: url,
-  statusUrl: url,
-  authRef: id,
-  serviceRef: v.nullable(id),
+export const adapterSchema = v.strictObject({
+  kind: v.literal("rpc"),
+  serviceRef: id,
   timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
 });
-export const adapterSchema = v.union([
-  httpAdapterSchema,
-  v.strictObject({
-    kind: v.literal("rpc"),
-    serviceRef: id,
-    timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
-  }),
-]);
 export type PluginAdapter = v.InferOutput<typeof adapterSchema>;
 export const webhookAdapterSchema = v.strictObject({
   kind: v.literal("webhook"),
@@ -72,7 +61,6 @@ const receiptSchema = v.strictObject({
 export type OfferReceipt = v.InferOutput<typeof receiptSchema>;
 export interface OfferTransport {
   auth: Readonly<Record<string, string>>;
-  services?: Readonly<Record<string, Pick<Fetcher, "fetch">>>;
   rpcServices?: Readonly<Record<string, RoutingOfferService>>;
   rpcIdentities?: Readonly<Record<string, string>>;
   /** Workers bound to this one, by the origin they serve: a webhook to one of these
@@ -256,8 +244,7 @@ function tokenFailure(error: unknown) {
   return message.startsWith("Internal error") ? "internal_error" : "unknown";
 }
 
-/** The endpoint must atomically deduplicate operationId + requestSha256. HTTP status
- * alone is never proof of acceptance or of the absence of a committed side effect. */
+/** The endpoint must atomically deduplicate operationId + requestSha256. */
 export async function exchangeOffer(
   adapter: PluginAdapter,
   transport: OfferTransport,
@@ -273,104 +260,44 @@ export async function exchangeOffer(
     requestSha256,
     result: "uncertain",
   };
-  const secret = adapter.kind === "rpc" ? null : mappedEntry(transport.auth, adapter.authRef);
-  if (
-    adapter.kind !== "rpc" &&
-    (!secret || secret.length < 24 || secret.length > 4096 || /[\r\n]/.test(secret))
-  )
-    return uncertain;
-  const service =
-    adapter.kind !== "rpc" && adapter.serviceRef
-      ? mappedEntry(transport.services, adapter.serviceRef)
-      : undefined;
-  const rpc =
-    adapter.kind === "rpc" ? mappedEntry(transport.rpcServices, adapter.serviceRef) : undefined;
-  if (
-    (adapter.kind === "rpc" && !rpc) ||
-    (adapter.kind === "service" && !service) ||
-    (adapter.kind === "https" && adapter.serviceRef !== null)
-  )
-    return uncertain;
-  const controller = new AbortController();
+  const rpc = mappedEntry(transport.rpcServices, adapter.serviceRef);
+  if (!rpc) return uncertain;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error(DEADLINE));
-    }, adapter.timeoutMs);
+    timer = setTimeout(() => reject(new Error(DEADLINE)), adapter.timeoutMs);
   });
   try {
-    if (adapter.kind === "rpc" && rpc) {
-      let token: string | undefined;
-      try {
-        token = rpc.token && (await Promise.race([rpc.token(), deadline]));
-      } catch (error) {
-        // Nothing was sent, so an offer had no effect; a status lookup learned nothing.
-        const { serviceRef } = adapter;
-        console.error(
-          JSON.stringify({
-            event: "offer_token",
-            status: "unavailable",
-            serviceRef,
-            cause: tokenFailure(error),
-          }),
-        );
-        return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
-      }
-      const value = await Promise.race([
-        statusOnly
-          ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
-          : rpc.offer(
-              { ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt },
-              token,
-            ),
-        deadline,
-      ]);
-      const receipt = v.parse(receiptSchema, value);
-      return receipt.operationId === operationId &&
-        receipt.requestSha256 === requestSha256 &&
-        (statusOnly || receipt.result !== "not_found")
-        ? receipt
-        : uncertain;
+    let token: string | undefined;
+    try {
+      token = rpc.token && (await Promise.race([rpc.token(), deadline]));
+    } catch (error) {
+      // Nothing was sent, so an offer had no effect; a status lookup learned nothing.
+      const { serviceRef } = adapter;
+      console.error(
+        JSON.stringify({
+          event: "offer_token",
+          status: "unavailable",
+          serviceRef,
+          cause: tokenFailure(error),
+        }),
+      );
+      return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
     }
-    if (adapter.kind === "rpc") return uncertain;
-    const request = new Request(statusOnly ? adapter.statusUrl : adapter.offerUrl, {
-      method: "POST",
-      redirect: "manual",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${secret}`,
-        "Idempotency-Key": operationId,
-        "X-Fumi-Request-Sha256": requestSha256,
-      },
-      body: statusOnly ? JSON.stringify({ schemaVersion: 1, operationId, requestSha256 }) : payload,
-    });
-    if (!statusOnly) {
-      request.headers.set("X-Fumi-Generation", String(attempt.generation));
-      request.headers.set("X-Fumi-Attempt-Expires-At", String(attempt.expiresAt));
-    }
-    const pending =
-      adapter.kind === "service" && service
-        ? service.fetch(request)
-        : (transport.fetch ?? fetch)(request);
-    const response = await Promise.race([pending, deadline]);
-    if (response.status !== 200) {
-      await Promise.race([response.body?.cancel().catch(() => undefined), Promise.resolve()]);
-      return uncertain;
-    }
-    const json = await Promise.race([
-      readDispatchBytes(response.body, 4096, adapter.timeoutMs),
+    const value = await Promise.race([
+      statusOnly
+        ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
+        : rpc.offer(
+            { ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt },
+            token,
+          ),
       deadline,
     ]);
-    const receipt = v.parse(receiptSchema, JSON.parse(json) as unknown);
-    if (
-      receipt.operationId !== operationId ||
-      receipt.requestSha256 !== requestSha256 ||
-      (!statusOnly && receipt.result === "not_found")
-    )
-      return uncertain;
-    return receipt;
+    const receipt = v.parse(receiptSchema, value);
+    return receipt.operationId === operationId &&
+      receipt.requestSha256 === requestSha256 &&
+      (statusOnly || receipt.result !== "not_found")
+      ? receipt
+      : uncertain;
   } catch {
     return uncertain;
   } finally {

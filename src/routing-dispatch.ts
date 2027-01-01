@@ -114,7 +114,6 @@ export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
   ROUTING_DISPATCH_AUTH?: string;
-  ROUTING_DISPATCH_SERVICE?: Fetcher;
   ROUTING_DISPATCH_RPC?: Pick<Fetcher, "fetch"> | RoutingOfferService;
   ROUTING_DISPATCH_RPC_IDENTITY?: string;
   ROUTING_DISPATCH_RPC_TOKEN?: OidcTokenBinding;
@@ -129,7 +128,6 @@ export const TAYORI_ORIGIN = "https://tayori.takuk.me";
 declare global {
   interface Env {
     ROUTING_DISPATCH_AUTH?: string;
-    ROUTING_DISPATCH_SERVICE?: Fetcher;
   }
 }
 interface Control {
@@ -382,7 +380,6 @@ export function transportFor(
   }
   return {
     auth,
-    services: env.ROUTING_DISPATCH_SERVICE ? { default: env.ROUTING_DISPATCH_SERVICE } : {},
     rpcServices,
     rpcIdentities,
     webhookServices: env.TAYORI ? { [TAYORI_ORIGIN]: env.TAYORI } : {},
@@ -424,7 +421,6 @@ function snapshotRuntime(
     transport: {
       ...transport,
       auth: Object.freeze({ ...transport.auth }),
-      ...(transport.services ? { services: Object.freeze({ ...transport.services }) } : {}),
       ...(transport.rpcServices
         ? { rpcServices: Object.freeze({ ...transport.rpcServices }) }
         : {}),
@@ -439,17 +435,7 @@ function snapshotRuntime(
 }
 export function ready(adapter: NotificationAdapter, transport: OfferTransport) {
   if (adapter.kind === "rpc") return !!mappedEntry(transport.rpcServices, adapter.serviceRef);
-  const secret = mappedEntry(transport.auth, adapter.authRef);
-  if (adapter.kind === "webhook") return validSigningSecret(secret);
-  return (
-    typeof secret === "string" &&
-    secret.length >= 24 &&
-    secret.length <= 4096 &&
-    !/[\r\n]/.test(secret) &&
-    (adapter.kind === "https"
-      ? adapter.serviceRef === null
-      : !!adapter.serviceRef && !!mappedEntry(transport.services, adapter.serviceRef))
-  );
+  return validSigningSecret(mappedEntry(transport.auth, adapter.authRef));
 }
 async function credentialIdentity(
   adapter: NotificationAdapter,

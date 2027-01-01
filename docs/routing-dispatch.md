@@ -371,8 +371,11 @@ of their own table rather than one column, unlike the ADR's sketch.
   `retire`, `rollback`, `settings` or `manifest`), `rule_id`, `rolled_back_to`,
   `enabled`, `generation`, `fallback`, `notify_received_after` and the
   destination as columns (`destination_id`, `destination_kind`,
-  `destination_url`, `destination_offer_url`, `destination_status_url`,
-  `destination_auth_ref`, `destination_service_ref`, `destination_timeout_ms`).
+  `destination_url`, `destination_auth_ref`, `destination_service_ref`,
+  `destination_timeout_ms`; legacy `destination_offer_url` and
+  `destination_status_url` columns are no longer read or written after the
+  unused `https`/`service` offer adapters were retired in
+  [#799](https://github.com/risu729/fumi/issues/799)).
   `routing_destination_fields` keeps the destination's `offerFields` in order.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
   `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`,
@@ -673,21 +676,17 @@ activate private policy or perform a real OTP/provider operation; each remains a
 separate operator step.
 
 An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`.
-A destination adapter is that, a webhook (below), or
-`{kind: "https" | "service", offerUrl, statusUrl, authRef, serviceRef, timeoutMs}`.
-HTTPS uses only the exact administrator URLs, HTTPS without credentials,
-fragments, query strings, custom ports or private/reserved host syntax. Its DNS
-must be trusted by the operator; Workers fetch cannot pin the resolved address
-while retaining TLS SNI. No redirects are followed: `redirect: "manual"` is used
-and non-200 responses remain uncertain. HTTP adapters use bearer credentials
-resolved from the private optional `ROUTING_DISPATCH_AUTH` secret map. Bound
-HTTP/RPC services use trusted capability mappings, never mail-selected bindings.
-A default optional `ROUTING_DISPATCH_SERVICE` or `ROUTING_DISPATCH_RPC` binding
-maps to `serviceRef` `default`; named native RPC owners (below) and injected
-trusted transports map separately configured bindings. A reference resolves only
-to an entry that the secret map or capability mapping defines itself. Any other
-name, including an inherited object member such as `constructor`, is unmapped: a
-new operation is held before an outbox row or offer exists, as for a missing
+A destination adapter is a Standard Webhook (below) or an RPC adapter (the
+unused `https` / `service` HTTP offer adapters and `ROUTING_DISPATCH_SERVICE`
+were retired in [#799](https://github.com/risu729/fumi/issues/799)). Webhook
+signing secrets are resolved from the private optional `ROUTING_DISPATCH_AUTH`
+secret map. Bound RPC services use trusted capability mappings, never
+mail-selected bindings. A default optional `ROUTING_DISPATCH_RPC` binding maps
+to `serviceRef` `default`; named native RPC owners (below) and injected trusted
+transports map separately configured bindings. A reference resolves only to an
+entry that the secret map or capability mapping defines itself. Any other name,
+including an inherited object member such as `constructor`, is unmapped: a new
+operation is held before an outbox row or offer exists, as for a missing
 reference. No optional secret/service is declared required by deployment.
 
 Native deployment can opt into that RPC capability with the paired production
@@ -737,16 +736,17 @@ revision with the owner's `{pluginId, ref, priority, enabled}`, and
 native artifact test can bind a synthetic local named export to prove opt-in
 serialization/RPC wiring; it does not exercise a production owner.
 
-HTTP endpoint credentials are fingerprinted privately without persisting their
-values. The fingerprint participates in active destination generation identity
-and is frozen with each outbox operation. A different credential under the same
-reference cannot query an old operation's status or reoffer it. Keep separate
-immutable credential references for old/new endpoints until all old uncertainty
-is resolved; do not repurpose an active reference. Rotations require an explicit
-new revision and generation. Private RPC/service binding targets are opaque
-capabilities and must likewise retain their operator-verified identity per
-reference; replacing their endpoint/owner identity requires the same deliberate
-generation handoff.
+Webhook signing secrets and RPC binding identities are fingerprinted privately
+without persisting their values. The fingerprint participates in active
+destination generation identity and is frozen with each outbox operation. A
+changed RPC identity under the same reference cannot query an old operation's
+status or reoffer it (`credentials_changed`), and rotating a webhook signing
+secret likewise changes `destination_sha256`. Keep separate immutable references
+for old/new endpoints until all old uncertainty is resolved; do not repurpose an
+active reference. Rotations require an explicit new revision and generation.
+Private RPC binding targets are opaque capabilities and must retain their
+operator-verified identity per reference; replacing their endpoint/owner
+identity requires the same deliberate generation handoff.
 
 The ordinary destination additionally accepts
 `{kind: "webhook", url, authRef, timeoutMs}` for a provider that consumes the
@@ -1321,12 +1321,10 @@ recursively sorts object keys, preserves array order and uses normal JSON
 primitive encoding; protocol values have no floating-point numbers. The
 lower-case SHA-256 of its UTF-8 bytes is `requestSha256`.
 
-HTTP carries that hash in `X-Fumi-Request-Sha256` and the operation ID in
-`Idempotency-Key`. RPC exposes `offer(request)` and `receipt(statusRequest)` on
-an explicitly bound WorkerEntrypoint. RPC offer parameters additionally contain
-`requestSha256` and `attempt: {generation, expiresAt}`; these two fields are
-excluded from the immutable request hash. The equivalent HTTP attempt fields are
-`X-Fumi-Generation` and `X-Fumi-Attempt-Expires-At`.
+RPC exposes `offer(request)` and `receipt(statusRequest)` on an explicitly bound
+WorkerEntrypoint. RPC offer parameters additionally contain `requestSha256` and
+`attempt: {generation, expiresAt}`; these two fields are excluded from the
+immutable request hash.
 
 Through a native binding, both methods get a second argument: a new OIDC token
 for each call, as a string. `manifest()` gets none. Asking for the token counts
@@ -1358,13 +1356,12 @@ Receipts have exactly `schemaVersion: 1`, `operationId`, `requestSha256`, and
 | `uncertain` | Outcome unknown | Status reconciliation; no offer/fallback |
 | `not_found` | Status only: no durable claim/effect or pending action for the key/hash | Reoffer the same frozen body after expiry, within budget |
 
-Any timeout, transport error, redirect, malformed/oversized reply, HTTP error or
-mismatched identity/hash is uncertain. For the strict receipt protocol, HTTP 2xx
-alone does not establish a valid receipt. A receiver must atomically check
-current domain state and operation identity, claim and act; an OTP
-check-then-act RPC sequence is insufficient. Changed body under an existing
-operation ID must be rejected. The specialist's legacy email path must share its
-claim gate to avoid competing consumption.
+Any timeout, RPC/transport error, malformed reply, or mismatched identity/hash
+is uncertain. A receiver must atomically check current domain state and
+operation identity, claim and act; an OTP check-then-act RPC sequence is
+insufficient. Changed body under an existing operation ID must be rejected. The
+specialist's legacy email path must share its claim gate to avoid competing
+consumption.
 
 ## Handoff, revocation and recovery
 

@@ -156,5 +156,10 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   endpoints on the production Worker; run prompt and model evaluations offline
   against historical fixtures instead
   ([#795](https://github.com/risu729/fumi/issues/795)).
+- Owners and observers use Service Binding RPC only, and notification
+  destinations use Standard Webhooks (`kind: "webhook"`); connect external
+  non-Cloudflare hosts via Standard Webhooks or a thin Bridge Worker rather than
+  adding custom HTTP offer adapters to fumi
+  ([#799](https://github.com/risu729/fumi/issues/799)).
 - Keep production route snapshots and acceptance evidence private. A passing
   test or deployment does not prove Gmail receipt or R2 production capture.

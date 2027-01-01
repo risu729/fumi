@@ -137,15 +137,12 @@ describe("rule sets in D1", () => {
     expect(await readRuleLabels(env)).toEqual(new Map([["synthetic-secret", "Synthetic notice"]]));
   });
 
-  it("keeps an HTTPS destination with its offer fields in order", async () => {
+  it("keeps an RPC destination with its offer fields in order and rejects retired https/service kinds", async () => {
     const destination = {
-      id: "synthetic-https",
+      id: "synthetic-rpc",
       adapter: {
-        kind: "https",
-        offerUrl: "https://destination.example.com/offer",
-        statusUrl: "https://destination.example.com/status",
-        authRef: "synthetic-auth",
-        serviceRef: null,
+        kind: "rpc" as const,
+        serviceRef: "default",
         timeoutMs: 2000,
       },
       offerFields: ["text", "subject", "from"],
@@ -156,6 +153,30 @@ describe("rule sets in D1", () => {
     const loaded = (await loadDispatchConfiguration(env))!;
     expect(loaded.artifact.destination).toEqual(destination);
     expect(loaded.destinationSha256).toBe(original.destinationSha256);
+
+    await Promise.all(
+      (["https", "service"] as const).map((kind) =>
+        expect(
+          parseDispatchArtifact(
+            JSON.stringify({
+              ...artifact,
+              destination: {
+                id: `synthetic-${kind}`,
+                adapter: {
+                  kind,
+                  offerUrl: "https://destination.example.com/offer",
+                  statusUrl: "https://destination.example.com/status",
+                  authRef: "synthetic-auth",
+                  serviceRef: kind === "service" ? "default" : null,
+                  timeoutMs: 2000,
+                },
+                offerFields: [],
+              },
+            }),
+          ),
+        ).rejects.toThrow(),
+      ),
+    );
   });
 
   it("keeps a disabled owner-only artifact without a cutoff", async () => {
@@ -199,11 +220,16 @@ describe("rule sets in D1", () => {
       .bind("bad\u202elabel")
       .run();
     expect(await readRuleLabels(env)).toEqual(new Map());
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE routing_rule_sets SET destination_kind='synthetic-kind'",
-    ).run();
-    await expect(readRuleSet(env.MAIL_CATALOG)).rejects.toThrow("Invalid destination kind");
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    for (const kind of ["synthetic-kind", "https", "service"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Each update mutates the same singleton row in place.
+      await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET destination_kind=?")
+        .bind(kind)
+        .run();
+      // oxlint-disable-next-line no-await-in-loop -- Must assert immediately after each row mutation.
+      await expect(readRuleSet(env.MAIL_CATALOG)).rejects.toThrow("Invalid destination kind");
+      // oxlint-disable-next-line no-await-in-loop -- Must assert immediately after each row mutation.
+      await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    }
   });
 
   it("has no configuration while no rule set is stored", async () => {

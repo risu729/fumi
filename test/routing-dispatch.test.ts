@@ -7,6 +7,7 @@ import {
   canonicalOfferJson,
   dispatchDigest,
   exchangeOffer,
+  exchangeWebhook,
   readDispatchBytes,
 } from "../src/plugin-offer.ts";
 import type {
@@ -2540,6 +2541,57 @@ describe("durable routing dispatch in workerd", () => {
     expect(body).not.toContain("合成");
     expect(sent[0]!.headers.get("Authorization")).toBeNull();
   });
+  it("never follows redirects on a webhook delivery and retries 302 responses", async () => {
+    const seen: { url: string; redirect: string | undefined }[] = [];
+    const result = await exchangeWebhook(
+      webhookAdapter("https://notification.example.com/notify"),
+      {
+        auth: { synthetic: signingSecret },
+        fetch: async (input, init) => {
+          seen.push({
+            url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+            redirect: init?.redirect,
+          });
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://other.example.com/notify" },
+          });
+        },
+      },
+      "op_synthetic_redirect",
+      "{}",
+    );
+    expect(result).toBe("retry");
+    expect(seen).toEqual([{ url: "https://notification.example.com/notify", redirect: "manual" }]);
+  });
+  it("holds a webhook destination whose authRef hits an inherited prototype key", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter(
+      "https://notification.example.com/notify",
+      "constructor",
+    );
+    config.destination.offerFields = [];
+    await configure(config);
+    const loaded = (await loadDispatchConfiguration(env))!;
+    await source();
+    const sent: globalThis.Request[] = [];
+    const inheritedAuth = Object.create({ constructor: signingSecret }) as Record<string, string>;
+    inheritedAuth["synthetic"] = signingSecret;
+    const run = webhookRuntime(inheritedAuth, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 202 });
+    });
+    expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "complete" });
+    expect(sent).toHaveLength(0);
+    expect(await rows()).toEqual([]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT destination_sha256 FROM routing_dispatch_control",
+      ).first(),
+    ).toEqual({
+      destination_sha256: await dispatchDigest(JSON.stringify([loaded.destinationSha256, null])),
+    });
+  });
   it("notifies an SMS through the same rules, classifier, gate and webhook, never offering it to an owner that does not read channel", async () => {
     // An owner whose manifest matches everything still never sees an SMS.
     const config = await withOwner(artifact(), ["subject"], "1.0.0", "true");
@@ -2917,36 +2969,6 @@ describe("durable routing dispatch in workerd", () => {
       ).toEqual({ state: "waiting", failure_code: "owner_pending" });
     },
   );
-  it.each([
-    { authRef: "active", serviceRef: "missing" },
-    { authRef: "active", serviceRef: "constructor" },
-    { authRef: "constructor", serviceRef: "default" },
-  ])(
-    "holds a service destination (authRef $authRef, serviceRef $serviceRef) with an unmapped reference",
-    async (refs) => {
-      const config = artifact();
-      config.destination.adapter = {
-        kind: "service",
-        offerUrl: "https://adapter.example.com/offer",
-        statusUrl: "https://adapter.example.com/status",
-        ...refs,
-        timeoutMs: 1000,
-      };
-      await configure(config);
-      await source();
-      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
-      const run: RoutingDispatchRuntime = {
-        ...runtime({}),
-        transport: {
-          auth: { active: "synthetic-service-account-secret-0000" },
-          services: { default: { fetch } },
-        },
-      };
-      await repairRoutingDispatch(env, run);
-      expect(fetch).not.toHaveBeenCalled();
-      expect(await rows()).toHaveLength(0);
-    },
-  );
   it("does not bind an inherited RPC identity into the destination generation", async () => {
     const config = artifact();
     config.destination.adapter = rpcAdapter("constructor");
@@ -2962,53 +2984,6 @@ describe("durable routing dispatch in workerd", () => {
     ).toEqual({
       destination_sha256: (await loadDispatchConfiguration(env))!.destinationSha256,
     });
-  });
-  it("cannot reconcile old-endpoint uncertainty through a replaced credential reference", async () => {
-    const config = artifact();
-    config.destination.adapter = {
-      kind: "https",
-      offerUrl: "https://adapter.example.com/offer",
-      statusUrl: "https://adapter.example.com/status",
-      authRef: "active",
-      serviceRef: null,
-      timeoutMs: 1000,
-    };
-    await configure(config);
-    await source();
-    const auth: Record<string, string> = { active: "synthetic-original-account-secret-0000" };
-    let offers = 0;
-    let statuses = 0;
-    const run: RoutingDispatchRuntime = {
-      ...runtime({}),
-      transport: {
-        auth,
-        fetch: async (input) => {
-          const request = input as globalThis.Request;
-          if (new URL(request.url).pathname === "/status") statuses++;
-          else offers++;
-          return Response.json({
-            schemaVersion: 1,
-            operationId: request.headers.get("Idempotency-Key"),
-            requestSha256: request.headers.get("X-Fumi-Request-Sha256"),
-            result: new URL(request.url).pathname === "/status" ? "not_found" : "uncertain",
-          });
-        },
-      },
-    };
-    await repairRoutingDispatch(env, run);
-    auth["active"] = "synthetic-replacement-account-secret-1111";
-    await advance();
-    expect((await repairRoutingDispatch(env, run)).status).toBe("stale");
-    expect(offers).toBe(1);
-    expect(statuses).toBe(0);
-    expect((await rows())[0]?.failure_code).toBe("credentials_changed");
-    config.revision = 2;
-    config.generation = 2;
-    await configure(config);
-    await advance();
-    expect((await repairRoutingDispatch(env, run)).status).toBe("draining");
-    expect(statuses).toBe(0);
-    expect(offers).toBe(1);
   });
   it("keeps an immutable per-invocation credential snapshot across asynchronous gates", async () => {
     const config = artifact();
@@ -3031,71 +3006,6 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run);
     const row = (await rows())[0]!;
     await verifiedWebhook(sent!, signingSecret, row.operation_id);
-  });
-  it("reconciles with a retained old-endpoint credential before activating a distinct new endpoint", async () => {
-    const config = artifact();
-    config.destination.adapter = {
-      kind: "https",
-      offerUrl: "https://adapter.example.com/offer",
-      statusUrl: "https://adapter.example.com/status",
-      authRef: "account-a",
-      serviceRef: null,
-      timeoutMs: 1000,
-    };
-    await configure(config);
-    await source();
-    const oldSecret = "synthetic-original-account-secret-0000",
-      newSecret = "synthetic-next-account-secret-1111111";
-    const calls: { path: string; authorization: string | null }[] = [];
-    const run: RoutingDispatchRuntime = {
-      ...runtime({}),
-      transport: {
-        auth: { "account-a": oldSecret, "account-b": newSecret },
-        fetch: async (input, init) => {
-          const request =
-            input instanceof globalThis.Request ? input : new globalThis.Request(input, init);
-          const path = new URL(request.url).pathname;
-          const authorization = request.headers.get("Authorization");
-          calls.push({ path, authorization });
-          return Response.json({
-            schemaVersion: 1,
-            operationId: request.headers.get("Idempotency-Key"),
-            requestSha256: request.headers.get("X-Fumi-Request-Sha256"),
-            result:
-              path === "/status" || authorization === `Bearer ${newSecret}`
-                ? "handled"
-                : "uncertain",
-          });
-        },
-      },
-    };
-    await repairRoutingDispatch(env, run);
-    config.revision = 2;
-    config.generation = 2;
-    config.destination = {
-      ...config.destination,
-      id: "active-b",
-      adapter: {
-        kind: "https",
-        offerUrl: "https://adapter.example.com/offer",
-        statusUrl: "https://adapter.example.com/status",
-        authRef: "account-b",
-        serviceRef: null,
-        timeoutMs: 1000,
-      },
-    };
-    await configure(config);
-    await source(2);
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect(calls.filter((call) => call.path === "/status")).toEqual([
-      { path: "/status", authorization: `Bearer ${oldSecret}` },
-    ]);
-    expect(
-      calls.filter(
-        (call) => call.path === "/offer" && call.authorization === `Bearer ${newSecret}`,
-      ),
-    ).toHaveLength(1);
   });
   it("revoked adoption prevents any later owner offer while preserving safe fallback", async () => {
     const config = await withOwner(artifact());
@@ -4001,55 +3911,29 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     await expect(readDispatchBytes(body, 0, 1000)).rejects.toThrow("Bounded stream stalled");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
-  const adapter: PluginAdapter = {
-    kind: "https",
-    offerUrl: "https://adapter.example.com/offer",
-    statusUrl: "https://adapter.example.com/status",
-    authRef: "synthetic",
-    serviceRef: null,
-    timeoutMs: 100,
-  };
   const identity = { operationId: "a".repeat(64), requestSha256: "b".repeat(64) };
-  it("rejects redirects without forwarding mail/auth and never infers success from a status", async () => {
-    const send = vi.fn(async (input: RequestInfo | URL) => {
-      const request = input as globalThis.Request;
-      expect(request.redirect).toBe("manual");
-      expect(request.headers.get("Authorization")).toMatch(/^Bearer /);
-      return new Response(null, {
-        status: 302,
-        headers: { Location: "https://attacker.example.com" },
-      });
-    });
-    const receipt = await exchangeOffer(
-      adapter,
-      { auth: { synthetic: "synthetic-auth-value-00000000" }, fetch: send },
-      identity.operationId,
-      identity.requestSha256,
-      "{}",
-      false,
-    );
-    expect(receipt.result).toBe("uncertain");
-    expect(send).toHaveBeenCalledTimes(1);
-  });
-  it.each(["malformed", "wrong_identity", "oversized", "status_not_found"])(
-    "holds %s responses without fallback",
+  it.each(["malformed", "wrong_identity", "status_not_found"])(
+    "holds %s RPC responses without fallback",
     async (kind) => {
       const response =
         kind === "malformed"
-          ? "{"
-          : kind === "oversized"
-            ? "a".repeat(4097)
-            : JSON.stringify({
-                schemaVersion: 1,
-                ...identity,
-                ...(kind === "wrong_identity" ? { operationId: "c".repeat(64) } : {}),
-                result: kind === "status_not_found" ? "not_found" : "handled",
-              });
+          ? { invalid: true }
+          : {
+              schemaVersion: 1,
+              ...identity,
+              ...(kind === "wrong_identity" ? { operationId: "c".repeat(64) } : {}),
+              result: kind === "status_not_found" ? "not_found" : "handled",
+            };
       const receipt = await exchangeOffer(
-        adapter,
+        { kind: "rpc", serviceRef: "owner", timeoutMs: 100 },
         {
-          auth: { synthetic: "synthetic-auth-value-00000000" },
-          fetch: async () => new Response(response),
+          auth: {},
+          rpcServices: {
+            owner: {
+              offer: async () => response,
+              receipt: async () => response,
+            },
+          },
         },
         identity.operationId,
         identity.requestSha256,
