@@ -308,6 +308,8 @@ const draftOutput = v.looseObject({
   input: inputOutput,
   created_at: v.number(),
   updated_at: v.number(),
+  created_by: v.string(),
+  updated_by: v.string(),
 });
 const scheduleFields = {
   send_at: v.pipe(v.string(), v.isoTimestamp()),
@@ -338,6 +340,7 @@ const sendOutput = v.looseObject({
       event_timestamp: v.number(),
     }),
   ),
+  recipients_omitted: v.optional(v.literal(true)),
   created_at: v.number(),
   updated_at: v.number(),
 });
@@ -828,6 +831,8 @@ export const toolOutputSchemas = {
         revision: v.number(),
         created_at: v.number(),
         updated_at: v.number(),
+        created_by: v.string(),
+        updated_by: v.string(),
       }),
     ),
     next_page_token: v.nullable(v.string()),

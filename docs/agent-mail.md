@@ -137,9 +137,9 @@ an archive CC/BCC.
 | `preview_email` | Validate without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part or downloaded file |
 | `create_attachment_upload` | Declare a file and get a single-use PUT target for its bytes ([uploading attachment bytes](#uploading-attachment-bytes)) |
-| `create_draft`, `get_draft`, `list_drafts`, `update_draft` | Owner isolation and revision checks |
+| `create_draft`, `get_draft`, `list_drafts`, `update_draft` | The mailbox's drafts, whoever wrote them (`created_by`, `updated_by`); revision checks |
 | `send_email`, `send_draft`, `forward_emails` | Explicit content and stable idempotency key; Gmail-style reply quote and forward block |
-| `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the caller's [scheduled sends](#scheduled-sends) |
+| `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the mailbox's [scheduled sends](#scheduled-sends) |
 | `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |

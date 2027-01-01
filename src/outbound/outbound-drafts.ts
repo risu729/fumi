@@ -1,5 +1,6 @@
 // Drafts: what their author wrote, by revision. They are the mailbox's: every principal with
-// `mail:draft` reads and changes them, and `principal_id` records who began one (ADR 0008).
+// `mail:draft` reads and changes them, and `principal_id` records who began one, and
+// `updated_by_principal_id` who changed it last (ADR 0008).
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
   db,
@@ -65,9 +66,9 @@ async function createNamedDraft(
   const saved = await draftInput(ctx, principal, input);
   const now = Date.now();
   const { meta } = await db(ctx)
-    .prepare(`INSERT INTO outbound_drafts (draft_id,principal_id,revision,input_json,created_at,updated_at)
-      VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT DO NOTHING`)
-    .bind(draftId, principal.id, JSON.stringify(saved), now, now)
+    .prepare(`INSERT INTO outbound_drafts (draft_id,principal_id,revision,input_json,created_at,updated_at,updated_by_principal_id)
+      VALUES (?, ?, 1, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    .bind(draftId, principal.id, JSON.stringify(saved), now, now, principal.id)
     .run();
   if (!meta.changes) return undefined;
   return {
@@ -76,6 +77,8 @@ async function createNamedDraft(
     input: saved,
     created_at: now,
     updated_at: now,
+    created_by: principal.id,
+    updated_by: principal.id,
   };
 }
 
@@ -91,10 +94,14 @@ async function getDraftImpl(ctx: OutboundContext, principal: MailPrincipal, draf
   return loadDraft(ctx, draftId);
 }
 
+/** A draft that was not changed since migration 0079 has no editor of its own. */
+const AUTHORS =
+  "principal_id AS created_by, COALESCE(updated_by_principal_id,principal_id) AS updated_by";
+
 export async function loadDraft(ctx: OutboundContext, draftId: string) {
   const draft = await db(ctx)
     .prepare(
-      "SELECT draft_id, revision, input_json, created_at, updated_at FROM outbound_drafts WHERE draft_id = ?",
+      `SELECT draft_id, revision, input_json, created_at, updated_at, ${AUTHORS} FROM outbound_drafts WHERE draft_id = ?`,
     )
     .bind(draftId)
     .first<{
@@ -103,6 +110,8 @@ export async function loadDraft(ctx: OutboundContext, draftId: string) {
       input_json: string;
       created_at: number;
       updated_at: number;
+      created_by: string;
+      updated_by: string;
     }>();
   if (!draft) fail("draft_not_found");
   return {
@@ -111,6 +120,8 @@ export async function loadDraft(ctx: OutboundContext, draftId: string) {
     input: JSON.parse(draft.input_json) as DraftInput,
     created_at: draft.created_at,
     updated_at: draft.updated_at,
+    created_by: draft.created_by,
+    updated_by: draft.updated_by,
   };
 }
 
@@ -128,9 +139,9 @@ async function updateDraftImpl(
   const now = Date.now();
   const result = await db(ctx)
     .prepare(
-      "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ? WHERE draft_id = ? AND revision = ?",
+      "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ?, updated_by_principal_id = ? WHERE draft_id = ? AND revision = ?",
     )
-    .bind(JSON.stringify(saved), now, draftId, expectedRevision)
+    .bind(JSON.stringify(saved), now, principal.id, draftId, expectedRevision)
     .run();
   if (!result.meta.changes) fail("draft_conflict");
   return {
@@ -139,6 +150,8 @@ async function updateDraftImpl(
     input: saved,
     created_at: original.created_at,
     updated_at: now,
+    created_by: original.created_by,
+    updated_by: principal.id,
   };
 }
 
@@ -170,7 +183,7 @@ async function listDraftsImpl(
   const page = await pageState(ctx, "outbound_drafts", options.cursor);
   const rows = await db(ctx)
     .prepare(
-      "SELECT rowid AS sequence,draft_id, revision, created_at, updated_at FROM outbound_drafts WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+      `SELECT rowid AS sequence,draft_id, revision, created_at, updated_at, ${AUTHORS} FROM outbound_drafts WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?`,
     )
     .bind(page.after, page.snapshot, limit + 1)
     .all<{
@@ -179,6 +192,8 @@ async function listDraftsImpl(
       revision: number;
       created_at: number;
       updated_at: number;
+      created_by: string;
+      updated_by: string;
     }>();
   return {
     drafts: rows.results.slice(0, limit).map(({ sequence: _sequence, ...draft }) => draft),

@@ -44,6 +44,7 @@ import { OutboundError } from "../outbound/outbound-error.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { whyHeld } from "../push/send-push.ts";
 import type {
+  DraftAuthor,
   DraftRevision,
   DraftRow,
   ReviseResult,
@@ -201,6 +202,7 @@ async function followUp(
   return {
     status: "ready",
     draft: null,
+    authors: null,
     written: {
       ...EMPTY,
       from: ownOf(principal, input.from_address) ?? own[0] ?? "",
@@ -297,7 +299,7 @@ async function openMail(
       if (opening) return opening;
     }
   }
-  return { status: "ready", draft: null, written, senders: own, about, failed: [] };
+  return { status: "ready", draft: null, authors: null, written, senders: own, about, failed: [] };
 }
 
 /** Who wrote a mail, or whom it went to when fumi sent it, and every file that would go with
@@ -327,12 +329,15 @@ async function aboutMail(env: WebWriteEnvironment, principal: MailPrincipal, key
 }
 const partsSchema = v.array(v.object({ filename: text, size: v.number() }));
 
+const authorFor = (principal: MailPrincipal, id: string): DraftAuthor =>
+  id === principal.id ? "you" : id.startsWith("service:") ? "agent" : "other";
+
 async function openDraft(
   env: WebWriteEnvironment,
   principal: MailPrincipal,
   id: string,
 ): Promise<WriteOpening> {
-  const [{ draft_id, revision, input }, own] = await Promise.all([
+  const [{ draft_id, revision, input, created_by, updated_by }, own] = await Promise.all([
     getDraft(env, principal, id),
     senders(env, principal),
   ]);
@@ -349,6 +354,10 @@ async function openDraft(
   return {
     status: "ready",
     draft: { id: draft_id, revision },
+    authors: {
+      created: authorFor(principal, created_by),
+      changed: authorFor(principal, updated_by),
+    },
     written: {
       from: input.from_address ?? "",
       to: input.to,
@@ -764,6 +773,7 @@ export function webWrite(
           return {
             status: "ready",
             draft: null,
+            authors: null,
             written: { ...EMPTY, from: own[0] ?? "" },
             senders: own,
             about: null,

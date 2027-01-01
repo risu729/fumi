@@ -96,7 +96,7 @@ export const outboundTools = {
   get_draft: {
     scopes: ["mail:draft"],
     description:
-      "Read a saved draft of the shared mailbox, whoever wrote it, including current revision and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
+      "Read a saved draft of the shared mailbox, whoever wrote it, including current revision, who began it (created_by) and who changed it last (updated_by), and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
     readOnly: true,
     async run(input, { env, p }) {
       return publicResult(env, await getDraft(env, p, input.draft_id));
@@ -105,7 +105,7 @@ export const outboundTools = {
   list_drafts: {
     scopes: ["mail:draft"],
     description:
-      "List the mailbox's saved drafts, whoever wrote them, with bounded pagination. Read a selected draft using get_draft.",
+      "List the mailbox's saved drafts, whoever wrote them (created_by, updated_by), with bounded pagination. Read a selected draft using get_draft.",
     readOnly: true,
     async run(a, { env, p }) {
       const page = await listDrafts(env, p, {

@@ -17,7 +17,7 @@ and sends a draft, and cancels a scheduled send, whoever made it.
 
 | | Whose |
 | --- | --- |
-| Drafts, attachments, schedules, sent records | The mailbox's; `principal_id` records who made them |
+| Drafts, attachments, schedules, sent records | The mailbox's; `principal_id` records who made them, and `updated_by_principal_id` who changed a draft last |
 | Scopes, From addresses and domains | The acting principal's grant, checked on every call |
 | A scheduled send's permissions at its time | The grant of the principal that scheduled it |
 | Idempotency keys | The principal's that used them |
@@ -41,6 +41,15 @@ Give a principal that must not read the mailbox neither `mail:read` nor
 Migration `0077` changes no rows: it replaces indexes and triggers, and it runs
 before the Worker deployment. An older Worker that still filters by principal
 works with it, so a rollback needs nothing.
+
+`get_draft` and `list_drafts` name who began a draft (`created_by`) and who
+changed it last (`updated_by`), as principal IDs. Migration
+`0079_draft_editor.sql` adds `outbound_drafts.updated_by_principal_id` for the
+second; a draft that was not changed since counts as changed by who began it.
+The Worker before it does not write the column, so after a rollback to it
+`updated_by` can name an earlier editor until the next change. A Worker older
+than migration 0077 inserts drafts by position, so after a rollback
+to one it can read, change and send drafts but create none.
 
 ## Scheduling an approved send
 
