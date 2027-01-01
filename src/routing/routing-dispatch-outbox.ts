@@ -1,9 +1,8 @@
 // The rows of `routing_dispatch_outbox`, one per source and lane (`action` or
 // `owner:<pluginId>`): their receipts, retries and ends.
 import { dispatchDigest } from "./plugin-offer.ts";
-import { INGRESS_MANIFEST, sourceFence } from "./routing-dispatch-source.ts";
-import type { OfferAdapter, OfferReceipt } from "./plugin-offer.ts";
-import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import { INGRESS_MANIFEST } from "./routing-dispatch-source.ts";
+import type { OfferReceipt } from "./plugin-offer.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { ShadowCandidate } from "./routing.ts";
 
@@ -91,7 +90,7 @@ export const SIGN_IN_ROW_SQL = `EXISTS(SELECT 1 FROM json_each(grant_fields_json
 
 /** The frozen payload without its codes, links and text. The request hash stays, so a
  * receipt lookup still works; the body is never sent again. */
-const SCRUBBED_PAYLOAD_SQL = `json_remove(payload_json,'$.input.signIn','$.input.text')`;
+export const SCRUBBED_PAYLOAD_SQL = `json_remove(payload_json,'$.input.signIn','$.input.text')`;
 
 export function grantsSignIn(row: Pick<Outbox, "grant_fields_json">) {
   return (JSON.parse(row.grant_fields_json) as string[]).includes("signIn");
@@ -232,93 +231,6 @@ export function logExpiredSignInRows(result: D1Result<unknown> | undefined) {
 export async function expireSignInRows(db: D1DatabaseSession, now: number, operationId?: string) {
   const [expired] = await db.batch(signInExpiry(db, now, operationId));
   logExpiredSignInRows(expired);
-}
-
-/** Records an unattempted owner lane as `dead` with a fixed failure code
- * (`input_unavailable` or `owner_unavailable_timeout`) and no payload under the current
- * lease fence, logging a structured error once when the transition commits. `held` when a
- * concurrent worker wrote the lane first or this pass no longer holds the source. */
-export async function recordOwnerDead(
-  db: D1DatabaseSession,
-  config: DispatchConfiguration,
-  globalToken: string,
-  item: RoutingDispatchSource,
-  lane: string,
-  operationId: string,
-  targetId: string,
-  adapter: OfferAdapter,
-  fields: OfferField[],
-  failureCode: string,
-  now: number,
-): Promise<"dead" | "held"> {
-  const fence = sourceFence(item);
-  // Written only under this pass's source lease, configuration and source, as a claim is:
-  // a worker whose lease expired or whose configuration was replaced writes nothing. One
-  // batch, one round trip.
-  const [updated, inserted, recordedRows] = await db.batch<{
-    state: string;
-    failure_code: string | null;
-  }>([
-    db
-      .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code=?,
-    payload_json=${SCRUBBED_PAYLOAD_SQL},updated_at=?
-    WHERE operation_id=? AND attempts=0 AND state IN ('ready','revoked')
-    AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
-      .bind(
-        failureCode,
-        now,
-        operationId,
-        item.rawKey,
-        ...fence.binds,
-        globalToken,
-        config.configurationSha256,
-        Date.now(),
-      ),
-    db
-      .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
-    extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,
-    state,failure_code,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,NULL,'{}','',?,'dead',?,?,?
-    WHERE EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
-      .bind(
-        operationId,
-        item.rawKey,
-        lane,
-        config.artifact.revision,
-        config.artifact.generation,
-        item.rawSha256,
-        item.extractionUpdatedAt,
-        item.manifestKey,
-        targetId,
-        JSON.stringify(adapter),
-        JSON.stringify(fields),
-        failureCode,
-        now,
-        now,
-        item.rawKey,
-        ...fence.binds,
-        globalToken,
-        config.configurationSha256,
-        Date.now(),
-      ),
-    db
-      .prepare("SELECT state,failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
-      .bind(operationId),
-  ]);
-  if (
-    ((updated?.meta.changes ?? 0) > 0 || (inserted?.meta.changes ?? 0) > 0) &&
-    lane.startsWith("owner:")
-  )
-    logPluginError({
-      rawKey: item.rawKey,
-      pluginId: targetId,
-      failureCode,
-      state: "dead",
-      attempts: 0,
-    });
-  const recorded = recordedRows?.results[0];
-  return recorded?.state === "dead" && recorded.failure_code === failureCode ? "dead" : "held";
 }
 
 export const outboxRow = (db: D1DatabaseSession, operationId: string) =>

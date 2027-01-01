@@ -3,6 +3,7 @@
 import { inboundMessageId } from "../shared/mail-record.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { observe } from "./routing-dispatch-control.ts";
+import { attemptOffer, ownerOffer } from "./routing-dispatch-delivery.ts";
 import { INGRESS_LEASE, jobStatements } from "./routing-dispatch-job.ts";
 import { dueRetry, outboxRow, routingOperationId } from "./routing-dispatch-outbox.ts";
 import {
@@ -17,8 +18,8 @@ import {
   snapshotRuntime,
   transportFor,
 } from "./routing-dispatch-transport.ts";
-import { attempt } from "./routing-dispatch.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import type { LaneState } from "./routing-dispatch-delivery.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { FailedSourceRow, RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type {
@@ -70,7 +71,7 @@ export type IngressOwnerResult =
   | { status: "inactive" | "not_live" | "no_owner" | "busy" | "input_unavailable" | "late" }
   | {
       status: "offered";
-      result: Outbox["state"] | "held";
+      result: LaneState;
       /** Offers this call sent, and when the round that sent the first one started (epoch
        * milliseconds, 0 when none was sent). */
       sends: number;
@@ -86,7 +87,7 @@ async function ingressRound(
   item: RoutingDispatchSource,
   match: IngressMatch,
   runtime: RoutingDispatchRuntime,
-): Promise<{ state: Outbox["state"] | "held"; sent: boolean } | "busy"> {
+): Promise<{ state: LaneState; sent: boolean } | "busy"> {
   const now = runtime.now?.() ?? Date.now();
   const token = crypto.randomUUID();
   const { candidate, owner } = match;
@@ -126,27 +127,12 @@ async function ingressRound(
     const prior = priorRows?.results[0] as { state: Outbox["state"] } | undefined;
     if (prior) return { state: prior.state, sent: false };
     const budget = { remaining: 1 };
-    const result = await attempt(
-      env,
-      db,
-      config,
-      token,
-      item,
-      lane,
-      candidate.pluginId,
-      owner.adapter,
-      owner.offerFields,
+    const result = await attemptOffer(
+      { env, db, config, token, runtime, budget },
       {
-        pluginId: candidate.pluginId,
-        manifestVersion: candidate.manifestVersion,
-        manifestSha256: candidate.manifestSha256,
+        ...ownerOffer(item, candidate, owner),
+        known: (laneRows?.results[0] as Outbox | undefined) ?? null,
       },
-      runtime,
-      budget,
-      undefined,
-      undefined,
-      undefined,
-      (laneRows?.results[0] as Outbox | undefined) ?? null,
     );
     const state = typeof result === "string" ? result : "held";
     // The MIME Workflow routes the source again once it is extracted: this job's
@@ -273,8 +259,8 @@ async function offerOwnersInOrder(
   let rounds = 0;
   let sends = 0;
   let firstSentAt = 0;
-  let state: Outbox["state"] | "held" = "not_applicable";
-  const done = (result: Outbox["state"] | "held"): IngressOwnerResult => ({
+  let state: LaneState = "not_applicable";
+  const done = (result: LaneState): IngressOwnerResult => ({
     status: "offered",
     result,
     sends,

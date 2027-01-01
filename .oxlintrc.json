@@ -21,7 +21,7 @@
     { "files": ["src/web/web-mail.ts"], "rules": { "max-lines": ["error", { "max": 1400 }] } },
     {
       "files": ["src/routing/routing-dispatch.ts"],
-      "rules": { "max-lines": ["error", { "max": 1600 }] }
+      "rules": { "max-lines": ["error", { "max": 1050 }] }
     },
     {
       "files": [
@@ -54,7 +54,7 @@
     },
     {
       "files": ["src/routing/routing-dispatch.ts"],
-      "rules": { "max-lines-per-function": ["error", { "max": 650 }] }
+      "rules": { "max-lines-per-function": ["error", { "max": 600 }] }
     },
     {
       "files": ["web/composer.tsx"],

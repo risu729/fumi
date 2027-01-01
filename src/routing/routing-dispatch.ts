@@ -1,54 +1,42 @@
 import * as v from "valibot";
 import { FULL_SCAN, closeScan, openScan, requestFullScan } from "../shared/scan-schedule.ts";
-import {
-  canonicalOfferJson,
-  dispatchDigest,
-  exchangeOffer,
-  exchangeWebhook,
-} from "./plugin-offer.ts";
 import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
-import { copyRoutedSql, routedCopy } from "./routing-copies.ts";
+import { routedCopy } from "./routing-copies.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { PASS_LIMIT, observe, reconcileRoutingDispatch } from "./routing-dispatch-control.ts";
-import { GrantUnavailableError, projectedInput } from "./routing-dispatch-input.ts";
+import {
+  attemptOffer,
+  ownerOffer,
+  receivedTime,
+  recordOwnerDead,
+} from "./routing-dispatch-delivery.ts";
 import { INGRESS_LEASE, LEASE, job } from "./routing-dispatch-job.ts";
 import {
-  ATTEMPTED_WEBHOOK,
   MAX_ATTEMPTS,
   OWNER_SETTLE_MS,
-  SIGN_IN_KEEP_MS,
-  SIGN_IN_ROW_SQL,
   dueRetry,
   expireSignInRows,
-  grantsSignIn,
   ingressOwnerCandidates,
-  logPluginError,
   markOwnerSettleTimeout,
-  outboxRow,
   ownerLaneUncertainTimedOut,
-  recordOwnerDead,
   routingOperationId,
-  saveReceipt,
 } from "./routing-dispatch-outbox.ts";
 import {
   DISPATCH_SOURCE_SQL,
   FAILED_SOURCE_SQL,
-  INGRESS_MANIFEST,
   hasCopies,
   source,
-  sourceFence,
 } from "./routing-dispatch-source.ts";
 import {
   bindDestinationIdentity,
   boundedCallback,
-  credentialIdentity,
   ready,
+  reasonPattern,
   sleep,
   snapshotRuntime,
   transportFor,
 } from "./routing-dispatch-transport.ts";
 import {
-  CLASSIFICATION_FAILED_EVIDENCE,
   COPY_HANDLED_EVIDENCE,
   COPY_NOTIFIED_EVIDENCE,
   FAILED_MANIFEST,
@@ -56,8 +44,9 @@ import {
   SPAM_EVIDENCE,
 } from "./routing-outcome.ts";
 import { routingCategorySchema, routingReceivedAt } from "./routing.ts";
-import type { OfferAdapter, PluginOfferRequest } from "./plugin-offer.ts";
-import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import type { PluginOfferRequest } from "./plugin-offer.ts";
+import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import type { RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type {
@@ -98,22 +87,6 @@ const FAILURE_RESOLUTION: RoutingFallback = {
   evidenceCode: "extraction_failed",
 };
 
-/** The failure code of an owner lane declined without an offer: the owner is granted
- * `signIn` and the source has no fresh code or link, nor a subject that names a code. */
-const NO_SIGN_IN = "no_sign_in";
-
-/** The failure code of an owner lane that ended without a send because a granted field
- * could not be built for its source. */
-const INPUT_UNAVAILABLE_CODE = "input_unavailable";
-
-const INPUT_UNAVAILABLE = Symbol("input unavailable");
-
-function webhookRetryDelay(attempts: number) {
-  return Math.min(3_600_000, 60_000 * 4 ** Math.max(0, attempts - 1));
-}
-
-const reasonPattern = /^[a-z][a-z0-9_]{0,63}$/;
-
 const fallbackSchema = v.strictObject({
   outcome: v.picklist(["notify", "leave", "ignore", "unknown"]),
   category: v.nullable(routingCategorySchema),
@@ -122,487 +95,6 @@ const fallbackSchema = v.strictObject({
   senderNote: v.optional(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/))),
   spam: v.optional(v.literal(true)),
 });
-
-const gateSchema = v.strictObject({
-  outcome: v.picklist(["allow", "ignore", "hold"]),
-  evidenceCode: v.pipe(v.string(), v.regex(reasonPattern)),
-});
-
-async function currentFence(
-  db: D1DatabaseSession,
-  config: DispatchConfiguration,
-  token: string,
-  item: RoutingDispatchSource,
-) {
-  // A stored rule set is never changed, so it is still current while no newer one exists,
-  // which the statement below checks (ADR 0020).
-  const fence = sourceFence(item);
-  return !!(await db
-    .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-    WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0
-    AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?
-    AND (SELECT max(id) FROM routing_rule_sets)=?`)
-    .bind(
-      item.rawKey,
-      ...fence.binds,
-      config.configurationSha256,
-      token,
-      Date.now(),
-      config.stored.id,
-    )
-    .first());
-}
-
-export async function attempt(
-  env: RoutingDispatchEnvironment,
-  db: D1DatabaseSession,
-  config: DispatchConfiguration,
-  globalToken: string,
-  item: RoutingDispatchSource,
-  lane: string,
-  targetId: string,
-  adapter: OfferAdapter,
-  fields: OfferField[],
-  payloadExtra: Record<string, unknown>,
-  runtime: RoutingDispatchRuntime,
-  budget: { remaining: number },
-  resolution?: RoutingFallback,
-  /** A failure notification (ADR 0007) is sent without the notification gate. */
-  gated = true,
-  /** The static rule that decided this notification; kept with the payload it built. */
-  ruleId: string | null = null,
-  /** The lane's row, when the caller read it (null for none) under the lease `globalToken`. */
-  known?: Outbox | null,
-): Promise<Outbox["state"] | "held" | { state: "ignored"; evidenceCode: string }> {
-  const operationId = await routingOperationId(item.rawKey, lane);
-  let row = known === undefined ? await outboxRow(db, operationId).first<Outbox>() : known;
-  // Settled for good. This includes a `signIn` decline that never left fumi (failure code
-  // `no_sign_in`): unlike an unsent offer it is not rebuilt, so a later pass cannot offer
-  // the source to this owner after a lower one.
-  if (row && ["handled", "accepted", "not_applicable", "rejected", "dead"].includes(row.state))
-    return row.state;
-  if (row?.state === "uncertain" || row?.state === "sending") return row.state;
-  // An owner offer built at ingress (ADR 0012) that has left fumi keeps its frozen body
-  // and identity: a later pass retries it against the same original bytes, not against
-  // the extraction that completed since.
-  if (
-    row &&
-    lane !== "action" &&
-    row.manifest_key === INGRESS_MANIFEST &&
-    row.attempts > 0 &&
-    row.source_sha256 === item.rawSha256 &&
-    item.basis !== "ingress"
-  )
-    item = {
-      ...item,
-      basis: "ingress",
-      extractionUpdatedAt: row.extraction_updated_at,
-      manifestKey: INGRESS_MANIFEST,
-    };
-  const sourceChanged = (existing: Outbox) =>
-    existing.source_sha256 !== item.rawSha256 ||
-    existing.extraction_updated_at !== item.extractionUpdatedAt ||
-    existing.manifest_key !== item.manifestKey;
-  const grantChanged = (existing: Outbox) => JSON.stringify(fields) !== existing.grant_fields_json;
-  const classificationChanged = (existing: Outbox) => {
-    if (lane !== "action" || !resolution) return false;
-    const frozen = JSON.parse(existing.payload_json) as {
-      classification?: { category: string | null; urgent: boolean; evidenceCode: string };
-    };
-    const failed = (code: string) => code === CLASSIFICATION_FAILED_EVIDENCE;
-    return (
-      !frozen.classification ||
-      frozen.classification.category !== resolution.category ||
-      frozen.classification.urgent !== resolution.urgent ||
-      // Only a failure that never left fumi gives way to an answer.
-      (existing.attempts === 0 &&
-        failed(frozen.classification.evidenceCode) !== failed(resolution.evidenceCode))
-    );
-  };
-  const transport = transportFor(env, runtime);
-  const fingerprint = await credentialIdentity(adapter, transport);
-  // While the adapter has no credentials the row waits: nothing could be sent.
-  const credentialsChanged = (existing: Outbox) =>
-    ready(adapter, transport) && existing.credential_sha256 !== fingerprint;
-  // A payload that no attempt has claimed has never left fumi, so it is rebuilt
-  // from the current decision and for the current credentials. Only an attempted
-  // payload stays frozen and holds.
-  if (
-    row &&
-    row.attempts === 0 &&
-    (row.revision !== config.artifact.revision ||
-      sourceChanged(row) ||
-      grantChanged(row) ||
-      classificationChanged(row) ||
-      credentialsChanged(row))
-  ) {
-    await db
-      .prepare(
-        "DELETE FROM routing_dispatch_outbox WHERE operation_id=? AND attempts=0 AND state IN ('ready','revoked')",
-      )
-      .bind(operationId)
-      .run();
-    // Not one batch with the delete: a row another worker inserts between the two is
-    // held below (a test pins this). A row with the same bytes inserted later is sent,
-    // as before batching.
-    row = await db
-      .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?")
-      .bind(operationId)
-      .first<Outbox>();
-    // A row that survived the delete was claimed or inserted by a concurrent worker
-    // whose decision was never checked here; the next pass reads it from the start.
-    if (row) return "held";
-  }
-  const now = runtime.now?.() ?? Date.now();
-  // Codes and links are kept briefly: a row granted `signIn` that is not finished 15
-  // minutes after it was created is never sent again (ADR 0014 decision 9). An owner still
-  // in `retry` 15 minutes after receipt ends too, so that it is not offered the source after
-  // the next owner. Both come before every check that holds the row, such as an extraction
-  // written again since: a held row would keep the source from the rules for good.
-  if (row && grantsSignIn(row) && now >= row.created_at + SIGN_IN_KEEP_MS) {
-    await expireSignInRows(db, now, operationId);
-    return "dead";
-  }
-  const received = item.receivedAt === null ? 0 : Date.parse(item.receivedAt) || 0;
-  if (
-    row &&
-    lane !== "action" &&
-    row.state === "retry" &&
-    row.attempts > 0 &&
-    now >= Math.max(row.created_at, received) + OWNER_SETTLE_MS
-  ) {
-    const expired = await db
-      .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='owner_settle_timeout',
-        next_attempt_at=?,updated_at=? WHERE operation_id=? AND state='retry'`)
-      .bind(now, now, operationId)
-      .run();
-    // A concurrent worker settled or claimed the lane first: the next pass reads it.
-    if (expired.meta.changes === 0) return "held";
-    logPluginError({
-      rawKey: item.rawKey,
-      pluginId: row.target_id,
-      failureCode: "owner_settle_timeout",
-      state: "dead",
-      attempts: row.attempts,
-    });
-    return "dead";
-  }
-  if (row && sourceChanged(row)) return "held";
-  // An owner granted `signIn` is offered only code and sign-in mail (ADR 0014 decision
-  // 8), and only while it is fresh: mail received earlier, such as a backlog routed when
-  // the owner is adopted, is passed over. Any other source goes on to the next owner and
-  // the ordinary rules, even while that owner cannot be reached. Once the source is no
-  // longer fresh, an owner that cannot be reached is not recorded as declining it: it is
-  // `held` below, and routeOne ends the lane as `owner_unavailable_timeout`.
-  // An owner granted a text this source cannot supply, such as a text part over 16 KiB,
-  // is never offered it: the lane ends `dead` (`input_unavailable`) without a send, logs
-  // a structured error, and falls through to any next owner and ordinary rules instead of
-  // being held and retried for good. The ingress pass checks its fields first and leaves
-  // such an owner to this pass.
-  const projected = async () => {
-    try {
-      return await projectedInput(env, item, fields);
-    } catch (error) {
-      if (!(error instanceof GrantUnavailableError)) throw error;
-      if (item.basis !== "mime" && item.basis !== "sms") throw error;
-      return INPUT_UNAVAILABLE;
-    }
-  };
-  const signInInput =
-    !row && fields.includes("signIn")
-      ? item.receivedAt !== null && now < Date.parse(item.receivedAt) + SIGN_IN_KEEP_MS
-        ? await projected()
-        : ready(adapter, transport)
-          ? null
-          : undefined
-      : undefined;
-  if (signInInput === INPUT_UNAVAILABLE)
-    return recordOwnerDead(
-      db,
-      config,
-      globalToken,
-      item,
-      lane,
-      operationId,
-      targetId,
-      adapter,
-      fields,
-      INPUT_UNAVAILABLE_CODE,
-      now,
-    );
-  if (signInInput === null) {
-    // The decline is recorded, with no payload, so that later passes (the Workflow after
-    // an ingress offer included) keep it even when a DKIM lookup or a decoded part would
-    // now differ, and no lower owner offered meanwhile is followed by this one.
-    const [, declinedRows] = await db.batch<{ failure_code: string | null }>([
-      db
-        .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
-      extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,
-      state,failure_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,'{}','',?,'not_applicable',?,?,?)`)
-        .bind(
-          operationId,
-          item.rawKey,
-          lane,
-          config.artifact.revision,
-          config.artifact.generation,
-          item.rawSha256,
-          item.extractionUpdatedAt,
-          item.manifestKey,
-          targetId,
-          JSON.stringify(adapter),
-          JSON.stringify(fields),
-          NO_SIGN_IN,
-          now,
-          now,
-        ),
-      db
-        .prepare("SELECT failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
-        .bind(operationId),
-    ]);
-    const declined = declinedRows?.results[0];
-    // A concurrent worker inserted an offer first: the next pass reads it.
-    return declined?.failure_code === NO_SIGN_IN ? "not_applicable" : "held";
-  }
-  if (row && row.next_attempt_at > now && row.state !== "revoked") return row.state;
-  if (!ready(adapter, transport)) return "held";
-  if (row && row.credential_sha256 !== fingerprint) {
-    const noEffect = row.receipt_json
-      ? (JSON.parse(row.receipt_json) as { result?: string }).result
-      : null;
-    if (!(
-      row.state === "revoked" &&
-      row.generation < config.artifact.generation &&
-      (noEffect === "retryable_error" || noEffect === "not_found")
-    ))
-      return "held";
-  }
-  if (row && (grantChanged(row) || classificationChanged(row))) return "held";
-  const token = crypto.randomUUID();
-  let attemptExpiresAt = 0;
-  const fence = sourceFence(item);
-  // The claim binds the exact bytes sent. A worker whose source lease
-  // expired may still rebuild a never-attempted row: the bytes sent must be the
-  // bytes whose hash D1 keeps for receipts and reconciliation, and the source and
-  // grant identity a retry compares must be the ones checked above. A stored rule set is
-  // never changed, so it is still current while no newer one exists (ADR 0020). A
-  // notification is not sent once an owner is known to have handled the source: its late
-  // answer can be reconciled while the classifier or the gate runs. Nor is it sent when a
-  // copy of the same message settled it or is being sent, so of two copies routed at the
-  // same time only one notifies.
-  const copyRouted =
-    lane === "action" && hasCopies(item)
-      ? copyRoutedSql(item.rawKey, now < received + OWNER_SETTLE_MS)
-      : null;
-  const claim = (requestSha256: string) => {
-    attemptExpiresAt = Date.now() + adapter.timeoutMs;
-    return db
-      .prepare(`UPDATE routing_dispatch_outbox SET state='sending',lease_token=?,lease_until=?,attempts=attempts+1,attempt_expires_at=?,
-    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
-    AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
-    AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?)
-    AND NOT (${SIGN_IN_ROW_SQL} AND created_at<=?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)
-    AND (SELECT max(id) FROM routing_rule_sets)=?
-    AND (lane!='action' OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox o
-      WHERE o.raw_key=routing_dispatch_outbox.raw_key AND o.lane!='action' AND o.state='handled'))
-    ${copyRouted ? `AND NOT ${copyRouted.sql}` : ""}`)
-      .bind(
-        token,
-        Date.now() + 30_000,
-        attemptExpiresAt,
-        config.artifact.revision,
-        config.artifact.generation,
-        targetId,
-        JSON.stringify(adapter),
-        fingerprint,
-        now,
-        operationId,
-        requestSha256,
-        item.rawSha256,
-        item.extractionUpdatedAt,
-        item.manifestKey,
-        JSON.stringify(fields),
-        MAX_ATTEMPTS,
-        config.artifact.generation,
-        now - SIGN_IN_KEEP_MS,
-        item.rawKey,
-        ...fence.binds,
-        globalToken,
-        config.configurationSha256,
-        Date.now(),
-        config.stored.id,
-        ...(copyRouted?.binds ?? []),
-      );
-  };
-  let claimed: D1Result | undefined;
-  if (!row) {
-    const input = signInInput ?? (await projected());
-    if (input === INPUT_UNAVAILABLE)
-      return recordOwnerDead(
-        db,
-        config,
-        globalToken,
-        item,
-        lane,
-        operationId,
-        targetId,
-        adapter,
-        fields,
-        INPUT_UNAVAILABLE_CODE,
-        now,
-      );
-    if (!input) return "not_applicable";
-    const body = canonicalOfferJson({
-      schemaVersion: 1,
-      kind: lane === "action" ? "notification" : "owner",
-      operationId,
-      ...(lane === "action" ? { messageId: item.messageId } : {}),
-      source: {
-        eventId: await dispatchDigest(JSON.stringify(["fumi-event-v1", item.rawKey])),
-        rawSha256: item.rawSha256,
-        receivedAt: item.receivedAt,
-      },
-      ...payloadExtra,
-      input,
-    });
-    if (new TextEncoder().encode(body).byteLength > 32 * 1024) {
-      // The same source gives the same body on every pass, so an owner is never offered it.
-      if (lane === "action" || (item.basis !== "mime" && item.basis !== "sms")) return "held";
-      return recordOwnerDead(
-        db,
-        config,
-        globalToken,
-        item,
-        lane,
-        operationId,
-        targetId,
-        adapter,
-        fields,
-        INPUT_UNAVAILABLE_CODE,
-        now,
-      );
-    }
-    const hash = await dispatchDigest(body);
-    // The insert and the read of the row that won, in one round trip. An owner's offer
-    // passes no gate, so it is claimed in the same one: a mail waits for each.
-    const statements = [
-      db
-        .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
-      extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?)`)
-        .bind(
-          operationId,
-          item.rawKey,
-          lane,
-          config.artifact.revision,
-          config.artifact.generation,
-          item.rawSha256,
-          item.extractionUpdatedAt,
-          item.manifestKey,
-          targetId,
-          JSON.stringify(adapter),
-          fingerprint,
-          body,
-          hash,
-          JSON.stringify(fields),
-          ruleId,
-          now,
-          now,
-        ),
-      outboxRow(db, operationId),
-    ];
-    if (lane !== "action" && budget.remaining > 0) statements.push(claim(hash));
-    const [, inserted, sending] = await db.batch<Outbox>(statements);
-    claimed = sending;
-    row = inserted?.results[0] ?? null;
-    // A concurrent worker inserted a different payload first. Its decision was never
-    // checked here, so hold; the next pass sends it if the decision is unchanged and
-    // rebuilds it if it changed and the row is still unattempted.
-    if (row?.request_sha256 !== hash) return "held";
-  }
-  if (!row) return "held";
-  const ignore = async (evidenceCode: string) => {
-    await db
-      .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code=?,updated_at=?
-      WHERE operation_id=? AND state IN ('ready','retry','revoked')`)
-      .bind(evidenceCode, now, operationId)
-      .run();
-    return { state: "ignored" as const, evidenceCode };
-  };
-  if (lane === "action" && !resolution) return "held";
-  if (lane === "action" && gated && resolution) {
-    if (!runtime.gateNotification) return "held";
-    const gate = v.parse(
-      gateSchema,
-      await boundedCallback(runtime.gateNotification(item, resolution, operationId)),
-    );
-    if (gate.outcome === "ignore") return ignore(gate.evidenceCode);
-    if (gate.outcome !== "allow") return "held";
-  }
-  if (budget.remaining <= 0) return "held";
-  if (lane === "action" && gated && resolution && runtime.gateNotification) {
-    // The claim checks the same fence; a gate is not asked again for a source that moved on.
-    if (!(await currentFence(db, config, globalToken, item))) return "held";
-    const gate = v.parse(
-      gateSchema,
-      await boundedCallback(runtime.gateNotification(item, resolution, operationId)),
-    );
-    if (gate.outcome === "ignore") return ignore(gate.evidenceCode);
-    if (gate.outcome !== "allow") return "held";
-  }
-  claimed ??= await claim(row.request_sha256).run();
-  if (claimed.meta.changes === 0) return "held";
-  budget.remaining--;
-  if (adapter.kind === "webhook") {
-    const result = await exchangeWebhook(adapter, transport, operationId, row.payload_json);
-    const attempts = row.attempts + 1;
-    const state = result === "accepted" ? "accepted" : attempts >= MAX_ATTEMPTS ? "dead" : "retry";
-    const written = await db
-      .prepare(`UPDATE routing_dispatch_outbox SET state=?,failure_code=?,lease_token=NULL,lease_until=0,updated_at=?,next_attempt_at=?
-      WHERE operation_id=? AND lease_token=? AND state='sending'`)
-      .bind(
-        state,
-        state === "accepted"
-          ? "http_acceptance_only"
-          : state === "dead"
-            ? "retry_exhausted"
-            : "webhook_not_accepted",
-        Date.now(),
-        state === "retry" ? now + webhookRetryDelay(attempts) : now,
-        operationId,
-        token,
-      )
-      .run();
-    // A lost lease means recovery already moved the row; the job must not settle on
-    // this attempt's result.
-    return written.meta.changes > 0 ? state : "held";
-  }
-  // No configuration, authorization or data lookup is started after this claim.
-  // Interruption or missing acknowledgement leaves the durable sending row uncertain.
-  const receipt = await exchangeOffer(
-    adapter,
-    transport,
-    operationId,
-    row.request_sha256,
-    row.payload_json,
-    false,
-    { generation: config.artifact.generation, expiresAt: attemptExpiresAt },
-  );
-  await saveReceipt(
-    db,
-    { ...row, attempts: row.attempts + 1, attempt_expires_at: attemptExpiresAt },
-    receipt,
-    now,
-    token,
-  );
-  return receipt.result === "retryable_error"
-    ? row.attempts + 1 >= MAX_ATTEMPTS
-      ? "dead"
-      : "retry"
-    : receipt.result === "not_found"
-      ? "uncertain"
-      : receipt.result;
-}
 
 async function routeOne(
   env: RoutingDispatchEnvironment,
@@ -613,8 +105,9 @@ async function routeOne(
   runtime: RoutingDispatchRuntime,
   budget: { remaining: number },
 ) {
+  const turn: RoutingTurn = { env, db, config, token, runtime, budget };
   const now = runtime.now?.() ?? Date.now();
-  const received = item.receivedAt === null ? 0 : Date.parse(item.receivedAt) || 0;
+  const received = receivedTime(item);
   const action = await routingOperationId(item.rawKey, "action");
   // The source's prior outcomes, read in one round trip (one transaction): each read
   // below is used only as the code after it decides.
@@ -795,25 +288,9 @@ async function routeOne(
       }
       continue;
     }
+    const offer = ownerOffer(item, candidate, owner);
     // oxlint-disable-next-line no-await-in-loop -- Only the current exclusive owner may act before fallback.
-    const state = await attempt(
-      env,
-      db,
-      config,
-      token,
-      item,
-      `owner:${candidate.pluginId}`,
-      candidate.pluginId,
-      owner.adapter,
-      owner.offerFields,
-      {
-        pluginId: candidate.pluginId,
-        manifestVersion: candidate.manifestVersion,
-        manifestSha256: candidate.manifestSha256,
-      },
-      runtime,
-      budget,
-    );
+    const state = await attemptOffer(turn, offer);
     if (typeof state !== "string") {
       // oxlint-disable-next-line no-await-in-loop -- Fail closed if an unexpected owner result requests policy suppression.
       await job(
@@ -844,15 +321,9 @@ async function routeOne(
       const operationId = await routingOperationId(item.rawKey, `owner:${candidate.pluginId}`);
       // oxlint-disable-next-line no-await-in-loop -- Persist the unavailable timeout under the source lease before advancing.
       const recorded = await recordOwnerDead(
-        db,
-        config,
-        token,
-        item,
-        `owner:${candidate.pluginId}`,
+        turn,
+        offer,
         operationId,
-        candidate.pluginId,
-        owner.adapter,
-        owner.offerFields,
         "owner_unavailable_timeout",
         now,
       );
@@ -1152,18 +623,14 @@ async function routeOne(
   // A pre-deploy `owner_failed` notification still retrying was written with empty
   // `grant_fields_json` and bypassed the notification gate; keep retrying it unchanged.
   const legacyOwnerFailure = sent !== null && sentEvidence === "owner_failed";
-  const state = await attempt(
-    env,
-    db,
-    config,
-    token,
-    send,
-    "action",
-    destination.id,
-    destination.adapter,
+  const state = await attemptOffer(turn, {
+    item: send,
+    lane: "action",
+    targetId: destination.id,
+    adapter: destination.adapter,
     // A notification carries no input.
-    [],
-    {
+    fields: [],
+    payloadExtra: {
       classification: {
         outcome: "review",
         category: resolution.category,
@@ -1171,12 +638,10 @@ async function routeOne(
         evidenceCode: resolution.evidenceCode,
       },
     },
-    runtime,
-    budget,
     resolution,
-    fixed !== FAILURE_RESOLUTION && !legacyOwnerFailure && send.basis !== "frozen",
+    gated: fixed !== FAILURE_RESOLUTION && !legacyOwnerFailure && send.basis !== "frozen",
     ruleId,
-  );
+  });
   if (typeof state !== "string") {
     // The notification gate decided, not the rule: nothing closes the mail.
     await job(
