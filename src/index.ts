@@ -22,8 +22,7 @@ import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts
 import { repairRoutingDispatch } from "./routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing-owner-repin.ts";
 import { routingRuntime } from "./routing-runtime.ts";
-import { ensureTakeoutWorkflow } from "./importers/gmail-takeout-import.ts";
-import { ensurePstWorkflow } from "./importers/pst-import.ts";
+import { resumeImports } from "./importers/imports.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
@@ -31,8 +30,7 @@ import { logStageError } from "./shared/error-summary.ts";
 export { MailLive } from "./mail/mail-live.ts";
 export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
-export { TakeoutImport } from "./importers/gmail-takeout-workflow.ts";
-export { PstImport } from "./importers/pst-import-workflow.ts";
+export { PstImport, TakeoutImport } from "./importers/imports.ts";
 
 export default {
   fetch: handleHttp,
@@ -136,20 +134,7 @@ export default {
       logStageError("content_search_repair", "deferred", error);
       failed = true;
     }
-    try {
-      const takeout = await ensureTakeoutWorkflow(env);
-      console.log(JSON.stringify({ event: "gmail_takeout", ...takeout }));
-    } catch (error) {
-      logStageError("gmail_takeout", "deferred", error);
-      failed = true;
-    }
-    try {
-      const pst = await ensurePstWorkflow(env);
-      console.log(JSON.stringify({ event: "pst_import", ...pst }));
-    } catch (error) {
-      logStageError("pst_import", "deferred", error);
-      failed = true;
-    }
+    if (!(await resumeImports(env))) failed = true;
     try {
       // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
       const repin = await repinOwnerManifests(env);

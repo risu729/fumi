@@ -60,7 +60,9 @@ control.
 
 Status: implemented, tested with synthetic mbox files, and run in production for
 seven accounts (see [production runs](#production-takeout-runs)). It follows
-[ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md).
+[ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md). The code it
+shares with the Outlook import and the operator's steps are in
+[Bulk imports](bulk-imports.md).
 
 An operator stores each account's Takeout mbox files in the private R2 bucket
 `fumi-takeout` (binding `TAKEOUT_ARCHIVE`) and sets the optional Worker secret
@@ -260,17 +262,18 @@ Workers Observability spans (sampled, 2026-11-20..24, medians):
 The owner chose (2026-11-24 04:59 UTC):
 
 1. Create each Takeout Workflow instance with `locationHint: "apac"`
-   (`TAKEOUT_LOCATION_HINT`). The hint is best effort. The option is in the
-   Workers runtime types (`WorkflowInstanceCreateOptions.locationHint`) and in
-   the Cloudflare API schema (`location_hint` on
+   (`src/importers/import-workflow.ts`). The hint is best effort. The option is
+   in the Workers runtime types (`WorkflowInstanceCreateOptions.locationHint`)
+   and in the Cloudflare API schema (`location_hint` on
    `POST /accounts/{account_id}/workflows/{name}/instances`), but the
    [Workflows Workers API guide](https://developers.cloudflare.com/workflows/build/workers-api/)
    does not describe it yet. If `create` with the hint fails for any reason, the
    cron logs
-   `{"event":"gmail_takeout_create","status":"retry_without_hint","error":"Error"}`
-   (the error's name only) and creates the same instance without the hint, which
-   then runs wherever Workflows places it. It applies to instances created after
-   the change; a running instance keeps its place.
+   `{"event":"gmail_takeout_create","status":"retry_without_hint","errorName":"Error"}`
+   (with the [safe error summary](../src/shared/error-summary.ts) only) and
+   creates the same instance without the hint, which then runs wherever
+   Workflows places it. It applies to instances created after the change; a
+   running instance keeps its place.
 2. Cut the sequential calls per new entry from 10 D1, 4 R2 and 3 Workflows calls
    to 3 D1 calls (the message lookup, the catalog commit and the outcome batch)
    and 2 R2 puts, plus a few calls per 25 entries to start their processing jobs

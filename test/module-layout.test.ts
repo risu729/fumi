@@ -199,6 +199,16 @@ const k = () => import("./k.ts");
     expect(wrong).toEqual([]);
   });
 
+  it("loads the bulk importers from the entry point alone (#793)", () => {
+    // Also for the files not yet moved, whose imports are otherwise not checked.
+    const users = [...imports].filter(
+      ([path, targets]) =>
+        folderOf(path) !== "importers" &&
+        targets.some(({ target }) => folderOf(target) === "importers"),
+    );
+    expect(users.map(([path]) => path)).toEqual([ENTRY]);
+  });
+
   it("keeps heavy modules out of the web client, MCP, ingress and views", () => {
     const found = [...imports.keys()].filter((path) => LIGHT.test(path)).map(heavyChain);
     expect(found.filter((chain) => chain !== null)).toEqual([]);

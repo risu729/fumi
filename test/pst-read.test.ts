@@ -1,7 +1,8 @@
 import { env as runtimeEnv } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { pstConfig, runPstChunk, startPstRun } from "../src/importers/pst-import.ts";
+import { importConfig, startRun } from "../src/importers/import-run.ts";
+import { PST, runPstChunk } from "../src/importers/pst-import.ts";
 import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
 import { readMail, readMailThread, searchMail } from "../src/mail/mail-read.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -75,14 +76,14 @@ async function importPst(
   }
   const text = lines.join("");
   await env.TAKEOUT_ARCHIVE.put(`${prefix}/manifest.jsonl`, text);
-  const run = pstConfig({
+  const run = importConfig(PST, {
     PST_IMPORT_CONFIG: JSON.stringify({
       runId: "read",
       accountNamespace: namespace,
       manifest: { key: `${prefix}/manifest.jsonl`, size: encoder.encode(text).byteLength },
     }),
   })!;
-  await startPstRun(env.MAIL_CATALOG, run);
+  await startRun(env.MAIL_CATALOG, PST, run);
   expect(await runPstChunk(env, run)).toMatchObject({ status: "complete" });
 }
 

@@ -18,7 +18,7 @@ export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
  * Where each processing instance is asked to run. The catalog's D1 primary (HKG) and the
  * archive bucket are in APAC, and one instance makes about sixty sequential calls to them:
  * from a US colo each D1 call took about 250 ms, from NRT about 65 ms (2026-12-11 traces).
- * The hint is best effort, like the Takeout run's (`TAKEOUT_LOCATION_HINT`).
+ * The hint is best effort, like a bulk import's (`src/importers/import-workflow.ts`).
  */
 export const PROCESSING_LOCATION_HINT = "apac" satisfies WorkflowInstanceLocationHint;
 

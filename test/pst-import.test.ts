@@ -2,18 +2,11 @@ import { env as runtimeEnv } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NonRetryableError } from "cloudflare:workflows";
-import {
-  ensurePstWorkflow,
-  pstConfig,
-  PstImportError,
-  PST_CHUNK_ITEMS,
-  runPstChunk,
-  startPstRun,
-  stopPstRun,
-  type PstConfig,
-} from "../src/importers/pst-import.ts";
+import { ImportError } from "../src/importers/archive-original.ts";
+import { importConfig, startRun, stopFailedRun } from "../src/importers/import-run.ts";
+import { importStepError, resumeImport } from "../src/importers/import-workflow.ts";
+import { PST, PST_CHUNK_ITEMS, runPstChunk, type PstConfig } from "../src/importers/pst-import.ts";
 import { parsePstProvenance, pstIngestId } from "../src/catalog/pst-provenance.ts";
-import { pstStepError } from "../src/importers/pst-import-workflow.ts";
 import { reconcileArchive } from "../src/catalog/reconcile.ts";
 
 const workflow = {
@@ -85,7 +78,7 @@ const items = (count: number, from = 0): Item[] =>
   Array.from({ length: count }, (_, index) => ({ n: from + index }));
 
 const config = (runId: string, size: number, extra = {}): PstConfig =>
-  pstConfig({
+  importConfig(PST, {
     PST_IMPORT_CONFIG: JSON.stringify({
       runId,
       accountNamespace: namespace,
@@ -95,7 +88,7 @@ const config = (runId: string, size: number, extra = {}): PstConfig =>
   })!;
 
 async function drain(run: PstConfig, limits?: { bufferBytes?: number; readBytes?: number }) {
-  await startPstRun(env.MAIL_CATALOG, run);
+  await startRun(env.MAIL_CATALOG, PST, run);
   for (let i = 0; i < 20; i++) {
     // oxlint-disable-next-line no-await-in-loop -- Chunks advance one checkpoint in order.
     const result = await runPstChunk(env, run, limits);
@@ -146,12 +139,12 @@ describe("Outlook PST import", () => {
     list[3] = { n: 3, folder: ["受信トレイ", "Sub"], headers: "synthesized", itemKind: "schedule" };
     const size = await upload(list);
     const run = config("run-1", size);
-    await startPstRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, PST, run);
     expect(await runPstChunk(env, run)).toMatchObject({
       status: "advanced",
       processed: PST_CHUNK_ITEMS,
     });
-    expect(await drain(run)).toMatchObject({ status: "complete", nextLine: total + 1 });
+    expect(await drain(run)).toMatchObject({ status: "complete", position: total + 1 });
     expect(await outcomes("run-1")).toEqual({ imported: total });
     expect(
       await env.MAIL_CATALOG.prepare(
@@ -234,7 +227,7 @@ describe("Outlook PST import", () => {
     expect(await drain(config("moved", moved))).toMatchObject({
       status: "stopped",
       code: "pst_source_conflict",
-      line: 1,
+      position: 1,
     });
     expect(await outcomes("moved")).toEqual({ conflict: 1 });
     expect(await drain(config("moved", moved, { onConflict: "record" }))).toMatchObject({
@@ -253,13 +246,13 @@ describe("Outlook PST import", () => {
     expect(await drain(config("short", size - 1))).toMatchObject({
       status: "stopped",
       code: "pst_manifest_size_mismatch",
-      line: 1,
+      position: 1,
     });
     await env.TAKEOUT_ARCHIVE.put(`${prefix}/items/000002.eml`, "changed");
     expect(await drain(config("changed", size))).toMatchObject({
       status: "stopped",
       code: "pst_object_size_mismatch",
-      line: 2,
+      position: 2,
     });
     expect(await outcomes("changed")).toEqual({ imported: 1 });
     const same = encoder.encode(message(1).replace("Body", "Bodx"));
@@ -267,7 +260,7 @@ describe("Outlook PST import", () => {
     expect(await drain(config("changed", size, { attempt: 1 }))).toMatchObject({
       status: "stopped",
       code: "pst_object_sha256_mismatch",
-      line: 2,
+      position: 2,
     });
     await env.TAKEOUT_ARCHIVE.delete(`${prefix}/items/000002.eml`);
     expect(await drain(config("changed", size, { attempt: 2 }))).toMatchObject({
@@ -287,7 +280,7 @@ describe("Outlook PST import", () => {
     expect(await drain(config("broken", broken))).toMatchObject({
       status: "stopped",
       code: "pst_manifest_invalid",
-      line: 2,
+      position: 2,
     });
     expect(await drain(config("broken", broken, { attempt: 1, skip: [2] }))).toMatchObject({
       status: "complete",
@@ -316,7 +309,7 @@ describe("Outlook PST import", () => {
       expect(await drain(config(`bad-${index}`, size))).toMatchObject({
         status: "stopped",
         code,
-        line: 2,
+        position: 2,
       });
     }
     // A manifest whose last line has no LF.
@@ -326,7 +319,7 @@ describe("Outlook PST import", () => {
     expect(await drain(config("no-lf", size - 1))).toMatchObject({
       status: "stopped",
       code: "pst_manifest_invalid",
-      line: 1,
+      position: 1,
     });
   });
 
@@ -375,14 +368,14 @@ describe("Outlook PST import", () => {
   it("resumes only an unchanged manifest and stops failed runs with fixed codes", async () => {
     const size = await upload(items(2));
     const run = config("resume", size);
-    await startPstRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, PST, run);
     await expect(
-      startPstRun(env.MAIL_CATALOG, config("resume", size, { attempt: 1 })),
+      startRun(env.MAIL_CATALOG, PST, config("resume", size, { attempt: 1 })),
     ).rejects.toThrow("pst_config_conflict");
     await env.MAIL_CATALOG.prepare(
       "UPDATE pst_import_runs SET workflow_instance='pst-resume-1' WHERE run_id='resume'",
     ).run();
-    await stopPstRun(env.MAIL_CATALOG, "resume", "pst-resume-1", "secret detail");
+    await stopFailedRun(env.MAIL_CATALOG, PST, "resume", "pst-resume-1", "secret detail");
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT status,stop_code,stop_line FROM pst_import_runs WHERE run_id='resume'",
@@ -392,7 +385,7 @@ describe("Outlook PST import", () => {
       status: "stopped",
       code: "pst_import_failed",
     });
-    await expect(startPstRun(env.MAIL_CATALOG, config("resume", size - 1))).rejects.toThrow(
+    await expect(startRun(env.MAIL_CATALOG, PST, config("resume", size - 1))).rejects.toThrow(
       "pst_config_conflict",
     );
     expect(await drain(config("resume", size, { attempt: 1 }))).toMatchObject({
@@ -409,33 +402,33 @@ describe("Outlook PST import", () => {
     expect(await drain(config("narrow", size), { readBytes: 100 })).toMatchObject({
       status: "stopped",
       code: "pst_manifest_line_too_long",
-      line: 1,
+      position: 1,
     });
   });
 
   it("stops when the manifest is replaced during a run, even by one of the same size", async () => {
     const size = await upload(items(PST_CHUNK_ITEMS + 2));
     const run = config("replaced", size);
-    await startPstRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, PST, run);
     expect(await runPstChunk(env, run)).toMatchObject({ status: "advanced" });
     expect(await upload(items(PST_CHUNK_ITEMS + 2), { exportSha: "f".repeat(64) })).toBe(size);
     expect(await runPstChunk(env, run)).toMatchObject({
       status: "stopped",
       code: "pst_manifest_changed",
-      line: PST_CHUNK_ITEMS + 1,
+      position: PST_CHUNK_ITEMS + 1,
     });
   });
 
   it("waits while another runner holds the lease", async () => {
     const size = await upload(items(1));
     const run = config("leased", size);
-    await startPstRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, PST, run);
     await env.MAIL_CATALOG.prepare(
       "UPDATE pst_import_runs SET lease_token='other',lease_until=? WHERE run_id='leased'",
     )
       .bind(Date.now() + 60_000)
       .run();
-    expect(await runPstChunk(env, run)).toEqual({ status: "busy", processed: 0, nextLine: 1 });
+    expect(await runPstChunk(env, run)).toEqual({ status: "busy", processed: 0, position: 1 });
     expect(await outcomes("leased")).toEqual({});
   });
 
@@ -463,7 +456,7 @@ describe("Outlook PST import", () => {
     expect(await drain(config("reconverted", other))).toMatchObject({
       status: "stopped",
       code: "pst_source_conflict",
-      line: 1,
+      position: 1,
     });
     for (let page = 0; page < 100; page++)
       // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
@@ -550,9 +543,9 @@ describe("Outlook PST import", () => {
   });
 
   it("lets only fixed codes out of a Workflow step", () => {
-    expect(pstStepError(new PstImportError("pst_lease_lost")).message).toBe("pst_lease_lost");
-    expect(pstStepError(new Error("SELECT secret")).message).toBe("pst_import_failed");
-    expect(pstStepError(new PstImportError("pst_config_conflict"))).toBeInstanceOf(
+    expect(importStepError(PST, new ImportError("pst_lease_lost")).message).toBe("pst_lease_lost");
+    expect(importStepError(PST, new Error("SELECT secret")).message).toBe("pst_import_failed");
+    expect(importStepError(PST, new ImportError("pst_config_conflict"))).toBeInstanceOf(
       NonRetryableError,
     );
   });
@@ -571,22 +564,22 @@ describe("Outlook PST import", () => {
       }),
     };
     const { PST_IMPORT_CONFIG: _unset, ...unconfigured } = cron;
-    expect(await ensurePstWorkflow(unconfigured)).toEqual({
+    expect(await resumeImport(PST, unconfigured)).toEqual({
       status: "none",
     });
-    expect(await ensurePstWorkflow(cron, 1000)).toEqual({ status: "created" });
+    expect(await resumeImport(PST, cron, 1000)).toEqual({ status: "created" });
     expect(create).toHaveBeenCalledWith({
       id: "pst-cron-1000",
       params: { runId: "cron" },
       locationHint: "apac",
     });
-    expect(await ensurePstWorkflow(cron, 2000)).toEqual({ status: "active" });
+    expect(await resumeImport(PST, cron, 2000)).toEqual({ status: "active" });
     expect(create).toHaveBeenCalledTimes(1);
     get.mockResolvedValue({ status: async () => ({ status: "errored" }) });
-    expect(await ensurePstWorkflow(cron, 3000)).toEqual({ status: "created" });
+    expect(await resumeImport(PST, cron, 3000)).toEqual({ status: "created" });
     // The instance runs the chunks; here they run directly.
-    expect(await drain(pstConfig(cron)!)).toMatchObject({ status: "complete" });
-    expect(await ensurePstWorkflow(cron, 4000)).toEqual({ status: "complete" });
+    expect(await drain(importConfig(PST, cron)!)).toMatchObject({ status: "complete" });
+    expect(await resumeImport(PST, cron, 4000)).toEqual({ status: "complete" });
   });
 
   it("refuses configurations with unsafe keys, other namespaces or unknown fields", () => {
@@ -608,11 +601,13 @@ describe("Outlook PST import", () => {
       { ...base, skip: [1, 1] },
       { ...base, skip: [0] },
     ])
-      expect(() => pstConfig({ PST_IMPORT_CONFIG: JSON.stringify(value) })).toThrow(
+      expect(() => importConfig(PST, { PST_IMPORT_CONFIG: JSON.stringify(value) })).toThrow(
         "invalid_pst_configuration",
       );
-    expect(() => pstConfig({ PST_IMPORT_CONFIG: "{" })).toThrow("invalid_pst_configuration");
-    expect(pstConfig({ PST_IMPORT_CONFIG: JSON.stringify(base) })).toMatchObject({
+    expect(() => importConfig(PST, { PST_IMPORT_CONFIG: "{" })).toThrow(
+      "invalid_pst_configuration",
+    );
+    expect(importConfig(PST, { PST_IMPORT_CONFIG: JSON.stringify(base) })).toMatchObject({
       onConflict: "stop",
       attempt: 0,
       skip: [],
