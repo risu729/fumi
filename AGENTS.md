@@ -188,6 +188,11 @@ Split the code instead.
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- Keep one catalog for every channel: a message's original goes in
+  `archive_sources`, what only its channel has in one side table, and routing
+  and state in the shared tables. Never clone a shared table for a channel, and
+  filter queries that need mail with `MAIL_SOURCE_SQL`
+  ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
 - Keep tasks in mise rather than package.json scripts. Reference CI actions by
   release tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.

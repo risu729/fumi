@@ -17,6 +17,7 @@ import {
 } from "./routing-dispatch-config.ts";
 import { routingMetadata, routingRecipient } from "./routing-dispatch.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
 import {
@@ -618,8 +619,8 @@ async function explainedSource(db: D1Database, messageId: string): Promise<Expla
   // The same lookup and conflict rule as read_email.
   const sources = (
     await db
-      .prepare(`SELECT raw_key,external_id,received_at,source_kind,notify_events
-        FROM archive_sources WHERE external_id=? LIMIT 2`)
+      .prepare(`SELECT s.raw_key,s.external_id,s.received_at,s.source_kind,s.notify_events
+        FROM archive_sources s WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`)
       .bind(messageId.slice("mail_".length))
       .all<{
         raw_key: string;

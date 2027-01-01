@@ -21,6 +21,7 @@ import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   CURRENT_EXTRACTION_SQL,
   inboundMessageId,
+  MAIL_SOURCE_SQL,
   type MailReadEnvironment,
 } from "../shared/mail-record.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
@@ -124,7 +125,7 @@ export async function readMailRows(
   if (ids.length === 0) return new Map<string, ReturnType<typeof webRow>>();
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}
-     WHERE s.external_id IN (${ids.map(() => "?").join(",")})`,
+     WHERE s.external_id IN (${ids.map(() => "?").join(",")}) AND ${MAIL_SOURCE_SQL}`,
   )
     .bind(...ids.map(externalId))
     .all<WebRow>();

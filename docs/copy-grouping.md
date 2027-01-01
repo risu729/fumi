@@ -328,10 +328,11 @@ reads the same rows while the deploy job applies it, and its inserts maintain
 the indexes. The owner approved both indexes and the `INDEXED BY` clauses on
 2026-11-24.
 
-`get_mail_health` reports `sections.copy_grouping` over the newest 1,000 catalog
-rows. Its counts follow the rule collapsed reads use to group an original: a
-`mail_identity` row of the current `identity_version` whose `raw_sha256` equals
-the catalog's, on an original whose `raw_state` is `present`.
+`get_mail_health` reports `sections.copy_grouping` over the newest 1,000 mail
+rows of the catalog. Its counts follow the rule collapsed reads use to group an
+original: a `mail_identity` row of the current `identity_version` whose
+`raw_sha256` equals the catalog's, on an original whose `raw_state` is
+`present`.
 
 | Count | Originals in the window |
 | --- | --- |

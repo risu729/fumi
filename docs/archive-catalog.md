@@ -35,6 +35,30 @@ The reconciler restores each original's `pst_messages` row from its
 rebuilds `archive_sources` with every rowid and index kept and restores both
 routing tables around the rebuild, as `0014` did.
 
+### One catalog for every channel
+
+`archive_sources` holds the original of every message, whatever channel it
+arrived on. What only one channel has lives in a side table keyed by `raw_key`:
+`gmail_messages`, `pst_messages` and `sms_messages`. Everything else about a
+message (routing jobs, offers and classifications, mail state) is keyed by the
+same `raw_key` and shared. Never copy such a table for one channel: the copy's
+only reason was a foreign key, and every reader then needs a branch
+([#787](https://github.com/risu729/fumi/issues/787)). `test/sms-source.test.ts`
+fails when a table has the columns of another one or is named after it. One such
+copy is left, `sms_routing_classifications`, until #787 moves its rows and drops
+it.
+
+Migration `0076_sms_source.sql` admits the `sms` source kind
+([ADR 0010](adr/0010-sms-from-the-owners-phone.md)), rebuilding the table as
+`0026` did. No SMS is stored there yet; the next release moves them. An SMS has
+no MIME original, no SMTP forwarding outcome and no `mail_` ID, so every query
+that reads the catalog as mail filters with `MAIL_SOURCE_SQL`
+(`src/shared/mail-record.ts`), unless it names one source kind or joins a table
+only mail has, such as `mail_extractions`. That covers the mail reads, search,
+the processing and identity repairs and the operator retries. In
+`get_mail_health`, `sections.catalog` counts SMS as `sms_sources`; the MIME,
+copy and forwarding sections sample mail only.
+
 The first validated receipt is retained as immutable historical evidence in D1.
 Current R2 observations are separate from that snapshot. Later missing or
 invalid receipts cannot erase known forwarding outcomes. A different valid
