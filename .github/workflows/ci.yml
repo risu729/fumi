@@ -307,7 +307,6 @@ jobs:
             ${{ secrets.ATTACHMENT_CONVERSION_CONFIG }}
           ATTACHMENT_PASSWORDS: ${{ secrets.ATTACHMENT_PASSWORDS }}
           FORWARD_TO: ${{ secrets.FORWARD_TO }}
-          GMAIL_IMPORT_CONFIG: ${{ secrets.GMAIL_IMPORT_CONFIG }}
           GMAIL_TAKEOUT_CONFIG: ${{ secrets.GMAIL_TAKEOUT_CONFIG }}
           MAIL_GRANTS: ${{ secrets.MAIL_GRANTS }}
           PST_IMPORT_CONFIG: ${{ secrets.PST_IMPORT_CONFIG }}
@@ -320,7 +319,7 @@ jobs:
           json="$(jq --null-input --compact-output '$ENV
             | {
                 ATTACHMENT_CONVERSION_CONFIG, ATTACHMENT_PASSWORDS,
-                FORWARD_TO, GMAIL_IMPORT_CONFIG, GMAIL_TAKEOUT_CONFIG,
+                FORWARD_TO, GMAIL_TAKEOUT_CONFIG,
                 MAIL_GRANTS, PST_IMPORT_CONFIG,
                 ROUTING_DISPATCH_AUTH,
                 SMS_INGEST_CONFIG, SMS_SIGNING_KEY,

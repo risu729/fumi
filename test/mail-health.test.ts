@@ -99,7 +99,7 @@ function forwardFailures(result: Awaited<ReturnType<typeof getMailHealth>>) {
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM processing_jobs; DELETE FROM mail_extractions; DELETE FROM archive_sources; UPDATE archive_scan SET cursor=NULL,revision=0,pass=0 WHERE id=1;",
+    "DELETE FROM processing_jobs; DELETE FROM mail_extractions; DELETE FROM archive_sources; UPDATE archive_scan SET cursor=NULL,revision=0,pass=0 WHERE id=1;",
   );
 });
 
@@ -485,32 +485,11 @@ describe("bounded read-only archival health evidence", () => {
       failed: 1,
     });
   });
-  it("distinguishes completed import scopes, checkpoints and overlapping durable memberships", async () => {
-    const first = await source("gmail-one", "present", null, "valid", "gmail"),
-      second = await source("gmail-two", "missing", null, "valid", "gmail");
+  it("counts archived Gmail and mailbox export sources without reporting mailbox totals", async () => {
+    await source("gmail-one", "present", null, "valid", "gmail");
+    await source("gmail-two", "missing", null, "valid", "gmail");
     await source("pst-one", "present", null, "valid", "mailbox_export");
-    await env.MAIL_CATALOG.prepare(`INSERT INTO gmail_imports(import_id,account_namespace,scope_json,complete,imported_count,pending_json,lease_until)
-      VALUES('completed','synthetic-account','{}',1,2,NULL,0),('pending','synthetic-account','{}',0,0,'["synthetic-id"]',?)`)
-      .bind(now + 1000)
-      .run();
-    await env.MAIL_CATALOG.prepare(
-      "INSERT INTO gmail_import_items(import_id,message_id,raw_key) VALUES('completed','one',?),('completed','two',?),('pending','one',?)",
-    )
-      .bind(first, second, first)
-      .run();
     const result = await getMailHealth(env, reader, now);
-    expect(counts(result.sections.gmail_imports)).toEqual({
-      completed_scopes: 1,
-      pending_scopes: 1,
-      checkpointed_memberships: 2,
-      staged_pages: 1,
-      active_leases: 1,
-    });
-    expect(counts(result.sections.gmail_memberships)).toEqual({
-      recorded_memberships: 3,
-      catalog_original_present: 2,
-      original_missing_or_unknown: 1,
-    });
     expect(counts(result.sections.catalog)["gmail_sources"]).toBe(2);
     expect(counts(result.sections.catalog)["mailbox_export_sources"]).toBe(1);
     expect(result.coverage.mailbox_total).toBeNull();
@@ -542,7 +521,6 @@ describe("bounded read-only archival health evidence", () => {
     const result = await getMailHealth({ MAIL_CATALOG: { prepare } }, reader, now);
     expect(result.sections.mime).toEqual({ status: "unknown", reason: "schema_missing" });
     expect(result.sections.processing).toEqual({ status: "unknown", reason: "schema_missing" });
-    expect(result.sections.gmail_imports).toEqual({ status: "unknown", reason: "schema_missing" });
     expect(result.sections.forward_failures).toEqual({
       status: "unknown",
       reason: "schema_missing",

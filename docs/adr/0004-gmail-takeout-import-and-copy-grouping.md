@@ -10,9 +10,11 @@ run has been configured. It replaces the connector transport as the way to
 finish the historical Gmail backfill in
 [historical Gmail import](../gmail-import.md) and
 [connector import](../gmail-connector-import.md); both transports stay in the
-code until this import is accepted. [ADR 0006](0006-outlook-pst-import.md)
-(2026-11-28) amends it: grouping gets one more rule for PST originals, and
-(agent) PST exports use the `fumi-takeout` bucket too.
+code until this import is accepted (retired on 2026-12-31; see
+[Amendment (2026-12-31)](#amendment-2026-12-31)).
+[ADR 0006](0006-outlook-pst-import.md) (2026-11-28) amends it: grouping gets one
+more rule for PST originals, and (agent) PST exports use the `fumi-takeout`
+bucket too.
 
 Date: 2026-11-22
 
@@ -195,3 +197,12 @@ Takeout transport now streams an entry over its 25 MiB memory buffer from the
 Takeout objects into the archive instead of recording it as `oversize`. The API
 transports keep their 25 MiB memory bound. Details are in
 [historical Gmail import](../gmail-import.md#google-takeout-transport).
+
+## Amendment (2026-12-31)
+
+On 2026-12-31, the retired OAuth and connector Gmail API transports,
+`/api/admin/gmail-import/*` HTTP routes, and `GMAIL_IMPORT_CONFIG` /
+`GMAIL_IMPORT_ACCESS_TOKEN` secrets were removed from the runtime
+([#792](https://github.com/risu729/fumi/issues/792)). Google Takeout is the sole
+Gmail historical import transport; `gmail_messages` and `gmail-import-v1`
+receipt parsing remain in place for originals imported before retirement.

@@ -5,14 +5,16 @@ provider delivery-event projection were verified on 2026-11-11. Private
 acceptance evidence is retained outside this repository. Draft MCP Events was
 removed on 2026-12-31 ([#790](https://github.com/risu729/fumi/issues/790);
 re-introduction blocked in [#789](https://github.com/risu729/fumi/issues/789)).
-Historical Gmail import is implemented with synthetic tests; OAuth setup, import
-activation and real-mail migration remain separate steps. No UI is required.
+Historical Gmail import uses Google Takeout ([historical Gmail
+import](gmail-import.md)); the earlier `/api/admin/gmail-import/*` OAuth and
+connector transports were retired on 2026-12-31
+([#792](https://github.com/risu729/fumi/issues/792)). No UI is required.
 
 ## Authentication and sender policy
 
 `/mcp` is a stateless Streamable HTTP MCP endpoint. `/api/mail/*` downloads and
-`/api/admin/gmail-import/*` operator actions use the same authentication.
-Cloudflare Access must front all three paths. The Worker
+`/api/admin/*` operator actions use the same authentication.
+Cloudflare Access must front these paths. The Worker
 verifies the RS256 assertion signature, issuer, application audience and expiry;
 it never accepts an identity from mail or request arguments. Configure Access
 Managed OAuth separately for clients that need OAuth discovery and login.
@@ -59,8 +61,6 @@ Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 | `ACCESS_AUDIENCE` | The Access application's audience |
 | `API_ORIGIN` | Exact HTTPS origin, without a trailing slash |
 | `MAIL_GRANTS` | JSON object from principal IDs to grants |
-| `GMAIL_IMPORT_CONFIG` | Optional private operator run/account/cutoff configuration |
-| `GMAIL_IMPORT_ACCESS_TOKEN` | Optional manually provisioned Gmail read-only access token |
 | `WEB_PUSH_VAPID` | Optional VAPID key pair for the web client's [notifications](web-client.md#notifications) |
 
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An
@@ -69,10 +69,9 @@ optional `fromDomains`; every field is validated. The scopes are `mail:read`,
 `mail:draft`, `mail:send`, `mail:import`, `mail:routing`, `mail:routing:write`,
 `mail:state` ([mail state](mail-state.md#changing-it)) and `sms:read`.
 (`mail:events` is deprecated and stripped if still present in `MAIL_GRANTS`;
-[#790](https://github.com/risu729/fumi/issues/790).) `mail:import` grants only
-server-configured historical import operations; it does not authorize a caller
-to select credentials or import scope. See
-[historical Gmail import](gmail-import.md). `mail:routing` is the operator scope
+[#790](https://github.com/risu729/fumi/issues/790).) `mail:import` grants the
+operator archive-repair and processing-retry routes
+(`/api/admin/archive/*`). `mail:routing` is the operator scope
 for the `/api/admin/routing/*` routes, including activation, and the routing
 rule read tools below; it grants no mail read or send. Without it, `mail:read`
 still shows the [outcome of each live mail](web-client.md#outcome) in the web

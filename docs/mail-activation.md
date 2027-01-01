@@ -12,7 +12,7 @@ outside Git.
 Apply the catalog migrations and configure the secrets described in the
 [agent mail API](agent-mail.md#authentication-and-sender-policy) before
 deploying the new code. `API_ORIGIN` must be `https://fumi.takuk.me`, with no
-trailing slash. `/mcp`, `/api/mail/*` and `/api/admin/gmail-import/*` must be
+trailing slash. `/mcp`, `/api/mail/*` and `/api/admin/*` must be
 covered by the owner-only Access application; retain the Worker's JWT checks.
 Keep Workers.dev and preview URLs disabled.
 

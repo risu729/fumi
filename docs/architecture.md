@@ -101,20 +101,18 @@ state persists beyond the managed execution-history retention.
 
 ## Gmail import and search
 
-Use `gmail.readonly`, paginated message listing and `messages.get(format=RAW)`;
-RAW includes attachment MIME. Backfill includes historical SENT messages as well
-as received mail. Preserve labels, thread IDs and internalDate; one Gmail
-message with multiple labels is still one source message. Define spam/trash
-inclusion explicitly. Commit checkpoints only after durable storage. Read-only
-history sync, if used, is limited to completing the bounded historical import.
-It does not repair live archival gaps or maintain an ongoing Gmail mirror.
-Ongoing capture of Gmail SENT mail was once planned as the one exception and was
-dropped (owner, 2026-11-29 15:35 UTC,
-[ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). Restart the
-relevant import scan when a history cursor expires and stop synchronization when
-import completes.
-[Gmail messages](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages),
-[sync guide](https://developers.google.com/workspace/gmail/api/guides/sync).
+Historical Gmail backfill moved to Google Takeout exports
+([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md),
+[historical Gmail import](gmail-import.md)); the earlier `gmail.readonly` API
+and connector transports were retired on 2026-12-31
+([#792](https://github.com/risu729/fumi/issues/792)). Backfill includes
+historical SENT messages as well as received mail, preserves labels, thread IDs
+and internalDate (keeping one source message per Gmail message), and commits
+checkpoints only after durable storage. It does not repair live archival gaps or
+maintain an ongoing Gmail mirror. Ongoing capture of Gmail SENT mail was once
+planned as the one exception and was dropped (owner, 2026-11-29 15:35 UTC,
+[ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)).
+[Gmail messages](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages).
 
 Index normalized bodies and supported attachments/derivatives, never assume
 `.eml` or encrypted bytes are searchable. A managed index can convert supported

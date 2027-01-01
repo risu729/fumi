@@ -7,7 +7,7 @@ import {
   takeoutConfig,
   TAKEOUT_FAILURE_CODES,
 } from "./gmail-takeout-import.ts";
-import { GmailImportError } from "./gmail-transport.ts";
+import { GmailImportError } from "./gmail-archive-store.ts";
 
 /** Chunks one Workflow instance runs before the cron starts a fresh one. */
 const MAX_CHUNKS = 2000;

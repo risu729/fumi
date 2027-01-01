@@ -7,7 +7,6 @@ export interface MailHealthEnvironment {
   MAIL_CATALOG: Pick<D1Database, "prepare">;
 }
 const CATALOG_LIMIT = 1000;
-const IMPORT_LIMIT = 100;
 /** The failed forward list is a short worklist; counts still cover the whole window. */
 const FAILED_FORWARD_LIMIT = 20;
 const EXTERNAL_ID = /^[a-zA-Z0-9-]{1,128}$/;
@@ -31,8 +30,6 @@ const TABLES = [
   "archive_scan",
   "processing_jobs",
   "mail_extractions",
-  "gmail_imports",
-  "gmail_import_items",
   "mail_identity",
   "gmail_relay_deliveries",
   "mail_states",
@@ -283,18 +280,7 @@ export async function getMailHealth(
         failed_forwards_truncated: totals.failures > FAILED_FORWARD_LIMIT,
       };
     };
-    const [
-      catalog,
-      mime,
-      processing,
-      imports,
-      importedItems,
-      scan,
-      failures,
-      copies,
-      relay,
-      state,
-    ] = await Promise.all([
+    const [catalog, mime, processing, scan, failures, copies, relay, state] = await Promise.all([
       section(
         ["archive_sources"],
         `${catalogWindow}, evidence AS (SELECT *,${KNOWN_RECEIPT_SQL} AS known_receipt FROM sample)
@@ -348,32 +334,6 @@ export async function getMailHealth(
         COALESCE(SUM(state='pending'),0) AS pending,COALESCE(SUM(state='running'),0) AS running,
         COALESCE(SUM(state='complete'),0) AS complete,COALESCE(SUM(state='failed'),0) AS failed FROM sample`,
         ["pending", "running", "complete", "failed"],
-      ),
-      section(
-        ["gmail_imports"],
-        `WITH observed AS (SELECT rowid AS health_row,complete,imported_count,pending_json,lease_until FROM gmail_imports ORDER BY rowid DESC LIMIT ${IMPORT_LIMIT + 1}),
-        sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${IMPORT_LIMIT}) SELECT COUNT(*) AS records,(SELECT COUNT(*) FROM observed)>${IMPORT_LIMIT} AS truncated,
-        COALESCE(SUM(complete=1),0) AS completed_scopes,COALESCE(SUM(complete=0),0) AS pending_scopes,
-        COALESCE(SUM(imported_count),0) AS checkpointed_memberships,COALESCE(SUM(pending_json IS NOT NULL),0) AS staged_pages,
-        COALESCE(SUM(lease_until>?),0) AS active_leases FROM sample`,
-        [
-          "completed_scopes",
-          "pending_scopes",
-          "checkpointed_memberships",
-          "staged_pages",
-          "active_leases",
-        ],
-        IMPORT_LIMIT,
-        [now],
-      ),
-      section(
-        ["gmail_import_items", "archive_sources"],
-        `WITH observed AS (SELECT rowid AS health_row,raw_key FROM gmail_import_items ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
-        sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT}) SELECT ${windowCount},COUNT(*) AS recorded_memberships,
-        COALESCE(SUM(s.raw_state='present'),0) AS catalog_original_present,
-        COUNT(*)-COALESCE(SUM(s.raw_state='present'),0) AS original_missing_or_unknown
-        FROM sample i LEFT JOIN archive_sources s ON s.raw_key=i.raw_key`,
-        ["recorded_memberships", "catalog_original_present", "original_missing_or_unknown"],
       ),
       section(
         ["archive_scan"],
@@ -453,8 +413,6 @@ export async function getMailHealth(
       catalog,
       mime,
       processing,
-      gmail_imports: imports,
-      gmail_memberships: importedItems,
       archive_scan: scan,
       forward_failures: failures,
       copy_grouping: copies,
@@ -476,10 +434,10 @@ export async function getMailHealth(
         mailbox_total: null,
         zero_failures_proves_complete: false,
         sections_are_transactionally_consistent: false,
-        max_queries: 11,
+        max_queries: 9,
         deadline_ms: 5000,
         caveat:
-          "Uncataloged objects and events without surviving catalog/receipt evidence are not counted. Counts describe bounded catalog windows, not a complete archive or a live R2 audit. Completed Gmail scopes do not prove whole-mailbox coverage; memberships can overlap.",
+          "Uncataloged objects and events without surviving catalog/receipt evidence are not counted. Counts describe bounded catalog windows, not a complete archive or a live R2 audit.",
       },
     };
   } finally {

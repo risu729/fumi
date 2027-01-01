@@ -37,20 +37,15 @@ returned are the opaque `mail_` IDs of
 MIME coverage distinguishes current complete extractions, blocked records,
 present originals awaiting an extraction, and stale/unverifiable results.
 Processing counts describe pipeline jobs, so they are not counts of distinct
-mail or proof of delivery. Import counts distinguish completed configured
-scopes, pending scopes, staged pages, current leases and checkpointed
-memberships. The durable-membership window can include messages saved before a
-page checkpoint; overlapping import scopes can count the same original more than
-once. Completing a configured date range does not prove whole-mailbox
-completeness. Copy grouping (`copy_grouping`) counts, over the same catalog
-window, originals indexed, blocked or pending for
+mail or proof of delivery. Copy grouping (`copy_grouping`) counts, over the same
+catalog window, originals indexed, blocked or pending for
 [copy grouping](copy-grouping.md#reads), the rest as unknown, Message-ID
 conflicts, and originals in a group with more than one copy. A counted identity
 row is one collapsed reads use: the current version, written for the catalog's
 SHA-256, on a present original.
 
-Each catalog, processing and membership section examines at most the latest
-1,000 inserted rows; import scopes examine at most 100. One additional row
+Each catalog and processing section examines at most the latest
+1,000 inserted rows. One additional row
 determines whether a window is truncated. These are insertion-order windows, not
 a list of all outstanding failures or the newest state changes. An older failed
 source may be outside the window. Missing optional tables or failed queries make
@@ -67,7 +62,7 @@ up to 1,000 undecided items and 1,000 kept rows, not an insertion-order window
 cover the oldest of them, so the over-a-day and over-seven-days counts are still
 lower bounds.
 
-There are at most eleven fixed read queries and a shared five-second deadline.
+There are at most nine fixed read queries and a shared five-second deadline.
 An expired query cannot start further queries; a database operation already in
 flight may finish later. Sections are not a single transactional snapshot.
 Counts and truncation apply only to their stated window, even when every
@@ -79,7 +74,7 @@ remain `null`.
 Synthetic workerd tests cover empty/unknown coverage, capture and forwarding
 failures, forwarding failure codes, the failed forward list cap and closed
 output shape, recovery through the same Message-ID, malformed receipt evidence,
-MIME/job states, partial and overlapping imports, window limits, missing schema,
+MIME/job states, archived import source counts, window limits, missing schema,
 scope enforcement and stalled queries. They do not establish production receipt,
 a live R2 inventory or end-to-end mail capture completeness.
 

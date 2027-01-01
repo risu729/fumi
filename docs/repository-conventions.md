@@ -89,8 +89,6 @@ The step does not send these. Set them with the Cloudflare API:
 - `ACCESS_ISSUER`, `ACCESS_AUDIENCE` and `API_ORIGIN` are not secret. The
   handbook makes GitHub Actions variables their source; that move is not done
   yet.
-- `GMAIL_IMPORT_ACCESS_TOKEN` is short-lived, so a stored copy would overwrite a
-  newer one. Set it for one import.
 
 ## GitHub Actions variables
 

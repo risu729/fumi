@@ -36,8 +36,6 @@ const withJwt = [
   "/api/admin/archive/repair",
   "/api/admin/routing/",
   "/api/admin/routing/x",
-  "/api/admin/gmail-import/",
-  "/api/admin/gmail-import/status",
 ];
 const withoutJwt = [
   "/api/uploads/",
@@ -72,6 +70,9 @@ const unknown = [
   "/api/admin/link-selection/compare",
   "/api/admin/claude-credential/check",
   "/api/admin/gmail-import",
+  "/api/admin/gmail-import/",
+  "/api/admin/gmail-import/status",
+  "/api/admin/gmail-import/stage",
   "/api/webx",
   "/.well-known/oauth-protected-resource",
 ];
@@ -278,8 +279,6 @@ describe("HTTP routing", () => {
         "/api/admin/archive/reextract/x",
         "/api/admin/archive/repair",
         "/api/admin/routing/x",
-        "/api/admin/gmail-import/status",
-        "/api/admin/gmail-import/stage",
       ],
       everyMethod(reader),
       403,
@@ -293,14 +292,6 @@ describe("HTTP routing", () => {
       404,
       "not_found",
     );
-    await expectError(
-      ["/api/admin/gmail-import/status"],
-      [owner],
-      503,
-      "gmail_import_not_configured",
-    );
-    // The connector stage route requires an Origin header itself.
-    await expectError(["/api/admin/gmail-import/stage"], [owner], 403, "origin_not_allowed");
   });
 
   it("turns an unexpected failure into 500 without detail", async () => {

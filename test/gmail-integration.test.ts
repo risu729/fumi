@@ -1,13 +1,10 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { startGmailImport, runGmailImportPage } from "../src/gmail-import.ts";
+import { gmailIngestId, storeGmailSource } from "../src/gmail-archive-store.ts";
 import { readMail, readMailThread, readMailResource, searchMail } from "../src/mail-read.ts";
-import { processingInstanceId } from "../src/processing-jobs.ts";
+import { processingInstanceId, requestProcessing } from "../src/processing-jobs.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
-import { handleHttp } from "../src/http.ts";
-import { resolveGrant } from "../src/auth.ts";
 import { searchMailContent } from "../src/content-search.ts";
 
 const reader = {
@@ -15,37 +12,48 @@ const reader = {
   scopes: ["mail:read", "mail:draft", "mail:send"],
   fromAddresses: ["sender@example.invalid"],
 };
-const scope = { accountNamespace: "account-a", before: 1_800_000_000, includeSpamTrash: true };
-const pendingImport = {
-  ...env,
-  MAIL_PROCESSING: {
-    createBatch: vi
-      .fn()
-      .mockImplementation(async ({ instances }: { instances: { id: string }[] }) => ({
-        created: instances.map(({ id }) => ({ id })),
-        errors: [],
-      })),
-    get: vi.fn().mockResolvedValue({ status: async () => ({ status: "queued" }) }),
-  },
+const encoder = new TextEncoder();
+const pendingWorkflow = {
+  create: vi.fn().mockResolvedValue({ id: "synthetic-pending" }),
+  createBatch: vi
+    .fn()
+    .mockImplementation(async ({ instances }: { instances: { id: string }[] }) => ({
+      created: instances.map(({ id }) => ({ id })),
+      errors: [],
+    })),
+  get: vi.fn().mockResolvedValue({ status: async () => ({ status: "queued" }) }),
 };
 async function source(id: string, labels: string[], namespace = "account-a", extract = false) {
-  const selected = { ...scope, accountNamespace: namespace };
-  const raw = btoa(
+  const raw = encoder.encode(
     "From: untrusted@example.invalid\r\nTo: untrusted-to@example.invalid\r\nMessage-ID: <claimed@example.invalid>\r\nSubject: Imported mail\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHistorical content\r\n",
   );
-  const transport = {
-    list: async () => ({ messages: [{ id }] }),
-    getRaw: async () => ({
-      id,
+  const rawSha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", raw)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  const internalDate = "1700000000000";
+  const day = new Date(Number(internalDate)).toISOString().slice(0, 10);
+  const ingestId = await gmailIngestId(namespace, id);
+  const rawKey = await storeGmailSource(
+    env,
+    {
+      schemaVersion: "gmail-import-v1",
+      accountNamespace: namespace,
+      messageId: id,
       threadId: "provider-thread",
-      internalDate: "1700000000000",
+      internalDate,
       labelIds: labels,
-      raw,
-    }),
-  };
-  const run = `${namespace}-${id}`;
-  await startGmailImport(env, run, selected);
-  await runGmailImportPage(extract ? env : pendingImport, transport, run, selected);
+      importedAt: new Date().toISOString(),
+      rawKey: `ingest/${day}/${ingestId}/raw.eml`,
+      rawSize: raw.byteLength,
+      rawSha256,
+    },
+    raw,
+  );
+  await requestProcessing(
+    env.MAIL_CATALOG,
+    extract ? env.MAIL_PROCESSING : pendingWorkflow,
+    rawKey,
+  );
   const row = await env.MAIL_CATALOG.prepare(
     "SELECT s.external_id,s.raw_key FROM archive_sources s JOIN gmail_messages g ON g.raw_key=s.raw_key WHERE g.account_namespace=? AND g.message_id=?",
   )
@@ -67,7 +75,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
+    "DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
   );
   const objects = await env.MAIL_ARCHIVE.list();
   if (objects.objects.length) await env.MAIL_ARCHIVE.delete(objects.objects.map((o) => o.key));
@@ -234,94 +242,5 @@ describe("historical Gmail retrieval integration", () => {
       submitted: false,
     });
     expect(email.EMAIL.send).not.toHaveBeenCalled();
-  });
-});
-
-describe("mounted Gmail operator authentication", () => {
-  it("requires valid Access JWT, same origin and dedicated grant before configured actions", async () => {
-    const keys = await generateKeyPair("RS256", { extractable: true });
-    const jwk = await exportJWK(keys.publicKey);
-    jwk.kid = "synthetic-import-key";
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input) !== "https://synthetic-import.cloudflareaccess.com/cdn-cgi/access/certs")
-          throw new Error("Unexpected synthetic network request");
-        return new Response(JSON.stringify({ keys: [jwk] }), {
-          headers: { "Content-Type": "application/json" },
-        });
-      }),
-    );
-    const settings = {
-      ...env,
-      ACCESS_ISSUER: "https://synthetic-import.cloudflareaccess.com",
-      ACCESS_AUDIENCE: "synthetic-import-app",
-      API_ORIGIN: "https://mail.example.invalid",
-      MAIL_GRANTS: JSON.stringify({
-        "user:operator": {
-          scopes: ["mail:read", "mail:draft", "mail:send", "mail:import"],
-          fromAddresses: [],
-        },
-        "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
-      }),
-    };
-    expect(resolveGrant(settings.MAIL_GRANTS, "user:operator")?.scopes).toHaveLength(4);
-    async function request(action: string, subject = "operator", options: RequestInit = {}) {
-      const jwt = await new SignJWT({ type: "app", sub: subject })
-        .setProtectedHeader({ alg: "RS256", kid: "synthetic-import-key" })
-        .setIssuer(settings.ACCESS_ISSUER)
-        .setAudience(settings.ACCESS_AUDIENCE)
-        .setIssuedAt()
-        .setExpirationTime("5m")
-        .sign(keys.privateKey);
-      return new Request(`${settings.API_ORIGIN}/api/admin/gmail-import/${action}`, {
-        ...options,
-        headers: { "cf-access-jwt-assertion": jwt, ...options.headers },
-      });
-    }
-    const endpoint = `${settings.API_ORIGIN}/api/admin/gmail-import/start`;
-    expect((await handleHttp(new Request(endpoint, { method: "POST" }), settings)).status).toBe(
-      401,
-    );
-    expect(
-      (
-        await handleHttp(
-          await request("start", "operator", {
-            method: "POST",
-            headers: { origin: "https://other.example.invalid" },
-          }),
-          settings,
-        )
-      ).status,
-    ).toBe(403);
-    expect(
-      (await handleHttp(await request("start", "reader", { method: "POST" }), settings)).status,
-    ).toBe(403);
-    expect(
-      (await handleHttp(await request("start", "operator", { method: "POST" }), settings)).status,
-    ).toBe(503);
-    const configured = {
-      ...settings,
-      GMAIL_IMPORT_CONFIG: JSON.stringify({
-        importId: "operator",
-        expectedAccountHash: "a".repeat(64),
-        scope,
-      }),
-      GMAIL_IMPORT_ACCESS_TOKEN: "synthetic-token",
-    };
-    expect(
-      (await handleHttp(await request("start", "operator", { method: "POST" }), configured)).status,
-    ).toBe(200);
-    const denied = await handleHttp(
-      await request("page", "operator", {
-        method: "POST",
-        body: '{"accountNamespace":"untrusted"}',
-      }),
-      configured,
-    );
-    expect(denied.status).toBe(400);
-    const status = await handleHttp(await request("status"), configured);
-    expect(await status.json()).toMatchObject({ status: "pending", imported_count: 0 });
-    expect(status.headers.get("cache-control")).toBe("no-store");
   });
 });

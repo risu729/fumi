@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it } from "vitest";
 import {
   commitPage,
   commitSource,
@@ -9,7 +9,7 @@ import {
 } from "../src/catalog.ts";
 import { indexArchiveSource } from "../src/reconcile.ts";
 import { beginProcessing, processingInstanceId } from "../src/processing-jobs.ts";
-import { runGmailImportPage, startGmailImport } from "../src/gmail-import.ts";
+import { gmailIngestId, storeGmailSource } from "../src/gmail-archive-store.ts";
 
 const day = "2026-11-08";
 const identifier = (number: number) =>
@@ -35,7 +35,7 @@ const session = () => env.MAIL_CATALOG.withSession("first-primary");
 beforeAll(() => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM gmail_import_items; DELETE FROM gmail_imports; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM archive_issues; DELETE FROM mail_events; UPDATE archive_scan SET cursor=NULL,pass=0,revision=0 WHERE id=1;",
+    "DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM archive_issues; DELETE FROM mail_events; UPDATE archive_scan SET cursor=NULL,pass=0,revision=0 WHERE id=1;",
   );
 });
 
@@ -234,41 +234,33 @@ it("keeps an obsolete Workflow attempt from publishing a source or advancing the
 });
 
 it("indexes canonical imported Gmail despite a competing unrelated commit on every metadata observation", async () => {
-  const scope = {
-    accountNamespace: "synthetic-cas",
-    before: 1_800_000_000,
-    includeSpamTrash: false,
-  };
-  const workflow = {
-    createBatch: vi
-      .fn()
-      .mockImplementation(async ({ instances }: { instances: { id: string }[] }) => ({
-        created: instances.map(({ id }) => ({ id })),
-        errors: [],
-      })),
-    get: vi.fn().mockResolvedValue({ status: async () => ({ status: "queued" }) }),
-  };
-  const context = { ...env, MAIL_PROCESSING: workflow };
-  await startGmailImport(context, "synthetic-cas", scope);
-  await runGmailImportPage(
-    context,
+  const raw = new TextEncoder().encode("Subject: Synthetic CAS\r\n\r\nSynthetic content\r\n");
+  const rawSha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", raw)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  const ingestId = await gmailIngestId("synthetic-cas", "synthetic-cas-message");
+  const rawKey = await storeGmailSource(
+    env,
     {
-      list: async () => ({ messages: [{ id: "synthetic-cas-message" }] }),
-      getRaw: async () => ({
-        id: "synthetic-cas-message",
-        threadId: "synthetic-cas-thread",
-        internalDate: String(Date.parse(`${day}T00:00:00.000Z`)),
-        labelIds: ["SENT"],
-        raw: btoa("Subject: Synthetic CAS\r\n\r\nSynthetic content\r\n"),
-      }),
+      schemaVersion: "gmail-import-v1",
+      accountNamespace: "synthetic-cas",
+      messageId: "synthetic-cas-message",
+      threadId: "synthetic-cas-thread",
+      internalDate: String(Date.parse(`${day}T00:00:00.000Z`)),
+      labelIds: ["SENT"],
+      importedAt: `${day}T01:00:00.000Z`,
+      rawKey: `ingest/${day}/${ingestId}/raw.eml`,
+      rawSize: raw.byteLength,
+      rawSha256,
     },
-    "synthetic-cas",
-    scope,
+    raw,
   );
-  const rawKey = (await env.MAIL_CATALOG.prepare("SELECT raw_key FROM gmail_messages").first<{
-    raw_key: string;
-  }>())!.raw_key;
   const instance = processingInstanceId(rawKey);
+  await env.MAIL_CATALOG.prepare(
+    "INSERT INTO processing_jobs(raw_key,pipeline_version,instance_id,state,created_at,updated_at,next_check_at) VALUES(?,'mime-v1',?,'pending',0,0,0)",
+  )
+    .bind(rawKey, instance)
+    .run();
   expect(await beginProcessing(session(), { rawKey, pipelineVersion: "mime-v1", attempt: 0 })).toBe(
     true,
   );
