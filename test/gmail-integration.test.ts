@@ -1,9 +1,15 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
+import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { gmailIngestId, storeGmailSource } from "../src/importers/gmail-archive-store.ts";
 import { readMail, readMailThread, readMailResource, searchMail } from "../src/mail/mail-read.ts";
-import { processingInstanceId, requestProcessing } from "../src/processing/processing-jobs.ts";
+import { MailProcessing } from "../src/processing/mail-processing.ts";
+import {
+  PIPELINE_VERSION,
+  processingInstanceId,
+  requestProcessing,
+} from "../src/processing/processing-jobs.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { searchMailContent } from "../src/search/content-search.ts";
 
@@ -70,6 +76,37 @@ async function source(id: string, labels: string[], namespace = "account-a", ext
   return { id: `mail_${row.external_id}`, rawKey: row.raw_key };
 }
 
+/** Runs the processing Workflow of a mail here, and returns the names of its steps. */
+async function processingSteps(rawKey: string) {
+  const names: string[] = [];
+  const step = {
+    do: async (name: string, _retry: unknown, run: () => Promise<unknown>) => {
+      names.push(name);
+      return run();
+    },
+    sleep: async () => undefined,
+  } as unknown as WorkflowStep;
+  // Only the runtime can construct a Workflow entrypoint; its run needs nothing but `env`.
+  const processing: MailProcessing = Object.create(MailProcessing.prototype, {
+    env: { value: env },
+  });
+  const outcome = await processing
+    .run(
+      {
+        payload: { rawKey, pipelineVersion: PIPELINE_VERSION, attempt: 0 },
+        instanceId: processingInstanceId(rawKey),
+        timestamp: new Date(),
+        workflowName: "synthetic",
+      },
+      step,
+    )
+    .then(
+      (result) => result,
+      (error: unknown) => error,
+    );
+  return { names, outcome };
+}
+
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
 });
@@ -115,6 +152,29 @@ describe("historical Gmail retrieval integration", () => {
     ).join("");
     expect(hash).toBe(match.citation.sha256);
     expect(new TextDecoder().decode(bytes)).toContain("Historical content");
+  });
+  it("takes an imported mail through the indexing steps alone (#793)", async () => {
+    const imported = await source("indexed123", ["INBOX"]);
+    const { names, outcome } = await processingSteps(imported.rawKey);
+    expect(outcome).toMatchObject({ status: "extracted" });
+    expect(names).toEqual([
+      "begin-mime-v1",
+      "index-mime-v1",
+      "read-attempt-v2",
+      "extract-mime-v1",
+      "complete-mime-v1",
+      "link-replies-v1",
+      "list-correspondents-v1",
+      "index-content-search-v1",
+      "check-smime-v1",
+    ]);
+  });
+  it("does not dispatch routing when an imported mail fails (#793)", async () => {
+    const imported = await source("failed123", ["INBOX"]);
+    await env.MAIL_ARCHIVE.delete(imported.rawKey);
+    const { names, outcome } = await processingSteps(imported.rawKey);
+    expect(outcome).toBeInstanceOf(Error);
+    expect(names.at(-1)).toBe("record-mime-failure-v1");
   });
   it("preserves SENT/custom labels, pending/blocked coverage, and binds cursors to source and labels", async () => {
     const sent = await source("sent123", ["SENT", "Label_1"]);

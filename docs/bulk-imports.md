@@ -17,7 +17,9 @@ loads ([`test/module-layout.test.ts`](../test/module-layout.test.ts)):
   time, and the checkpoint. The checkpoint moves only in the D1 batch that
   records the item's outcome: `imported`, `verified` (already stored, the same),
   `conflict` (already stored, different; the stored original is kept) or
-  `skipped`. That batch also queues the `mime-v1` job of an imported item.
+  `skipped`. That batch also queues the `mime-v1` job of an imported item,
+  which [indexes the mail](processing-workflows.md#imported-mail) and runs none
+  of the live mail's stages.
 - [`import-workflow.ts`](../src/importers/import-workflow.ts): the Workflow
   steps, each one chunk of the run with five retries, and the start of an
   instance.

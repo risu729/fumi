@@ -208,15 +208,15 @@ before.
 
 The live paths do not wait for these passes: ingress, the Gmail imports and the
 Takeout import create the processing job, and the MIME Workflow indexes content
-and dispatches routing for each message itself. What only a full pass finds now
-waits up to an hour instead of five minutes: a source whose job creation failed
-at ingress and that the R2 sweep catalogued below the mark, an older catalog row
-that changed after its pass, a message the MIME Workflow never indexed without
-recording a retry, a live source whose Workflow dispatch never ran, and a live
-message whose preview step was deferred after a cheap pass had already moved
-past it while its extraction was still running. The operator repair route
-(`POST /api/admin/archive/repair`) always runs the full processing and
-content-search queries, and the Workflow hooks read only their own source.
+for each message, and dispatches routing for each live one, itself. What only a
+full pass finds now waits up to an hour instead of five minutes: a source whose
+job creation failed at ingress and that the R2 sweep catalogued below the mark,
+an older catalog row that changed after its pass, a message the MIME Workflow
+never indexed without recording a retry, a live source whose Workflow dispatch
+never ran, and a live message whose preview step was deferred after a cheap pass
+had already moved past it while its extraction was still running. The operator
+repair route (`POST /api/admin/archive/repair`) always runs the full processing
+and content-search queries, and the Workflow hooks read only their own source.
 
 Production evidence (D1 analytics for `fumi-catalog`, rows read per hour,
 2026-11-23): 675,372 to 739,780 per hour from 08:00 to 13:00 UTC, before this
@@ -272,6 +272,29 @@ offer. A message that could not be offered there (no text within 16 KiB, a
 missing catalog row, an original over 256 KiB) is offered by the Workflow after
 extraction as before, and a historical backlog can still delay that past
 Kogane's sixty-second challenge window.
+
+### Imported mail
+
+An imported mail (`source_kind` other than `email_routing`) shares the ledger
+and the Workflow with live mail, but takes its own path after `complete-mime-v1`
+(owner, 2026-12-31, [#793](https://github.com/risu729/fumi/issues/793)):
+
+```text
+link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - check-smime-v1
+```
+
+- `read-attempt-v2` reads which path the attempt takes, before the extraction.
+- The steps are in
+  [`src/processing/archive-indexing.ts`](../src/processing/archive-indexing.ts).
+  Live mail runs the same ones among its own. That file must not reach the
+  routing, observer, push, preview, sign-in link, image, link download or BIMI
+  code, which `test/module-layout.test.ts` checks. Those stages also refuse
+  imported mail themselves.
+- A failed imported mail is not sent to routing.
+- Its header identity and copy group are left to the scheduled repair's ordered
+  batches, and its attachments are converted only with an operator's exact
+  allowlist, by the scheduled repair
+  ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)).
 
 ### Where instances run
 
