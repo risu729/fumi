@@ -1182,7 +1182,7 @@ describe("explain_routing", () => {
     });
   });
 
-  it("explains an SMS from its own classifier table", async () => {
+  it("explains an SMS as a mail", async () => {
     await configure();
     const [classified, waiting] = await insertSms(env.MAIL_CATALOG, [
       { at: `${day(0)}T09:00:00.000Z`, body: SECRET, sender: SECRET },
@@ -1199,7 +1199,7 @@ describe("explain_routing", () => {
         manifestVersion: "2.1.0",
         input: { text: SECRET },
       }),
-      env.MAIL_CATALOG.prepare(`INSERT INTO sms_routing_classifications(raw_key,policy_sha256,source_sha256,
+      env.MAIL_CATALOG.prepare(`INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,
         manifest_key,state,result_json,updated_at) VALUES (?,?,?,'sms-v1','complete',?,?)`).bind(
         classified!.rawKey,
         "b".repeat(64),

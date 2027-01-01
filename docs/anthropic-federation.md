@@ -57,7 +57,7 @@ else is `model_invalid_or_unavailable`, as before.
   stays. From an hour after the first refusal the mail is instead
   [notified as a failure](routing-policy.md#mail-the-classifier-cannot-judge).
   Between them the mail list and the tools can show `model_attempt_held`; the
-  refusal's code stays in the classification's row and, for mail, in the counts
+  refusal's code stays in the classification's row and in the counts
   of `GET /api/admin/routing/policy/status`. After
   `model_credential_internal_error` both are spent, since the request may have
   been sent.

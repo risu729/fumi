@@ -3,16 +3,17 @@
 Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31
 UTC). Implemented: the ingest path, storage and the reconcile below
-(`src/sms/sms-ingest.ts`, migrations `0030_sms_messages.sql` and
-`0031_sms_line_number.sql`), and `search_sms` and `read_sms`
-(`src/sms/sms-read.ts`). The production setup and its checks are
+(`src/sms/sms-ingest.ts`, migrations `0030_sms_messages.sql`,
+`0031_sms_line_number.sql` and `0078_sms_sources.sql`), and `search_sms` and
+`read_sms` (`src/sms/sms-read.ts`). The production setup and its checks are
 under [Production](#production). Still open: adopting the Access bypass into
 Terraform once HCP Terraform is back. The work items are in
 [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives every SMS that reaches the owner's phone, on any of its lines,
 from [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway)
-on the owner's phone and keeps it as its own record type, separate from mail.
+on the owner's phone and keeps it as its own record type: a source of the same
+catalog as mail, which mail reads and searches skip.
 Agents read it over MCP with the `mail:read` scope, which reads mail too. The
 web client shows it among the mail of its list, with a page for each SMS
 ([web client](web-client.md#sms)).
@@ -66,7 +67,7 @@ flowchart LR
   Phone --> App[SMS Gateway for Android, local mode]
   App -->|signed POST /api/sms/ingest| Ingest[fumi Worker, Access bypassed for this path]
   Ingest --> Raw["R2 sms/&lt;day&gt;/&lt;uuid&gt;/raw.json"]
-  Ingest --> Table[D1 sms_messages]
+  Ingest --> Table[D1 archive_sources and sms_messages]
   Table --> MCP[search_sms, read_sms behind mail:read]
   Table --> Routing[rules, classifier, notification webhook, as for mail]
 ```
@@ -159,6 +160,10 @@ errors, because a real SMS may be waiting on them: `sms_config_invalid`,
   abroad) leaves older SMS with the number they arrived on. It is null when the
   SIM has no configured number, and for SMS stored before the column existed or
   before `lines` was set, until an operator fills it in.
+
+- D1 `archive_sources`: the SMS as a source of the catalog, beside mail
+  ([one catalog](archive-catalog.md#one-catalog-for-every-channel)), written in
+  the same batch. A `duplicate` or `malformed` body gets no row in either table.
 
 The scheduled run (every 5 minutes) reconciles the `sms/` prefixes of the last
 three UTC days (today included), at most four list pages of 1,000 objects each
