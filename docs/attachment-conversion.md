@@ -37,11 +37,23 @@ policy, as part `1000 + <link index>` of `attachment_conversions` (migration
 `0057` widened the part range to 0 to 31 and 1000 to 1063). They are shown as
 `link_<index>` where attachments are `part_<index>`. A download's row stays
 current while its `mail_link_downloads` row is `fetched` with the same object,
-hash and size, and the mail's extraction is current. A generic declared type
-(`application/octet-stream` and similar) is replaced by the type the file name's
-extension names (`.pdf`, `.zip`, `.xlsx`…), because servers often send documents
-that way. Password lookup treats a downloaded file like an attachment of its
-mail.
+hash and size, and the mail's extraction is current. Both email attachments and
+downloaded files share one MIME resolution and exclusion module
+([`src/attachment-mime.ts`](../src/attachment-mime.ts);
+[#811](https://github.com/risu729/fumi/issues/811)): non-standard aliases
+(`image/jpg`, `image/pjpeg`, `application/x-pdf`,
+`application/x-zip-compressed`, `application/x-zip`, `text/x-markdown`,
+`text/md`) are normalized to canonical types, legacy Office mismatches
+(`application/msword` + `.docx`, `application/vnd.ms-excel` +
+`.xlsx`/`.xlsm`/`.xlsb`, `application/vnd.ms-powerpoint` + `.pptx`) resolve to
+their OOXML types, and generic types (`application/octet-stream` and similar)
+fall back to the filename extension. Plain-text and Markdown files
+(`text/plain`, `text/markdown`, `.txt`, `.md`, `.markdown`) are indexed natively
+as UTF-8 by lexical search ([`src/content-search.ts`](../src/content-search.ts))
+and skipped by `attachment_conversions` discovery, alongside non-document
+transport parts (`application/pkcs7-signature`, `application/x-pkcs7-signature`,
+and `application/tlsrpt+gzip`). Password lookup treats a downloaded file like an
+attachment of its mail.
 
 ## Supported paths
 
@@ -78,8 +90,9 @@ as its last steps, after BIMI:
    repair. A mail without attachments returns at once. Another run holding the
    shared lease throws `ConversionBusy`, and the step retries five times with
    exponential backoff from 30 seconds.
-2. When it converted something, `index-content-search-v1-converted-0` indexes
-   the mail again, because a conversion's change drops its search document.
+2. When it converted something or a link download was fetched,
+   `index-content-search-v1-converted-0` indexes the mail again, because a
+   conversion's change or a native-text link download drops its search document.
 3. While OCR items are still processing, up to ten rounds of a one-minute
    `wait-attachment-ocr-v1-<n>` sleep and a `collect-attachments-v1-<n>` step
    collect them, each followed by a re-index when it collected something.
