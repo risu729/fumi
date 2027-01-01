@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { sendMail, type MailInput, type OutboundContext } from "../src/outbound/outbound.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
+import { sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { indexSentBodies } from "../src/search/sent-body-search.ts";
 import type { SentListResult, SentPageResult } from "../src/web/web-context.ts";

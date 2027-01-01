@@ -7,12 +7,9 @@ import {
   repairMailReplyLinks,
   replyLinkIds,
 } from "../src/mail/mail-reply-links.ts";
-import {
-  projectSentReplyParents,
-  sendMail,
-  type MailInput,
-  type OutboundContext,
-} from "../src/outbound/outbound.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
+import { projectSentReplyParents } from "../src/outbound/outbound-sent.ts";
+import { sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 

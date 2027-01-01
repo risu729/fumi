@@ -1,19 +1,14 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  OUTBOUND_LIMITS,
-  bindArchivedAttachment,
-  createDraft,
-  forwardMail,
-  getSentMail,
-  previewMail,
-  sendDraft,
-  sendMail,
-  updateDraft,
-} from "../src/outbound/outbound.ts";
+import { bindArchivedAttachment } from "../src/outbound/outbound-attachments.ts";
+import { createDraft, updateDraft } from "../src/outbound/outbound-drafts.ts";
+import { OUTBOUND_LIMITS } from "../src/outbound/outbound-input.ts";
+import { previewMail } from "../src/outbound/outbound-message.ts";
+import { getSentMail } from "../src/outbound/outbound-sent.ts";
+import { forwardMail, sendDraft, sendMail } from "../src/outbound/outbound-submission.ts";
 import { dispatchUndoable, sendWithUndo } from "../src/outbound/outbound-schedule.ts";
-import type { MailInput, OutboundContext } from "../src/outbound/outbound.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import {
   FORWARD_SEPARATOR,
   QUOTE_TRUNCATED,

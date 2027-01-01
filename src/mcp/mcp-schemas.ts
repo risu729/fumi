@@ -1,6 +1,9 @@
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
-import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "../outbound/outbound.ts";
+import {
+  INLINE_ATTACHMENT_BASE64_CHARACTERS,
+  OUTBOUND_LIMITS,
+} from "../outbound/outbound-input.ts";
 import {
   routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,

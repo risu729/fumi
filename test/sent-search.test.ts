@@ -3,14 +3,11 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { searchMail, type SearchArgs } from "../src/search/mail-search.ts";
 import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
-import {
-  createDraft,
-  projectSentSearch,
-  sendMail,
-  uploadAttachment,
-  type MailInput,
-  type OutboundContext,
-} from "../src/outbound/outbound.ts";
+import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
+import { createDraft } from "../src/outbound/outbound-drafts.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
+import { projectSentSearch } from "../src/outbound/outbound-sent.ts";
+import { sendMail } from "../src/outbound/outbound-submission.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

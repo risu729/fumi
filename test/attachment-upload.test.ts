@@ -10,7 +10,8 @@ import {
 } from "../src/outbound/attachment-upload.ts";
 import { handleHttp } from "../src/http/http.ts";
 import { handleMcp } from "../src/mcp/mcp.ts";
-import { previewMail, type OutboundContext } from "../src/outbound/outbound.ts";
+import type { OutboundContext } from "../src/outbound/outbound-input.ts";
+import { previewMail } from "../src/outbound/outbound-message.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const origin = "https://mail.example.invalid";

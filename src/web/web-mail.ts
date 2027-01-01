@@ -29,7 +29,8 @@ import {
   sentSummaries,
 } from "../mail/mail-conversation.ts";
 import { previewText } from "../processing/mail-preview.ts";
-import { type NormalizedMail, sentMessageId, sentRecord } from "../outbound/outbound.ts";
+import type { NormalizedMail } from "../outbound/outbound-input.ts";
+import { sentMessageId, sentRecord } from "../outbound/outbound-sent.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
 import { newerSend, waitingSend } from "../outbound/outbound-schedule.ts";
 import { whyHeld } from "../push/send-push.ts";

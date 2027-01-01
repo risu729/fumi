@@ -3,7 +3,8 @@
 // streams the bytes to R2, which refuses a body with another digest, and only then
 // turns the pending row into an ordinary staged attachment.
 import { resolveGrant } from "../shared/auth.ts";
-import { attachmentName, OUTBOUND_LIMITS } from "./outbound.ts";
+import { attachmentName } from "./outbound-attachments.ts";
+import { OUTBOUND_LIMITS } from "./outbound-input.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError } from "./outbound-error.ts";
 import type { MailPrincipal } from "../shared/principal.ts";

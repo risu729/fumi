@@ -24,25 +24,21 @@ import { MAX_SEARCH_FILTERS } from "../search/query-parser.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { SENT_ID } from "../shared/mail-record.ts";
 import { conversationSummary } from "../mail/mail-conversation.ts";
+import { uploadAttachment, bindArchivedAttachment } from "../outbound/outbound-attachments.ts";
+import { createDraft, getDraft, listDrafts, updateDraft } from "../outbound/outbound-drafts.ts";
 import {
-  createDraft,
-  getDraft,
-  listDrafts,
-  updateDraft,
-  previewMail,
-  uploadAttachment,
+  INLINE_ATTACHMENT_BASE64_CHARACTERS,
+  OUTBOUND_LIMITS,
+  type OutboundContext,
+} from "../outbound/outbound-input.ts";
+import { previewMail } from "../outbound/outbound-message.ts";
+import { getSentMail, getSentText, listSentMail } from "../outbound/outbound-sent.ts";
+import {
   sendMail,
   sendDraft,
   forwardMail,
   getSendStatus,
-  getSentMail,
-  getSentText,
-  listSentMail,
-  bindArchivedAttachment,
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
-  type OutboundContext,
-} from "../outbound/outbound.ts";
+} from "../outbound/outbound-submission.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
 import {
   scheduleSend,

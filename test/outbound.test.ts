@@ -1,23 +1,17 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
+import { createDraft, getDraft, listDrafts, updateDraft } from "../src/outbound/outbound-drafts.ts";
 import {
   INLINE_ATTACHMENT_BASE64_CHARACTERS,
   OUTBOUND_LIMITS,
-  createDraft,
   encodedMessageEstimate,
-  getDraft,
-  getSendStatus,
-  getSentMail,
-  listDrafts,
-  listSentMail,
-  previewMail,
-  sendDraft,
-  sendMail,
-  updateDraft,
-  uploadAttachment,
-} from "../src/outbound/outbound.ts";
-import type { MailInput, OutboundContext } from "../src/outbound/outbound.ts";
+} from "../src/outbound/outbound-input.ts";
+import { previewMail } from "../src/outbound/outbound-message.ts";
+import { getSentMail, listSentMail } from "../src/outbound/outbound-sent.ts";
+import { getSendStatus, sendDraft, sendMail } from "../src/outbound/outbound-submission.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "../src/outbound/outbound-events.ts";
 import worker from "../src/index.ts";
 
