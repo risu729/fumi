@@ -1,8 +1,9 @@
 // SMS from the owner's phone (ADR 0010). SMS Gateway for Android posts one signed
 // webhook per received SMS to POST /api/sms/ingest. Access does not front this path: the
 // HMAC signature is the only credential, so every check that needs no storage runs
-// first. A verified body is kept byte for byte in R2 before its shape is trusted, and a
-// row in sms_messages makes it readable. SMS never becomes mail.
+// first. A verified body is kept byte for byte in R2 before its shape is trusted. Its row
+// in archive_sources makes it a source of the catalog, and the one in sms_messages holds
+// what only an SMS has. SMS never becomes mail.
 
 import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
 
@@ -315,7 +316,7 @@ async function finalizeRaw(
     receipt.deviceId = sms.deviceId;
     receipt.envelopeId = sms.envelopeId;
     const db = catalog(env);
-    const inserted = await db
+    const message = db
       .prepare(
         `INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_key, raw_sha256)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -335,9 +336,19 @@ async function finalizeRaw(
         receivedAt,
         rawKey,
         sha256,
+      );
+    // Selected from the SMS's own row, so a duplicate delivery gets no source. The upsert
+    // fills the size in when a trigger (migration 0078) made the row first.
+    const source = db
+      .prepare(
+        `INSERT INTO archive_sources (source_kind, source_namespace, external_id, raw_key, receipt_key, received_at, raw_state, receipt_state, raw_size, raw_sha256, observed_pass, observed_revision)
+        SELECT 'sms', 'sms-v1', substr(sms_id, 5), raw_key, ?, received_at, 'present', 'valid', ?, raw_sha256, 0, 0
+        FROM sms_messages WHERE sms_id = ?
+        ON CONFLICT (source_kind, source_namespace, external_id) DO UPDATE SET raw_size = excluded.raw_size`,
       )
-      .run();
-    if (inserted.meta.changes) receipt.status = "stored";
+      .bind(`${prefix}/receipt.json`, bytes.byteLength, id);
+    const [inserted] = await db.batch([message, source]);
+    if (inserted!.meta.changes) receipt.status = "stored";
     else {
       const existing = await db
         .prepare("SELECT sms_id FROM sms_messages WHERE device_id = ? AND envelope_id = ?")

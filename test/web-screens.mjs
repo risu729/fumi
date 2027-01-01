@@ -3466,7 +3466,7 @@ async function visit(size, colorScheme) {
       .bind("a".repeat(64), Date.now()),
     catalog
       .prepare(
-        `INSERT INTO sms_routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,result_json,updated_at)
+        `INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,result_json,updated_at)
          VALUES('sms/synthetic/raw.json',?,?,'sms-v1','complete',?,?)`,
       )
       .bind(
@@ -3615,7 +3615,7 @@ async function visit(size, colorScheme) {
   await smsRow.waitFor({ state: "detached" });
   // An SMS that routing has yet to reach has no line to tap: More says nothing is recorded.
   await catalog.batch(
-    ["routing_dispatch_jobs", "sms_routing_classifications"].map((table) =>
+    ["routing_dispatch_jobs", "routing_classifications"].map((table) =>
       catalog.prepare(`DELETE FROM ${table} WHERE raw_key='sms/synthetic/raw.json'`),
     ),
   );

@@ -435,7 +435,7 @@ describe("mail handling", () => {
       spam: 1,
     });
     await env.MAIL_CATALOG.prepare(
-      `INSERT INTO sms_routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,
+      `INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,
       result_json,updated_at) VALUES (?,?,?,'sms-v1','complete',?,?)`,
     )
       .bind(
@@ -488,7 +488,7 @@ describe("mail handling", () => {
     const broken = {
       MAIL_CATALOG: {
         prepare: (sql: string) => {
-          if (sql.includes("sms_routing_classifications")) throw new Error("synthetic D1 outage");
+          if (sql.includes("routing_classifications")) throw new Error("synthetic D1 outage");
           return env.MAIL_CATALOG.prepare(sql);
         },
       },

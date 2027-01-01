@@ -292,8 +292,7 @@ reports `classifier`, and other held states report `unresolved` with their fixed
 reason. Mail without a dispatch job is `not_evaluated`. From an outbox payload
 only the symbolic classification is read, never granted mail input. The mail
 lookup by ID is the same as `read_email`'s. An SMS is looked up in
-`sms_messages`, and its classifier answers in `sms_routing_classifications`; it
-is always `live`.
+`sms_messages`; it is always `live`.
 
 Trust boundary. Inputs are a rule set id, bounded integers and a `mail_` or
 `sms_` ID. Mail content and model output cannot widen what is returned: stored
