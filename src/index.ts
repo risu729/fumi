@@ -3,7 +3,7 @@ import { reconcileArchive } from "./catalog/reconcile.ts";
 import { repairProcessing } from "./processing/processing-jobs.ts";
 import { handleHttp } from "./http/http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
-import { dispatchScheduledSends } from "./outbound/outbound-schedule.ts";
+import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound/outbound-sent.ts";
 import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
@@ -28,6 +28,7 @@ import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
 
 export { MailLive } from "./mail/mail-live.ts";
+export { OutboundScheduler } from "./outbound/outbound-scheduler.ts";
 export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { PstImport, TakeoutImport } from "./importers/imports.ts";
@@ -62,6 +63,15 @@ export default {
   },
   async scheduled(_controller, env): Promise<void> {
     let failed = false;
+    // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
+    try {
+      const schedules = await repairScheduledSends(env);
+      console.log(JSON.stringify({ event: "scheduled_sends", by: "repair", ...schedules }));
+      if (schedules.deferred || schedules.armed === false) failed = true;
+    } catch (error) {
+      logStageError("scheduled_sends", "deferred", error);
+      failed = true;
+    }
     try {
       const result = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
       console.log(JSON.stringify({ event: "archive_reconcile", ...result }));
@@ -177,14 +187,6 @@ export default {
       console.log(JSON.stringify({ event: "sent_reply_projection", ...sent }));
     } catch (error) {
       logStageError("sent_reply_projection", "deferred", error);
-      failed = true;
-    }
-    try {
-      const schedules = await dispatchScheduledSends(env);
-      console.log(JSON.stringify({ event: "scheduled_sends", ...schedules }));
-      if (schedules.deferred) failed = true;
-    } catch (error) {
-      logStageError("scheduled_sends", "deferred", error);
       failed = true;
     }
     try {

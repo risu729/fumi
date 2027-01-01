@@ -26,6 +26,12 @@ assert.deepEqual(config.env.RECEIPT_RUNNER, {
   worker: "fumi",
   exportName: "ReceiptRunner",
 });
+assert.deepEqual(config.exports.OutboundScheduler, { type: "durable-object", storage: "sqlite" });
+assert.deepEqual(config.env.OUTBOUND_SCHEDULER, {
+  type: "durable-object",
+  worker: "fumi",
+  exportName: "OutboundScheduler",
+});
 assert.deepEqual(config.env.MAIL_LIVE, {
   type: "durable-object",
   worker: "fumi",

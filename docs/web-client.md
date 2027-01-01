@@ -1042,11 +1042,11 @@ with what the owner began and the other way round. It needs `mail:read`,
   (`web/sending.ts`). One that was not sent also sends a [push](#notifications).
 - **Send later**, the clock beside Send, offers the next mornings at 08:00 and
   another time within 30 days, on the clock of the device in hand
-  (`web/send-times.ts`). The mail goes within five minutes of that time, under
-  the rules of [scheduled sends](agent-mail.md#scheduled-sends): an answer is
-  held when another one has come meanwhile, and cannot wait when fumi does not
-  have all of its conversation. "Goes Fri 25 Dec, 08:00" has an Undo for ten
-  seconds, and [Scheduled](#scheduled) takes it back after that.
+  (`web/send-times.ts`). The mail goes at that time, under the rules of
+  [scheduled sends](agent-mail.md#scheduled-sends): an answer is held when
+  another one has come meanwhile, and cannot wait when fumi does not have all of
+  its conversation. "Goes Fri 25 Dec, 08:00" has an Undo for ten seconds, and
+  [Scheduled](#scheduled) takes it back after that.
 - **An address that failed.** When the last mail to a recipient in the draft did
   not arrive, a line says so until the address is changed. It does not stop the
   mail. A mail that the provider refused whole does not count.

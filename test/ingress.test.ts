@@ -145,6 +145,7 @@ describe("archive and forward ingress in workerd", () => {
       (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
     const expected = [
+      { event: "scheduled_sends", status: "deferred" },
       { event: "archive_reconcile", status: "failed" },
       { event: "processing_repair", status: "failed" },
       { event: "mail_identity", status: "deferred" },
@@ -159,7 +160,6 @@ describe("archive and forward ingress in workerd", () => {
       { event: "outbound_reconcile", status: "deferred" },
       { event: "sent_search_projection", status: "deferred" },
       { event: "sent_reply_projection", status: "deferred" },
-      { event: "scheduled_sends", status: "deferred" },
       { event: "send_failure_push", status: "deferred" },
       { event: "attachment_upload_cleanup", status: "deferred" },
       { event: "sent_body_search", status: "deferred" },
