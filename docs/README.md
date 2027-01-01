@@ -99,8 +99,9 @@ Historical import:
 
 - [Historical Gmail import](gmail-import.md)
 - [Outlook PST import](outlook-pst-import.md)
-- [Import from a connected Gmail account](gmail-connector-import.md)
+- [Import from a connected Gmail account](gmail-connector-import.md) (retired)
 - [Native staging for connected Gmail originals](gmail-connector-stage.md)
+  (retired)
 - [Copies of one message](copy-grouping.md)
 
 Attachments and retrieval:

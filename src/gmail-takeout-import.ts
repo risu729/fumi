@@ -13,7 +13,12 @@ import {
   type ProcessingParams,
 } from "./processing-jobs.ts";
 import type { ScanCheckpoint } from "./catalog.ts";
-import { gmailIngestId, storeGmailSource, type GmailRawStream } from "./gmail-import.ts";
+import {
+  GmailImportError,
+  gmailIngestId,
+  storeGmailSource,
+  type GmailRawStream,
+} from "./gmail-archive-store.ts";
 import {
   gmailNamespace,
   parseGmailProvenance,
@@ -21,7 +26,6 @@ import {
   takeoutObjectKey,
 } from "./gmail-provenance.ts";
 import { MAX_RECEIPT_BYTES } from "./reconcile.ts";
-import { GmailImportError } from "./gmail-transport.ts";
 import {
   MboxrdUnescaper,
   TAKEOUT_READ_BYTES,

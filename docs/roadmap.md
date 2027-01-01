@@ -208,10 +208,11 @@ alone do not establish production delivery.
 - [ ] Evaluate DecisionRAG separately against that baseline; measure recall,
       citation accuracy, incremental update cost, latency and total model cost.
 - [ ] Handle deletions/retention consistently across originals, derivatives and
-      indexes; distinguish import completion from indexing completion. Import
-      status now reports per-run MIME and lexical coverage separately from
-      archival completion; see
-      [downstream coverage](gmail-import.md#downstream-coverage-per-run).
+      indexes; distinguish import completion from indexing completion. The
+      retired API import status route was removed on 2026-12-31
+      ([#792](https://github.com/risu729/fumi/issues/792);
+      [historical Gmail import](gmail-import.md)); `get_mail_health` reports
+      MIME and processing coverage separately from archive catalog counts.
       Deletion and retention still need an owner policy decision.
 
 ## Phase 2B: routing and selective model use (parallel with 2A)

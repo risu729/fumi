@@ -24,12 +24,13 @@ were verified in production on 2026-11-11; the MCP webhook receiver remains
 deferred. See the [agent mail API](docs/agent-mail.md). The bounded lexical
 [content search](docs/content-search.md) baseline was verified in production on
 2026-11-12 with authenticated source downloads and matching hashes. Read-only
-[historical Gmail import](docs/gmail-import.md) now has resumable bounded pages,
-provider provenance, retained labels and account-scoped threads. The
-[connected Gmail transport](docs/gmail-connector-import.md) is deployed and
-real-mail backfill is in progress; a completed page does not establish mailbox
-completeness. [Durable dispatch](docs/routing-dispatch.md) implements owner
-offers followed by one configurable generic webhook, with
+[historical Gmail import](docs/gmail-import.md) imports Google Takeout exports
+with provider provenance, retained labels and account-scoped threads (the
+earlier OAuth and [connected Gmail](docs/gmail-connector-import.md) API
+transports were retired on 2026-12-31 in
+[#792](https://github.com/risu729/fumi/issues/792)).
+[Durable dispatch](docs/routing-dispatch.md) implements owner offers followed by
+one configurable generic webhook, with
 [optional classification and trusted context](docs/routing-policy.md). Fumi does
 not select Techo bots or accounts. A real webhook receiver and classifier key
 remain deferred. Bounded attachment conversion/OCR, original/derived citations,

@@ -8,7 +8,7 @@
 
 import * as v from "valibot";
 import { readCheckpoint, commitSource, type ScanCheckpoint } from "./catalog.ts";
-import { putStream, type GmailRawStream } from "./gmail-import.ts";
+import { putStream, type GmailRawStream } from "./gmail-archive-store.ts";
 import { validArchiveTime } from "./archive-key.ts";
 import {
   dispatchDueProcessingJobs,

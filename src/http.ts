@@ -3,8 +3,6 @@ import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "./auth.ts";
 import { handleMailResource, handleMcp } from "./mcp.ts";
 import { MailReadError, readAttachmentConversion } from "./mail-read.ts";
-import { gmailImportRuntime, handleGmailImport } from "./gmail-import-http.ts";
-import { CONNECTOR_STAGE_PATH, handleConnectorStage } from "./gmail-connector-stage.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
@@ -142,13 +140,6 @@ app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, async (c) => {
   // A retry, reconciliation or receipt can change the outcome the list shows.
   if (c.req.method === "POST" && response.ok) notifyMailLiveLater(c.env);
   return response;
-});
-app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
-  const principal = c.var.principal;
-  if (!principal.scopes.includes("mail:import")) throw new HttpError(403, "forbidden");
-  if (new URL(c.req.url).pathname === CONNECTOR_STAGE_PATH)
-    return handleConnectorStage(c.req.raw, c.env, principal);
-  return handleGmailImport(c.req.raw, c.env, principal, gmailImportRuntime(c.env));
 });
 
 app.all("/mcp", sameOrigin, accessJwt, (c) => {
