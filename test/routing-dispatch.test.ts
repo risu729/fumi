@@ -1344,6 +1344,47 @@ describe("durable routing dispatch in workerd", () => {
     // Received at the expiry: routed as if the rule were not there, by the classifier.
     expect(await job(atExpiry.rawKey)).toEqual({ outcome: "leave", rule_id: null });
   });
+  it("routes by the time of day a mail was received, before and after its signals are read", async () => {
+    const config: Artifact = artifact();
+    const jst = 'receivedAt.timeIn("Asia/Tokyo")';
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        // dmarc makes routing evaluate again with the original's signals.
+        {
+          id: "synthetic-reboot",
+          priority: 1,
+          match: `dmarc == "pass" && ${jst} >= "01:54" && ${jst} < "02:00"`,
+          outcome: "ignore",
+        },
+      ],
+      fallback: "leave",
+    });
+    await configure(config);
+    const raw = [
+      "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Thu, 12 Nov 2026 16:55:00 +0000",
+      "Authentication-Results: mx.cloudflare.net; dkim=none; dmarc=pass header.from=example.com; spf=none",
+      "X-CF-SpamH-Score: 1",
+      "From: Example <no-reply@example.com>",
+      "To: me@example.net",
+      "Subject: Synthetic",
+      "",
+      "Body",
+      "",
+    ].join("\r\n");
+    const inside = await source(1, { raw, receivedAt: "2026-11-12T16:55:23.779Z" });
+    const outside = await source(2, { raw, receivedAt: "2026-11-12T17:00:00.000Z" });
+    const run = runtime({ "active-a": service().binding });
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    const job = (rawKey: string) =>
+      env.MAIL_CATALOG.prepare("SELECT outcome,rule_id FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(rawKey)
+        .first();
+    expect(await job(inside.rawKey)).toEqual({ outcome: "ignore", rule_id: "synthetic-reboot" });
+    expect(await job(outside.rawKey)).toEqual({ outcome: "leave", rule_id: null });
+  });
   it("stores the spam flag with the decision and closes spam the switch allowed (ADR 0021 decisions 4 and 5)", async () => {
     const config: Artifact = await withOwner(artifact());
     config.routing.configJson = JSON.stringify({

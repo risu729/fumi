@@ -518,6 +518,28 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).toHaveBeenCalledOnce();
   });
 
+  it("pushes by the time of day the mail was received", async () => {
+    const fetched = pushService();
+    // NOW is 08:30 UTC, 17:30 in Japan.
+    const rule = {
+      id: "synthetic-evening",
+      priority: 50,
+      match: 'receivedAt.timeIn("Asia/Tokyo") == "17:29"',
+      push: true,
+    };
+    const pushAt = async (id: string, ago: number) =>
+      pushMail(configured, await mail(id, { ago }), {
+        final: false,
+        now: NOW,
+        configuration: await configuration(true, [rule]),
+        rulePushStored: async () => true,
+      });
+    expect((await pushAt("evening-before", 2 * MINUTE)).status).toBe("none");
+    expect(fetched).not.toHaveBeenCalled();
+    await pushAt("evening", MINUTE);
+    expect(fetched).toHaveBeenCalledOnce();
+  });
+
   it("does not push a code that expired while the owner was asked", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };

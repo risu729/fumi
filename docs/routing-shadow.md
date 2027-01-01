@@ -70,18 +70,20 @@ upstream CEL programs.
 
 Supported inputs are flat `subject`, `from`, `to` strings and `hasAttachments`
 boolean; owners may also read `channel`, and ordinary rules `channel`,
-`authDomain`, `recipient` and `dmarc`. All but `authDomain` and `dmarc` describe
-normalized message metadata, not verified sender identity. A subject or address
-match cannot establish an active OTP request or authorize an action.
-`authDomain` is the From domain when Cloudflare's verdict at receipt
-authenticates it, the same value owners get as `authenticatedDomain`
-([sender authentication](dkim.md)), and empty otherwise and for SMS
-([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9). Routing
-reads it from the original's header only when a rule names it, keeps it in
-`routing_auth_domains` (migration 0049) for those bytes, and holds the mail
-(`auth_domain_unavailable`) when the original cannot be read. A rule that
+`authDomain`, `recipient`, `dmarc` and `receivedAt`. All but `authDomain`,
+`dmarc` and `receivedAt` describe normalized message metadata, not verified
+sender identity. A subject or address match cannot establish an active OTP
+request or authorize an action. `authDomain` is the From domain when
+Cloudflare's verdict at receipt authenticates it, the same value owners get as
+`authenticatedDomain` ([sender authentication](dkim.md)), and empty otherwise
+and for SMS ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
+9). Routing reads it from the original's header only when a rule names it, keeps
+it in `routing_auth_domains` (migration 0049) for those bytes, and holds the
+mail (`auth_domain_unavailable`) when the original cannot be read. A rule that
 decides by sender should name `authDomain`, because `from` can be forged. A rule
-is evaluated for an SMS only when it names `channel`.
+is evaluated for an SMS only when it names `channel`. `receivedAt` is when fumi
+received the message, read only as a time of day
+([time of day](routing-dispatch.md#changing-rules-over-mcp)).
 
 The spam signals of [ADR 0021](adr/0021-flag-and-close-spam.md) (decisions 1 and
 2): `recipient` is the address the mail was delivered to, lowercase, from the
@@ -95,13 +97,16 @@ rule should test `dmarc == "pass"` or `dmarc != "pass"`, not `dmarc == "fail"`.
 `dmarc` is read and kept with `authDomain` (migration 0053 adds `dmarc` and
 `spam_score` to `routing_auth_domains`; a row written before them is read
 again), so a rule naming either reads the original. No body, attachment bytes,
-headers, object references, secrets, tools or host functions are exposed. Owner
-activations contain only explicitly granted fields.
+headers, object references, secrets, tools or other host functions are exposed.
+Owner activations contain only explicitly granted fields.
 
 The supported CEL subset is booleans, double-quoted string literals, declared
 field identifiers, parentheses, `!`, `&&`, `||`, `==`, `!=`, and string
-`contains`, `startsWith`, `endsWith`. AST validation enforces operand types and
-boolean results. Macros, collections, indexing, property selection, regex,
+`contains`, `startsWith`, `endsWith`. An ordinary rule may also compare
+`receivedAt.timeIn("<time zone>")`, a host method that gives `HH:MM`, with
+an `HH:MM` literal by `==`, `!=`, `<`, `<=`, `>` or `>=`; no other value has an
+order, and `receivedAt` has no other use. AST validation enforces operand types
+and boolean results. Macros, collections, indexing, property selection, regex,
 arithmetic, conversions, timestamps, optional types and arbitrary functions are
 rejected. Double unary negation, comments, single-quoted, triple-quoted and raw
 strings are outside this deliberately narrow contract. String escapes are
@@ -118,8 +123,9 @@ This prevents using rejected macros to expand arbitrary programs during parsing.
 Configuration is at most 128 KiB; each manifest at most 8 KiB; there are at most
 16 plugins and 128 ordinary rules (32 until 2026-12-19, see
 [ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2026-12-19-at-most-128-rules)).
-Each mail string is at most 4096 UTF-8 bytes. With no loops, regex or string
-construction in the subset, each decision has a fixed upper bound of 144
+Each mail string is at most 4096 UTF-8 bytes. With no loops or regex in the
+subset, and no string construction but the five characters of `timeIn`, each
+decision has a fixed upper bound of 144
 predicates with at most 128 AST nodes each over bounded strings. This is a
 structural operation/input bound, not a hard millisecond deadline or a promise
 about elapsed time under platform contention. A promise race cannot cancel
