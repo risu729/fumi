@@ -25,7 +25,8 @@ The code is in [`src/routing/`](../src/routing), by what each file does
 
 | File | What it does |
 | --- | --- |
-| `routing-dispatch.ts` | the passes: chooses the sources that are due, and routes each one |
+| `routing-dispatch.ts` | the passes: chooses the sources that are due and routes each one under a lease |
+| `routing-dispatch-engine.ts` | one source: its prior outcomes, its owners, the rules and the classifier, and its notification, as one decision |
 | `routing-dispatch-control.ts` | the configuration in force, drain and activation, the status, and the lookup of offers without a known outcome |
 | `routing-dispatch-ingress.ts` | offers to exclusive owners at receipt, for mail and SMS |
 | `routing-dispatch-delivery.ts` | one offer: whether it may be sent, its row, the claim that lets one worker send it, and its answer |

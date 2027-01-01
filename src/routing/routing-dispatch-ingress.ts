@@ -19,7 +19,7 @@ import {
   transportFor,
 } from "./routing-dispatch-transport.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
-import type { LaneState } from "./routing-dispatch-delivery.ts";
+import type { LaneState, RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { FailedSourceRow, RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type {
@@ -33,7 +33,7 @@ import type { RoutingMetadata } from "./routing.ts";
 const SMS_OWNER_WINDOW = 20_000;
 
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:
- * candidates with an enabled adoption and a provisioned adapter, as routeOne offers them.
+ * candidates with an enabled adoption and a provisioned adapter, as `routeSource` offers them.
  * Empty when none matches. */
 export function ingressOwnerMatches(config: DispatchConfiguration, metadata: RoutingMetadata) {
   // Only the owners' candidates are read, and an owner's match has no expiry.
@@ -113,7 +113,7 @@ async function ingressRound(
         `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
       )
       .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now()),
-    // An outcome another pass already recorded for this source stands, as in routeOne.
+    // An outcome another pass already recorded for this source stands, as in `routeSource`.
     db
       .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
       AND state IN ('handled','accepted','sending','uncertain')
@@ -126,14 +126,11 @@ async function ingressRound(
   try {
     const prior = priorRows?.results[0] as { state: Outbox["state"] } | undefined;
     if (prior) return { state: prior.state, sent: false };
-    const budget = { remaining: 1 };
-    const result = await attemptOffer(
-      { env, db, config, token, runtime, budget },
-      {
-        ...ownerOffer(item, candidate, owner),
-        known: (laneRows?.results[0] as Outbox | undefined) ?? null,
-      },
-    );
+    const turn: RoutingTurn = { env, db, config, token, runtime, budget: { remaining: 1 } };
+    const result = await attemptOffer(turn, {
+      ...ownerOffer(item, candidate, owner),
+      known: (laneRows?.results[0] as Outbox | undefined) ?? null,
+    });
     const state = typeof result === "string" ? result : "held";
     // The MIME Workflow routes the source again once it is extracted: this job's
     // extraction time (0) never matches an extraction's, so the hook and the full pass
@@ -141,35 +138,29 @@ async function ingressRound(
     // A lane that ended rejected or dead stays `waiting` too: the later pass runs
     // ordinary CEL rules and the classifier (ADR 0014 amendment).
     await db.batch([
-      ...jobStatements(
-        db,
-        item,
-        config.artifact.revision,
-        state === "handled" ? "complete" : "waiting",
-        state === "handled"
-          ? null
-          : state === "uncertain"
-            ? "owner_uncertain"
-            : state === "not_applicable"
-              ? "owner_declined"
-              : state === "held"
-                ? "ingress_held"
-                : ["dead", "rejected"].includes(state)
-                  ? "owner_failed"
-                  : "owner_pending",
-        now,
-        token,
-        null,
-        undefined,
+      ...jobStatements(turn, item, now, {
+        state: state === "handled" ? "complete" : "waiting",
+        reason:
+          state === "handled"
+            ? null
+            : state === "uncertain"
+              ? "owner_uncertain"
+              : state === "not_applicable"
+                ? "owner_declined"
+                : state === "held"
+                  ? "ingress_held"
+                  : ["dead", "rejected"].includes(state)
+                    ? "owner_failed"
+                    : "owner_pending",
         // An owner that handled it closes the source here: a completed SMS job is never
         // routed again (ADR 0017 item 7).
-        state === "handled" ? lane : null,
-      ),
+        closeAs: state === "handled" ? lane : null,
+      }),
       release(),
     ]);
     released = true;
     // Each claimed attempt takes one from the budget.
-    return { state, sent: budget.remaining === 0 };
+    return { state, sent: turn.budget.remaining === 0 };
   } finally {
     if (!released) await release().run();
   }
@@ -266,7 +257,7 @@ async function offerOwnersInOrder(
     sends,
     firstSentAt,
   });
-  // Owners in priority order, as routeOne offers them: `not_applicable`, `rejected`, and
+  // Owners in priority order, as `routeSource` offers them: `not_applicable`, `rejected`, and
   // `dead` advance to the next owner; `uncertain` stops further exclusive offers.
   for (const match of matches) {
     const fields = match.owner.offerFields;

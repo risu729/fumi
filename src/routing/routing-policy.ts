@@ -548,7 +548,7 @@ function answerResolution(
 }
 
 /** How long the second model may take at most, and until when, from the start of the
- * classification: the caller waits 45 seconds for all of it (`routing-dispatch.ts`). */
+ * classification: the caller waits 45 seconds for all of it (`routing-dispatch-engine.ts`). */
 const CLOSE_CHECK_MS = 10_000;
 const CLOSE_CHECK_UNTIL_MS = 35_000;
 /** The share of the day's calls after which no second model is asked, so that the check
