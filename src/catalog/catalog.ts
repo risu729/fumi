@@ -324,11 +324,11 @@ async function commitObservations(
           .bind(...fenceArgs),
   );
   const results = await db.batch(statements);
-  const committed = results.at(-1)?.meta.changes === 1;
+  const committed = (results.at(-1)?.meta.changes ?? 0) > 0;
   return {
     committed,
     indexed: committed
-      ? sourceStatements.reduce((total, index) => total + (results[index]?.meta.changes ?? 0), 0)
+      ? sourceStatements.filter((index) => results[index]?.meta.changes).length
       : 0,
     issues: committed
       ? issueStatements.reduce((total, index) => total + (results[index]?.meta.changes ?? 0), 0)

@@ -149,7 +149,7 @@ export async function startProcessingAtReceipt(
   WHERE processing_jobs.state = 'pending' AND processing_jobs.instance_id = excluded.instance_id`)
     .bind(rawKey, PIPELINE_VERSION, instanceId, now, now)
     .run();
-  return result.meta.changes === 1 ? instanceId : null;
+  return result.meta.changes > 0 ? instanceId : null;
 }
 
 /** Most sources one dispatchProcessingJobs call takes: one `createBatch`. */
@@ -322,7 +322,7 @@ async function recordProblem(
       AND state IN ('pending', 'running')`)
     .bind(code, now, terminal ? 1 : 0, job.raw_key, job.pipeline_version, job.instance_id)
     .run();
-  return result.meta.changes;
+  return result.meta.changes > 0;
 }
 
 async function dispatchJob(
@@ -558,7 +558,7 @@ export async function beginProcessing(db: D1DatabaseSession, params: ProcessingP
       AND state IN ('pending', 'running')`)
     .bind(Date.now(), Date.now(), params.rawKey, params.pipelineVersion, instanceId)
     .run();
-  return result.meta.changes === 1;
+  return result.meta.changes > 0;
 }
 
 export async function completeProcessing(db: D1DatabaseSession, params: ProcessingParams) {
@@ -590,5 +590,5 @@ export async function failProcessing(
   const job = await readProcessingJob(db, params.rawKey, params.pipelineVersion);
   if (job?.instance_id !== instanceId) return false;
   if (job.state === "failed") return true;
-  return (await recordProblem(db, job, "workflow_failed", true, Date.now())) === 1;
+  return recordProblem(db, job, "workflow_failed", true, Date.now());
 }

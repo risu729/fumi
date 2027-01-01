@@ -150,5 +150,5 @@ export async function recordRelay(
     )
     .bind(ingestId, receivedAt, outcome, originalRawKey)
     .run();
-  return result.meta.changes === 1;
+  return result.meta.changes > 0;
 }

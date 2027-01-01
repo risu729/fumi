@@ -243,7 +243,7 @@ async function setOne(
       )
       .bind(item.rawKey, at, from, input.state, actor, principal.id, note),
   ]);
-  if (results[0]!.meta.changes !== 1) {
+  if (!results[0]!.meta.changes) {
     const latest = await db(env)
       .prepare("SELECT state,changed_at,actor,note FROM mail_states WHERE raw_key=?")
       .bind(item.rawKey)
@@ -285,7 +285,7 @@ async function takeBack(
       )
       .bind(item.rawKey, at, row.state, actor, principal.id, note),
   ]);
-  if (results[0]!.meta.changes !== 1) {
+  if (!results[0]!.meta.changes) {
     const latest = await db(env)
       .prepare("SELECT state,changed_at,actor,note FROM mail_states WHERE raw_key=?")
       .bind(item.rawKey)

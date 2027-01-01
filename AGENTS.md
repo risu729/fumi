@@ -202,6 +202,11 @@ agents
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- D1's `meta.changes` also counts the rows that triggers write, so one updated
+  row can read as 2. Ask whether a statement changed a row with `> 0` or
+  `!result.meta.changes`, never with a comparison to another number
+  ([`test/d1-changes.test.ts`](test/d1-changes.test.ts)). SQL `changes()` leaves
+  triggers out.
 - What the owner or an agent set for a time, such as a scheduled send, runs from
   a Durable Object alarm (or a Workflow's `sleepUntil`), never from a new stage
   that the five-minute cron polls. The cron may only repair a wake that was lost
