@@ -222,28 +222,24 @@ export async function listRuleSets(database: D1Database, limit: number) {
  * The statements that insert `set`, to run as one batch. `after` is the id the writer
  * read as newest (null: no rule set may exist yet); the rule set row's `created_at` is
  * NULL unless the newest stored id is still `after`, so the NOT NULL constraint aborts
- * the whole batch, as does the primary key when another writer took `set.id`. `fence`
- * adds a further SQL condition (with its parameters) that must hold for the same insert.
+ * the whole batch, as does the primary key when another writer took `set.id`.
  */
 export function ruleSetStatements(
   database: D1Database | D1DatabaseSession,
   set: StoredRuleSet,
   after: number | null,
-  fence?: { sql: string; binds: unknown[] },
 ): D1PreparedStatement[] {
   const destination = set.destination;
   const adapter = destination?.adapter;
-  const condition = `(SELECT max(id) FROM routing_rule_sets) IS ?${fence ? ` AND ${fence.sql}` : ""}`;
   return [
     database
       .prepare(`INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,
       enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,
       destination_auth_ref,destination_timeout_ms)
-      VALUES(?,CASE WHEN ${condition} THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      VALUES(?,CASE WHEN (SELECT max(id) FROM routing_rule_sets) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         set.id,
         after,
-        ...(fence?.binds ?? []),
         set.createdAt,
         set.createdBy,
         set.operation,

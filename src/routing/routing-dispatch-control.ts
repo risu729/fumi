@@ -55,8 +55,8 @@ function staleAgainst(config: DispatchConfiguration, row: Control): boolean {
 }
 
 /** A newer desired revision revokes what no attempt has claimed and becomes active at
- * once when it keeps the generation, and so the destination: a row still in flight or
- * unknown keeps its operation and holds only its own source. A new generation closes
+ * once, never closing offers, when it keeps the generation, and so the destination: a row
+ * still in flight or unknown keeps its operation and holds only its own source. A new generation closes
  * offers and cannot activate until all such outcomes have durable receipt reconciliation. */
 export async function observe(
   db: D1DatabaseSession,
@@ -88,52 +88,59 @@ export async function observe(
     return "paused";
   }
   if (staleAgainst(config, current)) return "stale";
+  const now = Date.now();
+  const statements: D1PreparedStatement[] = [];
   if (set.id > current.revision) {
-    // Both control statements carry the same fence: a Worker that lost a race to
-    // another activation must not close acceptance on the revision now active.
+    // Every control statement fences itself: another Worker may have activated a
+    // different rule set since `current` was read.
     const replaceable = "revision<? AND (generation<? OR (generation=? AND destination_sha256=?))";
-    const fence = [set.id, set.generation, set.generation, config.destinationSha256];
-    await db.batch([
+    statements.push(
+      // Only a new generation closes acceptance, and keeps it closed while the activation
+      // below waits for rows in flight. Within a generation no statement does, so an offer
+      // made during a rule change never finds dispatch closed.
       db
-        .prepare(`UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND ${replaceable}`)
-        .bind(...fence),
+        .prepare(
+          "UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<? AND generation<?",
+        )
+        .bind(set.id, set.generation),
       // An attempted webhook row stays bound to its generation: it is never revoked
       // and rebuilt for another destination. It ends below once a newer generation
       // is active.
       db
         .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='configuration_revoked',updated_at=?
         WHERE state IN ('ready','retry') AND revision<? AND NOT (${ATTEMPTED_WEBHOOK})`)
-        .bind(Date.now(), set.id),
-    ]);
-    // The generation fence is part of the statement: another Worker may have
-    // activated a different rule set since `current` was read.
-    await db
-      .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,destination_sha256=?,accepting=?
-      WHERE id=1 AND ${replaceable} AND (generation=? OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
-        WHERE state IN ('sending','uncertain')))`)
-      .bind(
-        set.id,
-        set.generation,
-        config.configurationSha256,
-        config.destinationSha256,
-        set.enabled ? 1 : 0,
-        ...fence,
-        set.generation,
-      )
-      .run();
+        .bind(now, set.id),
+      db
+        .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,destination_sha256=?,accepting=1
+        WHERE id=1 AND ${replaceable} AND (generation=? OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
+          WHERE state IN ('sending','uncertain')))`)
+        .bind(
+          set.id,
+          set.generation,
+          config.configurationSha256,
+          config.destinationSha256,
+          set.id,
+          set.generation,
+          set.generation,
+          config.destinationSha256,
+          set.generation,
+        ),
+    );
   }
-  // Checked on every observation, not only on the call that activates a newer
-  // generation: a row still `sending` during handoff may reach `retry` later. A row
-  // a policy ignore revoked could otherwise never be claimed again and would keep
-  // its job waiting forever.
-  const [, observed] = await db.batch<Control>([
+  statements.push(
+    // Checked on every observation, not only on the call that activates a newer
+    // generation: a row still `sending` during handoff may reach `retry` later. A row
+    // a policy ignore revoked could otherwise never be claimed again and would keep
+    // its job waiting forever.
     db
       .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='destination_changed',updated_at=?
     WHERE state IN ('ready','retry','revoked') AND ${ATTEMPTED_WEBHOOK}
     AND generation<(SELECT generation FROM routing_dispatch_control WHERE id=1)`)
-      .bind(Date.now()),
+      .bind(now),
     db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
-  ]);
+  );
+  // One transaction: nobody sees dispatch between two of these statements.
+  const observed = (await db.batch<Control>(statements)).at(-1);
   const active = observed?.results[0];
   if (active && staleAgainst(config, active)) return "stale";
   if (active?.paused) return "paused";

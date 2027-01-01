@@ -20,6 +20,7 @@ import type {
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
+  observeRoutingDispatch,
   reconcileRoutingDispatch,
   recordRoutingDispatchReceipt,
   routingDispatchStatus,
@@ -3235,6 +3236,35 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     expect((await repairRoutingDispatch(env, runtime({}))).status).toBe("stale");
   });
+  /** MAIL_CATALOG that runs `interleave` once, right before the batch in which `observe`
+   * moves dispatch to a newer rule set. */
+  function beforeActivation(interleave: () => Promise<void>) {
+    const session = env.MAIL_CATALOG.withSession("first-primary");
+    const activations = new WeakSet<D1PreparedStatement>();
+    let pending = true;
+    return {
+      withSession: () => ({
+        prepare(query: string) {
+          const statement = session.prepare(query);
+          if (!query.startsWith("UPDATE routing_dispatch_control SET revision=")) return statement;
+          return {
+            bind: (...values: unknown[]) => {
+              const bound = statement.bind(...values);
+              activations.add(bound);
+              return bound;
+            },
+          };
+        },
+        async batch(statements: D1PreparedStatement[]) {
+          if (pending && statements.some((statement) => activations.has(statement))) {
+            pending = false;
+            await interleave();
+          }
+          return session.batch(statements);
+        },
+      }),
+    } as unknown as D1Database;
+  }
   it("cannot activate a same-generation destination change after a concurrent activation", async () => {
     await configure(artifact());
     await repairRoutingDispatch(env, runtime({}));
@@ -3248,30 +3278,13 @@ describe("durable routing dispatch in workerd", () => {
     second.destination.id = "active-c";
     await configure(second);
     let interleaved = false;
-    // Hold this worker's activation statement until another worker, which read
-    // the artifact with revision 2, has activated it.
-    const session = env.MAIL_CATALOG.withSession("first-primary");
-    const catalog = {
-      withSession: () => ({
-        batch: session.batch.bind(session),
-        prepare(query: string) {
-          const statement = session.prepare(query);
-          if (!query.startsWith("UPDATE routing_dispatch_control SET revision=")) return statement;
-          return {
-            bind: (...values: unknown[]) => ({
-              async run() {
-                if (!interleaved) {
-                  interleaved = true;
-                  await configure(first);
-                  expect(await activateRoutingDispatch(env, runtime({}))).toBe("active");
-                }
-                return statement.bind(...values).run();
-              },
-            }),
-          };
-        },
-      }),
-    } as unknown as D1Database;
+    // Hold this worker's activation until another worker, which read the artifact with
+    // revision 2, has activated it.
+    const catalog = beforeActivation(async () => {
+      interleaved = true;
+      await configure(first);
+      expect(await activateRoutingDispatch(env, runtime({}))).toBe("active");
+    });
     expect(
       (
         await repairRoutingDispatch(
@@ -3290,40 +3303,16 @@ describe("durable routing dispatch in workerd", () => {
   it("leaves acceptance open when a concurrent worker activated first", async () => {
     await configure(artifact());
     await repairRoutingDispatch(env, runtime({}));
-    let interleaved = false;
-    // Hold this worker's pre-activation batch until another worker, which read
-    // `winner`, has activated it; this worker still holds `stored`.
+    // Hold this worker's activation until another worker, which read `winner`, has
+    // activated it; this worker still holds `stored`.
     const race = async (winner: Artifact, stored: Artifact) => {
-      interleaved = false;
-      const session = env.MAIL_CATALOG.withSession("first-primary");
-      const closing = new WeakSet<D1PreparedStatement>();
-      const catalog = {
-        withSession: () => ({
-          prepare: (sql: string) => {
-            const statement = session.prepare(sql);
-            if (!sql.startsWith("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND"))
-              return statement;
-            return {
-              bind: (...values: unknown[]) => {
-                const bound = statement.bind(...values);
-                closing.add(bound);
-                return bound;
-              },
-            };
-          },
-          async batch(statements: D1PreparedStatement[]) {
-            // Only the batch that closes acceptance under the fence, not observe()'s
-            // first read of the control row.
-            if (!interleaved && statements.length === 2 && closing.has(statements[0]!)) {
-              interleaved = true;
-              await configure(winner);
-              expect(await activateRoutingDispatch(env, runtime({}))).toBe("active");
-              await configure(stored);
-            }
-            return session.batch(statements);
-          },
-        }),
-      } as unknown as D1Database;
+      let interleaved = false;
+      const catalog = beforeActivation(async () => {
+        interleaved = true;
+        await configure(winner);
+        expect(await activateRoutingDispatch(env, runtime({}))).toBe("active");
+        await configure(stored);
+      });
       await configure(stored);
       const { status } = await repairRoutingDispatch(
         { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: catalog },
@@ -4530,6 +4519,60 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     expect(owner.requests[3]!.input).toMatchObject({ text: ingressText });
     expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 4 });
     expect(await jobRow(item.rawKey)).toMatchObject({ state: "complete" });
+  });
+
+  it("never closes dispatch to an offer while a rule change of the same generation applies (#785)", async () => {
+    const config = await withOwner(artifact(), fields);
+    await configure(config);
+    const owner = service();
+    const run = runtime({ owner: owner.binding });
+    await observeRoutingDispatch(env, run);
+    await configure({ ...config, revision: 2 });
+    const control = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT revision,accepting FROM routing_dispatch_control WHERE id=1",
+      ).first<{ revision: number; accepting: number }>();
+    // What any other Worker could read between two calls of the change.
+    const seen: Awaited<ReturnType<typeof control>>[] = [];
+    const session = env.MAIL_CATALOG.withSession("first-primary");
+    const watched = (statement: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(statement, {
+        get(inner, key) {
+          if (key === "bind") return (...values: unknown[]) => watched(inner.bind(...values));
+          if (key === "run")
+            return async () => {
+              const result = await inner.run();
+              seen.push(await control());
+              return result;
+            };
+          const member = Reflect.get(inner, key, inner) as unknown;
+          return typeof member === "function" ? member.bind(inner) : member;
+        },
+      });
+    const catalog = {
+      withSession: () => ({
+        prepare: (query: string) => watched(session.prepare(query)),
+        async batch(statements: D1PreparedStatement[]) {
+          const results = await session.batch(statements);
+          seen.push(await control());
+          return results;
+        },
+      }),
+    } as unknown as D1Database;
+    expect(await observeRoutingDispatch({ ...env, MAIL_CATALOG: catalog }, run)).toBe("active");
+    expect(seen.at(-1)).toEqual({ revision: 2, accepting: 1 });
+    expect(seen.filter((row) => row?.accepting !== 1)).toEqual([]);
+    // Mail that arrives during the next change is offered at once.
+    await configure({ ...config, revision: 3 });
+    const arriving = [await unextracted(1), await unextracted(2)];
+    const [state, ...offers] = await Promise.all([
+      observeRoutingDispatch(env, run),
+      ...arriving.map((item) => offer(item.rawKey, run)),
+    ]);
+    expect(state).toBe("active");
+    for (const result of offers)
+      expect(result).toMatchObject({ status: "offered", result: "handled" });
+    expect(await control()).toEqual({ revision: 3, accepting: 1 });
   });
 
   it("leaves the rest of routing to the Workflow after a durable decline", async () => {

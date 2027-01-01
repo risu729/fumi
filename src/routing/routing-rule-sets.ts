@@ -25,8 +25,9 @@ import { checkRule, normalized, RuleChangeError } from "./routing-rule-changes.t
  * the newest rule set, builds the whole next one with the change applied, checks it with
  * the dispatch loader, and inserts it as id `expected + 1` in one D1 batch; another
  * writer that came first makes the batch fail and nothing is written. Dispatch then
- * moves to the new set by the same observation step a dispatch pass runs. Rules,
- * expressions and destinations are never logged.
+ * moves to the new set by the same observation step a dispatch pass runs, at once: no
+ * change here touches the destination or its generation, so none has to wait for rows in
+ * flight or unknown. Rules, expressions and destinations are never logged.
  */
 type RuleFields = Omit<RoutingRule, "id">;
 export type RuleSetChange =
@@ -194,22 +195,14 @@ async function buildRuleSet(
  * committed and then threw), otherwise throws the matching code. A set counts as this
  * call's only when its whole content matches, so a concurrent change by the same
  * principal in the same millisecond is still reported as a conflict. */
-async function failedInsert(
-  database: D1Database,
-  current: StoredRuleSet,
-  next: StoredRuleSet,
-  disableOnly: boolean,
-) {
-  let written, newest, uncertain;
+async function failedInsert(database: D1Database, current: StoredRuleSet, next: StoredRuleSet) {
+  let written, newest;
   try {
     written = await readRuleSet(database, next.id);
-    const db = database.withSession("first-primary");
-    newest = await db
+    newest = await database
+      .withSession("first-primary")
       .prepare("SELECT max(id) AS id FROM routing_rule_sets")
       .first<{ id: number | null }>();
-    uncertain = await db
-      .prepare("SELECT count(*) AS n FROM routing_dispatch_outbox WHERE state='uncertain'")
-      .first<{ n: number }>();
   } catch {
     throw new RuleChangeError("configuration_unavailable");
   }
@@ -225,7 +218,6 @@ async function failedInsert(
     return;
   if (written || newest?.id !== current.id)
     throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
-  if (!disableOnly && (uncertain?.n ?? 0) > 0) throw new RuleChangeError("dispatch_uncertain");
   throw new RuleChangeError("configuration_unavailable");
 }
 
@@ -236,13 +228,9 @@ export async function changeRuleSet(
   now = Date.now(),
   runtime: RoutingDispatchRuntime = {},
 ) {
-  const db = env.MAIL_CATALOG.withSession("first-primary");
-  let current, uncertain;
+  let current;
   try {
     current = await readRuleSet(env.MAIL_CATALOG);
-    uncertain = await db
-      .prepare("SELECT count(*) AS n FROM routing_dispatch_outbox WHERE state='uncertain'")
-      .first<{ n: number }>();
   } catch {
     throw new RuleChangeError("configuration_unavailable");
   }
@@ -250,15 +238,6 @@ export async function changeRuleSet(
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedRuleSetId)
     throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
-  // Refused since an uncertain row, which waits for a manual receipt, kept dispatch closed
-  // behind a new set. It no longer does (docs/routing-dispatch.md#changing-rules-over-mcp).
-  // Turning dispatch off stays possible.
-  const disableOnly =
-    change.operation === "settings" &&
-    change.enabled === false &&
-    change.fallback === undefined &&
-    change.notifyReceivedAfter === undefined;
-  if ((uncertain?.n ?? 0) > 0 && !disableOnly) throw new RuleChangeError("dispatch_uncertain");
   let next;
   try {
     next = await nextRuleSet(env.MAIL_CATALOG, current, change, principal, now);
@@ -274,18 +253,10 @@ export async function changeRuleSet(
       throw new RuleChangeError("configuration_too_large", "rule");
     throw new RuleChangeError("configuration_invalid");
   }
-  // The same condition holds at the insert: a row that turned uncertain since the check
-  // fails the batch.
-  const fence = disableOnly
-    ? undefined
-    : {
-        sql: "NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox WHERE state='uncertain')",
-        binds: [],
-      };
   try {
-    await db.batch(ruleSetStatements(db, next, current.id, fence));
+    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, current.id));
   } catch {
-    await failedInsert(env.MAIL_CATALOG, current, next, disableOnly);
+    await failedInsert(env.MAIL_CATALOG, current, next);
   }
   let dispatch: Awaited<ReturnType<typeof observeRoutingDispatch>> | "unknown";
   try {

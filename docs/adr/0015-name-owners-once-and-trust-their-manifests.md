@@ -140,3 +140,16 @@ revision and is still pinned only while no outbox row is `sending` or
 `uncertain`, but it offers the owner only new mail and jobs still `waiting` or
 `held`. A job that is `ignored`, `complete` or `dead` keeps its outcome, so an
 owner that starts matching more mail is not offered past mail.
+
+## Amendment 2027-01-01: a manifest update does not close dispatch
+
+Approved by the owner on 2027-01-01 at 17:53 UTC
+([#785](https://github.com/risu729/fumi/issues/785), item 1). A manifest update
+keeps the generation and the destination, so its revision becomes active in one
+D1 batch and never closes acceptance
+([ADR 0020](0020-live-routing-configuration-in-d1.md#amendment-2027-01-01-rule-changes-never-close-dispatch)).
+This replaces "A new revision drains" in Context and, in guard 5, the reason "a
+drain waits for every unknown result". The guard itself stays: the scheduled
+pass still writes only while no outbox row is `sending` or `uncertain`.
+[#814](https://github.com/risu729/fumi/issues/814) decides how updates are found
+from then on.
