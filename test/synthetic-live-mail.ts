@@ -141,7 +141,7 @@ export interface SyntheticOutcome {
   failureCode?: string | null;
   /** The rule kept on the job. */
   ruleId?: string | null;
-  /** The ADR 0017 outcome stored on the job; absent on jobs written before it. */
+  /** The ADR 0017 outcome stored on the job; absent, the one its state implies. */
   outcome?: "notify" | "leave" | "ignore" | "unknown";
   /** The spam flag of the decision (ADR 0021); absent is NULL. */
   spam?: 0 | 1;
@@ -193,7 +193,15 @@ export async function insertOutcome(
         outcome.state,
         outcome.failureCode ?? null,
         outcome.ruleId ?? null,
-        outcome.outcome ?? null,
+        // As routing writes it: a held or ignored job always has one.
+        outcome.outcome ??
+          (outcome.state === "held"
+            ? "unknown"
+            : outcome.state === "ignored"
+              ? outcome.failureCode === "static_rule"
+                ? "ignore"
+                : "leave"
+              : null),
         outcome.spam ?? null,
       ),
     ...(outcome.action

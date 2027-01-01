@@ -363,21 +363,6 @@ describe("bounded private routing policy in workerd", () => {
       "SELECT result_json FROM routing_classifications",
     ).first<{ result_json: string }>();
     expect(row?.result_json).not.toContain("Synthetic request");
-    // A decision stored before ADR 0017 is read by its new name.
-    for (const [stored, outcome] of [
-      ["review", "notify"],
-      ["ignore", "leave"],
-    ] as const) {
-      // oxlint-disable-next-line no-await-in-loop -- One stored decision at a time.
-      await env.MAIL_CATALOG.prepare("UPDATE routing_classifications SET result_json=?")
-        .bind(JSON.stringify({ ...result, outcome: stored }))
-        .run();
-      expect(
-        // oxlint-disable-next-line no-await-in-loop -- Read back the stored decision.
-        await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now }),
-      ).toEqual({ ...result, outcome });
-    }
-    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("reads the classification after a thinking block", async () => {
     await configure();

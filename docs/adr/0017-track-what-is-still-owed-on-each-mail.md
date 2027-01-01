@@ -280,13 +280,13 @@ Date: 2026-12-12
 - Every MCP tool output that names an outcome changes its enum (`review` →
   `notify`, `held` → `unknown`, plus `leave`).
 - Implementation of item 7 (agent): rules, settings and tool inputs take the new
-  names; a stored rule or fallback still named `review` reads as `notify`, and
-  is rewritten only when that rule is next changed.
-  `routing_dispatch_jobs.state` keeps its values (`held` and `ignored` drive
-  retries and the due index); a nullable `outcome` column (migration 0048) holds
-  the outcome, and a job written before it is read by its state and code
-  (`ignored` by `static_rule` → `ignore`, any other `ignored` → `leave`, `held`
-  → `unknown`). The notification payload keeps
+  names. `routing_dispatch_jobs.state` keeps its values (`held` and `ignored`
+  drive retries and the due index); a nullable `outcome` column (migration 0048)
+  holds the outcome. Until 2027-01-01 the readers also translated what was
+  stored under the old names; migration 0084
+  ([#771](https://github.com/risu729/fumi/issues/771)) rewrote those rules,
+  classifier answers and jobs, and the readers know only the new names since.
+  The notification payload keeps
   `classification.outcome: "review"` on the wire, so payloads already built keep
   their bytes and tayori and the Grok bot, which read only `category` and
   `urgent`, need no change. The policy's `allowModelIgnore` is still accepted

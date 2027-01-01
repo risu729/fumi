@@ -71,10 +71,8 @@ describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
       ["notify-pending", { job: { state: "waiting", outcome: "notify", spam: 0 } }, true],
       ["owner-handled", { job: { state: "complete", outcome: null, spam: 0 } }, true],
       // Decided before the flag.
-      ["before-flag", { job: { state: "ignored", outcome: null, spam: null } }, true],
+      ["before-flag", { job: { state: "ignored", outcome: "leave", spam: null } }, true],
       ["before-flag-complete", { job: { state: "complete", outcome: null, spam: null } }, true],
-      // Held before outcomes were stored: routing will not decide it.
-      ["legacy-held", { job: { state: "held", outcome: null, spam: null } }, true, false],
       // Mail routing never sees loads at opening, but only a decided mail is fetched.
       ["not-notifying", { notify: 0 }, true, false],
       ["imported", { kind: "gmail", notify: 0 }, true, false],

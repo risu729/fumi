@@ -10,18 +10,12 @@
 // flag (0, or NULL on a decision made before the flag). It is one indexed read.
 import { MAIL_SOURCE_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 
-/** A job for the current bytes of the archive source `alias` that decided without the
- * spam flag. Bound values: none. */
-const decidedNotSpam = (alias: string, legacyHeld: boolean) =>
-  `EXISTS(SELECT 1 FROM routing_dispatch_jobs j WHERE j.raw_key=${alias}.raw_key
-    AND j.source_sha256=${alias}.raw_sha256
+/** A job for the current bytes of the archive source `s` that decided without the spam
+ * flag. Bound values: none. */
+const DECIDED_NOT_SPAM = `EXISTS(SELECT 1 FROM routing_dispatch_jobs j WHERE j.raw_key=s.raw_key
+    AND j.source_sha256=s.raw_sha256
     AND (j.spam=0 OR (j.spam IS NULL AND (j.state IN ('complete','ignored','dead')
-      OR j.outcome IN ('notify','leave','ignore')${
-        // A job held before outcomes were stored (migration 0048): old mail, mostly the
-        // backlog held while no destination was configured, whose images loaded before
-        // the flag existed.
-        legacyHeld ? " OR (j.state='held' AND j.outcome IS NULL)" : ""
-      }))))`;
+      OR j.outcome IN ('notify','leave','ignore')))))`;
 
 /** One mail by its ID, answering `condition` over its source `s`; false for an ID that
  * is not exactly one catalogued source, which no reader serves either. */
@@ -50,7 +44,7 @@ export async function mayLoadRemoteImages(
   return answer(
     env,
     mailId,
-    `(NOT (s.source_kind='email_routing' AND s.notify_events=1) OR ${decidedNotSpam("s", true)})`,
+    `(NOT (s.source_kind='email_routing' AND s.notify_events=1) OR ${DECIDED_NOT_SPAM})`,
   );
 }
 
@@ -68,6 +62,6 @@ export async function mayFetchAtReceipt(
   return answer(
     env,
     mailId,
-    `(s.source_kind='email_routing' AND s.notify_events=1 AND ${decidedNotSpam("s", false)})`,
+    `(s.source_kind='email_routing' AND s.notify_events=1 AND ${DECIDED_NOT_SPAM})`,
   );
 }

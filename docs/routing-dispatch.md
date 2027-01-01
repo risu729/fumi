@@ -298,13 +298,12 @@ Each source ends in one of four outcomes
 A job whose notification is already out keeps `notify` when a later pass finds
 that lane (`prior_routing_outcome`), even while it is `held` waiting for the
 receipt to settle. A job an owner ended (`complete` after `handled`) or that
-died before any decision has no outcome. A job written before migration 0048 has
-none either; readers derive it from the state and code (`ignored` by
-`static_rule` → `ignore`, any other `ignored` → `leave`, `held` → `unknown`).
-Rules and settings take `notify`, `leave`, `ignore` and `unresolved`; a stored
-rule or fallback still named `review` reads as `notify`. The notification
-payload still says `classification.outcome: "review"`, so a payload built
-earlier keeps its bytes on retry.
+died before any decision has no outcome. Rules and settings take `notify`,
+`leave`, `ignore` and `unresolved`. Migration 0084 rewrote the names from before
+ADR 0017 in rule sets, classifier answers and jobs, so no reader knows them any
+more. Only the notification payload still says
+`classification.outcome: "review"`, so a payload built earlier keeps its bytes
+on retry.
 
 `routing_dispatch_jobs.spam` (migration 0054,
 [ADR 0021](adr/0021-flag-and-close-spam.md) decision 4) flags the decision: 1
@@ -486,8 +485,9 @@ removed with the R2 readers afterwards.
   for the newest `id` and `created_at`, one indexed row, and reads and compiles
   only a set it does not hold, so a rule change applies at once. This rests on a
   stored set never changing: a hand-made change inserts a new set, never an
-  `UPDATE`. What is kept is frozen, as every caller shares it. The labels that
-  the screens show are one query of their own and compile nothing.
+  `UPDATE`, and a migration may rewrite only sets that are no longer in force.
+  What is kept is frozen, as every caller shares it. The labels that the screens
+  show are one query of their own and compile nothing.
 - **The digests.** `digestInput` builds the text whose SHA-256 is the
   configuration's in `routing_dispatch_control`. It keeps the shape of the R2
   object of before 2026-12-12, because another digest for the set in force stops

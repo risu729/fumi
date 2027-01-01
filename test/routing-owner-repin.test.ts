@@ -39,7 +39,7 @@ const rules = (ref: string, enabled = true) =>
   JSON.stringify({
     schemaVersion: 1,
     adoptions: [{ pluginId: PLUGIN, ref, priority: 1, enabled }],
-    rules: [{ id: "synthetic-review", priority: 1, match: "true", outcome: "review" }],
+    rules: [{ id: "synthetic-review", priority: 1, match: "true", outcome: "notify" }],
     fallback: "unresolved",
   });
 function artifact(ref = "owner", enabled = true) {

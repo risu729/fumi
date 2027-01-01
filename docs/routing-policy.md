@@ -92,10 +92,7 @@ model still answers `review` or `ignore`; fumi turns the answer into a
 
 A refusal, an invalid answer, a provider error or a spent budget is `unknown`
 and is retried, until the mail is
-[notified as a failure](#mail-the-classifier-cannot-judge). A decision cached
-before ADR 0017 is read by its new name: `review` → `notify`, `ignore` →
-`leave`, `hold` → `unknown`. A cached `ignore` is `ignore` only when its code
-starts with `model_note_` or is `model_spam`.
+[notified as a failure](#mail-the-classifier-cannot-judge).
 
 With `closeCheckModel` set, an `ignore` of steps 4 and 5 closes the mail only
 once the [second model](#second-model-before-closing) decides `ignore` too.

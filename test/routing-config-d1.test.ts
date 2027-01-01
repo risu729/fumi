@@ -41,7 +41,7 @@ const routing = {
       id: "synthetic-secret",
       priority: 20,
       match: `from == "${SECRET}"`,
-      outcome: "review",
+      outcome: "notify",
       category: "notice",
       urgent: true,
       label: "Synthetic notice",

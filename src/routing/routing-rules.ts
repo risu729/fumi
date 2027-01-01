@@ -2,13 +2,13 @@ import * as v from "valibot";
 import {
   type RoutingAdoption,
   type RoutingConfig,
-  outcomeName,
+  type RuleOutcome,
   type ShadowRouter,
   routingReceivedAt,
   routingRuleSchema,
   suppressesPushOnlyRules,
 } from "./routing.ts";
-import { classifierOutcome, jobOutcome, type RoutingOutcome } from "./routing-outcome.ts";
+import { jobOutcome, ROUTING_OUTCOMES, type RoutingOutcome } from "./routing-outcome.ts";
 import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
 import {
   DispatchConfigurationUnavailableError,
@@ -52,8 +52,6 @@ export const ROUTING_USAGE_LIMITS = {
   authReads: 50,
 } as const;
 
-/** A rule outcome by its ADR 0017 name: a stored `review` reads as `notify`. */
-type Outcome = Exclude<RoutingConfig["fallback"], "review">;
 /** A stored rule set (ADR 0020) as the rule tools read it. */
 export interface RuleSet {
   /** `unavailable`: storage could not be read, so a retry may succeed. `unreadable`: the
@@ -163,7 +161,7 @@ function publicRuleSet(set: RuleSet, now: number) {
     notify_received_after: stored?.notifyReceivedAfter ?? null,
     destination_id: stored?.destination?.id ?? null,
     configuration_sha256: set.configurationSha256,
-    fallback: set.config ? outcomeName(set.config.fallback) : null,
+    fallback: set.config?.fallback ?? null,
     fallback_suppresses_push_only_rules: set.config
       ? suppressesPushOnlyRules({ outcome: set.config.fallback })
       : null,
@@ -172,7 +170,7 @@ function publicRuleSet(set: RuleSet, now: number) {
       priority: rule.priority,
       match: rule.match,
       // null for a push-only rule (ADR 0017 item 15).
-      outcome: rule.outcome === undefined ? null : outcomeName(rule.outcome),
+      outcome: rule.outcome ?? null,
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
@@ -217,19 +215,12 @@ export async function listRoutingRules(env: RoutingRulesEnvironment, ruleSetId?:
 
 const categorySchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/));
 const evidenceSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,63}$/));
-const resolutionSchema = v.pipe(
-  v.object({
-    // Answers stored before ADR 0017 say `review`, `ignore` and `hold`.
-    outcome: v.picklist(["notify", "leave", "ignore", "unknown", "review", "hold"]),
-    category: v.nullable(categorySchema),
-    urgent: v.boolean(),
-    evidenceCode: evidenceSchema,
-  }),
-  v.transform((result) => ({
-    ...result,
-    outcome: classifierOutcome(result.outcome, result.evidenceCode),
-  })),
-);
+const resolutionSchema = v.object({
+  outcome: v.picklist(ROUTING_OUTCOMES),
+  category: v.nullable(categorySchema),
+  urgent: v.boolean(),
+  evidenceCode: evidenceSchema,
+});
 /** Stored rows are fumi's own output, but parsing stays closed: an unexpected
  * value is reported as unreadable rather than passed through. */
 function parsed<T extends v.GenericSchema>(schema: T, json: string | null) {
@@ -517,7 +508,7 @@ export async function routingRuleUsage(
       scanned: scanned.length,
       truncated,
       oldest_scanned_received_at: oldest,
-      default_outcome: set.config ? outcomeName(set.config.fallback) : null,
+      default_outcome: set.config?.fallback ?? null,
       default_matches: defaultMatches,
       not_evaluated: notEvaluated.list(),
       rules: ruleUsage,
@@ -584,8 +575,8 @@ interface ClassificationEvidence {
 interface JobEvidence {
   state: string;
   reason: string | null;
-  /** ADR 0017's outcome of the job: null for a job an owner ended, one that died before
-   * any decision, and one written before migration 0048 that its state cannot name. */
+  /** ADR 0017's outcome of the job: null for a job an owner ended and one that died before
+   * any decision. */
   outcome: RoutingOutcome | null;
   /** The rule that ended the routing without a notification (migration 0035). */
   rule_id: string | null;
@@ -741,7 +732,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     ? {
         state: job.state,
         reason: evidence(job.failure_code),
-        outcome: jobOutcome(job.state, job.failure_code, job.outcome),
+        outcome: jobOutcome(job.outcome),
         rule_id: ruleId(job.rule_id),
         revision: job.revision,
         updated_at: new Date(job.updated_at).toISOString(),
@@ -820,7 +811,7 @@ export interface DecidedBy {
   kind: "plugin" | "rule" | "rule_or_default" | "classifier" | "unresolved" | "not_evaluated";
   plugin_id: string | null;
   rule_id: string | null;
-  outcome: Outcome | RoutingOutcome | null;
+  outcome: RuleOutcome | RoutingOutcome | null;
   category: string | null;
   evidence_code: string | null;
   revision: number | null;

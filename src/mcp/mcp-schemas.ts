@@ -10,7 +10,7 @@ import {
   senderNoteFields,
 } from "../routing/routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "../routing/routing-rules.ts";
-import { routingOutcomeInputSchema, routingRuleSchema } from "../routing/routing.ts";
+import { ruleOutcomeSchema, routingRuleSchema } from "../routing/routing.ts";
 
 import { LINE_NUMBER } from "../sms/sms-ingest.ts";
 import { setMailStateSchema } from "../mail/mail-state.ts";
@@ -22,7 +22,7 @@ import { setMailStateSchema } from "../mail/mail-state.ts";
 const { expiresAt: _expiresAt, ...ruleEntries } = routingRuleSchema.entries;
 const ruleInput = v.strictObject({
   ...ruleEntries,
-  outcome: v.optional(routingOutcomeInputSchema),
+  outcome: v.optional(ruleOutcomeSchema),
   expires_at: v.optional(
     v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
   ),
@@ -245,7 +245,7 @@ export const toolSchemas = {
   update_routing_settings: v.strictObject({
     expected_rule_set_id: ruleSetId,
     enabled: v.optional(v.boolean()),
-    fallback: v.optional(routingOutcomeInputSchema),
+    fallback: v.optional(ruleOutcomeSchema),
     // A UTC instant in toISOString form, the form of received_at; the writer also checks
     // that it is a real date.
     notify_received_after: v.optional(
@@ -418,8 +418,6 @@ const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const routingId = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const routingCode = v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,63}$/)));
 const routingCategory = v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/)));
-// Rule outcomes by their ADR 0017 names; a stored `review` is shown as `notify`.
-const ruleOutcome = v.picklist(["notify", "leave", "ignore", "unresolved"]);
 const routingOutcome = v.picklist(["notify", "leave", "ignore", "unknown"]);
 const isoTime = v.pipe(v.string(), v.isoTimestamp());
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
@@ -461,14 +459,14 @@ const ruleSetOutput = v.strictObject({
   notify_received_after: v.nullable(isoTime),
   destination_id: v.nullable(v.string()),
   configuration_sha256: v.nullable(sha256),
-  fallback: v.nullable(ruleOutcome),
+  fallback: v.nullable(ruleOutcomeSchema),
   fallback_suppresses_push_only_rules: v.nullable(v.boolean()),
   rules: v.array(
     v.strictObject({
       id: routingId,
       priority: count,
       match: v.string(),
-      outcome: v.nullable(ruleOutcome),
+      outcome: v.nullable(ruleOutcomeSchema),
       category: routingCategory,
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),
@@ -577,7 +575,7 @@ const routingOutputs = {
       scanned: count,
       truncated: v.boolean(),
       oldest_scanned_received_at: v.nullable(v.string()),
-      default_outcome: v.nullable(ruleOutcome),
+      default_outcome: v.nullable(ruleOutcomeSchema),
       default_matches: count,
       not_evaluated: v.array(
         v.strictObject({

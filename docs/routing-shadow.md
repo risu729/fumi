@@ -50,9 +50,8 @@ excludes private expressions, addresses and configuration values.
 Administrator configuration also contains `schemaVersion: 1`, `rules`, and
 `fallback`. Each ordinary rule has `id`, `priority`, `match`, and `outcome`.
 Symbolic outcomes are `notify`, `leave`, `ignore`, and `unresolved`
-([routing dispatch: outcomes](routing-dispatch.md#outcomes)); a stored `review`,
-the name before ADR 0017, is read as `notify` and evaluates as `notify`. None
-names an external account or destination. Lower numeric priority wins; equal
+([routing dispatch: outcomes](routing-dispatch.md#outcomes)). None names an
+external account or destination. Lower numeric priority wins; equal
 priorities use binary ID order. Specialist candidates are ordered independently
 before ordinary fallback. An observer candidate never consumes the exclusive
 lane, and one whose expression fails to evaluate is no match, where an exclusive
