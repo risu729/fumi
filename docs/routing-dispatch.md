@@ -20,6 +20,21 @@ webhook delivery. See
 
 ## Runtime and ownership
 
+The code is in [`src/routing/`](../src/routing), by what each file does
+([#764](https://github.com/risu729/fumi/issues/764)):
+
+| File | What it does |
+| --- | --- |
+| `routing-dispatch.ts` | the passes: chooses the sources that are due, routes each one and sends its offers |
+| `routing-dispatch-control.ts` | the configuration in force, drain and activation, the status, and the lookup of offers without a known outcome |
+| `routing-dispatch-ingress.ts` | offers to exclusive owners at receipt, for mail and SMS |
+| `routing-dispatch-source.ts` | a mail, a failed mail or an SMS as routing reads it, and the condition that it is still current |
+| `routing-dispatch-input.ts` | the granted fields of an offer |
+| `routing-dispatch-outbox.ts` | the rows of `routing_dispatch_outbox`: receipts, retries and how a lane ends |
+| `routing-dispatch-job.ts` | the rows of `routing_dispatch_jobs`, and the mail state written with them |
+| `routing-dispatch-transport.ts` | the bindings, the callbacks and the credentials that reach an owner or a destination |
+| `routing-dispatch-config.ts` | the configuration read from D1 |
+
 `dispatchRoutingSource(env, rawKey, runtime)` is the immediate post-MIME hook.
 The application Workflow calls it after successful extraction; specialist OTP
 messages must not wait for the five-minute scheduled sweep. This targeted path
@@ -1303,10 +1318,11 @@ such mail the text a reader of its HTML sees, as the
 ### Sign-in offers
 
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) decisions 5, 7,
-8 and 9, in `src/routing/sign-in-offer.ts` and
-`src/routing/routing-dispatch.ts`. Two offer fields that a notification
-destination is never granted, and an [observer](#observers) only
-`authenticatedDomain`:
+8 and 9, in `src/routing/sign-in-offer.ts`,
+`src/routing/routing-dispatch-input.ts` (the fields) and
+`src/routing/routing-dispatch-outbox.ts` (their 15 minutes). Two offer fields
+that a notification destination is never granted, and an [observer](#observers)
+only `authenticatedDomain`:
 
 ```json
 {

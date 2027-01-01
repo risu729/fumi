@@ -12,12 +12,10 @@ import type {
   PluginOfferRequest,
   RoutingOfferService,
 } from "../src/routing/plugin-offer.ts";
-import {
-  activateRoutingDispatch,
-  dispatchRoutingSource,
-  routingOperationId,
-} from "../src/routing/routing-dispatch.ts";
-import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch.ts";
+import { activateRoutingDispatch } from "../src/routing/routing-dispatch-control.ts";
+import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
+import { dispatchRoutingSource } from "../src/routing/routing-dispatch.ts";
+import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-transport.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 

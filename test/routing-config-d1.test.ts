@@ -7,7 +7,7 @@ import {
   parseDispatchArtifact,
   readRuleLabels,
 } from "../src/routing/routing-dispatch-config.ts";
-import { activateRoutingDispatch } from "../src/routing/routing-dispatch.ts";
+import { activateRoutingDispatch } from "../src/routing/routing-dispatch-control.ts";
 import { loadRoutingPolicy, routingPolicyVersion } from "../src/routing/routing-policy.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 

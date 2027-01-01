@@ -1,4 +1,4 @@
-import { offerSmsOwners } from "../routing/routing-dispatch.ts";
+import { offerSmsOwners } from "../routing/routing-dispatch-ingress.ts";
 import { routingRuntime } from "../routing/routing-runtime.ts";
 
 /**

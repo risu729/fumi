@@ -2,13 +2,12 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoutingOfferService } from "../src/routing/plugin-offer.ts";
-import {
-  dispatchRoutingSource,
-  observeRoutingDispatch,
-  repairRoutingDispatch,
-  type RoutingDispatchEnvironment,
-  type RoutingDispatchRuntime,
-} from "../src/routing/routing-dispatch.ts";
+import { observeRoutingDispatch } from "../src/routing/routing-dispatch-control.ts";
+import type {
+  RoutingDispatchEnvironment,
+  RoutingDispatchRuntime,
+} from "../src/routing/routing-dispatch-transport.ts";
+import { dispatchRoutingSource, repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
 import { gateRoutingNotification } from "../src/routing/routing-policy.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 

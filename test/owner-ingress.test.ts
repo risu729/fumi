@@ -5,7 +5,7 @@ import worker from "../src/index.ts";
 import { INGRESS_OWNER_LIMITS } from "../src/routing/owner-ingress.ts";
 import { canonicalOfferJson, dispatchDigest } from "../src/routing/plugin-offer.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/routing/plugin-offer.ts";
-import { routingOperationId } from "../src/routing/routing-dispatch.ts";
+import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { htmlToText } from "../src/extraction/html-text.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
 import { storeRuleSet } from "./routing-store.ts";

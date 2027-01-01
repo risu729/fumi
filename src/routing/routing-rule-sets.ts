@@ -9,11 +9,11 @@ import {
 } from "./routing-config-store.ts";
 import * as v from "valibot";
 import { instant, parseDispatchArtifact } from "./routing-dispatch-config.ts";
-import {
-  observeRoutingDispatch,
-  type RoutingDispatchEnvironment,
-  type RoutingDispatchRuntime,
-} from "./routing-dispatch.ts";
+import { observeRoutingDispatch } from "./routing-dispatch-control.ts";
+import type {
+  RoutingDispatchEnvironment,
+  RoutingDispatchRuntime,
+} from "./routing-dispatch-transport.ts";
 import { checkRule, normalized, RuleChangeError } from "./routing-rule-changes.ts";
 
 /**

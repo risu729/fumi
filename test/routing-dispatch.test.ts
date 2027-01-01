@@ -19,17 +19,15 @@ import type {
 } from "../src/routing/plugin-offer.ts";
 import {
   activateRoutingDispatch,
-  dispatchRoutingSource,
   drainRoutingDispatch,
-  offerOwnerAtIngress,
-  offerSmsOwners,
   reconcileRoutingDispatch,
   recordRoutingDispatchReceipt,
-  repairRoutingDispatch,
   routingDispatchStatus,
-  routingOperationId,
-} from "../src/routing/routing-dispatch.ts";
-import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch.ts";
+} from "../src/routing/routing-dispatch-control.ts";
+import { offerOwnerAtIngress, offerSmsOwners } from "../src/routing/routing-dispatch-ingress.ts";
+import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
+import { dispatchRoutingSource, repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
+import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-transport.ts";
 import { resolveRoutingPolicy } from "../src/routing/routing-policy.ts";
 import { indexMailIdentity } from "../src/catalog/mail-identity.ts";
 import { routingSignals } from "../src/routing/routing-auth.ts";

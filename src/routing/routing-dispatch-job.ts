@@ -1,0 +1,113 @@
+// The rows of `routing_dispatch_jobs`, one per source, and the mail state a decision
+// writes with them.
+import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
+import type { RoutingOutcome } from "./routing-outcome.ts";
+
+export const LEASE = 180_000;
+
+/** The job lease of one owner offer at ingress: above the claim's 30-second outbox lease
+ * and the five-second adapter bound, below Cron's. */
+export const INGRESS_LEASE = 45_000;
+
+export async function job(db: D1DatabaseSession, ...args: JobArguments): Promise<void> {
+  // One batch, so the mail is closed only with the decision this lease wrote.
+  await db.batch(jobStatements(db, ...args));
+}
+
+type JobArguments =
+  Parameters<typeof jobStatements> extends [unknown, ...infer Rest] ? Rest : never;
+
+/** The statements `job` writes, for a caller with more to write in the same batch. */
+export function jobStatements(
+  db: D1DatabaseSession,
+  item: RoutingDispatchSource,
+  revision: number,
+  state: string,
+  reason: string | null,
+  now: number,
+  token: string,
+  // The static rule that decided this outcome, when the outcome is the job's own
+  // (ignored or held). A notification's rule is kept on its lane.
+  ruleId: string | null = null,
+  // The routing outcome (ADR 0017 item 7): by default `unknown` for a held job (no
+  // decision yet) and none for any other, such as a job an owner ended.
+  outcome: RoutingOutcome | null = state === "held" ? "unknown" : null,
+  // The actor that closes the mail with this decision (ADR 0017 item 7): `rule:<id>` for
+  // an ignore rule, `owner:<pluginId>` for an owner that handled it, `model` for a
+  // classifier ignore a sender note allowed; null leaves its state alone.
+  closeAs: string | null = null,
+  // The state's note: the sender note that allowed the classifier's ignore.
+  closeNote: string | null = null,
+  // The spam flag (ADR 0021 decision 4): true or false for a decision, null while there
+  // is none (undecided), "keep" to leave the stored flag. By default a decision, an
+  // outcome or an owner that handled the mail, is not spam.
+  spam: boolean | null | "keep" = (outcome !== null && outcome !== "unknown") ||
+  closeAs?.startsWith("owner:") === true
+    ? false
+    : null,
+) {
+  const update = db
+    .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
+    failure_code=?,rule_id=?,outcome=?,spam=CASE WHEN ? THEN spam ELSE ? END,next_attempt_at=?,updated_at=?
+    WHERE raw_key=? AND lease_token=?`)
+    .bind(
+      item.rawSha256,
+      item.extractionUpdatedAt,
+      revision,
+      state,
+      reason,
+      ruleId,
+      outcome,
+      spam === "keep" ? 1 : 0,
+      spam === "keep" || spam === null ? null : spam ? 1 : 0,
+      now + 30_000,
+      now,
+      item.rawKey,
+      token,
+    );
+  return closeAs === null
+    ? [update]
+    : [update, ...closeStatements(db, item, closeAs, closeNote, now)];
+}
+
+/** The principal stored with a state routing writes (`mail_states.principal`). */
+export const ROUTING_STATE_PRINCIPAL = "fumi:routing";
+
+/**
+ * Writes `done` for a mail routing just decided, as the statements after the job update
+ * that must have changed one row (changes()=1). `done` is written only while the mail is
+ * `new` and nobody ever decided it (no history, so a decision taken back to `new` stays
+ * so), and received at or after the state start time, so it never overrides an agent or
+ * the owner, and nothing is written before the start time is set
+ * (ADR 0017 items 7 and 18). The change history row follows only when the state did.
+ */
+function closeStatements(
+  db: D1DatabaseSession,
+  item: RoutingDispatchSource,
+  actor: string,
+  note: string | null,
+  now: number,
+) {
+  return [
+    db
+      .prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+      SELECT ?1,?2,'done',?3,?4,?5,?6,?7 WHERE changes()=1 AND ?3 IS NOT NULL
+        AND ?3>=(SELECT start_at FROM mail_state_start WHERE id=1)
+        -- Never after someone took a decision back to new (migration 0055).
+        AND NOT EXISTS(SELECT 1 FROM mail_state_changes WHERE raw_key=?1)
+      ON CONFLICT(raw_key) DO NOTHING`)
+      .bind(
+        item.rawKey,
+        item.basis === "sms" ? "sms" : "mail",
+        item.receivedAt,
+        now,
+        actor,
+        ROUTING_STATE_PRINCIPAL,
+        note,
+      ),
+    db
+      .prepare(`INSERT INTO mail_state_changes(raw_key,changed_at,from_state,to_state,actor,principal,note)
+      SELECT ?,?,NULL,'done',?,?,? WHERE changes()=1`)
+      .bind(item.rawKey, now, actor, ROUTING_STATE_PRINCIPAL, note),
+  ];
+}
