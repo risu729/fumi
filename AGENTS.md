@@ -202,6 +202,11 @@ agents
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- D1's `meta.changes` also counts the rows that triggers write, so one updated
+  row can read as 2. Ask whether a statement changed a row with `> 0` or
+  `!result.meta.changes`, never with a comparison to another number
+  ([`test/d1-changes.test.ts`](test/d1-changes.test.ts)). SQL `changes()` leaves
+  triggers out.
 - Keep one catalog for every channel: a message's original goes in
   `archive_sources`, what only its channel has in one side table, and routing
   and state in the shared tables. Never clone a shared table for a channel, and
