@@ -25,9 +25,10 @@ The code is in [`src/routing/`](../src/routing), by what each file does
 
 | File | What it does |
 | --- | --- |
-| `routing-dispatch.ts` | the passes: chooses the sources that are due, routes each one and sends its offers |
+| `routing-dispatch.ts` | the passes: chooses the sources that are due, and routes each one |
 | `routing-dispatch-control.ts` | the configuration in force, drain and activation, the status, and the lookup of offers without a known outcome |
 | `routing-dispatch-ingress.ts` | offers to exclusive owners at receipt, for mail and SMS |
+| `routing-dispatch-delivery.ts` | one offer: whether it may be sent, its row, the claim that lets one worker send it, and its answer |
 | `routing-dispatch-source.ts` | a mail, a failed mail or an SMS as routing reads it, and the condition that it is still current |
 | `routing-dispatch-input.ts` | the granted fields of an offer |
 | `routing-dispatch-outbox.ts` | the rows of `routing_dispatch_outbox`: receipts, retries and how a lane ends |
@@ -1319,7 +1320,8 @@ such mail the text a reader of its HTML sees, as the
 
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) decisions 5, 7,
 8 and 9, in `src/routing/sign-in-offer.ts`,
-`src/routing/routing-dispatch-input.ts` (the fields) and
+`src/routing/routing-dispatch-input.ts` (the fields), and
+`src/routing/routing-dispatch-delivery.ts` and
 `src/routing/routing-dispatch-outbox.ts` (their 15 minutes). Two offer fields
 that a notification destination is never granted, and an [observer](#observers)
 only `authenticatedDomain`:

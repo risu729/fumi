@@ -168,6 +168,9 @@ export async function bindDestinationIdentity(
     );
 }
 
+/** The codes that callbacks give as evidence. */
+export const reasonPattern = /^[a-z][a-z0-9_]{0,63}$/;
+
 export async function boundedCallback<T>(pending: Promise<T>, deadlineMs = 10_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
