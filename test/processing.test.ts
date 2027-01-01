@@ -120,12 +120,6 @@ function countLedgerReads(failures = 0) {
   return () => reads;
 }
 
-async function failedEvents(instanceId: string) {
-  return env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events WHERE event_id=?")
-    .bind(`failed:${instanceId}`)
-    .first("n");
-}
-
 // A catalog row that admits lifecycle events for the source. Its sizes, digest and
 // receipt state differ from what observing the stored objects writes, so a catalog
 // write by the attempt changes the row.
@@ -157,15 +151,6 @@ async function completedExtraction(source: { key: string; sha256: string; instan
       `synthetic/manifest/${source.sha256}`,
     )
     .run();
-}
-
-// Lifecycle events for the source from any of its processing attempts.
-async function processingEvents(source: { id: string }) {
-  return env.MAIL_CATALOG.prepare(
-    "SELECT COUNT(*) n FROM mail_events WHERE name IN ('email.ready','email.processing_failed') AND json_extract(data_json,'$.ingestId')=?",
-  )
-    .bind(source.id)
-    .first("n");
 }
 
 beforeAll(async () => {
@@ -624,16 +609,6 @@ describe("mail processing Workflows in workerd", () => {
     expect(await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key)).toBe(
       "terminal",
     );
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events WHERE event_id=?")
-        .bind(`ready:${source.instanceId}`)
-        .first("n"),
-    ).toBe(0);
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events WHERE event_id=?")
-        .bind(`failed:${source.instanceId}`)
-        .first("n"),
-    ).toBe(0);
   });
 
   it("retries a transient step", async () => {
@@ -746,8 +721,6 @@ describe("mail processing Workflows in workerd", () => {
     expect(await second.waitForStepResult({ name: "link-replies-v1" })).toMatchObject({
       status: "current",
     });
-    // Draft MCP Events is retired: no lifecycle event is written (#790).
-    expect(await processingEvents(source)).toBe(0);
   });
 
   it("moves the routing job once when two runs of a re-extraction overlap", async () => {
@@ -820,7 +793,6 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ status: "complete", instance_id: source.instanceId });
-    expect(await processingEvents(source)).toBe(0);
   });
 
   it("leaves the complete extraction when a re-extraction is blocked", async () => {
@@ -1180,8 +1152,6 @@ describe("mail processing Workflows in workerd", () => {
     // One stale check and one failure lookup; five retries would add five stale checks.
     expect(reads()).toBe(2);
     expect(await job(source.key)).toEqual(newer);
-    // Neither the stale attempt nor the newer attempt's row gets a failure event.
-    expect(await processingEvents(source)).toBe(0);
     expect(await catalog()).toEqual(seeded);
   });
 
@@ -1210,11 +1180,6 @@ describe("mail processing Workflows in workerd", () => {
     // One fenced completion and one failure lookup; five retries would add five reads.
     expect(reads()).toBe(2);
     expect(await job(source.key)).toEqual(failed);
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events WHERE event_id=?")
-        .bind(`ready:${source.instanceId}`)
-        .first("n"),
-    ).toBe(0);
   });
 
   it("still retries a D1 failure in the stale check", async () => {
@@ -1227,7 +1192,6 @@ describe("mail processing Workflows in workerd", () => {
     await instance.waitForStatus("complete");
     expect(reads()).toBe(2);
     expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
-    expect(await failedEvents(source.instanceId)).toBe(0);
   });
 
   it("defers an invalid search source to repair without retrying lexical indexing", async () => {

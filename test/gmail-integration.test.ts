@@ -75,7 +75,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
+    "DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources;",
   );
   const objects = await env.MAIL_ARCHIVE.list();
   if (objects.objects.length) await env.MAIL_ARCHIVE.delete(objects.objects.map((o) => o.key));
@@ -115,9 +115,6 @@ describe("historical Gmail retrieval integration", () => {
     ).join("");
     expect(hash).toBe(match.citation.sha256);
     expect(new TextDecoder().decode(bytes)).toContain("Historical content");
-    expect(await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_events").first("n")).toBe(
-      0,
-    );
   });
   it("preserves SENT/custom labels, pending/blocked coverage, and binds cursors to source and labels", async () => {
     const sent = await source("sent123", ["SENT", "Label_1"]);

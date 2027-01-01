@@ -103,7 +103,6 @@ beforeEach(async () => {
       "outbound_operations",
       "outbound_drafts",
       "outbound_attachments",
-      "mail_events",
       "archive_sources",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
   );

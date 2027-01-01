@@ -35,7 +35,7 @@ const session = () => env.MAIL_CATALOG.withSession("first-primary");
 beforeAll(() => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM archive_issues; DELETE FROM mail_events; UPDATE archive_scan SET cursor=NULL,pass=0,revision=0 WHERE id=1;",
+    "DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM archive_issues; UPDATE archive_scan SET cursor=NULL,pass=0,revision=0 WHERE id=1;",
   );
 });
 
@@ -61,9 +61,6 @@ it.each([2, 25])(
     expect(rows.map((row) => row.observed_revision)).toEqual(
       Array.from({ length: count }, (_, index) => index),
     );
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-    ).toEqual({ count: 0 });
   },
 );
 
@@ -82,9 +79,6 @@ it("rejects a stale same-source observation and every associated issue/event mut
   ).toEqual({ raw_state: "missing", raw_sha256: null });
   expect(
     await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM archive_issues").first(),
-  ).toEqual({ count: 0 });
-  expect(
-    await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
   ).toEqual({ count: 0 });
   expect((await readCheckpoint(db)).revision).toBe(1);
 });
@@ -122,9 +116,6 @@ it("does not insert Gmail provenance or events behind a stale same-key observati
     await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM gmail_messages").first(),
   ).toEqual({ count: 0 });
   expect(
-    await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-  ).toEqual({ count: 0 });
-  expect(
     await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM archive_issues").first(),
   ).toEqual({ count: 0 });
   expect(
@@ -149,9 +140,6 @@ it("preserves previously authorized live event provenance when a later observati
       "notify_events",
     ),
   ).toBe(1);
-  expect(
-    await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-  ).toEqual({ count: 0 });
 });
 
 it.each(["page", "source"] as const)(
@@ -290,7 +278,4 @@ it("indexes canonical imported Gmail despite a competing unrelated commit on eve
   expect(
     await env.MAIL_CATALOG.prepare("SELECT message_id,label_ids_json FROM gmail_messages").first(),
   ).toEqual({ message_id: "synthetic-cas-message", label_ids_json: '["SENT"]' });
-  expect(
-    await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-  ).toEqual({ count: 0 });
 });

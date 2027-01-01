@@ -74,7 +74,6 @@ beforeEach(async () => {
       "outbound_schedules",
       "outbound_drafts",
       "outbound_attachments",
-      "mail_events",
       "mail_extractions",
       "archive_sources",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
@@ -157,7 +156,6 @@ describe("scheduled submission in workerd", () => {
       code: "send_not_found",
     });
     expect(await count(ctx, "outbound_recipients")).toBe(0);
-    expect(await count(ctx, "mail_events")).toBe(0);
     await dispatchScheduledSends(ctx, () => due - 1);
     expect(send).not.toHaveBeenCalled();
     const offset = new Date(due + 3_600_000).toISOString().replace("Z", "+01:00");
@@ -182,7 +180,6 @@ describe("scheduled submission in workerd", () => {
       state: "accepted",
       recipients: expect.arrayContaining([expect.objectContaining({ kind: "bcc" })]),
     });
-    expect(await count(ctx, "mail_events")).toBe(0);
     expect(await listScheduledSends(ctx, owner)).toMatchObject({ scheduled_sends: [] });
     await expect(cancelScheduledSend(ctx, owner, approved.operation_id)).rejects.toMatchObject({
       code: "too_late_to_cancel",
@@ -376,7 +373,6 @@ describe("scheduled submission in workerd", () => {
         failure_code: "permission_changed",
       });
       expect(await count(ctx, "outbound_operations")).toBe(0);
-      expect(await count(ctx, "mail_events")).toBe(0);
       expect(send).not.toHaveBeenCalled();
     },
   );
@@ -518,7 +514,6 @@ describe("scheduled submission in workerd", () => {
     release.resolve();
     expect(await work).toMatchObject({ skipped: 1 });
     expect(await count(ctx, "outbound_operations")).toBe(0);
-    expect(await count(ctx, "mail_events")).toBe(0);
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -576,7 +571,6 @@ describe("scheduled submission in workerd", () => {
     const deferred = approved.find(({ id }) => id === pending.scheduled_sends[0]!.operation_id)!;
     expect(subjects).not.toContain(deferred.subject);
     expect(await count(ctx, "outbound_operations")).toBe(22);
-    expect(await count(ctx, "mail_events")).toBe(0);
     expect(await dispatchScheduledSends(ctx, () => due + 5 * 60_000)).toMatchObject({
       submitted: 1,
       held: 0,
@@ -606,7 +600,6 @@ describe("scheduled submission in workerd", () => {
     });
     expect(send).toHaveBeenCalledTimes(23);
     expect(await count(ctx, "outbound_operations")).toBe(23);
-    expect(await count(ctx, "mail_events")).toBe(0);
   });
 
   it("defers a transient read without blocking a later due message or retrying a claim", async () => {

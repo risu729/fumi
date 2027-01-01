@@ -215,7 +215,6 @@ beforeEach(async () => {
       "outbound_operations",
       "outbound_drafts",
       "outbound_attachments",
-      "mail_events",
       "mail_search_chunks",
       "mail_search_documents",
       "gmail_messages",
