@@ -99,7 +99,7 @@ export interface GateConfiguration {
   stored?: { id: number };
 }
 
-/** Owner lane states that settle the mail as routeOne reads them. */
+/** Owner lane states that settle the mail as `routeSource` reads them. */
 const SETTLED_LANE = new Set(["handled", "accepted"]);
 /** Owner lane states that are still in progress: the owner may yet answer `handled`. A
  * `revoked` lane is offered again after a configuration change. */
@@ -178,7 +178,7 @@ async function gateInputs(
 /**
  * Whether routing has kept the mail from pushing: an owner answered `handled`, or the
  * rule routing applies is `ignore`; and whether that rule asks for a push. Mirrors
- * routeOne's order: exclusive owners first, a `not_applicable` or failed (`rejected`/
+ * `routeSource`'s order: exclusive owners first, a `not_applicable` or failed (`rejected`/
  * `dead`) owner passes the mail on, and the rule decides last (ADR 0014 amendment). The
  * classifier is never consulted: its answer does not matter here (ADR 0017 item 15).
  */

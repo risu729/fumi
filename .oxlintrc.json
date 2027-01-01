@@ -20,10 +20,6 @@
     },
     { "files": ["src/web/web-mail.ts"], "rules": { "max-lines": ["error", { "max": 1400 }] } },
     {
-      "files": ["src/routing/routing-dispatch.ts"],
-      "rules": { "max-lines": ["error", { "max": 1050 }] }
-    },
-    {
       "files": [
         "src/routing/routing-rules.ts",
         "src/routing/routing.ts",
@@ -54,7 +50,7 @@
     },
     {
       "files": ["src/routing/routing-dispatch.ts"],
-      "rules": { "max-lines-per-function": ["error", { "max": 600 }] }
+      "rules": { "max-lines-per-function": ["error", { "max": 300 }] }
     },
     {
       "files": ["web/composer.tsx"],

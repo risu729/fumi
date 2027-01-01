@@ -1,5 +1,6 @@
 // The rows of `routing_dispatch_jobs`, one per source, and the mail state a decision
 // writes with them.
+import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { RoutingOutcome } from "./routing-outcome.ts";
 
@@ -9,43 +10,59 @@ export const LEASE = 180_000;
  * and the five-second adapter bound, below Cron's. */
 export const INGRESS_LEASE = 45_000;
 
-export async function job(db: D1DatabaseSession, ...args: JobArguments): Promise<void> {
-  // One batch, so the mail is closed only with the decision this lease wrote.
-  await db.batch(jobStatements(db, ...args));
+/** What a pass decided about a source. */
+export interface JobDecision {
+  state: "waiting" | "held" | "ignored" | "complete" | "dead";
+  /** Why, as the job's `failure_code`. */
+  reason: string | null;
+  /** The static rule that decided this outcome, when the outcome is the job's own
+   * (ignored or held). A notification's rule is kept on its lane. */
+  ruleId?: string | null;
+  /** The routing outcome (ADR 0017 item 7): by default `unknown` for a held job (no
+   * decision yet) and none for any other, such as a job an owner ended. */
+  outcome?: RoutingOutcome | null | undefined;
+  /** The actor that closes the mail with this decision (ADR 0017 item 7): `rule:<id>` for
+   * an ignore rule, `owner:<pluginId>` for an owner that handled it, `model` for a
+   * classifier ignore a sender note allowed; null (the default) leaves its state alone. */
+  closeAs?: string | null;
+  /** The state's note: the sender note that allowed the classifier's ignore. */
+  closeNote?: string | null;
+  /** The spam flag (ADR 0021 decision 4): true or false for a decision, null while there
+   * is none (undecided), "keep" to leave the stored flag. By default a decision, an
+   * outcome or an owner that handled the mail, is not spam. */
+  spam?: boolean | null | "keep" | undefined;
 }
 
-type JobArguments =
-  Parameters<typeof jobStatements> extends [unknown, ...infer Rest] ? Rest : never;
+/** What holds a source's job row. */
+interface JobLease {
+  db: D1DatabaseSession;
+  config: DispatchConfiguration;
+  /** The row's lease. */
+  token: string;
+}
 
-/** The statements `job` writes, for a caller with more to write in the same batch. */
-export function jobStatements(
-  db: D1DatabaseSession,
+export async function recordJob(
+  lease: JobLease,
   item: RoutingDispatchSource,
-  revision: number,
-  state: string,
-  reason: string | null,
   now: number,
-  token: string,
-  // The static rule that decided this outcome, when the outcome is the job's own
-  // (ignored or held). A notification's rule is kept on its lane.
-  ruleId: string | null = null,
-  // The routing outcome (ADR 0017 item 7): by default `unknown` for a held job (no
-  // decision yet) and none for any other, such as a job an owner ended.
-  outcome: RoutingOutcome | null = state === "held" ? "unknown" : null,
-  // The actor that closes the mail with this decision (ADR 0017 item 7): `rule:<id>` for
-  // an ignore rule, `owner:<pluginId>` for an owner that handled it, `model` for a
-  // classifier ignore a sender note allowed; null leaves its state alone.
-  closeAs: string | null = null,
-  // The state's note: the sender note that allowed the classifier's ignore.
-  closeNote: string | null = null,
-  // The spam flag (ADR 0021 decision 4): true or false for a decision, null while there
-  // is none (undecided), "keep" to leave the stored flag. By default a decision, an
-  // outcome or an owner that handled the mail, is not spam.
-  spam: boolean | null | "keep" = (outcome !== null && outcome !== "unknown") ||
-  closeAs?.startsWith("owner:") === true
-    ? false
-    : null,
+  decision: JobDecision,
+): Promise<void> {
+  // One batch, so the mail is closed only with the decision this lease wrote.
+  await lease.db.batch(jobStatements(lease, item, now, decision));
+}
+
+/** The statements `recordJob` writes, for a caller with more to write in the same batch. */
+export function jobStatements(
+  { db, config, token }: JobLease,
+  item: RoutingDispatchSource,
+  now: number,
+  decision: JobDecision,
 ) {
+  const { state, reason, ruleId = null, closeAs = null, closeNote = null } = decision;
+  const { outcome = state === "held" ? "unknown" : null } = decision;
+  const decided =
+    (outcome !== null && outcome !== "unknown") || closeAs?.startsWith("owner:") === true;
+  const { spam = decided ? false : null } = decision;
   const update = db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
     failure_code=?,rule_id=?,outcome=?,spam=CASE WHEN ? THEN spam ELSE ? END,next_attempt_at=?,updated_at=?
@@ -53,7 +70,7 @@ export function jobStatements(
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
-      revision,
+      config.artifact.revision,
       state,
       reason,
       ruleId,
