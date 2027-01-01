@@ -65,6 +65,47 @@ the processing and identity repairs and the operator retries. In
 `get_mail_health`, `sections.catalog` counts SMS as `sms_sources`; the MIME,
 copy and forwarding sections sample mail only.
 
+### The list table
+
+`mail_list_items` (migration `0083_mail_list_items.sql`,
+[#769](https://github.com/risu729/fumi/issues/769), approved by the owner
+2027-01-01 17:53 UTC) holds one row per live mail and SMS with what the inbox
+list shows of it: subject, sender, first recipient, preview, code, number of
+files, routing outcome, stored state, note and logo. Of an SMS it holds the
+outcome, the state and the note; its text stays in `sms_messages`. Imported mail
+is in no inbox list and has no row.
+
+It is derived data and never a source of truth:
+
+- **One computation.** `src/mail/mail-list-items.ts` computes the values in
+  TypeScript from the tables that own them, with the functions every other
+  reader uses, such as `mailOutcome`. Never repeat such a rule as an SQL `CASE`.
+- **Triggers mark, TypeScript computes.** A trigger on each of those tables sets
+  an item's `projection_version` to 0 and raises its `revision` when a column
+  the list depends on changes, whoever wrote. No writer has to remember the
+  list. Computed values are written only while the revision is still the one
+  they were read with.
+- **Who computes.** The scheduled pass brings up to 1,000 marked items up to
+  date, the newest first (`mail_list_items` in the log).
+- **A change of the computation** raises `LIST_PROJECTION_VERSION`, and the
+  scheduled pass computes every item again. So does
+  `UPDATE mail_list_items SET projection_version=0`.
+- **A new column that the computation reads** joins the `UPDATE OF` list and the
+  `WHEN` condition of its table's trigger, in a migration that drops and creates
+  the trigger. `test/mail-list-items.test.ts` changes every column of every one
+  of those tables and fails when an item that changed was not marked.
+- **A migration that rebuilds one of those tables** drops its triggers with it
+  and must create them again. The same test fails otherwise. There is no foreign
+  key to `archive_sources`, because dropping the old table would then empty this
+  one.
+- **Not stored:** the URL of a sign-in link, which works once and is cleared
+  when it expires, and the state `new`, which follows from the
+  [state start time](mail-state.md). Readers take both from their own tables.
+
+`sections.mail_list` of [`get_mail_health`](archive-health.md) counts the items,
+those marked and those missing, and compares the newest 50 with their values
+computed again.
+
 The first validated receipt is retained as immutable historical evidence in D1.
 Current R2 observations are separate from that snapshot. Later missing or
 invalid receipts cannot erase known forwarding outcomes. A different valid

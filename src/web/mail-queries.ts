@@ -16,6 +16,7 @@ import {
   webRow,
   type WebRow,
 } from "../mail/mail-list-rows.ts";
+import { UNEXTRACTED_LIVE_MAIL_SQL } from "../mail/mail-list-items.ts";
 import { mailBimi, mailSmime } from "../mail/mail-read.ts";
 import { imagePart, MAIL_PAGE_LIMITS, pdfPart } from "../mail/mail-resources.ts";
 import {
@@ -38,16 +39,6 @@ import { readMailAuth } from "../security/mail-auth.ts";
 import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
-
-/**
- * Live mail whose original is present, has neither a `mail_extractions` row (complete or
- * blocked) nor complete header identity yet, and has no terminal failed `mime-v1` job.
- * Hidden from the main web list while extraction is in progress and surfaced via
- * `processingCount` instead (https://github.com/risu729/fumi/issues/803).
- */
-const UNEXTRACTED_LIVE_MAIL_SQL =
-  "s.raw_state='present' AND e.raw_key IS NULL AND hi.raw_key IS NULL" +
-  " AND NOT EXISTS (SELECT 1 FROM processing_jobs pj WHERE pj.raw_key=s.raw_key AND pj.pipeline_version='mime-v1' AND pj.state='failed')";
 
 /** Maximum newest live rows checked when counting mail currently awaiting MIME extraction. */
 const PROCESSING_SCAN_LIMIT = 20;

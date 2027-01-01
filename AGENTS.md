@@ -217,6 +217,11 @@ agents
   and state in the shared tables. Never clone a shared table for a channel, and
   filter queries that need mail with `MAIL_SOURCE_SQL`
   ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
+- The inbox list's table `mail_list_items` is derived: D1 triggers mark its
+  rows, and `src/mail/mail-list-items.ts` alone computes them. Change what the
+  list shows there, raise its version, and keep the triggers complete. Never
+  repeat a TypeScript rule such as `mailOutcome` as an SQL `CASE`
+  ([archive catalog](docs/archive-catalog.md#the-list-table)).
 - Keep tasks in mise rather than package.json scripts. Reference CI actions by
   release tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.

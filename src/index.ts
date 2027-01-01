@@ -7,6 +7,7 @@ import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound/outbound-sent.ts";
 import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
+import { repairMailListItems } from "./mail/mail-list-items.ts";
 import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
 import { repairMailBimi } from "./security/bimi.ts";
 import { repairMailSmime } from "./security/smime-check.ts";
@@ -166,6 +167,15 @@ export default {
       console.log(JSON.stringify({ event: "routing_dispatch", ...routing }));
     } catch (error) {
       logStageError("routing_dispatch", "deferred", error);
+      failed = true;
+    }
+    try {
+      // After the repairs above, whose writes mark items. A reader refreshes them too.
+      const items = await repairMailListItems(env);
+      console.log(JSON.stringify({ event: "mail_list_items", ...items }));
+      if (items.failed) failed = true;
+    } catch (error) {
+      logStageError("mail_list_items", "deferred", error);
       failed = true;
     }
     try {
