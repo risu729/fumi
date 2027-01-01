@@ -5,7 +5,7 @@ import { getMailHealth } from "../src/mail-health.ts";
 import { MAX_SEARCH_FILTERS } from "../src/mail-read.ts";
 import { setMailStates } from "../src/mail-state.ts";
 import { dispatchMailTool, type McpEnvironment } from "../src/mcp.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import {
   clearMail,
   insertMail,

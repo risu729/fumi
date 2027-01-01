@@ -12,10 +12,10 @@
  * this module: the code, the link and the sender never enter Workflow step state or
  * logs.
  */
-import { resolveGrant } from "./auth.ts";
+import { resolveGrant } from "./shared/auth.ts";
 import { codeView } from "./code-expiry.ts";
-import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { liveRoutingMetadata } from "./routing-dispatch.ts";
 import { AuthDomainUnavailableError } from "./routing-auth.ts";

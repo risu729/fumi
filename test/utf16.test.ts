@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pairBoundary, truncateCodeUnits } from "../src/utf16.ts";
+import { pairBoundary, truncateCodeUnits } from "../src/shared/utf16.ts";
 
 describe("UTF-16 cut boundaries", () => {
   const pair = "a😀b"; // "a", high surrogate, low surrogate, "b"

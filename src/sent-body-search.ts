@@ -1,13 +1,13 @@
-import { SENT_STATES, SENT_STATES_SQL } from "./mail-record.ts";
-import type { MailPrincipal } from "./principal.ts";
+import { SENT_STATES, SENT_STATES_SQL } from "./shared/mail-record.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
 import {
   BODY_SEARCH_CHARACTERS,
   chunks,
   InvalidSearchSource,
   verifiedText,
 } from "./search-text.ts";
-import { sha256Hex } from "./sha256.ts";
-import { truncateCodeUnits } from "./utf16.ts";
+import { sha256Hex } from "./shared/sha256.ts";
+import { truncateCodeUnits } from "./shared/utf16.ts";
 
 /**
  * Lexical index of the bodies of mail each principal sent through fumi

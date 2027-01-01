@@ -10,9 +10,9 @@
 import { codeExpiresAt } from "./code-expiry.ts";
 import { DEFAULT_LIFETIME_MINUTES } from "./expiry.ts";
 import { htmlToText } from "./html-text.ts";
-import { objectPrefix } from "./object-prefix.ts";
-import { CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
-import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
+import { objectPrefix } from "./shared/object-prefix.ts";
+import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
+import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
 import {
   extractVerificationCode,
   VERIFICATION_CODE_BODY_CHARACTERS,

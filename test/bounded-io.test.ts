@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
-import { resolveGrant } from "../src/auth.ts";
+import { resolveGrant } from "../src/shared/auth.ts";
 import {
   BoundedReadError,
   cancelStream,
@@ -9,7 +9,7 @@ import {
   readStreamBytes,
   withFallbackTimeout,
   withTimeout,
-} from "../src/bounded-io.ts";
+} from "../src/shared/bounded-io.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -281,14 +281,14 @@ describe("bounded-io shared stream and deadline utilities (#763)", () => {
     });
   });
 
-  it("forbids ad-hoc getReader() loops outside src/bounded-io.ts and allowlisted streaming parsers", () => {
+  it("forbids ad-hoc getReader() loops outside src/shared/bounded-io.ts and allowlisted streaming parsers", () => {
     const sources = import.meta.glob<string>("../src/**/*.ts", {
       query: "?raw",
       import: "default",
       eager: true,
     });
     const allowlist = new Set([
-      "../src/bounded-io.ts",
+      "../src/shared/bounded-io.ts",
       // Streaming DKIM canonicalizer operates incrementally on email chunks.
       "../src/dkim.ts",
     ]);

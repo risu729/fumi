@@ -1,5 +1,5 @@
 import { type ReactNode, type Ref, useId, useState } from "react";
-import { mailAddress } from "../src/mail-address.ts";
+import { mailAddress } from "../src/shared/mail-address.ts";
 import type { Correspondent } from "./suggestions.ts";
 import { suggestionsFor } from "./suggestions.ts";
 import { lastTyped, withLast } from "./typed-addresses.ts";

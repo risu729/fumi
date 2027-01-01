@@ -4,7 +4,7 @@
 // the web client never loads the certificate code.
 
 import type { SmimeSigner } from "./smime.ts";
-import type { MailSmime } from "./mail-facts.ts";
+import type { MailSmime } from "./shared/mail-facts.ts";
 
 /**
  * Results whose signature part is the one checked: the mail is a top-level

@@ -26,7 +26,7 @@ import {
   type OutboundContext,
   type MailInput,
 } from "../src/outbound.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const owner: MailPrincipal = {
   id: "user:scheduled",

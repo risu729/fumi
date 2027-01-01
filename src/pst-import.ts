@@ -7,16 +7,16 @@
 // in the same D1 batch that records that line's outcome.
 
 import * as v from "valibot";
-import { readCheckpoint, commitSource, type ScanCheckpoint } from "./catalog.ts";
+import { readCheckpoint, commitSource, type ScanCheckpoint } from "./catalog/catalog.ts";
 import { putStream, type GmailRawStream } from "./gmail-archive-store.ts";
-import { validArchiveTime } from "./archive-key.ts";
+import { validArchiveTime } from "./catalog/archive-key.ts";
 import {
   dispatchDueProcessingJobs,
   dispatchProcessingJobs,
   processingJobStatement,
   type ProcessingParams,
 } from "./processing-jobs.ts";
-import { MAX_RECEIPT_BYTES } from "./reconcile.ts";
+import { MAX_RECEIPT_BYTES } from "./catalog/reconcile.ts";
 import {
   parsePstProvenance,
   pstConverter,
@@ -31,7 +31,7 @@ import {
   pstRunId,
   PST_SCHEMA_VERSION,
   type PstProvenance,
-} from "./pst-provenance.ts";
+} from "./catalog/pst-provenance.ts";
 
 declare global {
   namespace Cloudflare {

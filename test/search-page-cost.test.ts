@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { searchMail, type SearchArgs } from "../src/mail-read.ts";
-import type { MailReadEnvironment } from "../src/mail-record.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailReadEnvironment } from "../src/shared/mail-record.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {
   id: "synthetic-reader",

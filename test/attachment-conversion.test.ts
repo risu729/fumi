@@ -22,9 +22,9 @@ import {
   Uint8ArrayWriter,
   ZipWriter,
 } from "@zip.js/zip.js/lib/zip-core-custom.js";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { extractArchiveMail } from "../src/mime-extraction.ts";
-import { indexArchiveSource } from "../src/reconcile.ts";
+import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { encryptedPdf, ownerOnlyPdf, syntheticPdfPassword } from "./fixtures/encrypted-pdf.ts";
 import { resolveAttachmentPasswords } from "../src/attachment-passwords.ts";
 import zipPackage from "@zip.js/zip.js/package.json" with { type: "json" };

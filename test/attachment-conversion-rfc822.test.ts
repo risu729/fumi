@@ -11,7 +11,7 @@ import { CONVERSION_LIMITS, ConversionBlocked, digest } from "../src/attachment-
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
 import { readAttachmentConversion, readMailAttachment } from "../src/mail-read.ts";
 import { MIME_LIMITS } from "../src/mime-extraction.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);

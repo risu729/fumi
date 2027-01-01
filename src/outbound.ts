@@ -1,7 +1,7 @@
-import type { MailPrincipal } from "./principal.ts";
-import { parseReceipt } from "./receipt-schema.ts";
-import { mailAddress } from "./mail-address.ts";
-import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./mail-record.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
+import { parseReceipt } from "./catalog/receipt-schema.ts";
+import { mailAddress } from "./shared/mail-address.ts";
+import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./shared/mail-record.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { messageIds } from "./mail-reply-links.ts";
 import { indexSentBody } from "./sent-body-search.ts";
@@ -19,8 +19,8 @@ import {
   replySubject,
   type ParentMail,
 } from "./outbound-compose.ts";
-import { controlFree, truncateBytes } from "./plain-text.ts";
-import { sha256Hex } from "./sha256.ts";
+import { controlFree, truncateBytes } from "./shared/plain-text.ts";
+import { sha256Hex } from "./shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 
 export interface OutboundContext {

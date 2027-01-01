@@ -30,7 +30,7 @@ import {
 } from "../src/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
 import { resolveRoutingPolicy } from "../src/routing-policy.ts";
-import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
+import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 import { artifactJson, readRuleSet, ruleSetStatements } from "../src/routing-config-store.ts";
 import { countTrips } from "./count-trips.ts";
 import {

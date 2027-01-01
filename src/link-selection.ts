@@ -21,15 +21,19 @@ import {
   ClaudeRefusedError,
   type ClaudeEnvironment,
   type ClaudeRefusal,
-} from "./claude-credential.ts";
+} from "./shared/claude-credential.ts";
 import { checkLinkUrl, type LinkPolicyRefusal } from "./link-policy.ts";
-import { abortable, BoundedObjectReadError, requestStructuredOutput } from "./model-request.ts";
+import {
+  abortable,
+  BoundedObjectReadError,
+  requestStructuredOutput,
+} from "./shared/model-request.ts";
 import {
   loadRoutingPolicy,
   routingPolicyConfigSchema,
   routingPolicyVersion,
 } from "./routing-policy.ts";
-import { truncateCodeUnits } from "./utf16.ts";
+import { truncateCodeUnits } from "./shared/utf16.ts";
 
 /** The model link selection uses (ADR 0023 decision 2): the fastest adequate one in the
  * comparison of Haiku, Sonnet and Opus recorded in docs/link-downloads.md. */

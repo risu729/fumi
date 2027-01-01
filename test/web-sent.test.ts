@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendMail, type MailInput, type OutboundContext } from "../src/outbound.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { indexSentBodies } from "../src/sent-body-search.ts";
 import type { SentListResult, SentPageResult } from "../src/web-context.ts";
 import { WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";

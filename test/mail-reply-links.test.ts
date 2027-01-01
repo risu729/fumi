@@ -13,8 +13,8 @@ import {
   type MailInput,
   type OutboundContext,
 } from "../src/outbound.ts";
-import type { MailPrincipal } from "../src/principal.ts";
-import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
+import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 
 // Synthetic mail and Message-IDs only.
 const owner: MailPrincipal = {

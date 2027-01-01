@@ -6,7 +6,7 @@
 // function the caller gives.
 
 import * as asn1js from "asn1js";
-import { readStreamBytes } from "./bounded-io.ts";
+import { readStreamBytes } from "./shared/bounded-io.ts";
 import * as pkijs from "pkijs";
 import { asciiDomain } from "./dkim.ts";
 import { type BimiRoot, BIMI_ROOTS } from "./bimi-roots.ts";

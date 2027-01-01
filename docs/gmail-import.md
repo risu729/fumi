@@ -16,7 +16,7 @@ SENT mail after the frozen cutoff was dropped (owner, 2026-11-29 15:35 UTC,
 Gmail internal date, Gmail message and thread IDs, label IDs (for older
 `gmail-import-v1` originals) or localized Takeout labels (for `gmail-takeout-v1`
 originals), and the first import timestamp are preserved in private R2
-provenance and `gmail_messages` (`src/gmail-provenance.ts`,
+provenance and `gmail_messages` (`src/catalog/gmail-provenance.ts`,
 `src/gmail-archive-store.ts`). Header dates, Message-ID, thread headers, bodies
 and original attachment encodings remain in exact raw MIME. The normal `mime-v1`
 Workflow produces attachment hashes, versioned derivatives and lexical search

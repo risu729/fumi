@@ -32,8 +32,8 @@ removing the retired `ROUTING_ANTHROPIC_API_KEY` fallback, the
   }
   ```
 
-- `claudeFetch` (`src/claude-credential.ts`) wraps `env.CLAUDE` directly for
-  both calls. Without the binding, calls stop at `model_not_configured`.
+- `claudeFetch` (`src/shared/claude-credential.ts`) wraps `env.CLAUDE` directly
+  for both calls. Without the binding, calls stop at `model_not_configured`.
 
 - **The federation rule** at Anthropic trusts Cloudflare's `/federated` issuer
   for exactly `worker:<ID of the fumi Worker>`, without a trailing `*`, so that

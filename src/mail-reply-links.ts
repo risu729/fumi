@@ -7,8 +7,8 @@
  * Header values are untrusted claims by the sender. A link only says which mail claims
  * to answer which; it never grants access or proves identity.
  */
-import { CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
-import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
+import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
+import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
 
 interface LinkEnvironment {
   MAIL_CATALOG: D1Database;

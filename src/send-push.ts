@@ -1,7 +1,7 @@
 /** A push for mail that was sent and could not be delivered, whoever sent it (ADR 0030). */
-import { resolveGrant } from "./auth.ts";
+import { resolveGrant } from "./shared/auth.ts";
 import { clip, MAIL_PUSH, subjectText, type MailPushEnvironment } from "./mail-push.ts";
-import { hasScope } from "./principal.ts";
+import { hasScope } from "./shared/principal.ts";
 import { pushDevices, pushToDevices, type PushNotification } from "./web-push.ts";
 
 export const SEND_PUSH = {

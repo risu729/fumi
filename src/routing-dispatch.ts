@@ -12,8 +12,8 @@ import {
 import * as v from "valibot";
 import { ROUTING_LIMITS, routingCategorySchema, routingReceivedAt } from "./routing.ts";
 import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
-import { parseReceipt } from "./receipt-schema.ts";
-import { inboundMessageId } from "./mail-record.ts";
+import { parseReceipt } from "./catalog/receipt-schema.ts";
+import { inboundMessageId } from "./shared/mail-record.ts";
 import { validSigningSecret } from "./webhook-signature.ts";
 import {
   notificationAdapterSchema,
@@ -34,7 +34,7 @@ import type {
 } from "./plugin-offer.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
-import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./scan-schedule.ts";
+import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./shared/scan-schedule.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
 import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { SignInSource } from "./sign-in-offer.ts";

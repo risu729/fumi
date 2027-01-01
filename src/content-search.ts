@@ -1,9 +1,9 @@
 import { NonRetryableError } from "cloudflare:workflows";
 import { parseContentSearch } from "./mail-read.ts";
-import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-record.ts";
-import { MailReadError } from "./mail-read-error.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
-import { pairBoundary, truncateCodeUnits } from "./utf16.ts";
+import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./shared/mail-record.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
+import { pairBoundary, truncateCodeUnits } from "./shared/utf16.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
   isNativeSearchTextMime,
@@ -18,8 +18,8 @@ import {
   verifiedText,
   type Chunk,
 } from "./search-text.ts";
-import { CURRENT_IDENTITY_SQL } from "./mail-identity.ts";
-import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
+import { CURRENT_IDENTITY_SQL } from "./catalog/mail-identity.ts";
+import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
 import { searchSentBodies, sentBodyCoverage, type SentChunkRow } from "./sent-body-search.ts";
 
 const VERSION = "text-v2";

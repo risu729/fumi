@@ -10,12 +10,12 @@
 // (src/remote-image-gate.ts). URLs never enter Workflow step state or logs.
 import { extractLinkCandidates } from "./link-extraction.ts";
 import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "./link-fetch.ts";
-import { isClaudeRefusal, type ClaudeEnvironment } from "./claude-credential.ts";
+import { isClaudeRefusal, type ClaudeEnvironment } from "./shared/claude-credential.ts";
 import { htmlLabels, LINK_SELECTION_MODEL, selectLinkDownloads } from "./link-selection.ts";
 import { CONVERSION_LIMITS } from "./attachment-conversion-io.ts";
 import { isNativeSearchTextMime, resolveAttachmentMime } from "./attachment-mime.ts";
-import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-record.ts";
-import { objectPrefix } from "./object-prefix.ts";
+import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./shared/mail-record.ts";
+import { objectPrefix } from "./shared/object-prefix.ts";
 import { mayFetchAtReceipt } from "./remote-image-gate.ts";
 
 export const LINK_DOWNLOADS = {

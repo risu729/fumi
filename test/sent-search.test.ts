@@ -11,7 +11,7 @@ import {
   type OutboundContext,
 } from "../src/outbound.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const base = "https://mail.example.invalid";
 const owner: MailPrincipal = {

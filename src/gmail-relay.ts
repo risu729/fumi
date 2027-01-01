@@ -1,4 +1,4 @@
-import { IDENTITY_HEADER_BYTES, parseRelayHeaders } from "./mail-identity.ts";
+import { IDENTITY_HEADER_BYTES, parseRelayHeaders } from "./catalog/mail-identity.ts";
 
 /**
  * Mail that reaches the owner's Gmail account directly, forwarded back to fumi by Gmail's

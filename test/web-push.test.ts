@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { importJWK, jwtVerify } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MailPrincipal } from "../src/principal.ts";
-import { sha256Hex } from "../src/sha256.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
+import { sha256Hex } from "../src/shared/sha256.ts";
 import { base64url, bytes, openPush, pushDevice, vapidPair } from "./push-device.ts";
 import {
   pushDevices,

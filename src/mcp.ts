@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/server";
 import * as v from "valibot";
 import { bridge, toolSchemas, toolOutputSchemas } from "./mcp-schemas.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
   MAX_SEARCH_FILTERS,
@@ -23,8 +23,8 @@ import {
   type RuleLabels,
   searchMail,
 } from "./mail-read.ts";
-import { MailReadError } from "./mail-read-error.ts";
-import { SENT_ID } from "./mail-record.ts";
+import { MailReadError } from "./shared/mail-read-error.ts";
+import { SENT_ID } from "./shared/mail-record.ts";
 import { conversationSummary } from "./mail-conversation.ts";
 import {
   createDraft,
@@ -49,7 +49,7 @@ import { OutboundError } from "./outbound-error.ts";
 import { scheduleSend, listScheduledSends, cancelScheduledSend } from "./outbound-schedule.ts";
 import { searchMailContent } from "./content-search.ts";
 import { getMailHealth } from "./mail-health.ts";
-import { truncateCodeUnits } from "./utf16.ts";
+import { truncateCodeUnits } from "./shared/utf16.ts";
 import {
   explainRouting,
   listRoutingRules,

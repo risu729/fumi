@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { HttpError } from "../src/auth.ts";
+import { HttpError } from "../src/shared/auth.ts";
 import {
   directImage,
   imageKey,

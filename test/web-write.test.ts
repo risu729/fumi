@@ -7,7 +7,7 @@ import {
   dispatchUndoable,
   scheduleSend,
 } from "../src/outbound-schedule.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { WriteOpening, WriteSource, Written } from "../src/web-context.ts";
 import { newDraft } from "../web/draft-keeper.ts";
 import { webMail } from "../src/web-mail.ts";

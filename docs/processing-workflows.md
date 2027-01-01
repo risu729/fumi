@@ -124,7 +124,7 @@ email() - store - accept - ReceiptRunner - mark the job running - extract - prev
   `not_accepted` when it fell back to the Workflow. Failure logs include
   sanitized diagnostic metadata (`errorName`, `errorCode`, `httpStatus`, and
   sanitized `stack` frames from
-  [`src/error-summary.ts`](../src/error-summary.ts);
+  [`src/shared/error-summary.ts`](../src/shared/error-summary.ts);
   [#816](https://github.com/risu729/fumi/issues/816)) and never mail content or
   exception message text.
 
@@ -163,7 +163,7 @@ read about 3.4 million D1 rows every five hours while the archive was idle (D1
 query insights, 2026-11-23 08:00 to 13:00 UTC), and the Gmail Takeout backfill
 multiplies the table size.
 
-`src/scan-schedule.ts` therefore keeps one `catalog_scans` row per scan
+`src/shared/scan-schedule.ts` therefore keeps one `catalog_scans` row per scan
 (migration `0022`). A scheduled run makes a full pass only when one is due: no
 row yet, the scan's fingerprint changed (the pipeline version, the identity
 version or the routing configuration revision), the last full pass is an hour

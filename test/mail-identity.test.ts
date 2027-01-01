@@ -6,10 +6,10 @@ import {
   IDENTITY_VERSION,
   parseHeaderIdentity,
   repairMailIdentity,
-} from "../src/mail-identity.ts";
+} from "../src/catalog/mail-identity.ts";
 import { getMailHealth } from "../src/mail-health.ts";
 import { readMailThread, searchMail } from "../src/mail-read.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {
   id: "synthetic-reader",

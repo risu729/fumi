@@ -309,7 +309,7 @@ where `skipped` counts `rejected` rows marked `not_sent`.
 
 4. Chunk `payload.text` with the archive's chunking: `chunks()` in
    `src/content-search.ts`, moved to a shared module, and `truncateCodeUnits`
-   from `src/utf16.ts`.
+   from `src/shared/utf16.ts`.
 
 5. Publish in one D1 batch, which commits atomically:
 

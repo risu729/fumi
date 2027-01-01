@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setMailStates } from "../src/mail-state.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { MailListResult, MailPageResult, SmsPageResult } from "../src/web-context.ts";
 import { splitSearch, webMail } from "../src/web-mail.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";

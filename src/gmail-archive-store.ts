@@ -1,5 +1,9 @@
-import { commitSource, readCheckpoint, type ScanCheckpoint } from "./catalog.ts";
-import { type GmailProvenance, gmailRawMatches, parseGmailProvenance } from "./gmail-provenance.ts";
+import { commitSource, readCheckpoint, type ScanCheckpoint } from "./catalog/catalog.ts";
+import {
+  type GmailProvenance,
+  gmailRawMatches,
+  parseGmailProvenance,
+} from "./catalog/gmail-provenance.ts";
 
 export interface GmailArchiveEnvironment {
   MAIL_CATALOG: D1Database;

@@ -1,7 +1,7 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
-import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
-import { BoundedReadError, cancelStream, readStreamBytes } from "./bounded-io.ts";
+import { archiveCandidate, validArchiveTime } from "./catalog/archive-key.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "./shared/bounded-io.ts";
 import { readEscapePairs } from "./iso-2022-jp.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";

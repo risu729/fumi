@@ -7,7 +7,7 @@
 // routing rules their `authDomain`, ADR 0017 item 9). The BIMI check (src/bimi.ts, ADR
 // 0018) reads it to decide whether a sender's logo shows.
 
-import { objectPrefix } from "./object-prefix.ts";
+import { objectPrefix } from "./shared/object-prefix.ts";
 
 /** The header of an original is read from its first bytes only. */
 export const MAIL_AUTH_HEADER_BYTES = 64 * 1024;

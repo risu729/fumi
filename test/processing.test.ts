@@ -22,8 +22,8 @@ import {
   dispatchProcessingJobs,
   PROCESSING_LOCATION_HINT,
 } from "../src/processing-jobs.ts";
-import { reconcileArchive, indexArchiveSource } from "../src/reconcile.ts";
-import { commitPage, readCheckpoint } from "../src/catalog.ts";
+import { reconcileArchive, indexArchiveSource } from "../src/catalog/reconcile.ts";
+import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
 import worker from "../src/index.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
 import { readMail } from "../src/mail-read.ts";

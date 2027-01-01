@@ -5,12 +5,12 @@
  */
 import { CONVERSATION_LIMITS, discoverConversation } from "./mail-conversation.ts";
 import { HEADER_MESSAGE_ID } from "./mail-read.ts";
-import { CURRENT_EXTRACTION_SQL, SENT_ID, SENT_STATES_SQL } from "./mail-record.ts";
+import { CURRENT_EXTRACTION_SQL, SENT_ID, SENT_STATES_SQL } from "./shared/mail-record.ts";
 import { messageIds, replyLinkIds, REPLY_LINK_VERSION } from "./mail-reply-links.ts";
 import { sentInput, type NormalizedMail, type OutboundContext } from "./outbound.ts";
-import { sha256Hex } from "./sha256.ts";
+import { sha256Hex } from "./shared/sha256.ts";
 import { OutboundError } from "./outbound-error.ts";
-import type { MailPrincipal } from "./principal.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
 
 interface Mail {
   raw_key: string;

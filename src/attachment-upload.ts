@@ -2,11 +2,11 @@
 // name, type, size and SHA-256 and returns a single-use PUT target; the PUT handler
 // streams the bytes to R2, which refuses a body with another digest, and only then
 // turns the pending row into an ordinary staged attachment.
-import { resolveGrant } from "./auth.ts";
+import { resolveGrant } from "./shared/auth.ts";
 import { attachmentName, OUTBOUND_LIMITS } from "./outbound.ts";
-import { sha256Hex } from "./sha256.ts";
+import { sha256Hex } from "./shared/sha256.ts";
 import { OutboundError } from "./outbound-error.ts";
-import type { MailPrincipal } from "./principal.ts";
+import type { MailPrincipal } from "./shared/principal.ts";
 
 export const UPLOAD_LIMITS = {
   /** Unexpired pending uploads per principal. */

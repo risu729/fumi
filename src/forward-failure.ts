@@ -1,4 +1,4 @@
-import type { FORWARD_ERROR_CODES } from "./receipt-schema.ts";
+import type { FORWARD_ERROR_CODES } from "./catalog/receipt-schema.ts";
 
 export interface ForwardErrorReason {
   code: (typeof FORWARD_ERROR_CODES)[number];

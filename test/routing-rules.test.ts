@@ -5,7 +5,7 @@ import * as v from "valibot";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { dispatchDigest } from "../src/plugin-offer.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import {
@@ -17,7 +17,7 @@ import {
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import { loadRoutingPolicy } from "../src/routing-policy.ts";
-import { sha256Hex } from "../src/model-request.ts";
+import { sha256Hex } from "../src/shared/model-request.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";

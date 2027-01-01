@@ -2,8 +2,13 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROCESSING_REPAIR_LIMIT, repairProcessing } from "../src/processing-jobs.ts";
-import { repairMailIdentity } from "../src/mail-identity.ts";
-import { closeScan, FULL_SCAN_INTERVAL, openScan, requestFullScan } from "../src/scan-schedule.ts";
+import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
+import {
+  closeScan,
+  FULL_SCAN_INTERVAL,
+  openScan,
+  requestFullScan,
+} from "../src/shared/scan-schedule.ts";
 
 const t0 = Date.parse("2026-11-23T00:00:00.000Z");
 

@@ -9,7 +9,7 @@ import {
 } from "../src/mail-link-downloads.ts";
 import { indexContentSearchSource, searchMailContent } from "../src/content-search.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
-import type { MailPrincipal } from "../src/principal.ts";
+import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 

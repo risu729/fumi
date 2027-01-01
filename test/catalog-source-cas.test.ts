@@ -6,8 +6,8 @@ import {
   commitSource,
   readCheckpoint,
   type SourceObservation,
-} from "../src/catalog.ts";
-import { indexArchiveSource } from "../src/reconcile.ts";
+} from "../src/catalog/catalog.ts";
+import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { beginProcessing, processingInstanceId } from "../src/processing-jobs.ts";
 import { gmailIngestId, storeGmailSource } from "../src/gmail-archive-store.ts";
 

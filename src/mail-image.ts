@@ -7,7 +7,7 @@
 // removed instead. The owner's browser asks a sender itself only for an image whose sender
 // refused fumi and that does not look like tracking (`directImage`).
 // docs/web-client.md has the rules.
-import { HttpError } from "./auth.ts";
+import { HttpError } from "./shared/auth.ts";
 import { fetchLinkFile } from "./link-fetch.ts";
 import { ACTION_STEMS, checkImageUrl, LOGIN_STEMS } from "./link-policy.ts";
 
