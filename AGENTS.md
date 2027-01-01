@@ -88,8 +88,10 @@ folders above it in this list:
   top-level `web/`.
 - `mcp/`: the MCP tools.
 - `http/`: the HTTP routes, including the operator's.
-- `importers/`: bulk imports from Google Takeout and Outlook. No other folder
-  may import them.
+- `importers/`: bulk imports from Google Takeout and Outlook. Only `index.ts`
+  may import them. A new importer reuses their shared code, and the cron does
+  nothing for an import that is not configured
+  ([bulk imports](docs/bulk-imports.md#adding-an-importer)).
 
 [`test/module-layout.test.ts`](test/module-layout.test.ts) enforces the list,
 for the top-level `web/` as for `src/web/`, and keeps heavy modules

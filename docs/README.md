@@ -98,6 +98,7 @@ Capture and archive:
 
 Historical import:
 
+- [Bulk imports: how they run, and the operator's steps](bulk-imports.md)
 - [Historical Gmail import](gmail-import.md)
 - [Outlook PST import](outlook-pst-import.md)
 - [Import from a connected Gmail account](gmail-connector-import.md) (retired)

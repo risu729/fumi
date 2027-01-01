@@ -2,20 +2,25 @@ import { env as runtimeEnv } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NonRetryableError } from "cloudflare:workflows";
+import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import {
-  ensureTakeoutWorkflow,
   runTakeoutChunk,
-  startTakeoutRun,
-  stopTakeoutRun,
-  takeoutConfig,
+  TAKEOUT,
   TAKEOUT_CHUNK_ENTRIES,
   type TakeoutConfig,
 } from "../src/importers/gmail-takeout-import.ts";
+import { importConfig, startRun, stopFailedRun } from "../src/importers/import-run.ts";
+import {
+  driveImport,
+  type ImportParams,
+  importStepError,
+  resumeImport,
+} from "../src/importers/import-workflow.ts";
+import { resumeImports } from "../src/importers/imports.ts";
 import { parseGmailProvenance } from "../src/catalog/gmail-provenance.ts";
 import { reconcileArchive } from "../src/catalog/reconcile.ts";
-import { GmailImportError } from "../src/importers/gmail-archive-store.ts";
+import { ImportError } from "../src/importers/archive-original.ts";
 import { TAKEOUT_BUFFER_BYTES } from "../src/importers/gmail-takeout-mbox.ts";
-import { takeoutStepError } from "../src/importers/gmail-takeout-workflow.ts";
 
 const workflow = {
   createBatch: vi
@@ -60,12 +65,12 @@ async function upload(text: string, keys: string[]): Promise<TakeoutConfig["obje
 }
 
 const config = (runId: string, objects: TakeoutConfig["objects"], extra = {}): TakeoutConfig =>
-  takeoutConfig({
+  importConfig(TAKEOUT, {
     GMAIL_TAKEOUT_CONFIG: JSON.stringify({ runId, accountNamespace: namespace, objects, ...extra }),
   })!;
 
 async function drain(run: TakeoutConfig) {
-  await startTakeoutRun(env.MAIL_CATALOG, run);
+  await startRun(env.MAIL_CATALOG, TAKEOUT, run);
   for (let i = 0; i < 20; i++) {
     // oxlint-disable-next-line no-await-in-loop -- Chunks advance one checkpoint in order.
     const result = await runTakeoutChunk(env, run);
@@ -118,7 +123,7 @@ describe("Google Takeout import", () => {
       "acct/2026-11-22/part-2.mbox",
     ]);
     const run = config("run-1", objects);
-    await startTakeoutRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, run);
     const firstChunk = await runTakeoutChunk(env, run);
     expect(firstChunk).toMatchObject({ status: "advanced", processed: TAKEOUT_CHUNK_ENTRIES });
     expect(await drain(run)).toMatchObject({ status: "complete" });
@@ -236,7 +241,7 @@ describe("Google Takeout import", () => {
       status: "stopped",
       processed: 1,
       code: "takeout_raw_conflict",
-      offset: conflictOffset,
+      position: conflictOffset,
     });
     expect(
       await env.MAIL_CATALOG.prepare(
@@ -262,15 +267,15 @@ describe("Google Takeout import", () => {
     );
     // Any other change to a run's source is refused.
     await expect(
-      startTakeoutRun(env.MAIL_CATALOG, config("second", first, { onConflict: "record" })),
-    ).rejects.toThrow(GmailImportError);
+      startRun(env.MAIL_CATALOG, TAKEOUT, config("second", first, { onConflict: "record" })),
+    ).rejects.toThrow(ImportError);
   });
 
   it("stops with a fixed code when an object or the mbox is not what was configured", async () => {
     const objects = await upload(mbox(2), ["a/part.mbox"]);
     expect(
       await drain(config("short", [{ key: "a/part.mbox", size: objects[0]!.size + 1 }])),
-    ).toMatchObject({ status: "stopped", code: "takeout_object_size_mismatch", offset: 0 });
+    ).toMatchObject({ status: "stopped", code: "takeout_object_size_mismatch", position: 0 });
 
     const broken = mbox(2) + entry(2).slice(0, -2);
     const parts = await upload(broken, ["b/part.mbox"]);
@@ -278,7 +283,7 @@ describe("Google Takeout import", () => {
       status: "stopped",
       processed: 2,
       code: "takeout_missing_separator",
-      offset: encoder.encode(mbox(2)).length,
+      position: encoder.encode(mbox(2)).length,
     });
     expect(await outcomes("cut")).toEqual({ imported: 2 });
   });
@@ -291,7 +296,7 @@ describe("Google Takeout import", () => {
       status: "stopped",
       processed: 2,
       code: "takeout_invalid_gmail_headers",
-      offset,
+      position: offset,
     });
     expect(await outcomes("malformed")).toEqual({ imported: 2 });
     expect(
@@ -308,7 +313,7 @@ describe("Google Takeout import", () => {
     const fake = encoder.encode(forged).indexOf(encoder.encode("From 999999")[0]!, 1);
     const result = await drain(config("forged", objects));
     expect(result).toMatchObject({ status: "stopped", code: "takeout_id_date_mismatch" });
-    expect((result as { offset: number }).offset).toBeGreaterThanOrEqual(fake);
+    expect(result.position).toBeGreaterThanOrEqual(fake);
     expect(await outcomes("forged")).toEqual({ imported: 1 });
   });
 
@@ -317,7 +322,7 @@ describe("Google Takeout import", () => {
     expect(await drain(config("labels", objects))).toMatchObject({
       status: "stopped",
       code: "takeout_labels_too_long",
-      offset: 0,
+      position: 0,
     });
     expect((await env.MAIL_ARCHIVE.list()).objects).toEqual([]);
     // After review, the operator skips that one entry and the run finishes.
@@ -369,7 +374,7 @@ describe("Google Takeout import", () => {
     const big = entry(0, "x".repeat(TAKEOUT_BUFFER_BYTES + 1));
     const objects = await upload(big, ["a/fail-1.mbox", "a/fail-2.mbox"]);
     const run = config("fail", objects);
-    await startTakeoutRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, run);
     // The splitter's read and the hash pass succeed; the put pass loses the second object.
     const get = env.TAKEOUT_ARCHIVE.get.bind(env.TAKEOUT_ARCHIVE);
     let reads = 0;
@@ -391,7 +396,7 @@ describe("Google Takeout import", () => {
   it("records an entry stored just before a lost commit as imported, not verified", async () => {
     const objects = await upload(mbox(2), ["a/crash.mbox"]);
     const run = config("crash", objects);
-    await startTakeoutRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, run);
     vi.spyOn(env.MAIL_CATALOG, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
     await expect(runTakeoutChunk(env, run)).rejects.toThrow("takeout_import_failed");
     vi.restoreAllMocks();
@@ -465,7 +470,7 @@ describe("Google Takeout import", () => {
   it("starts the jobs of entries recorded before a chunk fails", async () => {
     const objects = await upload(mbox(3), ["a/fail-late.mbox"]);
     const run = config("fail-late", objects);
-    await startTakeoutRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, run);
     // Only outcome batches use the database's own batch(); the third entry's fails.
     const batch = env.MAIL_CATALOG.batch.bind(env.MAIL_CATALOG);
     let calls = 0;
@@ -491,7 +496,7 @@ describe("Google Takeout import", () => {
   it("records a skipped entry as imported when a timed-out step stored it anyway", async () => {
     const objects = await upload(mbox(2), ["a/late.mbox"]);
     const run = config("late", objects);
-    await startTakeoutRun(env.MAIL_CATALOG, run);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, run);
     vi.spyOn(env.MAIL_CATALOG, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
     await expect(runTakeoutChunk(env, run)).rejects.toThrow("takeout_import_failed");
     vi.restoreAllMocks();
@@ -511,7 +516,7 @@ describe("Google Takeout import", () => {
     expect(await drain(config("second", objects))).toMatchObject({
       status: "stopped",
       code: "takeout_existing_source_invalid",
-      offset: 0,
+      position: 0,
     });
   });
 
@@ -519,32 +524,32 @@ describe("Google Takeout import", () => {
     const objects = await upload(mbox(1), ["a/part.mbox"]);
     const wrong = [{ key: "a/part.mbox", size: objects[0]!.size + 1 }];
     expect(await drain(config("retry", wrong))).toMatchObject({ status: "stopped" });
-    expect(await startTakeoutRun(env.MAIL_CATALOG, config("retry", wrong))).toMatchObject({
+    expect(await startRun(env.MAIL_CATALOG, TAKEOUT, config("retry", wrong))).toMatchObject({
       status: "stopped",
     });
     expect(
-      await startTakeoutRun(env.MAIL_CATALOG, config("retry", wrong, { attempt: 1 })),
+      await startRun(env.MAIL_CATALOG, TAKEOUT, config("retry", wrong, { attempt: 1 })),
     ).toMatchObject({ status: "running" });
 
     // The run's own instance stops it even while a timed-out step still holds the lease.
-    await startTakeoutRun(env.MAIL_CATALOG, config("failed", objects));
+    await startRun(env.MAIL_CATALOG, TAKEOUT, config("failed", objects));
     await env.MAIL_CATALOG.prepare(
       "UPDATE gmail_takeout_runs SET workflow_instance='w1',lease_token='stale',lease_until=? WHERE run_id='failed'",
     )
       .bind(Date.now() + 60_000)
       .run();
-    await stopTakeoutRun(env.MAIL_CATALOG, "failed", "w1", "select * from secrets");
+    await stopFailedRun(env.MAIL_CATALOG, TAKEOUT, "failed", "w1", "select * from secrets");
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT status,stop_code,stop_offset FROM gmail_takeout_runs WHERE run_id='failed'",
       ).first(),
     ).toEqual({ status: "stopped", stop_code: "takeout_import_failed", stop_offset: 0 });
     // An instance the cron has since replaced cannot stop the run.
-    await startTakeoutRun(env.MAIL_CATALOG, config("leased", objects));
+    await startRun(env.MAIL_CATALOG, TAKEOUT, config("leased", objects));
     await env.MAIL_CATALOG.prepare(
       "UPDATE gmail_takeout_runs SET workflow_instance='new' WHERE run_id='leased'",
     ).run();
-    await stopTakeoutRun(env.MAIL_CATALOG, "leased", "old", "gmail_receipt_conflict");
+    await stopFailedRun(env.MAIL_CATALOG, TAKEOUT, "leased", "old", "gmail_receipt_conflict");
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT status FROM gmail_takeout_runs WHERE run_id='leased'",
@@ -553,13 +558,13 @@ describe("Google Takeout import", () => {
   });
 
   it("lets only fixed codes out of a Workflow step", () => {
-    expect(takeoutStepError(new GmailImportError("gmail_receipt_conflict")).message).toBe(
+    expect(importStepError(TAKEOUT, new ImportError("gmail_receipt_conflict")).message).toBe(
       "gmail_receipt_conflict",
     );
-    expect(takeoutStepError(new Error("D1_ERROR: near 'secret'")).message).toBe(
+    expect(importStepError(TAKEOUT, new Error("D1_ERROR: near 'secret'")).message).toBe(
       "takeout_import_failed",
     );
-    expect(takeoutStepError(new GmailImportError("takeout_config_conflict"))).toBeInstanceOf(
+    expect(importStepError(TAKEOUT, new ImportError("takeout_config_conflict"))).toBeInstanceOf(
       NonRetryableError,
     );
   });
@@ -578,20 +583,20 @@ describe("Google Takeout import", () => {
       ),
     };
     const cron = { ...env, GMAIL_TAKEOUT: takeout };
-    expect(await ensureTakeoutWorkflow(cron)).toEqual({ status: "none" });
+    expect(await resumeImport(TAKEOUT, cron)).toEqual({ status: "none" });
     const GMAIL_TAKEOUT_CONFIG = JSON.stringify({
       runId: "cron",
       accountNamespace: namespace,
       objects,
     });
-    expect(await ensureTakeoutWorkflow({ ...cron, GMAIL_TAKEOUT_CONFIG }, 1)).toEqual({
+    expect(await resumeImport(TAKEOUT, { ...cron, GMAIL_TAKEOUT_CONFIG }, 1)).toEqual({
       status: "created",
     });
-    expect(await ensureTakeoutWorkflow({ ...cron, GMAIL_TAKEOUT_CONFIG }, 2)).toEqual({
+    expect(await resumeImport(TAKEOUT, { ...cron, GMAIL_TAKEOUT_CONFIG }, 2)).toEqual({
       status: "active",
     });
     instances.set("takeout-cron-1", "errored");
-    expect(await ensureTakeoutWorkflow({ ...cron, GMAIL_TAKEOUT_CONFIG }, 3)).toEqual({
+    expect(await resumeImport(TAKEOUT, { ...cron, GMAIL_TAKEOUT_CONFIG }, 3)).toEqual({
       status: "created",
     });
     expect(takeout.create.mock.calls.map(([options]) => options)).toEqual([
@@ -616,7 +621,7 @@ describe("Google Takeout import", () => {
       objects,
     });
     expect(
-      await ensureTakeoutWorkflow({ ...env, GMAIL_TAKEOUT: takeout, GMAIL_TAKEOUT_CONFIG }, 1),
+      await resumeImport(TAKEOUT, { ...env, GMAIL_TAKEOUT: takeout, GMAIL_TAKEOUT_CONFIG }, 1),
     ).toEqual({ status: "created" });
     expect(takeout.create.mock.calls.map(([options]) => options)).toEqual([
       { id: "takeout-hint-1", params: { runId: "hint" }, locationHint: "apac" },
@@ -624,9 +629,134 @@ describe("Google Takeout import", () => {
     ]);
   });
 
+  it("keeps a stored receipt that is not JSON, and fails with the fixed code", async () => {
+    const objects = await upload(mbox(1), ["a/receipt.mbox"]);
+    expect(await drain(config("first", objects))).toMatchObject({ status: "complete" });
+    const key = (await env.MAIL_ARCHIVE.list()).objects
+      .map((object) => object.key)
+      .find((name) => name.endsWith("/receipt.json"))!;
+    await env.MAIL_ARCHIVE.put(key, "{");
+    await env.MAIL_CATALOG.prepare("DELETE FROM gmail_messages").run();
+    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
+    const again = config("again", objects);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, again);
+    await expect(runTakeoutChunk(env, again)).rejects.toThrow("gmail_receipt_conflict");
+    expect(await (await env.MAIL_ARCHIVE.get(key))!.text()).toBe("{");
+  });
+
+  it("drives a configured run from a Workflow instance, and stops one whose step keeps failing", async () => {
+    const objects = await upload(mbox(TAKEOUT_CHUNK_ENTRIES + 1), ["a/driven.mbox"]);
+    const driven = (runId: string) => ({
+      ...env,
+      GMAIL_TAKEOUT_CONFIG: JSON.stringify({ runId, accountNamespace: namespace, objects }),
+    });
+    const steps: string[] = [];
+    const step = {
+      do: async (name: string, _retry: unknown, run: () => Promise<unknown>) => {
+        steps.push(name);
+        return run();
+      },
+    } as unknown as WorkflowStep;
+    const event = (runId: string) =>
+      ({ payload: { runId }, instanceId: `takeout-${runId}-1` }) as WorkflowEvent<ImportParams>;
+
+    const good = driven("driven");
+    await startRun(env.MAIL_CATALOG, TAKEOUT, importConfig(TAKEOUT, good)!);
+    expect(await driveImport(TAKEOUT, good, event("driven"), step)).toMatchObject({
+      status: "complete",
+    });
+    expect(steps).toEqual(["chunk-0", "chunk-1"]);
+    expect(await outcomes("driven")).toEqual({ imported: TAKEOUT_CHUNK_ENTRIES + 1 });
+
+    // A configuration that was removed leaves the run as it is.
+    await expect(driveImport(TAKEOUT, env, event("driven"), step)).rejects.toThrow(
+      new NonRetryableError("takeout_not_configured"),
+    );
+
+    const bad = driven("broken");
+    await startRun(env.MAIL_CATALOG, TAKEOUT, importConfig(TAKEOUT, bad)!);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE gmail_takeout_runs SET workflow_instance='takeout-broken-1' WHERE run_id='broken'",
+    ).run();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(env.TAKEOUT_ARCHIVE, "head").mockRejectedValue(new Error("secret detail"));
+    steps.length = 0;
+    await expect(driveImport(TAKEOUT, bad, event("broken"), step)).rejects.toThrow(
+      "takeout_import_failed",
+    );
+    expect(steps).toEqual(["chunk-0", "stop-0"]);
+    expect(error.mock.calls.join()).toContain('"event":"gmail_takeout_chunk","status":"failed"');
+    expect(error.mock.calls.join()).toContain('"event":"gmail_takeout_workflow"');
+    expect(error.mock.calls.join()).not.toContain("secret detail");
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT status,stop_code,stop_offset,lease_token FROM gmail_takeout_runs WHERE run_id='broken'",
+      ).first(),
+    ).toEqual({
+      status: "stopped",
+      stop_code: "takeout_import_failed",
+      stop_offset: 0,
+      lease_token: null,
+    });
+  }, 30_000);
+
+  it("neither reads nor logs anything in the cron without a configuration", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const database = new Proxy({} as D1Database, {
+      get: () => {
+        throw new Error("The catalog was read");
+      },
+    });
+    const { GMAIL_TAKEOUT_CONFIG: _takeout, PST_IMPORT_CONFIG: _pst, ...unset } = runtimeEnv;
+    expect(await resumeImports({ ...unset, MAIL_CATALOG: database })).toBe(true);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("costs the cron one read once the run has ended, and reports a bad configuration", async () => {
+    const objects = await upload(mbox(1), ["a/ended.mbox"]);
+    const GMAIL_TAKEOUT_CONFIG = JSON.stringify({
+      runId: "ended",
+      accountNamespace: namespace,
+      objects,
+    });
+    expect(await drain(importConfig(TAKEOUT, { GMAIL_TAKEOUT_CONFIG })!)).toMatchObject({
+      status: "complete",
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const prepare = vi.spyOn(env.MAIL_CATALOG, "prepare");
+    expect(await resumeImports({ ...runtimeEnv, GMAIL_TAKEOUT_CONFIG })).toBe(true);
+    expect(prepare.mock.calls).toEqual([["SELECT * FROM gmail_takeout_runs WHERE run_id=?"]]);
+    expect(log.mock.calls).toEqual([['{"event":"gmail_takeout","status":"complete"}']]);
+
+    // One import that cannot be checked does not keep the other from being checked.
+    expect(
+      await resumeImports({ ...runtimeEnv, GMAIL_TAKEOUT_CONFIG, PST_IMPORT_CONFIG: "{" }),
+    ).toBe(false);
+    expect(
+      await resumeImports({ ...runtimeEnv, GMAIL_TAKEOUT_CONFIG: "{", PST_IMPORT_CONFIG: "{" }),
+    ).toBe(false);
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the stored text of a configuration, so a run resumes across releases", async () => {
+    // Exactly what production rows hold: the fields in this order, defaults included.
+    const json =
+      '{"runId":"text","accountNamespace":"synthetic-takeout","objects":[{"key":"a/b.mbox","size":1}],"onConflict":"stop","checkIdDate":true,"attempt":0,"skip":[]}';
+    const run = importConfig(TAKEOUT, {
+      GMAIL_TAKEOUT_CONFIG: JSON.stringify({
+        objects: [{ size: 1, key: "a/b.mbox" }],
+        accountNamespace: namespace,
+        runId: "text",
+      }),
+    })!;
+    expect((await startRun(env.MAIL_CATALOG, TAKEOUT, run)).config_json).toBe(json);
+  });
+
   it("refuses configurations with unsafe keys, duplicates or unknown fields", () => {
     const parse = (value: unknown) => () =>
-      takeoutConfig({ GMAIL_TAKEOUT_CONFIG: JSON.stringify(value) });
+      importConfig(TAKEOUT, { GMAIL_TAKEOUT_CONFIG: JSON.stringify(value) });
     const base = {
       runId: "r",
       accountNamespace: namespace,
@@ -643,6 +773,6 @@ describe("Google Takeout import", () => {
       { ...base, skip: [3, 3] },
       { ...base, skip: [-1] },
     ])
-      expect(parse(bad), JSON.stringify(bad)).toThrow(GmailImportError);
+      expect(parse(bad), JSON.stringify(bad)).toThrow(ImportError);
   });
 });
