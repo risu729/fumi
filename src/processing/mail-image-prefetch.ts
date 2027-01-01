@@ -12,7 +12,7 @@
 import { apiOrigin, type AuthEnvironment } from "../shared/auth.ts";
 import { cleanMailHtml } from "../mail/mail-html.ts";
 import { directImage, fetchRemoteImage, type MailImageOptions } from "../mail/mail-image.ts";
-import { MAIL_PAGE_LIMITS } from "../mail/mail-read.ts";
+import { MAIL_PAGE_LIMITS } from "../mail/mail-resources.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 import { mayFetchAtReceipt } from "../mail/remote-image-gate.ts";

@@ -2,7 +2,7 @@
 // create_attachment_download returns a single-use GET target for one stored file, for a
 // client that can run a command but holds no Access credential for fumi's own host.
 import { resolveGrant } from "../shared/auth.ts";
-import { DOWNLOAD_HEADERS, readAttachmentFile } from "./mail-read.ts";
+import { DOWNLOAD_HEADERS, readAttachmentFile } from "./mail-resources.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/sha256.ts";

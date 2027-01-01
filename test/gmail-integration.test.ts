@@ -3,7 +3,9 @@ import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
 import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { gmailIngestId, storeGmailSource } from "../src/importers/gmail-archive-store.ts";
-import { readMail, readMailThread, readMailResource, searchMail } from "../src/mail/mail-read.ts";
+import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { readMailResource } from "../src/mail/mail-resources.ts";
+import { searchMail } from "../src/search/mail-search.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
 import {
   PIPELINE_VERSION,

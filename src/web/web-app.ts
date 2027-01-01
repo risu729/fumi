@@ -36,7 +36,7 @@ import {
   readMailHtmlKey,
   readMailInline,
   readMailPdf,
-} from "../mail/mail-read.ts";
+} from "../mail/mail-resources.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { scriptCallRefusal } from "../../web/script-call.ts";
 import type { MailLiveEnvironment } from "../mail/mail-live.ts";

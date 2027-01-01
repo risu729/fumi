@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { searchMail } from "../src/mail/mail-read.ts";
+import { searchMail } from "../src/search/mail-search.ts";
 import { sha256Hex } from "../src/shared/model-request.ts";
 import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/mail/remote-image-gate.ts";
 import { resolveRoutingPolicy, type PolicySource } from "../src/routing-policy.ts";

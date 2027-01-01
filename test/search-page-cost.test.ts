@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { searchMail, type SearchArgs } from "../src/mail/mail-read.ts";
+import { searchMail, type SearchArgs } from "../src/search/mail-search.ts";
 import type { MailReadEnvironment } from "../src/shared/mail-record.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

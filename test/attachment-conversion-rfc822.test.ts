@@ -13,7 +13,7 @@ import {
   digest,
 } from "../src/extraction/attachment-conversion-io.ts";
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
-import { readAttachmentConversion, readMailAttachment } from "../src/mail/mail-read.ts";
+import { readAttachmentConversion, readMailAttachment } from "../src/mail/mail-resources.ts";
 import { MIME_LIMITS } from "../src/extraction/mime-extraction.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

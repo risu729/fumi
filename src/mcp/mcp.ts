@@ -9,20 +9,18 @@ import * as v from "valibot";
 import { bridge, toolSchemas, toolOutputSchemas } from "./mcp-schemas.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
+import { readMail, readMailThread } from "../mail/mail-read.ts";
 import {
-  MAX_SEARCH_FILTERS,
   linkIndex,
   listPendingDownloads,
-  readMail,
   readMailAttachment,
   DOWNLOAD_HEADERS,
   readMailResource,
-  readMailThread,
-  resolveMailRawKey,
-  ruleLabelReader,
-  type RuleLabels,
-  searchMail,
-} from "../mail/mail-read.ts";
+} from "../mail/mail-resources.ts";
+import { ruleLabelReader, type RuleLabels } from "../mail/mail-routing.ts";
+import { resolveMailRawKey } from "../mail/mail-rows.ts";
+import { searchMail } from "../search/mail-search.ts";
+import { MAX_SEARCH_FILTERS } from "../search/query-parser.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { SENT_ID } from "../shared/mail-record.ts";
 import { conversationSummary } from "../mail/mail-conversation.ts";
