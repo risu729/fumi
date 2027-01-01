@@ -1,12 +1,12 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDraft, getDraft, sendMail, updateDraft } from "../src/outbound.ts";
+import { createDraft, getDraft, sendMail, updateDraft } from "../src/outbound/outbound.ts";
 import {
   dispatchScheduledSends,
   dispatchUndoable,
   scheduleSend,
-} from "../src/outbound-schedule.ts";
+} from "../src/outbound/outbound-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { WriteOpening, WriteSource, Written } from "../src/web-context.ts";
 import { newDraft } from "../web/draft-keeper.ts";

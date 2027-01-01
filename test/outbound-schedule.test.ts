@@ -10,7 +10,7 @@ import {
   scheduleSend,
   sendWithUndo,
   UNDO_SECONDS,
-} from "../src/outbound-schedule.ts";
+} from "../src/outbound/outbound-schedule.ts";
 import {
   createDraft,
   deleteDraft,
@@ -25,7 +25,7 @@ import {
   uploadAttachment,
   type OutboundContext,
   type MailInput,
-} from "../src/outbound.ts";
+} from "../src/outbound/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const owner: MailPrincipal = {

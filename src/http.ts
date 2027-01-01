@@ -8,9 +8,9 @@ import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./mail/attachment-download.ts";
-import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
-import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
-import { offerStoredSms } from "./sms-owner.ts";
+import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./outbound/attachment-upload.ts";
+import { handleSmsIngest, SMS_INGEST_PATH } from "./sms/sms-ingest.ts";
+import { offerStoredSms } from "./sms/sms-owner.ts";
 import type { MailPrincipal } from "./shared/principal.ts";
 import {
   MAIL_LIVE_PATH,

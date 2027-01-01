@@ -12,7 +12,7 @@ import {
   sendMail,
   type MailInput,
   type OutboundContext,
-} from "../src/outbound.ts";
+} from "../src/outbound/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 

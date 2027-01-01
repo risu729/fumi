@@ -769,7 +769,7 @@ SMS from the owner's phone ([SMS](sms.md)) among the mail, newest first, for a
 sign-in with `sms:read` beside `mail:read`; a sign-in without it sees mail
 alone, and `/sms/<id>` says "This sign-in may not read SMS."
 
-- **Rows.** `listSmsRows` in `src/sms-read.ts` reads them as `listLiveMail`
+- **Rows.** `listSmsRows` in `src/sms/sms-read.ts` reads them as `listLiveMail`
   reads mail, with the routing dispatch's record of each (an SMS is routed as
   mail is, [routing dispatch](routing-dispatch.md#sms)), and `src/web-mail.ts`
   merges the two. A row is a `MailListRow` with `sms: { line }` (the owner's
@@ -919,15 +919,16 @@ outcome is unknown, else "Sending". Delivery is not read under `mail:read`
 alone.
 
 `/sent/<id>` shows one send of this principal as it was composed, read from its
-`input.json` checked against its digest (`getSentMail` of `src/outbound.ts`):
-From, To, Cc, Bcc, subject, the text (or the HTML of an HTML-only send read as
-text, said so), and attachment names and sizes. A send's body is at most 256
-KiB. The full text is available, with [quoted replies](#quoted-replies) folded.
-Under `mail:send` it lists each recipient's delivery state. Another principal's
-operation, one that never started (`prepared`) or was taken back, or an ID that
-names no send, is "no such sent mail"; an `input.json` that is missing or fails
-its digest says the content is not available. Copy sent mail ID copies just the
-`sent_` ID to use as `reply_message_id` for an
+`input.json` checked against its digest (`getSentMail` of
+`src/outbound/outbound.ts`): From, To, Cc, Bcc, subject, the text (or the HTML
+of an HTML-only send read as text, said so), and attachment names and sizes. A
+send's body is at most 256 KiB. The full text is available, with
+[quoted replies](#quoted-replies) folded. Under `mail:send` it lists each
+recipient's delivery state. Another principal's operation, one that never
+started (`prepared`) or was taken back, or an ID that names no send, is "no such
+sent mail"; an `input.json` that is missing or fails its digest says the content
+is not available. Copy sent mail ID copies just the `sent_` ID to use as
+`reply_message_id` for an
 [MCP follow-up](agent-mail.md#following-up-on-sent-mail). Attachments cannot be
 downloaded there yet.
 
@@ -982,9 +983,9 @@ opens `/write?draft=<id>`.
 `web/composer.tsx` writes a new mail, an answer, a forward or a kept draft
 ([ADR 0030](adr/0030-redesign-the-web-client.md)). It is the drafts and sends of
 the MCP tools (`src/web-write.ts` over
-[`src/outbound.ts`](../src/outbound.ts)), so an agent goes on with what the
-owner began and the other way round. It needs `mail:read`, `mail:draft` and
-`mail:send`.
+[`src/outbound/outbound.ts`](../src/outbound/outbound.ts)), so an agent goes on
+with what the owner began and the other way round. It needs `mail:read`,
+`mail:draft` and `mail:send`.
 
 - **Where.** "Write" stands over the places, on a phone as a pencil at the top
   of To do and of Sent. Reply is in the bar of a mail, Reply to all and Forward
@@ -1504,11 +1505,11 @@ conversation stay outside the fold.
   stay open.
 - For [mail HTML](#mail-html), [quotedHtml](../web/frame-quote.ts) checks the
   cleaned document inside the frame. Both replies and forwards from
-  [fumi's composer](../src/outbound-compose.ts) use `gmail_quote`. The reader
-  requires a trailing attribution and `blockquote` with Gmail or Thunderbird
-  markers and a visible reply before them. The button lives outside the
-  sandbox. It toggles the two elements in place and refits the frame. No mail
-  markup crosses into the page.
+  [fumi's composer](../src/outbound/outbound-compose.ts) use `gmail_quote`. The
+  reader requires a trailing attribution and `blockquote` with Gmail or
+  Thunderbird markers and a visible reply before them. The button lives outside
+  the sandbox. It toggles the two elements in place and refits the frame. No
+  mail markup crosses into the page.
 
 A lone separator such as `-----Original Message-----` gives no boundary for
 later answers. Bare quotations, forward headers and answers between or below

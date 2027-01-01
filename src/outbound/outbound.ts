@@ -1,10 +1,10 @@
-import type { MailPrincipal } from "./shared/principal.ts";
-import { parseReceipt } from "./catalog/receipt-schema.ts";
-import { mailAddress } from "./shared/mail-address.ts";
-import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./shared/mail-record.ts";
-import { DOWNLOAD_PART_BASE } from "./extraction/conversion-part.ts";
-import { messageIds } from "./mail/mail-reply-links.ts";
-import { indexSentBody } from "./search/sent-body-search.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
+import { parseReceipt } from "../catalog/receipt-schema.ts";
+import { mailAddress } from "../shared/mail-address.ts";
+import { CURRENT_EXTRACTION_SQL, SENT_ID } from "../shared/mail-record.ts";
+import { DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
+import { messageIds } from "../mail/mail-reply-links.ts";
+import { indexSentBody } from "../search/sent-body-search.ts";
 
 /** How long a send waits to index its body before answering (ADR 0022). */
 const SEND_INDEX_TIMEOUT_MS = 5000;
@@ -19,8 +19,8 @@ import {
   replySubject,
   type ParentMail,
 } from "./outbound-compose.ts";
-import { controlFree, truncateBytes } from "./shared/plain-text.ts";
-import { sha256Hex } from "./shared/sha256.ts";
+import { controlFree, truncateBytes } from "../shared/plain-text.ts";
+import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 
 export interface OutboundContext {
