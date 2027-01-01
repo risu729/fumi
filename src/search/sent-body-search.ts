@@ -1,5 +1,4 @@
 import { SENT_STATES, SENT_STATES_SQL } from "../shared/mail-record.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
 import {
   BODY_SEARCH_CHARACTERS,
   chunks,
@@ -10,9 +9,9 @@ import { sha256Hex } from "../shared/sha256.ts";
 import { truncateCodeUnits } from "../shared/utf16.ts";
 
 /**
- * Lexical index of the bodies of mail each principal sent through fumi
+ * Lexical index of the bodies of mail sent through fumi
  * (docs/sent-body-search.md). Its tables are read only through statements that join
- * outbound_operations on the caller's principal; archive statements never read them.
+ * outbound_operations; archive statements never read them.
  */
 const VERSION = "sent-text-v1";
 /** Operations indexed per scheduled run; each reads one input.json of at most 6 MiB. */
@@ -191,14 +190,12 @@ export interface SentChunkRow {
 }
 
 /**
- * The caller's matching sent chunks below a chunk ID, newest chunk first. FTS5 walks
+ * The matching sent chunks below a chunk ID, newest chunk first. FTS5 walks
  * matches in descending rowid and stops after the limit; each match passes or fails the
- * principal, state and filter checks through primary-key lookups, so another principal's
- * chunk never reaches a result row, snippet() or an excerpt.
+ * state and filter checks through primary-key lookups.
  */
 export async function searchSentBodies(
   db: D1Database,
-  principal: MailPrincipal,
   phrase: string,
   filters: { clauses: string[]; values: (string | number)[] },
   before: number,
@@ -212,18 +209,18 @@ export async function searchSentBodies(
          FROM sent_search_fts
          JOIN sent_search_chunks c ON c.id=sent_search_fts.rowid
          JOIN outbound_operations o ON o.operation_id=c.operation_id
-         WHERE sent_search_fts MATCH ? AND sent_search_fts.rowid<? AND o.principal_id=?
+         WHERE sent_search_fts MATCH ? AND sent_search_fts.rowid<?
          AND ${SENT_STATES_SQL} AND json_extract(o.body_search_json,'$.status')='ready'
          ${filters.clauses.length ? `AND ${filters.clauses.join(" AND ")}` : ""}
          ORDER BY sent_search_fts.rowid DESC LIMIT ?`,
       )
-      .bind(phrase, before, principal.id, ...filters.values, limit)
+      .bind(phrase, before, ...filters.values, limit)
       .all<SentChunkRow>()
   ).results;
 }
 
-/** Indexing coverage of the caller's own searchable operations only. */
-export async function sentBodyCoverage(db: D1Database, principal: MailPrincipal) {
+/** Indexing coverage of the searchable operations. */
+export async function sentBodyCoverage(db: D1Database) {
   const counts = await db
     .prepare(
       `SELECT
@@ -231,13 +228,11 @@ export async function sentBodyCoverage(db: D1Database, principal: MailPrincipal)
        COALESCE(SUM(o.body_search_json IS NULL),0) AS pending,
        COALESCE(SUM(json_extract(o.body_search_json,'$.status')='unavailable'),0) AS unavailable,
        COALESCE(SUM(EXISTS(SELECT 1 FROM json_each(o.body_search_json,'$.omitted') WHERE value='html_only_body')),0) AS html_only
-       FROM outbound_operations o WHERE o.principal_id=? AND ${SENT_STATES_SQL}`,
+       FROM outbound_operations o WHERE ${SENT_STATES_SQL}`,
     )
-    .bind(principal.id)
     .first<{ indexed: number; pending: number; unavailable: number; html_only: number }>();
   return {
     searched: true,
-    principal: "this_principal_only",
     states: SENT_STATES,
     indexed: counts?.indexed ?? 0,
     pending: counts?.pending ?? 0,

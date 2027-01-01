@@ -134,19 +134,18 @@ beforeEach(async () => {
 });
 
 describe("metadata search over fumi-sent mail", () => {
-  it("returns this principal's sends beside inbound mail and never another principal's", async () => {
+  it("returns sends beside inbound mail, whoever sent them", async () => {
     const mail = await inbound("inbound", "2026-11-10T00:00:00.000Z");
     const mine = await sent(owner, "mine", "2026-11-11T00:00:00.000Z", {
       cc: ["copied@example.invalid"],
       bcc: ["hidden@example.invalid"],
     });
     const theirs = await sent(other, "theirs", "2026-11-12T00:00:00.000Z");
-    expect(await ids(owner, {})).toEqual([mine, mail]);
-    expect(await ids(other, {})).toEqual([theirs, mail]);
-    // Another principal's recipients, sender and subject never match.
-    expect(await ids(owner, { query: "from:other@example.invalid" })).toEqual([]);
-    expect(await ids(owner, { query: "in:sent" })).toEqual([mine]);
-    const page = await searchMail(env, owner, { query: "in:sent" });
+    expect(await ids(owner, {})).toEqual([theirs, mine, mail]);
+    expect(await ids(other, {})).toEqual([theirs, mine, mail]);
+    expect(await ids(owner, { query: "from:other@example.invalid" })).toEqual([theirs]);
+    expect(await ids(owner, { query: "in:sent" })).toEqual([theirs, mine]);
+    const page = await searchMail(env, owner, { query: "in:sent from:owner@example.invalid" });
     expect(page.emails[0]).toEqual({
       id: mine,
       thread_id: mine,
@@ -168,17 +167,16 @@ describe("metadata search over fumi-sent mail", () => {
     expect(page.coverage).toMatchObject({
       sent_operations: {
         searched: true,
-        principal: "this_principal_only",
         states: ["accepted", "unknown"],
         metadata_unavailable: 0,
       },
     });
     const listed = await dispatchMailTool("search_email_ids", {}, context(), other, base);
-    expect(listed["message_ids"]).toEqual([theirs, mail]);
-    // The read path and the search path agree on ownership.
-    await expect(
-      dispatchMailTool("read_email", { message_id: theirs }, context(), owner, base),
-    ).rejects.toMatchObject({ code: "send_not_found" });
+    expect(listed["message_ids"]).toEqual([theirs, mine, mail]);
+    // The read path and the search path agree.
+    expect(
+      await dispatchMailTool("read_email", { message_id: theirs }, context(), owner, base),
+    ).toMatchObject({ id: theirs });
   });
 
   it("requires mail:read", async () => {
@@ -459,22 +457,6 @@ describe("metadata search over fumi-sent mail", () => {
     await expect(searchMail(env, owner, { next_page_token: earlier })).rejects.toMatchObject({
       code: "invalid_page_token",
     });
-  });
-
-  it("keeps another principal's send count out of the continuation token", async () => {
-    await sent(owner, "first", "2026-11-02T00:00:00.000Z");
-    await sent(owner, "second", "2026-11-01T00:00:00.000Z");
-    const snapshot = async () => {
-      const token = (await searchMail(env, owner, { query: "in:sent", max_results: 1 }))
-        .next_page_token!;
-      return (JSON.parse(atob(token)) as { sent: number }).sent;
-    };
-    const before = await snapshot();
-    // The token is readable by its holder, so its sent snapshot must not move with
-    // operations of other principals.
-    await sent(other, "theirs-1", "2026-11-03T00:00:00.000Z");
-    await sent(other, "theirs-2", "2026-11-04T00:00:00.000Z");
-    expect(await snapshot()).toBe(before);
   });
 
   it("continues sent pages from an index position, not a scan from the newest send", async () => {

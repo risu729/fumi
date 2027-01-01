@@ -105,9 +105,10 @@ describe("out-of-band attachment upload", () => {
     expect(new Uint8Array(await object!.arrayBuffer())).toEqual(bytes);
     expect(await pendingRow(target.attachment_id)).toBeNull();
     await expect(previewMail(ctx, owner, mail)).resolves.toBeTruthy();
+    // Another sign-in of the mailbox can attach it too (ADR 0008).
     await expect(
       previewMail(ctx, { ...owner, id: "user:someone-else" }, mail),
-    ).rejects.toMatchObject({ code: "attachment_not_found" });
+    ).resolves.toBeTruthy();
     // Single use: the same token cannot write again.
     expect((await put(target, bytes)).status).toBe(404);
   });

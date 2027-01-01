@@ -1,4 +1,5 @@
-// Drafts: what their author wrote, by revision.
+// Drafts: what their author wrote, by revision. They are the mailbox's: every principal with
+// `mail:draft` reads and changes them, and `principal_id` records who began one (ADR 0008).
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
   db,
@@ -27,7 +28,7 @@ async function draftInput(
   });
   // Validate now and again at send time. A draft keeps only its author's input.
   if (input.reply_message_id && SENT_ID.test(input.reply_message_id))
-    await sentParent(ctx, principal, input.reply_message_id, false);
+    await sentParent(ctx, input.reply_message_id, false);
   return {
     to: input.to,
     cc: input.cc,
@@ -53,7 +54,7 @@ async function draftInput(
 }
 
 /** `chosen` names a new draft beforehand, so that it can be asked for again; undefined when
- * this principal has it already. */
+ * there is one by it already. */
 async function createNamedDraft(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -64,7 +65,8 @@ async function createNamedDraft(
   const saved = await draftInput(ctx, principal, input);
   const now = Date.now();
   const { meta } = await db(ctx)
-    .prepare("INSERT INTO outbound_drafts VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT DO NOTHING")
+    .prepare(`INSERT INTO outbound_drafts (draft_id,principal_id,revision,input_json,created_at,updated_at)
+      VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT DO NOTHING`)
     .bind(draftId, principal.id, JSON.stringify(saved), now, now)
     .run();
   if (!meta.changes) return undefined;
@@ -86,15 +88,15 @@ async function createDraftImpl(ctx: OutboundContext, principal: MailPrincipal, i
 
 async function getDraftImpl(ctx: OutboundContext, principal: MailPrincipal, draftId: string) {
   scope(principal, "mail:draft");
-  return loadDraft(ctx, principal, draftId);
+  return loadDraft(ctx, draftId);
 }
 
-export async function loadDraft(ctx: OutboundContext, principal: MailPrincipal, draftId: string) {
+export async function loadDraft(ctx: OutboundContext, draftId: string) {
   const draft = await db(ctx)
     .prepare(
-      "SELECT draft_id, revision, input_json, created_at, updated_at FROM outbound_drafts WHERE draft_id = ? AND principal_id = ?",
+      "SELECT draft_id, revision, input_json, created_at, updated_at FROM outbound_drafts WHERE draft_id = ?",
     )
-    .bind(draftId, principal.id)
+    .bind(draftId)
     .first<{
       draft_id: string;
       revision: number;
@@ -122,13 +124,13 @@ async function updateDraftImpl(
   scope(principal, "mail:draft");
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) fail("invalid_revision");
   const saved = await draftInput(ctx, principal, input);
-  const original = await loadDraft(ctx, principal, draftId);
+  const original = await loadDraft(ctx, draftId);
   const now = Date.now();
   const result = await db(ctx)
     .prepare(
-      "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ? WHERE draft_id = ? AND principal_id = ? AND revision = ?",
+      "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ? WHERE draft_id = ? AND revision = ?",
     )
-    .bind(JSON.stringify(saved), now, draftId, principal.id, expectedRevision)
+    .bind(JSON.stringify(saved), now, draftId, expectedRevision)
     .run();
   if (!result.meta.changes) fail("draft_conflict");
   return {
@@ -150,12 +152,10 @@ async function deleteDraftImpl(ctx: OutboundContext, principal: MailPrincipal, d
       .prepare(
         `UPDATE outbound_schedules
         SET state=iif(undo=1,'needs_review','cancelled'),failure_code='draft_deleted',updated_at=?
-        WHERE principal_id=? AND draft_id=? AND state='scheduled'`,
+        WHERE draft_id=? AND state='scheduled'`,
       )
-      .bind(Date.now(), principal.id, draftId),
-    session
-      .prepare("DELETE FROM outbound_drafts WHERE draft_id=? AND principal_id=?")
-      .bind(draftId, principal.id),
+      .bind(Date.now(), draftId),
+    session.prepare("DELETE FROM outbound_drafts WHERE draft_id=?").bind(draftId),
   ]);
   if (!deleted?.meta.changes) fail("draft_not_found");
 }
@@ -167,12 +167,12 @@ async function listDraftsImpl(
 ) {
   scope(principal, "mail:draft");
   const limit = pageLimit(options.limit);
-  const page = await pageState(ctx, "outbound_drafts", principal.id, options.cursor);
+  const page = await pageState(ctx, "outbound_drafts", options.cursor);
   const rows = await db(ctx)
     .prepare(
-      "SELECT rowid AS sequence,draft_id, revision, created_at, updated_at FROM outbound_drafts WHERE principal_id = ? AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+      "SELECT rowid AS sequence,draft_id, revision, created_at, updated_at FROM outbound_drafts WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
     )
-    .bind(principal.id, page.after, page.snapshot, limit + 1)
+    .bind(page.after, page.snapshot, limit + 1)
     .all<{
       sequence: number;
       draft_id: string;

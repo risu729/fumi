@@ -850,7 +850,7 @@ function delivery(state: string, recipients: string[]): SentDelivery {
 }
 
 /**
- * Delivery states and first body characters of this principal's sends, by operation ID.
+ * Delivery states and first body characters of sends, by operation ID.
  * The preview is the first chunk of the sent body index (docs/sent-body-search.md).
  */
 async function sentDetails(
@@ -865,9 +865,9 @@ async function sentDetails(
   const statements = [
     env.MAIL_CATALOG.prepare(
       `SELECT c.operation_id,c.text FROM sent_search_chunks c
-       JOIN outbound_operations o ON o.operation_id=c.operation_id AND o.principal_id=?
+       JOIN outbound_operations o ON o.operation_id=c.operation_id
        WHERE c.part='body' AND c.ordinal=0 AND c.operation_id IN (SELECT value FROM json_each(?))`,
-    ).bind(principal.id, ids),
+    ).bind(ids),
   ];
   // Delivery is read only under the scope that shows it, and only where it is shown.
   if (withDelivery)
@@ -875,9 +875,9 @@ async function sentDetails(
       env.MAIL_CATALOG.prepare(
         `SELECT o.operation_id,o.state,json_group_array(r.state) AS recipients FROM outbound_operations o
          LEFT JOIN outbound_recipients r ON r.operation_id=o.operation_id
-         WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))
+         WHERE o.operation_id IN (SELECT value FROM json_each(?))
          GROUP BY o.operation_id`,
-      ).bind(principal.id, ids),
+      ).bind(ids),
     );
   const [chunks, states] = await env.MAIL_CATALOG.batch(statements);
   const previews = new Map(
@@ -919,7 +919,7 @@ async function sent(
     return { status: "page_gone" };
   let result: Awaited<ReturnType<typeof searchMail>>;
   try {
-    // The MCP tools' in:sent: this principal's sends and imported sent mail, one row per
+    // The MCP tools' in:sent: fumi's sends and imported sent mail, one row per
     // copy group, newest first.
     result = await searchMail(env, principal, {
       query: "in:sent",
@@ -1053,7 +1053,7 @@ async function readSent(
         };
   let mail: Awaited<ReturnType<typeof sentRecord>>;
   try {
-    // Only this principal's own operations; its input.json is checked by its digest.
+    // Its input.json is checked by its digest.
     mail = await sentRecord(context, principal, operation);
   } catch (error) {
     if (error instanceof OutboundError && error.code === "send_not_found")
@@ -1083,10 +1083,9 @@ async function readSent(
     ? (
         await env.MAIL_CATALOG.prepare(
           `SELECT r.address,r.kind,r.state FROM outbound_recipients r
-           JOIN outbound_operations o ON o.operation_id=r.operation_id AND o.principal_id=?
            WHERE r.operation_id=? ORDER BY CASE r.kind WHEN 'to' THEN 0 WHEN 'cc' THEN 1 ELSE 2 END,r.address`,
         )
-          .bind(principal.id, operation)
+          .bind(operation)
           .all<{ address: string; kind: "to" | "cc" | "bcc"; state: string }>()
       ).results
     : null;
@@ -1135,12 +1134,12 @@ function sentPage(id: string, at: number, input: NormalizedMail): SentPage {
   };
 }
 
-/** Subject, first To address and preview of this principal's sends, by operation ID. */
+/** Subject, first To address and preview of sends, by operation ID. */
 async function sentRows(env: MailReadEnvironment, principal: MailPrincipal, operations: string[]) {
   const rows = new Map<string, Pick<ConversationRow, "subject" | "to" | "preview">>();
   if (!operations.length) return rows;
   const [summaries, details] = await Promise.all([
-    sentSummaries(env, principal, operations),
+    sentSummaries(env, operations),
     sentDetails(env, principal, operations, false),
   ]);
   for (const [operation, send] of summaries)

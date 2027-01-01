@@ -33,7 +33,9 @@ Once the email provider has been called, a timeout leaves delivery uncertain.
 - Require review if the required permissions or the observed reply
   conversation change. A held message needs a fresh decision to send. A mail's
   headers can stop a send but cannot authorize one.
-- Let the principal list or cancel pending sends and use the same operation ID
+- Let the principal (since 2026-12-31 every principal with `mail:send`,
+  [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox))
+  list or cancel pending sends and use the same operation ID
   for status through submission. Once claimed, use the ordinary submission and
   recovery rules.
 

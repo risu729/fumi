@@ -236,15 +236,10 @@ describe("scheduled submission in workerd", () => {
     });
   });
 
-  it("keeps schedules and cancellation private and retains key reservations after cancellation", async () => {
+  it("needs the scope to list and cancel, and retains key reservations after cancellation", async () => {
     const { ctx, send } = context();
     const approved = await scheduleSend(ctx, owner, "key", at, schedule());
     const id = approved.operation_id;
-    expect(await listScheduledSends(ctx, other)).toMatchObject({ scheduled_sends: [] });
-    await expect(getSendStatus(ctx, other, id)).rejects.toMatchObject({ code: "send_not_found" });
-    await expect(cancelScheduledSend(ctx, other, id)).rejects.toMatchObject({
-      code: "send_not_found",
-    });
     await expect(cancelScheduledSend(ctx, readOnly, id)).rejects.toMatchObject({
       code: "forbidden",
     });
@@ -430,11 +425,12 @@ describe("scheduled submission in workerd", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  it("refuses to schedule against another principal's sent record or an uncertain submission", async () => {
+  it("refuses to schedule against a missing sent record or an uncertain submission", async () => {
     const { ctx, send } = context();
     const parent = await sendMail(ctx, owner, mail, "parent");
     const followUp = schedule({ ...mail, reply_message_id: `sent_${parent.operation_id}` });
-    await expect(scheduleSend(ctx, other, "foreign", at, followUp)).rejects.toMatchObject({
+    const missing = schedule({ ...mail, reply_message_id: "sent_send_missing" });
+    await expect(scheduleSend(ctx, owner, "missing", at, missing)).rejects.toMatchObject({
       code: "send_not_found",
     });
     await ctx.MAIL_CATALOG.prepare(
@@ -944,8 +940,8 @@ describe("scheduled submission in workerd", () => {
     const draft = await createDraft(ctx, owner, mail);
     const revision = { id: draft.draft_id, revision: 1 };
     const waiting = await scheduleSend(ctx, owner, "later", at, { draft: revision });
-    await expect(deleteDraft(ctx, other, draft.draft_id)).rejects.toMatchObject({
-      code: "draft_not_found",
+    await expect(deleteDraft(ctx, readOnly, draft.draft_id)).rejects.toMatchObject({
+      code: "forbidden",
     });
     await deleteDraft(ctx, owner, draft.draft_id);
     await expect(getDraft(ctx, owner, draft.draft_id)).rejects.toMatchObject({

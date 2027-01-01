@@ -11,7 +11,7 @@ const OWNER = "user:synthetic-owner";
 const grants = (scopes: string[]) =>
   JSON.stringify({
     [OWNER]: { scopes, fromAddresses: [] },
-    "user:synthetic-other": { scopes: ["mail:read", "mail:send"], fromAddresses: [] },
+    "user:synthetic-other": { scopes: ["mail:send"], fromAddresses: [] },
   });
 let configured: MailPushEnvironment;
 let phone: Awaited<ReturnType<typeof pushDevice>>;
@@ -49,7 +49,7 @@ beforeEach(async () => {
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
   );
   phone = await subscribe(OWNER, "synthetic-phone");
-  // Another principal's browser hears nothing of the owner's mail in any test.
+  // The browser of a sign-in that may not read mail hears nothing in any test.
   await subscribe("user:synthetic-other", "synthetic-other");
 });
 afterEach(() => vi.restoreAllMocks());
@@ -64,14 +64,19 @@ function pushService() {
   return sent;
 }
 
-/** One send by the owner, over MCP or not: nothing in it says which. */
-async function send(id: string, recipients: Record<string, string>, state = "accepted") {
+/** One send, by the owner when nothing else is said. */
+async function send(
+  id: string,
+  recipients: Record<string, string>,
+  state = "accepted",
+  sender = OWNER,
+) {
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare(
       `INSERT INTO outbound_operations(operation_id,principal_id,idempotency_key,input_hash,request_hash,
         from_address,input_key,receipt_key,state,provider_message_id,created_at,updated_at,subject)
       VALUES(?,?,?,'synthetic','synthetic','sender@example.invalid','synthetic','synthetic',?,?,0,0,'Synthetic subject')`,
-    ).bind(id, OWNER, id, state, `<${id}@provider.invalid>`),
+    ).bind(id, sender, id, state, `<${id}@provider.invalid>`),
     ...Object.entries(recipients).map(([address, delivery]) =>
       env.MAIL_CATALOG.prepare(
         "INSERT INTO outbound_recipients(operation_id,address,kind,state) VALUES(?,?,'to',?)",
@@ -115,6 +120,26 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
         tag: "send:send_a",
       },
     ]);
+  });
+
+  it("tells the owner of a send by an agent's own sign-in, also once that has no grant", async () => {
+    const sent = pushService();
+    await send("send_a", { "a@example.invalid": "bounced" }, "accepted", "service:agent");
+    expect(await pushFailedSends(configured)).toEqual({ failed: 1, pushed: 1, accepted: 1 });
+    expect(await Promise.all(sent)).toMatchObject([{ path: "/sent/sent_send_a" }]);
+  });
+
+  it("tells every sign-in that may read mail", async () => {
+    const reader = { scopes: ["mail:read"], fromAddresses: [] };
+    const both = JSON.stringify({ [OWNER]: reader, "user:synthetic-other": reader });
+    const push = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null));
+    await send("send_a", { "a@example.invalid": "bounced" });
+    expect(await pushFailedSends({ ...configured, MAIL_GRANTS: both })).toEqual({
+      failed: 1,
+      pushed: 1,
+      accepted: 2,
+    });
+    expect(push).toHaveBeenCalledTimes(2);
   });
 
   it("pushes again when another recipient of the same mail fails, not at once", async () => {

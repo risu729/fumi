@@ -366,13 +366,13 @@ describe("sending what is written", () => {
     return list.rows.map(({ id }) => id);
   };
 
-  it("lists the drafts of this sign-in, the last changed first", async () => {
+  it("lists the drafts, whoever wrote them, the last changed first", async () => {
     const id = await received("one");
     const first = await saved({ ...mail, cc: ["bob@two.example"], text: "  A\n\n text " });
     const answer = await saved({ about: { how: "reply", id }, text: "Yes" });
-    await createDraft(
+    const theirs = await createDraft(
       environment,
-      { ...owner, id: "user:other" },
+      { ...owner, id: "service:agent" },
       {
         from_address: "owner@example.invalid",
         to: [],
@@ -380,9 +380,14 @@ describe("sending what is written", () => {
         payload: { text: "Another's" },
       },
     );
-    await env.MAIL_CATALOG.prepare("UPDATE outbound_drafts SET updated_at=1 WHERE draft_id=?")
-      .bind(answer.id)
-      .run();
+    await env.MAIL_CATALOG.batch(
+      [answer.id, theirs.draft_id].map((draft, index) =>
+        env.MAIL_CATALOG.prepare("UPDATE outbound_drafts SET updated_at=? WHERE draft_id=?").bind(
+          index + 1,
+          draft,
+        ),
+      ),
+    );
     const list = await write().drafts();
     if (list.status !== "ready") throw new Error(list.status);
     expect(list.more).toBe(false);
@@ -394,6 +399,7 @@ describe("sending what is written", () => {
         preview: "A text",
         how: null,
       },
+      { id: theirs.draft_id, preview: "Another's" },
       { id: answer.id, updatedAt: "1970-01-01T00:00:00.001Z", to: null, how: "reply" },
     ]);
   });
@@ -466,12 +472,12 @@ describe("sending at a set time", () => {
       status: "ready",
       mail: { sentAt: at, notSent: { state: "scheduled", why: null }, followUp: false },
     });
-    // It names whom the owner writes to, and is not another sign-in's.
+    // It names whom the owner writes to.
     expect(await page(answer.operation, { ...owner, scopes: ["mail:read"] })).toEqual({
       status: "not_found",
     });
-    expect(await page(answer.operation, { ...owner, id: "user:other" })).toEqual({
-      status: "not_found",
+    expect(await page(answer.operation, { ...owner, id: "user:other" })).toMatchObject({
+      status: "ready",
     });
     expect(await write().revise(`sent_${answer.operation}`, true)).toEqual({
       status: "draft",
@@ -624,15 +630,15 @@ describe("a send that is not what its page showed any more", () => {
     watched.mockRestore();
     const plan = async (part: string) => {
       const sql = plans.find((one) => one.includes(part))!;
-      const count = sql.includes("?1") ? 3 : sql.split("?").length - 1;
+      const count = sql.includes("?1") ? 2 : sql.split("?").length - 1;
       const { results } = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
         .bind(...Array.from({ length: count }, () => "[]"))
         .all<{ detail: string }>();
       return results.map(({ detail }) => detail).join("\n");
     };
     const made = await plan("SELECT draft_id,operation_id FROM (");
-    expect(made).toContain("outbound_operations_draft (principal_id=? AND draft_id>? AND");
-    expect(made).toContain("outbound_schedules_draft (principal_id=? AND draft_id>? AND");
+    expect(made).toContain("outbound_operations_draft (draft_id>? AND");
+    expect(made).toContain("outbound_schedules_draft (draft_id>? AND");
     expect(await plan("CROSS JOIN")).toMatch(/SCAN r USING INDEX outbound_recipients_failed/);
   });
 

@@ -1,8 +1,12 @@
 /** A push for mail that was sent and could not be delivered, whoever sent it (ADR 0030). */
-import { resolveGrant } from "../shared/auth.ts";
-import { clip, MAIL_PUSH, subjectText, type MailPushEnvironment } from "./mail-push.ts";
-import { hasScope } from "../shared/principal.ts";
-import { pushDevices, pushToDevices, type PushNotification } from "./web-push.ts";
+import {
+  clip,
+  MAIL_PUSH,
+  readRecipients,
+  subjectText,
+  type MailPushEnvironment,
+} from "./mail-push.ts";
+import { pushToDevices, type PushNotification } from "./web-push.ts";
 
 export const SEND_PUSH = {
   /** Sends handled by one pass; the next pass takes the rest. */
@@ -31,7 +35,6 @@ export const whyHeld = (code: string | null) => HELD[code ?? ""] ?? "It needs an
 
 interface Failure {
   operation_id: string;
-  principal_id: string;
   /** Null for a scheduled send that was held: nothing was sent. */
   state: string | null;
   /** The recipients that failed; 1 for a held one. */
@@ -45,14 +48,14 @@ interface Failure {
 
 // Both lists of states are those of the partial indexes in migration 0066.
 const FAILURES = `
-  SELECT o.operation_id,o.principal_id,o.state,f.failed,f.address,o.subject,o.failure_code,0 AS undo
+  SELECT o.operation_id,o.state,f.failed,f.address,o.subject,o.failure_code,0 AS undo
   FROM (SELECT operation_id,COUNT(*) AS failed,MIN(address) AS address FROM outbound_recipients
     WHERE state IN ('bounced','rejected','suppressed','failed') GROUP BY operation_id) f
   JOIN outbound_operations o ON o.operation_id=f.operation_id
   LEFT JOIN send_failure_pushes p ON p.operation_id=f.operation_id
   WHERE f.failed>coalesce(p.failed,0) AND coalesce(p.created_at,0)<=?
   UNION ALL
-  SELECT q.operation_id,q.principal_id,NULL,1,NULL,NULL,q.failure_code,q.undo FROM outbound_schedules q
+  SELECT q.operation_id,NULL,1,NULL,NULL,q.failure_code,q.undo FROM outbound_schedules q
   WHERE q.state='needs_review'
     AND NOT EXISTS (SELECT 1 FROM send_failure_pushes p WHERE p.operation_id=q.operation_id)
   LIMIT ?`;
@@ -82,9 +85,9 @@ function notification(failure: Failure): PushNotification {
 }
 
 /**
- * Tells the devices of the principal that sent it about every send that failed since the
- * last pass. Runs after each batch of delivery events and in the scheduled handler, which
- * also finds what an event's own pass missed.
+ * Tells every device that may read the mailbox about each send that failed since the last
+ * pass, whoever sent it (ADR 0008). Runs after each batch of delivery events and in the
+ * scheduled handler, which also finds what an event's own pass missed.
  */
 export async function pushFailedSends(env: MailPushEnvironment, now: () => number = Date.now) {
   const db = env.MAIL_CATALOG.withSession("first-primary");
@@ -112,11 +115,9 @@ async function pushFailure(
   failure: Failure,
   now: number,
 ) {
-  const principal = resolveGrant(env.MAIL_GRANTS, failure.principal_id);
-  // The text names a recipient and the subject, so it takes the scope that reads them.
-  const reader = principal && hasScope(principal, "mail:read") ? principal : null;
+  // The text names a recipient and the subject, so it goes to those who may read mail.
   // Read before the claim: a read that fails leaves the push to the next pass.
-  const devices = reader ? await pushDevices(env, reader) : [];
+  const recipients = await readRecipients(env, db);
   // Claimed before sending: two passes at once, or one that stops halfway, push once.
   const claimed = await db
     .prepare(`INSERT INTO send_failure_pushes(operation_id,failed,created_at) VALUES(?,?,?)
@@ -126,9 +127,15 @@ async function pushFailure(
     .bind(failure.operation_id, failure.failed, now)
     .run();
   if (!claimed.meta.changes) return null;
-  const sent = reader
-    ? await pushToDevices(env, reader, devices, notification(failure), SEND_PUSH.ttlSeconds)
-    : { devices: 0, accepted: 0 };
+  const pushes = await Promise.all(
+    recipients.map(({ principal, devices }) =>
+      pushToDevices(env, principal, devices, notification(failure), SEND_PUSH.ttlSeconds),
+    ),
+  );
+  const sent = {
+    devices: pushes.reduce((sum, one) => sum + one.devices, 0),
+    accepted: pushes.reduce((sum, one) => sum + one.accepted, 0),
+  };
   await db
     .prepare(
       "UPDATE send_failure_pushes SET devices=?,accepted=? WHERE operation_id=? AND failed=?",

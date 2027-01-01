@@ -890,13 +890,14 @@ names no mail and is left out.
 The owner asked on 2026-12-11 at 15:11 UTC to see sent mail in the client, and
 chose at 15:32 UTC that the list includes imported sent mail
 ([searching sent mail](agent-mail.md#searching-sent-mail)). `/sent`, linked as
-"Sent" among the places, is the `in:sent` search of the MCP tools for the
-signed-in principal, newest first, 30 rows a page with an "Older sent mail" link
-(`?page=` is the search's own page token; one that is not valid for this list
-says the page is no longer available):
+"Sent" among the places, is the `in:sent` search of the MCP tools, newest first,
+30 rows a page with an "Older sent mail" link (`?page=` is the search's own page
+token; one that is not valid for this list says the page is no longer
+available):
 
-- mail sent through fumi by this principal (`outbound_operations.principal_id`),
-  as `sent_<operation id>`: a To address (the first in address order, as the
+- mail sent through fumi, by the owner or an agent
+  ([one mailbox](outbound-mcp.md#one-mailbox-each-principals-own-grant)), as
+  `sent_<operation id>`: a To address (the first in address order, as the
   search's recipients come) and how many more, subject, and the first characters
   of the first body chunk of the sent body index
   ([sent body search](sent-body-search.md)) once the scheduled stage has indexed
@@ -917,13 +918,13 @@ complaint follows delivery), else "Outcome unknown" while the submission's own
 outcome is unknown, else "Sending". Delivery is not read under `mail:read`
 alone.
 
-`/sent/<id>` shows one send of this principal as it was composed, read from its
+`/sent/<id>` shows one send as it was composed, read from its
 `input.json` checked against its digest (`getSentMail` of
 `src/outbound/outbound-sent.ts`): From, To, Cc, Bcc, subject, the text (or the
 HTML of an HTML-only send read as text, said so), and attachment names and
 sizes. A send's body is at most 256 KiB. The full text is available, with
 [quoted replies](#quoted-replies) folded. Under `mail:send` it lists each
-recipient's delivery state. Another principal's operation, one that never
+recipient's delivery state. An operation that never
 started (`prepared`) or was taken back, or an ID that names no send, is "no such
 sent mail"; an `input.json` that is missing or fails its digest says the content
 is not available. Copy sent mail ID copies just the `sent_` ID to use as
@@ -954,7 +955,7 @@ downloaded there yet.
 ### Scheduled
 
 `/scheduled` is the second list of Sent, behind a tab under its name: at most 50
-sends of this principal that were held, with "Not sent", the last first, then at
+sends that were held, with "Not sent", the last first, then at
 most 50 that wait for their time, the next first (`waiting` in
 `src/web/web-write.ts`), an agent's over MCP among them. A held one leaves the
 list when it is sent again or removed on its page, or when its message is gone.
@@ -969,8 +970,8 @@ again, in Drafts, and no push says so.
 
 ### Drafts
 
-`/drafts` is the third list of Sent, behind a tab under its name: the drafts of
-this principal that were not sent, an agent's over MCP among them, the last
+`/drafts` is the third list of Sent, behind a tab under its name: the drafts
+that were not sent, an agent's over MCP among them, the last
 changed first and at most 50 (`drafts` in `src/web/web-write.ts`). A row says
 whom it goes to, its subject and the start of its text, when it was changed, and
 whether it answers or forwards a mail. A draft is left out while a send of it
@@ -995,10 +996,10 @@ with what the owner began and the other way round. It needs `mail:read`,
 - **What is filled in.** An answer goes to the Reply-To addresses, else to From;
   Reply to all adds To and Cc without the owner's own addresses; an answer to
   the owner's own mail goes to whom that went. It is sent from the address the
-  mail came to when the principal's grant allows it, else from the one last
-  used. These only fill the fields: what a mail says decides nothing without the
-  owner. A mail without a Message-ID cannot be answered, and says so before
-  anything is typed.
+  mail came to when the principal's grant allows it, else from the one this
+  sign-in last used. These only fill the fields: what a mail says decides
+  nothing without the owner. A mail without a Message-ID cannot be answered, and
+  says so before anything is typed.
 - **An answer that was begun** is what Reply opens again, whoever began it.
   Reply to all does so when that one goes to everybody it would.
 - **Addresses** are separated by a comma, a semicolon or a new line; one typed
@@ -1875,9 +1876,9 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
 
 Header values are claims by the sender: a link never grants access or proves who
 wrote a mail. `mail_reply_links` has no principal: a reader shows linked mail
-only under `mail:read`, and fumi-sent mail only of the reader's own
-`principal_id` and sent states. When anything else is linked, the pages of a
-mail and of a send show the conversation:
+only under `mail:read`, and fumi-sent mail only in the sent states. When
+anything else is linked, the pages of a mail and of a send show the
+conversation:
 
 - a mail that answers another (it has an In-Reply-To, `answers`) has "Earlier
   messages" above its text, the last two until "Show n earlier" is tapped, with
@@ -1892,7 +1893,7 @@ function `getConversation`). Members, oldest first:
   References root and newest, as the links keep them), each round looks up by
   index: the mails whose links name an ID (`mail_reply_links`, only while
   `mail_reply_link_sources` names the manifest of the mail's extraction) and
-  this principal's sends whose `reply_parent_message_id` is one, for replies;
+  the sends whose `reply_parent_message_id` is one, for replies;
   and the mails whose Message-ID header (the expression index of migration 0020)
   or sends whose `provider_message_id` is one, for the mail named. Each round
   then looks for replies to what it found, and for the mail that what it found
@@ -1914,8 +1915,7 @@ function `getConversation`). Members, oldest first:
 - A row shows the sender (a send: "To" and its first To address in address
   order, with the send icon), the time, the subject where it differs from the
   page's, the preview and the Imported icon, and opens that mail's or send's
-  page. Sends are this principal's only; another principal's send ID is not
-  found.
+  page.
 
 A Message-ID header stored with more than the ID (a comment, spaces) is not
 found by its own ID, as for `read_email_thread`; a reply naming it is still
@@ -2056,24 +2056,24 @@ and sign-in links ([verification codes: push](verification-codes.md#push), ADR
 - **Mail that could not be delivered**
   ([ADR 0030](adr/0030-redesign-the-web-client.md), owner 2026-12-24 11:49 UTC).
   When a recipient of a sent mail ends as bounced, failed, rejected or
-  suppressed, the devices of the principal that sent it get "Mail not delivered"
-  with the recipient, how many more failed and the subject; a tap opens the
-  mail's Sent page. Mail an agent sent over MCP with the owner's sign-in is the
-  owner's and pushes too; a service principal has no browser, so its sends push
-  to nobody. Mail the provider refused as it was handed over pushes "Mail not
-  sent", and so does a send by hand that fumi held while it could still be taken
-  back; any other scheduled send that it held pushes "Scheduled mail not sent".
-  Both give the reason, and a tap opens its [page](#sent), where it can be sent
-  again. A complaint pushes nothing (the mail arrived), and neither does a
-  submission whose outcome is unknown: it may have been sent, and Sent says so.
+  suppressed, the devices of every principal whose grant still includes
+  `mail:read` get "Mail not delivered" with the recipient, how many more failed
+  and the subject; a tap opens the mail's Sent page. Mail an agent sent pushes
+  too, also under a service principal: it is the mailbox's mail. Mail the
+  provider refused as it was handed over pushes "Mail not sent", and so does a
+  send by hand that fumi held while it could still be taken back; any other
+  scheduled send that it held pushes "Scheduled mail not sent". Both give the
+  reason, and a tap opens its [page](#sent), where it can be sent again. A
+  complaint pushes nothing (the mail arrived), and neither does a submission
+  whose outcome is unknown: it may have been sent, and Sent says so.
   `src/push/send-push.ts` looks for failures after each batch of delivery events
   and every five minutes. D1 `send_failure_pushes` (migration 0066) holds how
   many failed recipients were pushed, written before the request leaves: a send
   pushes once, and again in place of the older notification (`tag`) when more of
   its recipients have failed, at most every five minutes. The push service keeps
   it for 24 hours. A push it does not accept is not repeated. The text names a
-  recipient and the subject, so the principal's grant must still have
-  `mail:read`.
+  recipient and the subject, which is why it goes only to those who may read
+  mail.
 
 A real subscription and delivery through Chrome's push service cannot be checked
 from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC

@@ -378,12 +378,14 @@ alone do not establish production delivery.
       sends/replies, attachment hashes, idempotency and provider delivery
       events.
 - [x] Search sent mail's metadata over MCP: `search_emails` and
-      `search_email_ids` return the caller's own fumi-sent records beside
-      archived mail, with `in:sent` and `in:inbox` (owner request, 2026-11-23).
-      Migration `0021` adds the subject and attachment count to D1. Synthetic
-      tests only. See [searching sent mail](agent-mail.md#searching-sent-mail).
-- [x] Search sent mail bodies in `search_mail_content` through a principal-owned
-      index (approved by the owner on 2026-11-24 in
+      `search_email_ids` return fumi-sent records (until
+      [#786](https://github.com/risu729/fumi/issues/786) only the caller's own)
+      beside archived mail, with `in:sent` and `in:inbox` (owner request,
+      2026-11-23). Migration `0021` adds the subject and attachment count to D1.
+      Synthetic tests only. See
+      [searching sent mail](agent-mail.md#searching-sent-mail).
+- [x] Search sent mail bodies in `search_mail_content` through its own index
+      (approved by the owner on 2026-11-24 in
       [sent mail body search](sent-body-search.md), which keeps
       `search_mail_semantic` archive-only). Migration `0024` adds the index; a
       scheduled stage fills it. Verified in production on 2026-11-24.

@@ -1,7 +1,7 @@
 /**
  * The mail of one conversation ([web client: conversation](../../docs/web-client.md#conversation)):
  * the earlier mail a mail names in In-Reply-To and References, the mail that names it or
- * them, and the principal's own sends among both, found by Message-ID only, never by
+ * them, and fumi's own sends among both, found by Message-ID only, never by
  * subject (owner, 2026-12-11 15:27 UTC). An imported Gmail mail adds its account's Gmail
  * thread.
  *
@@ -70,24 +70,19 @@ interface SendHit {
 }
 
 /**
- * One round: the mails and this principal's sends that answer one of `down`, and those
+ * One round: the mails and the sends that answer one of `down`, and those
  * whose own Message-ID is one of `up`.
  */
-async function lookup(
-  env: MailReadEnvironment,
-  principal: MailPrincipal,
-  down: string[],
-  up: string[],
-) {
+async function lookup(env: MailReadEnvironment, down: string[], up: string[]) {
   // One more than a lookup keeps tells whether it held more.
   const limit = CONVERSATION_LIMITS.lookup + 1;
-  const sends = (column: string, ids: string[], principalTerm: string) =>
+  const sends = (column: string, ids: string[]) =>
     env.MAIL_CATALOG.prepare(
       `SELECT o.operation_id,o.provider_message_id,o.reply_parent_message_id,${SENT_TIME_SQL} AS at
        FROM outbound_operations o
-       WHERE o.${column} IN (SELECT value FROM json_each(?)) AND ${principalTerm} AND ${SENT_STATES_SQL}
+       WHERE o.${column} IN (SELECT value FROM json_each(?)) AND o.${column} IS NOT NULL AND ${SENT_STATES_SQL}
        LIMIT ?`,
-    ).bind(JSON.stringify(ids), principal.id, limit);
+    ).bind(JSON.stringify(ids), limit);
   const mail: D1PreparedStatement[] = [];
   const sent: D1PreparedStatement[] = [];
   if (down.length) {
@@ -101,15 +96,9 @@ async function lookup(
          WHERE l.message_id IN (SELECT value FROM json_each(?)) LIMIT ?`,
       ).bind(JSON.stringify(down), limit),
     );
-    // The partial index (parent, principal) holds only projected rows; the IS NOT NULL
-    // term lets SQLite use it.
-    sent.push(
-      sends(
-        "reply_parent_message_id",
-        down,
-        "o.reply_parent_message_id IS NOT NULL AND o.principal_id=?",
-      ),
-    );
+    // The partial index by parent holds only projected rows; the IS NOT NULL term lets
+    // SQLite use it.
+    sent.push(sends("reply_parent_message_id", down));
   }
   if (up.length) {
     mail.push(
@@ -119,9 +108,7 @@ async function lookup(
          LIMIT ?`,
       ).bind(JSON.stringify(up), limit),
     );
-    // By the unique provider ID; the unary `+` keeps SQLite from walking all of the
-    // principal's sends through its own index instead.
-    sent.push(sends("provider_message_id", up, "+o.principal_id=?"));
+    sent.push(sends("provider_message_id", up));
   }
   const results = await env.MAIL_CATALOG.batch([...mail, ...sent]);
   return {
@@ -135,15 +122,10 @@ async function lookup(
  * Walks the conversation from the Message-IDs first known: the anchor's own and those it
  * names, each looked up as a mail's or a send's own ID and as the ID replies name. Each
  * later round looks for what answers the members found the round before, and for the
- * mail a send found answered (its In-Reply-To): a reply to one of this principal's sends
- * names the send, and the send names the mail it answered.
+ * mail a send found answered (its In-Reply-To): a reply to a send names
+ * the send, and the send names the mail it answered.
  */
-async function walk(
-  env: MailReadEnvironment,
-  principal: MailPrincipal,
-  start: string[],
-  found: Found,
-) {
+async function walk(env: MailReadEnvironment, start: string[], found: Found) {
   const known = new Set<string>();
   let down = [...new Set(start)];
   let up = down;
@@ -155,7 +137,7 @@ async function walk(
   ) {
     for (const id of [...down, ...up]) known.add(id);
     // oxlint-disable-next-line no-await-in-loop -- Each round looks for answers to the one before.
-    const round = await lookup(env, principal, down, up);
+    const round = await lookup(env, down, up);
     truncated ||= round.full;
     const nextDown = new Set<string>();
     const nextUp = new Set<string>();
@@ -209,12 +191,11 @@ function nearest(all: ConversationMember[], anchor: string) {
  * newly observed original even when it would collapse under an existing member. */
 export async function discoverConversation(
   env: MailReadEnvironment,
-  principal: MailPrincipal,
   start: string[],
   found: Found,
   gmail: { namespace: string; thread: string } | null,
 ) {
-  const result = await walk(env, principal, start, found);
+  const result = await walk(env, start, found);
   let truncated = result.truncated;
   if (gmail) {
     // Gmail's own thread of the account the mail was imported from (as read_email_thread).
@@ -243,7 +224,7 @@ async function gather(
   found: Found,
   gmail: { namespace: string; thread: string } | null,
 ): Promise<Conversation> {
-  const { truncated } = await discoverConversation(env, principal, start, found, gmail);
+  const { truncated } = await discoverConversation(env, start, found, gmail);
   const mail = found.rawKeys.size
     ? await conversationMail(
         env,
@@ -282,8 +263,8 @@ export async function readMailConversation(
 }
 
 /**
- * The conversation of one of this principal's sends: what answers it, and the mail it
- * answered (its In-Reply-To, projected into `reply_parent_message_id`).
+ * The conversation of a send: what answers it, and the mail it answered
+ * (its In-Reply-To, projected into `reply_parent_message_id`).
  */
 export async function readSentConversation(
   env: MailReadEnvironment,
@@ -292,9 +273,9 @@ export async function readSentConversation(
 ): Promise<Conversation | null> {
   const row = await env.MAIL_CATALOG.prepare(
     `SELECT o.operation_id,o.provider_message_id,o.reply_parent_message_id,${SENT_TIME_SQL} AS at
-     FROM outbound_operations o WHERE o.operation_id=? AND o.principal_id=? AND ${SENT_STATES_SQL}`,
+     FROM outbound_operations o WHERE o.operation_id=? AND ${SENT_STATES_SQL}`,
   )
-    .bind(operation, principal.id)
+    .bind(operation)
     .first<{
       operation_id: string;
       provider_message_id: string | null;
@@ -312,12 +293,8 @@ export async function readSentConversation(
   return gather(env, principal, { id: `sent_${operation}`, rawKey: null }, start, found, null);
 }
 
-/** Subject and first To address (in address order) of this principal's sends, by operation ID. */
-export async function sentSummaries(
-  env: MailReadEnvironment,
-  principal: MailPrincipal,
-  operations: string[],
-) {
+/** Subject and first To address (in address order) of sends, by operation ID. */
+export async function sentSummaries(env: MailReadEnvironment, operations: string[]) {
   const summaries = new Map<
     string,
     { subject: string | null; to: { address: string; others: number } | null }
@@ -327,9 +304,9 @@ export async function sentSummaries(
     `SELECT o.operation_id,o.subject,
        (SELECT MIN(r.address) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS first_to,
        (SELECT COUNT(*) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS to_count
-     FROM outbound_operations o WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))`,
+     FROM outbound_operations o WHERE o.operation_id IN (SELECT value FROM json_each(?))`,
   )
-    .bind(principal.id, JSON.stringify(operations))
+    .bind(JSON.stringify(operations))
     .all<{
       operation_id: string;
       subject: string | null;
@@ -363,7 +340,7 @@ const address = (value: unknown) =>
 /**
  * The conversation of a `mail_` or `sent_` message as the MCP reads return it beside the
  * message (docs/agent-mail.md, "Conversation"): the other members, oldest first, with
- * who sent them (mail) or the first To address (this principal's sends) and the subject,
+ * who sent them (mail) or the first To address (sends) and the subject,
  * all untrusted header values. Null when the message has none to read.
  */
 export async function conversationSummary(
@@ -388,7 +365,7 @@ export async function conversationSummary(
   );
   const [mail, sends] = await Promise.all([
     readMailRows(env, principal, mailIds),
-    sentSummaries(env, principal, operations),
+    sentSummaries(env, operations),
   ]);
   // A member the summary reads no row for (gone, or two sources share its ID) is left out.
   let dropped = false;

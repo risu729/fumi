@@ -95,19 +95,20 @@ every principal's grant fail. A domain grant permits any local part at that
 exact domain, without permitting its subdomains or unrelated addresses. The
 provider must also have verified the sending domain.
 
-This is a single-owner inbound archive: `mail:read` permits all inbound records.
-Drafts, staged attachments, outgoing records and outbound notifications remain
-principal-owned. Scope checks run on the server even if a caller bypasses tool
-discovery. Missing or malformed grants fail closed. Requests and downloads are
-uncacheable; HTML is downloaded as opaque content and never rendered. Both hold
-for `/mcp` and `/api/mail/*`; the [web client](web-client.md) has its own pages,
-caches its own script and style files, and renders a mail's HTML after cleaning
-it, in a frame that runs no scripts, with its remote images fetched by the
-Worker and cached on the device for a day
-([mail HTML](web-client.md#mail-html)). A `/api/mail/*` download the caller
-cannot read, such as a missing message, a `sent_` record of another principal or
-any message without `mail:read`, answers HTTP 404 with
-`{"error":{"code":"mail_unavailable"}}`.
+This is one owner's mailbox: `mail:read` permits all inbound and sent records,
+and drafts, staged attachments and scheduled sends are shared by every principal
+with the scope for them, whoever made them
+([one mailbox](outbound-mcp.md#one-mailbox-each-principals-own-grant)). Sending
+stays limited to the acting principal's own addresses. Scope checks run on the
+server even if a caller bypasses tool discovery. Missing or malformed grants
+fail closed. Requests and downloads are uncacheable; HTML is downloaded as
+opaque content and never rendered. Both hold for `/mcp` and `/api/mail/*`; the
+[web client](web-client.md) has its own pages, caches its own script and style
+files, and renders a mail's HTML after cleaning it, in a frame that runs no
+scripts, with its remote images fetched by the Worker and cached on the device
+for a day ([mail HTML](web-client.md#mail-html)). A `/api/mail/*` download the
+caller cannot read, such as a missing message or any message without
+`mail:read`, answers HTTP 404 with `{"error":{"code":"mail_unavailable"}}`.
 
 For replies to live mail, omitting `from_address` selects the original SMTP
 envelope recipient recorded by Fumi. Header `To` cannot choose this default.
@@ -126,7 +127,7 @@ an archive CC/BCC.
 | Tools | Contract |
 | --- | --- |
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `mail:read`, `sms.last_received_at` |
-| `search_emails`, `search_email_ids` | Archived mail and the caller's own [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
+| `search_emails`, `search_email_ids` | Archived mail and [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `envelope_to`, `routing_outcome`, `downloads`), without `conversation` |
@@ -178,8 +179,8 @@ with and without angle brackets), and `in:`, `is:`, `outcome:` and `-outcome:`
 none. Operators join as a balanced `AND` tree, so 33 of them nest six
 levels deep instead of 33 and stay within D1's expression depth limit of 100. It
 searches extracted metadata, not full bodies or attachments. Without a source
-filter it includes live and imported archive sources and the caller's own sent
-mail. `archive_source` can be `all`, `gmail`, `email_routing` or
+filter it includes live and imported archive sources and fumi-sent mail.
+`archive_source` can be `all`, `gmail`, `email_routing` or
 `mailbox_export`; giving it searches only those archive sources. A
 `mailbox_export` original ([Outlook PST import](outlook-pst-import.md)) has no
 labels, so `label_ids` and `in:inbox` never select it (`in:sent` does in a sent
@@ -192,8 +193,8 @@ AND: imported messages retain provider label IDs; live ingress has `INBOX` and a
 `sent_` record `SENT`. Gmail SENT messages imported through the Gmail API carry
 `SENT`; `in:sent` finds them together with fumi-sent mail; `SENT` in `label_ids`
 still means the Gmail API label only. For compatibility, `SENT` in `label_ids`
-without `archive_source` still lists every outgoing operation of the caller over
-MCP and accepts only an empty query. Continuation tokens bind query, source,
+without `archive_source` still lists every outgoing operation over MCP and
+accepts only an empty query. Continuation tokens bind query, source,
 labels and `expand_copies`; changing filters requires a new search. Other Gmail
 query syntax is rejected. Pending/blocked extraction remains visible. Gmail
 threads use retained account and thread IDs, with a Fumi message anchor as
@@ -204,7 +205,7 @@ claims a complete conversation model.
 bodies and supported UTF-8 text attachments. It returns citations and explicit
 indexing/representation coverage. See [content search](content-search.md) for
 limits, phrase syntax and activation. Metadata search semantics are unchanged.
-It also searches the plain-text bodies of the caller's own fumi-sent mail, and
+It also searches the plain-text bodies of fumi-sent mail, and
 its `filters` accept `in:sent` and `in:inbox`
 ([sent mail body search](sent-body-search.md)).
 
@@ -277,8 +278,8 @@ This is the `minimal` shape `read_email` returns for a `sent_` ID, plus
 `metadata` from D1. `group_id` and `copies` appear only when copies are
 collapsed, as for `mail_` results: a sent record is never grouped with archived
 copies. Bcc recipients are neither returned nor searched; `read_email` on the
-`sent_` ID shows them to their owner. Coverage adds `sent_operations`:
-`{ searched, principal: "this_principal_only", states, metadata_unavailable }`,
+`sent_` ID shows them. Coverage adds `sent_operations`:
+`{ searched, states, metadata_unavailable }`,
 or `{ searched: false }` when the filters exclude sent mail.
 
 - **Mailboxes.** `in:sent` selects `sent_` records, imported Gmail mail labeled
@@ -297,9 +298,10 @@ or `{ searched: false }` when the filters exclude sent mail.
   `copy_attachment` or `read_attachment`, which take `mail_` IDs, can use it.
   [Replies](#following-up-on-sent-mail) also accept eligible `sent_` IDs.
 - **Authorization.** `mail:read` is required, as for `read_email` on a `sent_`
-  ID. Sent records are principal-owned: the query filters on the caller's
-  principal ID, so another principal's sends never appear or match. Archived
-  mail keeps its single-owner scope.
+  ID. Every principal's sends appear, as archived mail does
+  ([one mailbox](outbound-mcp.md#one-mailbox-each-principals-own-grant); until
+  2026-12-31 only the caller's own did, and the coverage said
+  `principal: "this_principal_only"`).
 - **States.** Searched: `accepted` (whatever its recipients' delivered, bounced
   or failed events say) and `unknown`, including a surviving `submitting` claim,
   which reads as `unknown` everywhere. An uncertain submission may have reached
@@ -320,27 +322,24 @@ or `{ searched: false }` when the filters exclude sent mail.
   ID, both descending; archived mail is ordered by `received_at` and sent mail
   by `created_at` as an ISO string, so the order is total and a row is never
   returned twice. The token fixes the archive and copy group rowids and the
-  rowid of the caller's latest sent operation, so mail that arrives during a
-  traversal is not part of it. That rowid counts every principal's operations up
-  to the caller's latest send, as the `label_ids: ["SENT"]` listing cursor does,
-  so it moves only when the caller sends. Tokens issued before sent mail joined
+  rowid of the latest sent operation, so mail that arrives or is sent during a
+  traversal is not part of it. Tokens issued before sent mail joined
   the search fail with `invalid_page_token`; start a new search.
-- **Limits.** The sent statement binds the principal, a snapshot, four cursor
-  values, the limit and at most two values per operator, so the 33-operator cap
-  above holds.
+- **Limits.** The sent statement binds a snapshot, four cursor values, the limit
+  and at most two values per operator, so the 33-operator cap above holds.
 
 Migration `0021` adds nullable `subject` and `attachment_count` columns to
-`outbound_operations`, an index for one principal's sends by time, and a partial
-index of unprojected rows. The subject and attachment count were only in each
-operation's R2 `input.json`; recipients and the sender were already in D1. The
-Worker writes both columns with each new operation. Rows stored before the
-migration, or by the running Worker while the deploy job applies it, stay `NULL`
-until the scheduled `sent_search_projection` step copies them from their
-SHA-256-verified `input.json`, at most 20 rows per five-minute run. An input
-that is missing or fails its digest gets `attachment_count` -1 and is not read
-again. Until then such a row is still found without `subject:` and
-`has:attachment`, which it never matches, and `metadata_unavailable` counts the
-caller's searchable rows in this state.
+`outbound_operations`, an index of the sends by time (rebuilt without the
+principal in `0077`), and a partial index of unprojected rows. The subject and
+attachment count were only in each operation's R2 `input.json`; recipients and
+the sender were already in D1. The Worker writes both columns with each new
+operation. Rows stored before the migration, or by the running Worker while the
+deploy job applies it, stay `NULL` until the scheduled `sent_search_projection`
+step copies them from their SHA-256-verified `input.json`, at most 20 rows per
+five-minute run. An input that is missing or fails its digest gets
+`attachment_count` -1 and is not read again. Until then such a row is still
+found without `subject:` and `has:attachment`, which it never matches, and
+`metadata_unavailable` counts the searchable rows in this state.
 
 Known gaps:
 
@@ -354,8 +353,8 @@ Known gaps:
 
 Part 2, searching the bodies of sent mail, was approved by the owner on
 2026-11-24 and is implemented and verified in production on 2026-11-24:
-`search_mail_content` also searches the caller's own sent plain-text bodies and
-accepts `in:sent` and `in:inbox`; see
+`search_mail_content` also searches the sent plain-text bodies and accepts
+`in:sent` and `in:inbox`; see
 [sent mail body search](sent-body-search.md).
 
 Search pages contain at most 50 records; batches contain at most ten messages;
@@ -416,10 +415,9 @@ needs the owner's sign-in, so the URL grants nothing by itself.
 
 A `sent_` ID links to `/sent/<id>` and an `sms_` ID to `/sms/<id>`. `web_url` is
 null for a send that was not submitted or was rejected, because the web client
-has no page for it. A send's page opens only for the principal that sent it, so
-the owner cannot open the page of a send made by a service principal.
-`search_email_ids`, `list_pending_downloads` and the entries of `conversation`
-do not carry `web_url`.
+has no page for it. A send's page opens whoever sent it. `search_email_ids`,
+`list_pending_downloads` and the entries of `conversation` do not carry
+`web_url`.
 
 ### Reading an attached image
 
@@ -482,14 +480,14 @@ In-Reply-To and References Message-IDs, fumi-sent mail, and mail of the same
 Gmail thread (by its thread ID), with copies collapsed to one. `at` is when a
 mail was received or a send was sent. `from` is a mail's sender address, `to` a
 send's first To address (in address order); the other is null. `from` and
-`subject` are the senders' untrusted text. Sends are this principal's only.
-`truncated` says only part may be listed (the limits of the web client's walk,
-or a member that could not be read). It is null when the message has no
-conversation to read (such as a send that was never sent) or the read failed
-(logged as `mcp_conversation_failed`); the message itself is returned either
-way. `batch_read_email`, `minimal` and `raw` carry none, and `read_email_thread`
-keeps its own rules above. Links are the senders' header claims: they never
-prove that mails belong together or grant access.
+`subject` are the senders' untrusted text. `truncated` says only part may be
+listed (the limits of the web client's walk, or a member that could not be
+read). It is null when the message has no conversation to read (such as a send
+that was never sent) or the read failed (logged as `mcp_conversation_failed`);
+the message itself is returned either way. `batch_read_email`, `minimal` and
+`raw` carry none, and `read_email_thread` keeps its own rules above. Links are
+the senders' header claims: they never prove that mails belong together or grant
+access.
 
 ## Attachment limits
 
@@ -678,9 +676,9 @@ The caller needs `mail:read` and the tool's usual scopes. Supply an allowed
 `from_address` and the intended recipients. Fumi never copies To, Cc, Bcc or
 Reply-To from the parent.
 
-Only the principal's own accepted operation can be a parent. Acceptance and
-recipient delivery are separate. Missing, other principals', unsubmitted and
-rejected operations return `send_not_found`. An uncertain submission or a
+Only an accepted operation can be a parent, whoever sent it. Acceptance and
+recipient delivery are separate. Missing, unsubmitted and rejected operations
+return `send_not_found`. An uncertain submission or a
 missing, opaque or malformed provider ID returns `reply_headers_unavailable`.
 Fumi uses the recorded ID only when it is a complete bracketed Message-ID
 with a dot-atom on each side of `@`. It never constructs one from an operation
@@ -860,38 +858,36 @@ For example, after reviewing revision 3, a `send_draft` call could use
   has no fixed count limit. Work runs in due order, reading small pages
   within a time budget. A transient storage failure moves behind other
   eligible work.
-- Scheduling uses the same scopes as sending. The principal's explicit
-  approval survives logout, Access token expiry and Access-only revocation.
-  The Worker stores no token. At dispatch it checks the `MAIL_GRANTS`
-  entry for `mail:send`, the allowed sender, `mail:draft` for a draft and
+- Scheduling uses the same scopes as sending. The explicit approval survives
+  logout, Access token expiry and Access-only revocation. The Worker stores no
+  token. At dispatch it checks the `MAIL_GRANTS` entry of the principal that
+  scheduled it for `mail:send`, the allowed sender, `mail:draft` for a draft and
   `mail:read` for a reply or a forward. It rechecks changes visible before
-  claim.
-  Revoking a required permission prevents dispatch once the Worker sees
-  the new grant. A running Worker can retain its version's old secret.
-  To stop a pending send, cancel it before claim. Neither revocation nor
-  cancellation can recall a claimed submission.
+  claim. Revoking a required permission prevents dispatch once the Worker sees
+  the new grant. A running Worker can retain its version's old secret. To stop a
+  pending send, cancel it before claim. Neither revocation nor cancellation can
+  recall a claimed submission.
 - The reviewed envelope, including reply headers, quotes and attachment
   hashes, is frozen. Editing a draft automatically cancels its pending send.
-  The same revision cannot be submitted immediately while scheduled or
-  scheduled again under another key, unless the provider refused it
-  (`rejected`; migration 0067). A fresh approved revision can be scheduled
+  The same revision cannot be submitted or scheduled again under another key or
+  by another principal (`draft_conflict`; migrations 0067 and 0077), unless the
+  provider refused it (`rejected`). A fresh approved revision can be scheduled
   with a new key.
 - A scheduled reply requires an observable [conversation](#conversation).
   This applies both to archived mail and to
-  [follow-ups on your own sent mail](#following-up-on-sent-mail).
+  [follow-ups on sent mail](#following-up-on-sent-mail).
   Missing identity, an incomplete projection, a shortened chain of reply
   links or a truncated walk prevents
   scheduling. Fumi checks again before claiming the operation, including
-  new indexed replies and the principal's own submissions. This check can
+  new indexed replies and fumi's own submissions. This check can
   miss messages that have yet to arrive or be indexed. Untrusted headers
   cannot edit or approve a send.
-- With `mail:send`, `list_scheduled_sends` returns only this principal's
-  `scheduled` and `needs_review` rows. Follow `next_page_token` for more.
-  `cancel_scheduled_send` takes `operation_id` and returns `cancelled`
-  even on a repeated cancellation. `too_late_to_cancel` means a claim
-  already won. Missing and other principals' operations give
-  `send_not_found`. Scheduling, listing and cancellation show no addresses,
-  bodies or attachment names.
+- With `mail:send`, `list_scheduled_sends` returns the `scheduled` and
+  `needs_review` rows, whoever scheduled them. Follow `next_page_token` for
+  more. `cancel_scheduled_send` takes `operation_id` and returns `cancelled`
+  even on a repeated cancellation. `too_late_to_cancel` means a claim already
+  won. A missing operation gives `send_not_found`. Scheduling, listing and
+  cancellation show no addresses, bodies or attachment names.
 - `get_send_status` accepts the same operation ID throughout. More than 15
   minutes late, a permission change, changed observed conversation, or
   unavailable content holds the operation in `needs_review`. See `failure_code`
@@ -899,9 +895,9 @@ For example, after reviewing revision 3, a `send_draft` call could use
   for a newly approved send. Submission events start at claim. If the claim
   itself crosses the deadline, a local rejection closes the claim without
   contacting the provider and the schedule reports `needs_review`. The message
-  of a held operation is kept for 30 days, for its owner to read and send again
-  in the [web client](web-client.md#scheduled); that of a cancelled one is
-  removed. Once submitted, both a retry and `get_send_status` return the normal
+  of a held operation is kept for 30 days, to be read and sent again in the
+  [web client](web-client.md#scheduled); that of a cancelled one is removed.
+  Once submitted, both a retry and `get_send_status` return the normal
   submission and per-recipient evidence.
 - Repeat the exact input and key to recover status, even after the due time.
   Equal UTC instants count as the same time. Changing the time, draft
@@ -919,8 +915,8 @@ For example, after reviewing revision 3, a `send_draft` call could use
   that stops after its claim ends as `unknown`. `list_scheduled_sends` shows it
   while it waits. An edit of the draft (`draft_changed`) or its deletion
   (`draft_deleted`), which only the web client does, holds it in `needs_review`
-  and its sender gets [a push](web-client.md#notifications): they believe that
-  it went. Any other pending send of the draft is cancelled by both.
+  and the owner gets [a push](web-client.md#notifications): they believe that it
+  went. Any other pending send of the draft is cancelled by both.
 
 ## Sending and recovery
 
@@ -929,7 +925,9 @@ operation creation and a compare-and-swap submission claim. The operation
 identity is scoped to the principal and idempotency key. Reusing a key with
 different normalized input is a conflict. Concurrent identical requests share
 one operation. Draft sends check `expected_revision` before creating the
-operation.
+operation, and one revision is submitted once, whoever sends it and under
+whatever key, unless the provider refused it: another send of it fails with
+`draft_conflict`.
 
 Submission states are `prepared`, `submitting`, `accepted`, `rejected` and
 `unknown`. Provider acceptance does not mean delivery. An ambiguous call is
@@ -957,7 +955,7 @@ recipient outcome never appears beside a submission state from before it was
 projected.
 
 A mail that could not be delivered, or a scheduled one that was held, also sends
-a push to the browsers of the principal that sent it
+a push to the browsers that may read the mailbox, whoever sent it
 ([web client: notifications](web-client.md#notifications)). The caller has
 nothing to do for it.
 

@@ -28,7 +28,7 @@ export const MAIL_SOURCE_SQL = `+s.source_kind IN (${MAIL_SOURCE_KINDS.map((kind
 
 export const inboundMessageId = (id: string) => `mail_${id}`;
 
-/** A public sent-record ID. Its suffix names a principal's outbound operation. */
+/** A public sent-record ID. Its suffix names an outbound operation. */
 export const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 
 /**
