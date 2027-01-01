@@ -443,7 +443,8 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<ParsedMail> {
 /** A mail's original in memory, parsed at most once however many steps read it. */
 export interface ParsedOnce {
   bytes: Uint8Array<ArrayBuffer>;
-  /** The parsed message, shared: do not change it. Rejects for mail the extraction blocks. */
+  /** The parsed message, shared: do not change it. Rejects for mail that cannot be parsed
+   * within the limits. */
   parsed: () => Promise<ParsedMail>;
 }
 

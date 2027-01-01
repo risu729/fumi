@@ -43,6 +43,7 @@ const INDEX_TRIES = 3;
 /** What the catalog step answers for a source the head start has catalogued. */
 const CATALOGUED = {
   indexed: 0,
+  /** None found now; the head start recorded its own. */
   issues: 0,
   rawState: "present",
   receiptState: "valid",
@@ -114,7 +115,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** A step that writes what the mail list shows: open lists are told once it is written,
    * inside the step, so a replayed Workflow does not tell them again. They are not told of
    * a stage that answers `changed: false`, most often because the head start at receipt
-   * (ADR 0029) did its work and told them. */
+   * (ADR 0029) did its work. */
   private shown<T>(step: string, rawKey: string, operation: () => Promise<T>): Promise<T> {
     return redacted(step, rawKey, async () => {
       const result = await operation();

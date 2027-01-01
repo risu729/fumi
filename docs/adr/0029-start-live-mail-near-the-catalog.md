@@ -174,5 +174,6 @@ is done was chosen by agents.
   changed anything. There is no separate column for the stage a mail has
   reached, because the object and the Workflow could both write it.
 - A notice to the open lists follows only a stage that changed something. When
-  the object stops between a write and its notice, the next stage's notice,
-  routing's at the latest, brings the list up to date.
+  the object or a step stops between a write and its notice, the next stage's
+  notice brings the list up to date, or at the latest its own read every 60
+  seconds.

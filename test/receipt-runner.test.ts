@@ -311,6 +311,26 @@ describe("head start at receipt (ADR 0029)", () => {
     expect(notices).toHaveBeenCalledTimes(2);
   });
 
+  it("tells the lists of a code when reading the sign-in link failed (#773)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mail = await stored();
+    const prepare = env.MAIL_CATALOG.prepare.bind(env.MAIL_CATALOG);
+    vi.spyOn(env.MAIL_CATALOG, "prepare").mockImplementation((query) => {
+      if (query.includes("mail_sign_in_links l")) throw new Error("Synthetic outage");
+      return prepare(query);
+    });
+    // What an open list finds when it is told.
+    const found: unknown[] = [];
+    const changed = async () => {
+      found.push((await row("mail_previews", mail.rawKey))?.["code_value"]);
+      return 1;
+    };
+    const lists = { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"];
+    await headStart(bindings({ MAIL_LIVE: lists }).whole, mail);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(found.at(-1)).toBe("482913");
+  });
+
   it("is finished by the Workflow when it stopped after the extraction (#773)", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);

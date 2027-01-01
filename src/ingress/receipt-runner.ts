@@ -257,13 +257,17 @@ export async function runReceipt(
     mark("extractedMs");
     if (!(await catalogued)) return "not_catalogued";
     if (extraction.changed) shown();
+    // Each tells the lists itself: the Workflow finds a reading done and says nothing, also
+    // when the other one failed.
+    const told = async (reading: Promise<{ changed: boolean }>) => {
+      if ((await reading).changed) shown();
+    };
     // Both must have ended well: a push without the code would spend the mail's only one.
-    const readings = await Promise.all([
-      buildMailPreview(env, rawKey),
-      buildMailSignInLink(env, rawKey),
+    await Promise.all([
+      told(buildMailPreview(env, rawKey)),
+      told(buildMailSignInLink(env, rawKey)),
     ]);
     mark("readMs");
-    if (readings.some(({ changed }) => changed)) shown();
     // An owner that has not answered holds the push; the Workflow then waits for it.
     const { status } = await pushMail(env, rawKey, {
       final: false,
