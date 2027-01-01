@@ -20,8 +20,6 @@
     { "files": ["src/web/web-mail.ts"], "rules": { "max-lines": ["error", { "max": 1400 }] } },
     {
       "files": [
-        "src/routing/routing-rules.ts",
-        "src/routing/routing.ts",
         "src/catalog/catalog.ts",
         "src/index.ts",
         "src/search/content-search.ts",

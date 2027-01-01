@@ -518,6 +518,91 @@ export interface ShadowRouter {
   ): ShadowDecision;
 }
 
+interface ManifestBundle {
+  manifest: v.InferOutput<typeof manifestSchema>;
+  /** SHA-256 of the published JSON. */
+  sha256: string;
+}
+
+/** The published manifests by plugin ID. */
+async function readManifests(published: PublishedManifest[]): Promise<Map<string, ManifestBundle>> {
+  const manifests = new Map<string, { manifest: ManifestBundle["manifest"]; json: string }>();
+  for (const { json } of published) {
+    const manifest = v.parse(manifestSchema, boundedJson(json, ROUTING_LIMITS.manifestBytes));
+    if (manifests.has(manifest.pluginId)) throw new RoutingConfigError();
+    manifests.set(manifest.pluginId, { manifest, json });
+  }
+  return new Map(
+    await Promise.all(
+      Array.from(
+        manifests,
+        async ([id, { manifest, json }]) => [id, { manifest, sha256: await digest(json) }] as const,
+      ),
+    ),
+  );
+}
+
+/** The adoptions as the router reads them, and the enabled ones with their compiled match. */
+function adopt(
+  configured: v.InferOutput<typeof configSchema>["adoptions"],
+  bundles: Map<string, ManifestBundle>,
+) {
+  const plugins: {
+    id: string;
+    priority: number;
+    candidate: ShadowCandidate;
+    /** Only a manifest that reads `channel` is evaluated for an SMS (ADR 0014). */
+    channel: boolean;
+    matches: (mail: PredicateInput) => boolean;
+  }[] = [];
+  const adoptions: RoutingAdoption[] = [];
+  for (const adoption of configured) {
+    // An owner has nothing but its manifest, so it needs it even while disabled.
+    const bundle = bundles.get(adoption.pluginId);
+    if (!bundle) throw new RoutingConfigError();
+    const manifest = bundle.manifest;
+    unique(manifest.inputFields);
+    const requestedOffer = manifest.offerInputFields ?? manifest.inputFields;
+    unique(requestedOffer);
+    // An owner evaluated for SMS must be told which channel each offer comes from: an
+    // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
+    if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
+      throw new RoutingConfigError();
+    // An observer is given copies of mail only, never of an SMS, and codes and sign-in
+    // links stay with the exclusive owners (ADR 0031).
+    if (
+      manifest.mode === "observer" &&
+      (manifest.inputFields.includes("channel") || requestedOffer.includes("signIn"))
+    )
+      throw new RoutingConfigError();
+    adoptions.push({
+      pluginId: adoption.pluginId,
+      enabled: adoption.enabled,
+      priority: adoption.priority,
+      ref: adoption.ref,
+      mode: manifest.mode,
+      version: manifest.version,
+      manifestSha256: bundle.sha256,
+      inputFields: manifest.inputFields,
+      offerInputFields: requestedOffer,
+    });
+    if (!adoption.enabled) continue;
+    plugins.push({
+      id: adoption.pluginId,
+      priority: adoption.priority,
+      candidate: {
+        pluginId: adoption.pluginId,
+        manifestVersion: manifest.version,
+        manifestSha256: bundle.sha256,
+        mode: manifest.mode,
+      },
+      channel: manifest.inputFields.includes("channel"),
+      matches: compilePredicate(manifest.match, manifest.inputFields),
+    });
+  }
+  return { plugins: plugins.sort(order), adoptions };
+}
+
 /** Compile trusted administrator configuration; invalid adoption fails closed. */
 export async function compileShadowRouter(
   configJson: string,
@@ -530,85 +615,7 @@ export async function compileShadowRouter(
     // One binding serves one owner, so a reference never stands for two lanes.
     unique(config.adoptions.map((adoption) => adoption.ref));
     unique(config.rules.map((rule) => rule.id));
-    const bundles = new Map<
-      string,
-      {
-        manifest: v.InferOutput<typeof manifestSchema>;
-        json: string;
-        sha256: string;
-      }
-    >();
-    for (const bundle of published) {
-      const manifest = v.parse(
-        manifestSchema,
-        boundedJson(bundle.json, ROUTING_LIMITS.manifestBytes),
-      );
-      if (bundles.has(manifest.pluginId)) throw new RoutingConfigError();
-      bundles.set(manifest.pluginId, {
-        manifest,
-        json: bundle.json,
-        sha256: "",
-      });
-    }
-    await Promise.all(
-      Array.from(bundles.values(), async (bundle) => {
-        bundle.sha256 = await digest(bundle.json);
-      }),
-    );
-    const plugins: {
-      id: string;
-      priority: number;
-      candidate: ShadowCandidate;
-      /** Only a manifest that reads `channel` is evaluated for an SMS (ADR 0014). */
-      channel: boolean;
-      matches: (mail: PredicateInput) => boolean;
-    }[] = [];
-    const adoptions: RoutingAdoption[] = [];
-    for (const adoption of config.adoptions) {
-      // An owner has nothing but its manifest, so it needs it even while disabled.
-      const bundle = bundles.get(adoption.pluginId);
-      if (!bundle) throw new RoutingConfigError();
-      const manifest = bundle.manifest;
-      unique(manifest.inputFields);
-      const requestedOffer = manifest.offerInputFields ?? manifest.inputFields;
-      unique(requestedOffer);
-      // An owner evaluated for SMS must be told which channel each offer comes from: an
-      // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
-      if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
-        throw new RoutingConfigError();
-      // An observer is given copies of mail only, never of an SMS, and codes and sign-in
-      // links stay with the exclusive owners (ADR 0031).
-      if (
-        manifest.mode === "observer" &&
-        (manifest.inputFields.includes("channel") || requestedOffer.includes("signIn"))
-      )
-        throw new RoutingConfigError();
-      adoptions.push({
-        pluginId: adoption.pluginId,
-        enabled: adoption.enabled,
-        priority: adoption.priority,
-        ref: adoption.ref,
-        mode: manifest.mode,
-        version: manifest.version,
-        manifestSha256: bundle.sha256,
-        inputFields: manifest.inputFields,
-        offerInputFields: requestedOffer,
-      });
-      if (!adoption.enabled) continue;
-      plugins.push({
-        id: adoption.pluginId,
-        priority: adoption.priority,
-        candidate: {
-          pluginId: adoption.pluginId,
-          manifestVersion: manifest.version,
-          manifestSha256: bundle.sha256,
-          mode: manifest.mode,
-        },
-        channel: manifest.inputFields.includes("channel"),
-        matches: compilePredicate(manifest.match, manifest.inputFields),
-      });
-    }
-    plugins.sort(order);
+    const { plugins, adoptions } = adopt(config.adoptions, await readManifests(published));
     if (
       config.rules.some((rule) =>
         rule.outcome === undefined

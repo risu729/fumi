@@ -301,42 +301,33 @@ export const USAGE_SQL = {
     WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
 } as const;
 
-/** `routing_rule_usage`: the rule set evaluated now on the stored metadata of the most
- * recent live mail (ADR 0020 decision 2), plus bounded scans of the stored classifier
- * and dispatch rows. The router is a pure function of the metadata, so a rule that was
- * never applied to that mail is counted too. */
-export async function routingRuleUsage(
-  env: RoutingRulesEnvironment,
-  input: RoutingUsageInput,
-  now = Date.now(),
-) {
-  const set = await loadRuleSet(env, input.rule_set_id);
-  const startDay = new Date(now - (input.window_days - 1) * DAY_MS).toISOString().slice(0, 10);
-  const lower = `ingest/${startDay}/`;
-  const cap = input.max_decisions;
-  const db = env.MAIL_CATALOG;
+interface UsageSource {
+  raw_key: string;
+  external_id: string;
+  received_at: string | null;
+  status: string | null;
+  metadata_json: string | null;
+  attachment_count: number | null;
+  current: number;
+  job_state: string | null;
+  raw_sha256: string;
+  receipt_snapshot: string | null;
+  // NULL until routing read the original's signals (both together).
+  auth_domain: string | null;
+  dmarc: string | null;
+}
+
+/** The rows of the window that `routingRuleUsage` counts, newest first. The stored mail is
+ * read only when a rule set is there to be `evaluated` on it. */
+function readUsageRows(db: D1Database, lower: string, cap: number, evaluated: boolean) {
   // One extra row per scan detects truncation.
-  const [sources, classifications, jobs, offers] = await Promise.all([
-    set.router === null
+  return Promise.all([
+    !evaluated
       ? Promise.resolve([])
       : db
           .prepare(USAGE_SQL.sources)
           .bind(lower, INGEST_END, cap + 1)
-          .all<{
-            raw_key: string;
-            external_id: string;
-            received_at: string | null;
-            status: string | null;
-            metadata_json: string | null;
-            attachment_count: number | null;
-            current: number;
-            job_state: string | null;
-            raw_sha256: string;
-            receipt_snapshot: string | null;
-            // NULL until routing read the original's signals (both together).
-            auth_domain: string | null;
-            dmarc: string | null;
-          }>()
+          .all<UsageSource>()
           .then((rows) => rows.results),
     db
       .prepare(USAGE_SQL.classifications)
@@ -354,7 +345,56 @@ export async function routingRuleUsage(
       .all<{ lane: string; state: string }>()
       .then((rows) => rows.results),
   ]);
+}
 
+/** Reads the signals of mail that routing decided before a rule named authDomain or dmarc:
+ * such mail is never routed again, so its signals are read here, a bounded number per call,
+ * and stored as routing would. */
+async function readMissingSignals(
+  env: RoutingRulesEnvironment,
+  scanned: UsageSource[],
+  now: number,
+): Promise<void> {
+  if (!env.MAIL_ARCHIVE) return;
+  const auth = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
+  const missing = scanned
+    .filter((row) => row.auth_domain === null && row.status === "complete" && row.current === 1)
+    .slice(0, ROUTING_USAGE_LIMITS.authReads);
+  for (let index = 0; index < missing.length; index += 5)
+    // oxlint-disable-next-line no-await-in-loop -- At most five originals read at once.
+    await Promise.all(
+      missing.slice(index, index + 5).map(async (row) => {
+        try {
+          const signals = await routingSignals(auth, row.raw_key, row.raw_sha256, now);
+          row.auth_domain = signals.authDomain;
+          row.dmarc = signals.dmarc;
+        } catch (error) {
+          // Left unread: counted as auth_domain_unread.
+          if (!(error instanceof AuthDomainUnavailableError)) throw error;
+        }
+      }),
+    );
+}
+
+/** `routing_rule_usage`: the rule set evaluated now on the stored metadata of the most
+ * recent live mail (ADR 0020 decision 2), plus bounded scans of the stored classifier
+ * and dispatch rows. The router is a pure function of the metadata, so a rule that was
+ * never applied to that mail is counted too. */
+export async function routingRuleUsage(
+  env: RoutingRulesEnvironment,
+  input: RoutingUsageInput,
+  now = Date.now(),
+) {
+  const set = await loadRuleSet(env, input.rule_set_id);
+  const startDay = new Date(now - (input.window_days - 1) * DAY_MS).toISOString().slice(0, 10);
+  const lower = `ingest/${startDay}/`;
+  const cap = input.max_decisions;
+  const [sources, classifications, jobs, offers] = await readUsageRows(
+    env.MAIL_CATALOG,
+    lower,
+    cap,
+    set.router !== null,
+  );
   const scanned = sources.slice(0, cap);
   const rules = new Map(
     (set.config?.rules ?? []).map((rule) => [
@@ -370,28 +410,7 @@ export async function routingRuleUsage(
   const plugins = counter<{ plugin_id: string; mode: string }>((value) =>
     JSON.stringify([value.plugin_id, value.mode]),
   );
-  // Mail decided before a rule named authDomain or dmarc is never routed again, so its
-  // signals are read here, a bounded number per call, and stored as routing would.
-  if (set.router?.readsSignals && env.MAIL_ARCHIVE) {
-    const auth = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
-    const missing = scanned
-      .filter((row) => row.auth_domain === null && row.status === "complete" && row.current === 1)
-      .slice(0, ROUTING_USAGE_LIMITS.authReads);
-    for (let index = 0; index < missing.length; index += 5)
-      // oxlint-disable-next-line no-await-in-loop -- At most five originals read at once.
-      await Promise.all(
-        missing.slice(index, index + 5).map(async (row) => {
-          try {
-            const signals = await routingSignals(auth, row.raw_key, row.raw_sha256, now);
-            row.auth_domain = signals.authDomain;
-            row.dmarc = signals.dmarc;
-          } catch (error) {
-            // Left unread: counted as auth_domain_unread.
-            if (!(error instanceof AuthDomainUnavailableError)) throw error;
-          }
-        }),
-      );
-  }
+  if (set.router?.readsSignals) await readMissingSignals(env, scanned, now);
   for (const row of scanned) {
     const time = receivedAt(row.received_at, row.raw_key);
     if (oldest === null || time < oldest) oldest = time;
