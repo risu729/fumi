@@ -25,7 +25,7 @@ and sends a draft, and cancels a scheduled send, whoever made it.
 
 One revision of a draft is submitted once, whoever sends it and under whatever
 key, unless the provider refused it (`rejected`). The unique index and the
-triggers of migration `0076_shared_outbound_mailbox.sql` hold this also for two
+triggers of migration `0077_shared_outbound_mailbox.sql` hold this also for two
 sends at the same moment; the second fails with `draft_conflict`. A draft that
 is to go again after an `unknown` outcome needs a new revision, which is a
 deliberate resend. So does one whose send stopped before it reached the provider
@@ -38,7 +38,7 @@ sends; the rest takes `mail:read` (`recipients_omitted` in `get_send_status`).
 Give a principal that must not read the mailbox neither `mail:read` nor
 `mail:draft`.
 
-Migration `0076` changes no rows: it replaces indexes and triggers, and it runs
+Migration `0077` changes no rows: it replaces indexes and triggers, and it runs
 before the Worker deployment. An older Worker that still filters by principal
 works with it, so a rollback needs nothing.
 

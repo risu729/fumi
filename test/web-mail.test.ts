@@ -87,9 +87,10 @@ function countingEnvironment() {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
+  const catalog = { prepare: (sql: string) => wrap(env.MAIL_CATALOG.prepare(sql)) };
   const environment = {
     MAIL_ARCHIVE: env.MAIL_ARCHIVE,
-    MAIL_CATALOG: { prepare: (sql: string) => wrap(env.MAIL_CATALOG.prepare(sql)) },
+    MAIL_CATALOG: { ...catalog, withSession: () => catalog },
   } as unknown as typeof env;
   return { counter, environment };
 }
@@ -2046,19 +2047,14 @@ describe("reservations on the mail page", () => {
 });
 
 describe("web mail list with SMS", () => {
-  const both: MailPrincipal = { ...reader, scopes: ["mail:read", "sms:read"] };
   /** Every page from the newest down, then from the bottom up, for this sign-in. */
-  async function bothWays(
-    principal: MailPrincipal,
-    show = "",
-    kind: "all" | "mail" | "sms" = "all",
-  ) {
+  async function bothWays(show = "", kind: "all" | "mail" | "sms" = "all") {
     const down: string[] = [];
     let page: string | null = null;
     let last: MailListResult & { status: "ready" };
     do {
       // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
-      last = ready(await mail(principal).list(page, show, "older", kind));
+      last = ready(await mail().list(page, show, "older", kind));
       down.push(...last.rows.map((row) => row.id));
       page = last.older;
     } while (page !== null);
@@ -2066,14 +2062,14 @@ describe("web mail list with SMS", () => {
     let newer = last.newer;
     while (newer !== null) {
       // oxlint-disable-next-line no-await-in-loop -- As above.
-      const above = ready(await mail(principal).list(newer, show, "newer", kind));
+      const above = ready(await mail().list(newer, show, "newer", kind));
       up.unshift(...above.rows.map((row) => row.id));
       newer = above.newer;
     }
     return { down, up };
   }
 
-  it("shows SMS among the mail by time, only to a sign-in that may read SMS", async () => {
+  it("shows SMS among the mail by time", async () => {
     const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
     await insertMail(env.MAIL_CATALOG, "synthetic-newest", { receivedAt: at(0) });
     await insertMail(env.MAIL_CATALOG, "synthetic-same", { receivedAt: at(2) });
@@ -2093,7 +2089,7 @@ describe("web mail list with SMS", () => {
       state: "complete",
       action: { state: "accepted", evidence: "model_security", category: "security" },
     });
-    const rows = ready(await mail(both).list(null)).rows;
+    const rows = ready(await mail().list(null)).rows;
     expect(rows.map((row) => row.id)).toEqual([
       "mail_synthetic-newest",
       code!.id,
@@ -2127,25 +2123,17 @@ describe("web mail list with SMS", () => {
     expect(rows[3]).toMatchObject({ preview: "Synthetic same time", code: null, outcome: null });
     expect(rows[3]!.sms).toEqual({ line: null });
     expect(rows[0]!.sms).toBeNull();
-    // Without `sms:read` the list is mail alone.
-    expect(ready(await mail().list(null)).rows.map((row) => row.id)).toEqual([
-      "mail_synthetic-newest",
-      "mail_synthetic-same",
-      "mail_synthetic-oldest",
-    ]);
     // The narrowed list leaves out the notified SMS as it does notified mail.
-    expect(
-      ready(await mail(both).list(null, "-outcome:notified")).rows.map((row) => row.id),
-    ).toEqual([
+    expect(ready(await mail().list(null, "-outcome:notified")).rows.map((row) => row.id)).toEqual([
       "mail_synthetic-newest",
       "mail_synthetic-same",
       same!.id,
       plain!.id,
       "mail_synthetic-oldest",
     ]);
-    // Either kind alone, also narrowed; SMS alone is no SMS to a sign-in without the scope.
+    // Either kind alone, also narrowed.
     const ids = async (...args: Parameters<ReturnType<typeof mail>["list"]>) =>
-      ready(await mail(both).list(...args)).rows.map((row) => row.id);
+      ready(await mail().list(...args)).rows.map((row) => row.id);
     expect(await ids(null, "", "older", "mail")).toEqual([
       "mail_synthetic-newest",
       "mail_synthetic-same",
@@ -2153,12 +2141,6 @@ describe("web mail list with SMS", () => {
     ]);
     expect(await ids(null, "", "older", "sms")).toEqual([code!.id, same!.id, plain!.id]);
     expect(await ids(null, "-outcome:notified", "older", "sms")).toEqual([same!.id, plain!.id]);
-    expect(await mail().list(null, "", "older", "sms")).toMatchObject({
-      status: "ready",
-      rows: [],
-      older: null,
-      newer: null,
-    });
   });
 
   it("pages both ways through mail and SMS without skipping or repeating either", async () => {
@@ -2178,7 +2160,7 @@ describe("web mail list with SMS", () => {
       env.MAIL_CATALOG,
       Array.from({ length: 10 }, (_, index) => ({ at: minutesBefore(newest, index * 3) })),
     );
-    const { down, up } = await bothWays(both);
+    const { down, up } = await bothWays();
     expect(down).toHaveLength(90 + 1 + 50);
     expect(new Set(down).size).toBe(down.length);
     expect(up).toEqual(down);
@@ -2188,28 +2170,26 @@ describe("web mail list with SMS", () => {
     expect(order(sms[1]!.id)).toBeLessThan(order("mail_synthetic-0004"));
     expect(down.at(-1)).toBe("mail_synthetic-none");
     // A position at an SMS reads on from it, and an SMS ID is checked like a mail's.
-    const fromSms = ready(
-      await mail(both).list(positionOf([minutesBefore(newest, 3), sms[1]!.id])),
-    );
+    const fromSms = ready(await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id])));
     expect(fromSms.rows[0]!.id).toBe(down[down.indexOf(sms[1]!.id) + 1]);
-    expect(await mail(both).list(positionOf([newest, "sms_not-a-uuid"]))).toEqual({
+    expect(await mail().list(positionOf([newest, "sms_not-a-uuid"]))).toEqual({
       status: "page_gone",
     });
     // Every mail here was notified, so the narrowed list is the SMS alone, in that order.
-    const narrowed = await bothWays(both, "-outcome:notified");
+    const narrowed = await bothWays("-outcome:notified");
     expect(narrowed.down).toEqual(down.filter((id) => id.startsWith("sms_")));
     expect(narrowed.up).toEqual(narrowed.down);
     // Each kind alone pages both ways through its own rows, in the same order.
     for (const kind of ["mail", "sms"] as const) {
       // oxlint-disable-next-line no-await-in-loop -- One kind after the other.
-      const alone = await bothWays(both, "", kind);
+      const alone = await bothWays("", kind);
       expect(alone.down).toEqual(down.filter((id) => id.startsWith(`${kind}_`)));
       expect(alone.up).toEqual(alone.down);
     }
     // A position at a mail reads on in the SMS alone, from that time (SMS of that time
     // follow the mail).
     const fromMail = ready(
-      await mail(both).list(
+      await mail().list(
         positionOf([minutesBefore(newest, 3), "mail_synthetic-0003"]),
         "",
         "older",
@@ -2221,23 +2201,14 @@ describe("web mail list with SMS", () => {
     );
     // And upwards, from an SMS, the mail alone takes every mail of that time.
     const aboveSms = ready(
-      await mail(both).list(
-        positionOf([minutesBefore(newest, 3), sms[1]!.id]),
-        "",
-        "newer",
-        "mail",
-      ),
+      await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id]), "", "newer", "mail"),
     );
     expect(aboveSms.rows.map((row) => row.id)).toEqual(
       down.slice(0, order(sms[1]!.id)).filter((id) => id.startsWith("mail_")),
     );
-    // A sign-in without `sms:read` given a position at an SMS reads on in the mail.
-    expect(
-      ready(await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id]))).rows[0]!.id,
-    ).toBe("mail_synthetic-0004");
   });
 
-  it("reads one SMS for its page, only with sms:read", async () => {
+  it("reads one SMS for its page, only with mail:read", async () => {
     const [sms] = await insertSms(env.MAIL_CATALOG, [
       {
         at: "2026-12-11T06:30:00.000Z",
@@ -2250,7 +2221,7 @@ describe("web mail list with SMS", () => {
       state: "ignored",
       failureCode: "model_policy_exclusion",
     });
-    expect(await mail(both).readSms(sms!.id)).toEqual({
+    expect(await mail().readSms(sms!.id)).toEqual({
       status: "ready",
       sms: {
         id: sms!.id,
@@ -2272,11 +2243,13 @@ describe("web mail list with SMS", () => {
       now,
       timeZone: "Asia/Tokyo",
     });
-    expect(await mail().readSms(sms!.id)).toEqual({ status: "not_allowed" });
-    expect(await mail(both).readSms(`sms_${crypto.randomUUID()}`)).toEqual({
+    expect(await mail({ ...reader, scopes: ["mail:routing"] }).readSms(sms!.id)).toEqual({
+      status: "not_allowed",
+    });
+    expect(await mail().readSms(`sms_${crypto.randomUUID()}`)).toEqual({
       status: "not_found",
     });
-    expect(await mail(both).readSms("mail_synthetic")).toEqual({ status: "not_found" });
+    expect(await mail().readSms("mail_synthetic")).toEqual({ status: "not_found" });
   });
 });
 

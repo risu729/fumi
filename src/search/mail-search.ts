@@ -11,6 +11,7 @@ import { archiveFilterSql, parseSearchFilters, sentFilterSql } from "./query-par
 import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   inboundMessageId,
+  MAIL_SOURCE_SQL,
   type MailReadEnvironment,
   SENT_STATES,
   SENT_STATES_SQL,
@@ -318,7 +319,7 @@ export async function searchMail(
     ).first<{ snapshot: number; groups: number; sent: number }>())!;
   // The unary `+` on source_kind here and in archiveFilterSql keeps SQLite from reading
   // every source of the kind through the primary key instead of the page's own originals.
-  const clauses = ["s.rowid<=?", ...parsed.clauses];
+  const clauses = ["s.rowid<=?", MAIL_SOURCE_SQL, ...parsed.clauses];
   const values: (string | number)[] = [snapshots.snapshot, ...parsed.values];
   if (source !== "all") {
     clauses.push("+s.source_kind=?");

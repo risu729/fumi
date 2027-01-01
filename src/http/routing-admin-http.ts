@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { handleRoutingPolicy } from "./routing-policy-http.ts";
 import { routingRuntime } from "../routing/routing-runtime.ts";
@@ -92,7 +93,7 @@ export async function handleRoutingAdmin(
   if (action === "reconcile")
     return Response.json(await reconcileRoutingDispatch(env, routingRuntime(env)));
   const source = await env.MAIL_CATALOG.prepare(
-    "SELECT raw_key FROM archive_sources WHERE external_id=?",
+    `SELECT s.raw_key FROM archive_sources s WHERE s.external_id=? AND ${MAIL_SOURCE_SQL}`,
   )
     .bind(retry![1]!.slice(5))
     .first<{ raw_key: string }>();

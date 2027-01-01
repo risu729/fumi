@@ -1,4 +1,8 @@
-import { CURRENT_EXTRACTION_SQL, inboundMessageId } from "../shared/mail-record.ts";
+import {
+  CURRENT_EXTRACTION_SQL,
+  inboundMessageId,
+  MAIL_SOURCE_SQL,
+} from "../shared/mail-record.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { createDeadline } from "../shared/bounded-io.ts";
 import { CURRENT_IDENTITY_SQL } from "../catalog/mail-identity.ts";
@@ -149,8 +153,12 @@ export async function getMailHealth(
         counts: Object.fromEntries(fields.map((field) => [field, row[field]!])),
       };
     };
-    const catalogWindow = `WITH observed AS (SELECT rowid AS health_row,* FROM archive_sources ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
+    const window = (where: string) =>
+      `WITH observed AS (SELECT s.rowid AS health_row,s.* FROM archive_sources s ${where} ORDER BY s.rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
       sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT})`;
+    // The catalog section counts every source; the others judge work that only mail has.
+    const catalogWindow = window("");
+    const mailWindow = window(`WHERE ${MAIL_SOURCE_SQL}`);
     const windowCount =
       "COUNT(*) AS records,(SELECT COUNT(*) FROM observed)>" + CATALOG_LIMIT + " AS truncated";
     // One query lists the newest failed forwards and counts recovery over the same window.
@@ -167,7 +175,7 @@ export async function getMailHealth(
         rows = (
           await bounded(() =>
             env.MAIL_CATALOG.prepare(
-              `${catalogWindow}, headers AS (
+              `${mailWindow}, headers AS (
               SELECT s.health_row,s.external_id,s.received_at,s.forward_status,s.receipt_snapshot,
               ${KNOWN_RECEIPT_SQL} AS known_receipt,
               CASE WHEN ${CURRENT_EXTRACTION_SQL} AND json_valid(e.metadata_json)
@@ -288,7 +296,8 @@ export async function getMailHealth(
         COALESCE(SUM(receipt_state='missing'),0) AS current_receipt_missing,
         COALESCE(SUM(receipt_state='invalid'),0) AS current_receipt_invalid,
         COALESCE(SUM(source_kind='gmail'),0) AS gmail_sources,
-        COALESCE(SUM(source_kind='mailbox_export'),0) AS mailbox_export_sources FROM evidence`,
+        COALESCE(SUM(source_kind='mailbox_export'),0) AS mailbox_export_sources,
+        COALESCE(SUM(source_kind='sms'),0) AS sms_sources FROM evidence`,
         [
           "stored",
           "missing",
@@ -304,11 +313,12 @@ export async function getMailHealth(
           "current_receipt_invalid",
           "gmail_sources",
           "mailbox_export_sources",
+          "sms_sources",
         ],
       ),
       section(
         ["archive_sources", "mail_extractions"],
-        `${catalogWindow}, coverage AS (
+        `${mailWindow}, coverage AS (
         SELECT s.raw_state,s.raw_sha256,e.raw_sha256 AS extracted_sha,e.status FROM sample s LEFT JOIN mail_extractions e
         ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1')
         SELECT ${windowCount},COALESCE(SUM(status='complete' AND raw_state='present' AND extracted_sha=raw_sha256),0) AS current_complete,
@@ -340,7 +350,7 @@ export async function getMailHealth(
       // searched once, and the search stops at that second original.
       section(
         ["archive_sources", "mail_identity"],
-        `${catalogWindow}, identity AS (SELECT s.raw_key,s.raw_state,i.status,i.group_id,i.message_id_conflict,
+        `${mailWindow}, identity AS (SELECT s.raw_key,s.raw_state,i.status,i.group_id,i.message_id_conflict,
         s.raw_state='present' AND i.raw_sha256=s.raw_sha256 AS for_original,
         i.raw_key IS NULL AND s.raw_state='present' AND s.raw_sha256 IS NOT NULL AS queued FROM sample s
         LEFT JOIN mail_identity i ON i.raw_key=s.raw_key AND ${CURRENT_IDENTITY_SQL}),

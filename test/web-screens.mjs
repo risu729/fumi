@@ -42,9 +42,8 @@ const access = await syntheticAccess(
   {
     "user:synthetic": {
       // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
-      // sms:read shows SMS in the list, once the visit's last steps store one.
       // mail:state shows the Done, Keep and Back to To do buttons on a page.
-      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "mail:state", "sms:read"],
+      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "mail:state"],
       fromAddresses: ["owner@example.invalid"],
     },
   },

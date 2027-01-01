@@ -18,7 +18,11 @@ arrived on, from a private map of SIM indexes to numbers, because the phone does
 not report it ("do the linking to the numbers on the fumi side"). Amended at
 13:55 UTC: SMS go through the same routing rules, classifier and notification
 webhook as mail ("SMS the same way; treat it basically like mail"); see
-[routing dispatch](../routing-dispatch.md#sms). Amends
+[routing dispatch](../routing-dispatch.md#sms). Amended on 2026-12-31 at 19:34
+UTC: the scope `sms:read` is retired and `mail:read` reads SMS too (owner,
+recorded in [#787](https://github.com/risu729/fumi/issues/787); see
+[Reading](#decision) below), and SMS originals move into the source catalog
+beside mail (see [Storage](#decision)). Amends
 [ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/`
 the only path without Cloudflare Access.
 
@@ -97,8 +101,18 @@ Date: 2026-12-10
     `line_number`. The number is fixed per row at ingest, so a later map (a SIM
     swapped abroad) does not renumber older SMS. Numbers stay out of the
     repository and the code.
-- **Storage.** SMS never becomes mail and never enters the mail catalog or copy
-  groups.
+- **Storage (amended on 2026-12-31).** An SMS original is a row of
+  `archive_sources` with the source kind `sms`, the namespace `sms-v1` and the
+  uuid of its R2 prefix as external ID; `sms_messages` stays as its side table,
+  as `gmail_messages` is for Gmail. Keeping SMS out of the catalog had forced a
+  copy of `routing_classifications` for its foreign key alone. SMS still never
+  becomes mail: its original stays the signed JSON, mail reads and searches skip
+  it, and it joins no copy group. The move takes three releases
+  ([#787](https://github.com/risu729/fumi/issues/787)): admit the kind and guard
+  the mail queries, move the rows, drop the copied table. The first decision, of
+  which the R2 layout, the side table and the order stand:
+- **Storage (2026-12-10).** SMS never becomes mail and never enters the mail
+  catalog or copy groups.
   - R2: the raw signed body, byte for byte, at
     `sms/<YYYY-MM-DD>/<uuid>/raw.json` with a receipt beside it, matching the
     `ingest/<day>/<uuid>/` layout.
@@ -111,15 +125,21 @@ Date: 2026-12-10
     and answered 2xx, so the phone stops retrying. Bodies are never logged.
   - R2 objects without a D1 row are found by a reconcile or health check over
     `sms/`; the existing reconciler lists only `ingest/`.
-- **Reading.** A new scope `sms:read`, separate from `mail:read`, granted only
-  to principals that need codes. The release that knows the scope ships before
-  the grant is added. New MCP tools `search_sms` (since, sender, the owner's
-  line number, literal body match, newest first, bounded pages) and `read_sms`.
-  Their descriptions state that SMS text is untrusted data. `get_profile` shows
-  the last SMS receive time only to a caller with `sms:read`. Since 2026-12-11
-  the web client reads SMS too, for a sign-in granted `sms:read`, after the
-  owner asked to narrow its list to SMS (16:25 UTC); see
-  [web client](../web-client.md#sms).
+- **Reading (replaced on 2026-12-31).** `mail:read` reads SMS as it reads mail,
+  and `mail:routing` explains the routing of both. A separate scope protected
+  little: `mail:read` already shows the codes and sign-in links of mail, one
+  principal holds every grant, and the tools one client may use are set in the
+  MCP Portal. `MAIL_GRANTS` may still name `sms:read`, which grants nothing. The
+  first decision, of which the tools and their descriptions stand:
+- **Reading (2026-12-10).** A new scope `sms:read`, separate from `mail:read`,
+  granted only to principals that need codes. The release that knows the scope
+  ships before the grant is added. New MCP tools `search_sms` (since, sender,
+  the owner's line number, literal body match, newest first, bounded pages) and
+  `read_sms`. Their descriptions state that SMS text is untrusted data.
+  `get_profile` shows the last SMS receive time only to a caller with
+  `sms:read`. Since 2026-12-11 the web client reads SMS too, for a sign-in
+  granted `sms:read`, after the owner asked to narrow its list to SMS (16:25
+  UTC); see [web client](../web-client.md#sms).
 - **Notifications (amendment, 13:55 UTC).** Every stored SMS goes through the
   mail routing rules, classifier, gate, cutoff and destination. The router sees
   `from` = sender, `to` = the owner's line number, an empty subject and no
@@ -140,9 +160,10 @@ Date: 2026-12-10
   Japanese number stays on the owner's phone.
 - A second Access-bypassed path exists. A leaked signing key lets someone inject
   fake SMS but not read any; injected text reaches agents, so it can carry fake
-  codes, links or prompt injection. A compromised agent holding `sms:read` can
-  read live codes, which is why the scope is separate. Since every line is kept
-  (amendment, 13:20 UTC), that includes the local SIM's messages.
+  codes, links or prompt injection. A compromised agent holding `mail:read` can
+  read live codes, as it can those of mail (until 2026-12-31 only one holding
+  `sms:read` could). Since every line is kept (amendment, 13:20 UTC), that
+  includes the local SIM's messages.
 - The phone's local server opens an API on its Wi-Fi network; the owner sets a
   strong password and does not grant `SEND_SMS`, so the app cannot send SMS.
 - Retention follows the mail archive (kept) unless the owner decides otherwise

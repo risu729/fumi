@@ -4,8 +4,8 @@ Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31
 UTC). Implemented: the ingest path, storage and the reconcile below
 (`src/sms/sms-ingest.ts`, migrations `0030_sms_messages.sql` and
-`0031_sms_line_number.sql`), and the `sms:read` scope with `search_sms` and
-`read_sms` (`src/sms/sms-read.ts`). The production setup and its checks are
+`0031_sms_line_number.sql`), and `search_sms` and `read_sms`
+(`src/sms/sms-read.ts`). The production setup and its checks are
 under [Production](#production). Still open: adopting the Access bypass into
 Terraform once HCP Terraform is back. The work items are in
 [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
@@ -13,8 +13,8 @@ Terraform once HCP Terraform is back. The work items are in
 fumi receives every SMS that reaches the owner's phone, on any of its lines,
 from [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway)
 on the owner's phone and keeps it as its own record type, separate from mail.
-Agents read it over MCP with the `sms:read` scope. The web client shows it among
-the mail of its list, with a page for each SMS, to a sign-in with `sms:read`
+Agents read it over MCP with the `mail:read` scope, which reads mail too. The
+web client shows it among the mail of its list, with a page for each SMS
 ([web client](web-client.md#sms)).
 
 ## Choosing a relay for an existing number
@@ -67,7 +67,7 @@ flowchart LR
   App -->|signed POST /api/sms/ingest| Ingest[fumi Worker, Access bypassed for this path]
   Ingest --> Raw["R2 sms/&lt;day&gt;/&lt;uuid&gt;/raw.json"]
   Ingest --> Table[D1 sms_messages]
-  Table --> MCP[search_sms, read_sms behind sms:read]
+  Table --> MCP[search_sms, read_sms behind mail:read]
   Table --> Routing[rules, classifier, notification webhook, as for mail]
 ```
 
@@ -219,12 +219,12 @@ this repository.
 
 ## Reading
 
-`sms:read` is a scope of its own: no mail scope grants SMS, and `sms:read`
-grants no mail
-([agent mail API](agent-mail.md#authentication-and-sender-policy)). A principal
-with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`. Every line
-of the phone is kept, so `sms:read` reads the local SIM's messages as well as
-the Japanese line's.
+`mail:read` reads SMS as it reads mail
+([agent mail API](agent-mail.md#authentication-and-sender-policy)). Every line
+of the phone is kept, so it reads the local SIM's messages as well as the
+Japanese line's. Until 2027-01-01 SMS had a scope of its own, `sms:read`
+([ADR 0010](adr/0010-sms-from-the-owners-phone.md)). To let a client read mail
+but no SMS, turn `search_sms` and `read_sms` off for it in the MCP Portal.
 
 - `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since`
   (an ISO 8601 time; receive time at or after it), `sender` (exact, as the phone
@@ -240,22 +240,18 @@ the Japanese line's.
   ([agent mail API](agent-mail.md)), null while no routing job exists and when
   its record says nothing.
   The device ID and the R2 key are not returned.
-- `explain_routing` takes an `sms_` ID from a caller with both `mail:routing`
-  and `sms:read`, and returns the evidence behind that outcome: the deciding
+- `explain_routing` takes an `sms_` ID from a caller with `mail:routing`, and
+  returns the evidence behind that outcome: the deciding
   rule, owner or classifier answer, with the rule set it was decided under
   ([explanation](routing-shadow.md#reading-rules-and-their-usage-over-mcp)). The
   web client shows the same on the SMS's page
   ([handling](web-client.md#handling)). The owner asked on 2026-12-28 at 06:20
   UTC to see how rules were applied to an SMS as for mail.
 - `get_profile` adds `sms: {status, last_received_at, content_trust}` only for a
-  caller with `sms:read`.
+  caller with `mail:read`.
 - Pages walk backwards from the first page's newest row, so an SMS that arrives
   while paging is not on a later page. To wait for a new code, repeat the first
   page (with `since`).
-- Release order: deploy a version that knows `sms:read` before naming it in
-  `MAIL_GRANTS`, and while a grant names it, do not roll back to, or gradually
-  deploy beside, an older version: an older version rejects the whole secret, so
-  every principal gets no access.
 
 Both tool descriptions and every result say that SMS text is untrusted data: a
 message can carry fake codes, links or prompt injection, and an injected message
@@ -331,5 +327,5 @@ been notified to tayori end to end.
   unsigned request gets 401; `/api/smsX` and `/mcp` still get Access 401.
 - A real SMS appears in `search_sms` with one row after the phone's retries, on
   either line, with its `recipient` or `sim_number`.
-- A caller without `sms:read` gets no SMS from any tool, including
+- A caller without `mail:read` gets no SMS from any tool, including
   `get_profile`.

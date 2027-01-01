@@ -7,12 +7,14 @@ import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   CURRENT_EXTRACTION_SQL,
   inboundMessageId,
+  MAIL_SOURCE_SQL,
+  type MailSourceKind,
   type MailReadEnvironment,
 } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 export interface MailRow {
-  source_kind: "email_routing" | "gmail" | "mailbox_export";
+  source_kind: MailSourceKind;
   source_namespace: string;
   gmail_message_id: string | null;
   gmail_thread_id: string | null;
@@ -163,7 +165,7 @@ export function externalId(id: string) {
 // the external ID, so never pick an arbitrary source when corrupt data shares one.
 export async function sourceRow<T>(env: MailReadEnvironment, sql: string, id: string) {
   const rows = (
-    await env.MAIL_CATALOG.prepare(`${sql} WHERE s.external_id=? LIMIT 2`)
+    await env.MAIL_CATALOG.prepare(`${sql} WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`)
       .bind(externalId(id))
       .all<T>()
   ).results;

@@ -7,6 +7,7 @@
 import * as v from "valibot";
 import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 export interface MailStateEnvironment {
@@ -96,16 +97,13 @@ export async function stateStart(env: MailStateEnvironment): Promise<string | nu
 }
 
 /** A live original's or an SMS's raw key; imported mail has no state. */
-async function resolve(
-  env: MailStateEnvironment,
-  principal: MailPrincipal,
-  id: string,
-): Promise<Item> {
+async function resolve(env: MailStateEnvironment, id: string): Promise<Item> {
   if (MAIL_ID.test(id)) {
     const rows = (
       await db(env)
         .prepare(
-          "SELECT raw_key,source_kind,received_at FROM archive_sources WHERE external_id=? LIMIT 2",
+          `SELECT s.raw_key,s.source_kind,s.received_at FROM archive_sources s
+           WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`,
         )
         .bind(id.slice(5))
         .all<{ raw_key: string; source_kind: string; received_at: string | null }>()
@@ -117,8 +115,6 @@ async function resolve(
     return { rawKey: row.raw_key, kind: "mail", receivedAt: row.received_at ?? "" };
   }
   if (SMS_ID.test(id)) {
-    // Mail scopes grant no SMS (ADR 0010).
-    if (!hasScope(principal, "sms:read")) throw new MailReadError("forbidden");
     const row = await db(env)
       .prepare("SELECT raw_key,received_at FROM sms_messages WHERE sms_id=?")
       .bind(id)
@@ -191,7 +187,7 @@ async function setOne(
   start: string | null,
   now: () => number,
 ): Promise<SetResult> {
-  const item = await resolve(env, principal, id);
+  const item = await resolve(env, id);
   const row = await db(env)
     .prepare("SELECT state,changed_at,actor,note FROM mail_states WHERE raw_key=?")
     .bind(item.rawKey)

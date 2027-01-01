@@ -14,6 +14,18 @@ export interface MailReadEnvironment {
 export const CURRENT_EXTRACTION_SQL =
   "e.status='complete' AND s.raw_state='present' AND e.raw_sha256=s.raw_sha256";
 
+/** The `archive_sources` kinds that are mail. The catalog also holds `sms` (ADR 0010). */
+export const MAIL_SOURCE_KINDS = ["email_routing", "gmail", "mailbox_export"] as const;
+export type MailSourceKind = (typeof MAIL_SOURCE_KINDS)[number];
+
+/**
+ * An archive_sources row `s` is mail. Every query that serves, repairs or counts mail
+ * without naming one kind, or joining a table that only mail has, uses this: another
+ * kind has no MIME original, no extraction and no `mail_` ID. Unary + keeps the planner
+ * on the index the query is written for, not one that starts with source_kind.
+ */
+export const MAIL_SOURCE_SQL = `+s.source_kind IN (${MAIL_SOURCE_KINDS.map((kind) => `'${kind}'`).join(",")})`;
+
 export const inboundMessageId = (id: string) => `mail_${id}`;
 
 /** A public sent-record ID. Its suffix names an outbound operation. */

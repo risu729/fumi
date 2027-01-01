@@ -135,7 +135,7 @@ Decision:
 - An idempotency key belongs to the principal that used it: two principals may
   use the same key for different mail.
 - One revision of a draft is submitted once, whoever sends it and under whatever
-  key, unless the provider refused it. The D1 triggers of migration `0076` hold
+  key, unless the provider refused it. The D1 triggers of migration `0077` hold
   this also for two sends at the same moment.
 - Capabilities in a URL stay bound to their principal: an upload
   (`outbound_uploads`), a download (`attachment_downloads`) and a browser's push

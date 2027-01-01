@@ -8,7 +8,7 @@
 // (`routing_dispatch_jobs.spam`, migration 0054): no for spam, and no while routing has
 // not decided, since the decision may be spam; yes once a decision is stored without the
 // flag (0, or NULL on a decision made before the flag). It is one indexed read.
-import type { MailReadEnvironment } from "../shared/mail-record.ts";
+import { MAIL_SOURCE_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 
 /** A job for the current bytes of the archive source `alias` that decided without the
  * spam flag. Bound values: none. */
@@ -29,7 +29,7 @@ async function answer(env: MailReadEnvironment, mailId: string, condition: strin
   if (!/^mail_[a-zA-Z0-9-]{1,128}$/.test(mailId)) return false;
   const rows = (
     await env.MAIL_CATALOG.prepare(
-      `SELECT ${condition} AS answer FROM archive_sources s WHERE s.external_id=? LIMIT 2`,
+      `SELECT ${condition} AS answer FROM archive_sources s WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`,
     )
       .bind(mailId.slice(5))
       .all<{ answer: number }>()

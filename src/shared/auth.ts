@@ -22,8 +22,11 @@ const address = v.pipe(
   v.maxLength(254),
   v.regex(/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/),
 );
-// Deprecated `mail:events` stays accepted (and stripped) until removed from production MAIL_GRANTS (#790).
-const acceptedScopes = [...MAIL_SCOPES, "mail:events"] as const;
+// Retired scopes grant nothing. They stay accepted, and are stripped, until they are removed
+// from production MAIL_GRANTS, because an unknown scope fails every grant: `mail:events`
+// (#790), and `sms:read`, whose SMS `mail:read` reads now (#787).
+const RETIRED_SCOPES: readonly string[] = ["mail:events", "sms:read"];
+const acceptedScopes = [...MAIL_SCOPES, ...RETIRED_SCOPES];
 const grantsSchema = v.record(
   // oxlint-disable-next-line no-control-regex -- Reject control characters in configured identity keys.
   v.pipe(v.string(), v.regex(/^(user|service):[^\s\x00-\x1f]{1,256}$/)),
@@ -64,7 +67,7 @@ function parseGrants(serialized: string): ReadonlyMap<string, MailPrincipal> | n
     }
     const grants = new Map<string, MailPrincipal>();
     for (const [id, grant] of Object.entries(parsed.output)) {
-      const scopes = Object.freeze(grant.scopes.filter((scope) => scope !== "mail:events"));
+      const scopes = Object.freeze(grant.scopes.filter((scope) => !RETIRED_SCOPES.includes(scope)));
       const fromAddresses = Object.freeze([...grant.fromAddresses]);
       const principal: MailPrincipal = Object.freeze({
         id,

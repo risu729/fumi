@@ -10,7 +10,7 @@ import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
 // The web client's To do list, row marks and Done/Keep/Reopen buttons
 // (docs/mail-state.md#the-web-client).
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
-const owner: MailPrincipal = { ...reader, scopes: ["mail:read", "mail:state", "sms:read"] };
+const owner: MailPrincipal = { ...reader, scopes: ["mail:read", "mail:state"] };
 const now = Date.parse("2026-12-20T07:00:00.000Z");
 const mail = (principal = owner) => webMail(env, principal, "Asia/Tokyo", () => now);
 const rows = (result: MailListResult) => {
@@ -156,11 +156,10 @@ describe("web mail state", () => {
       value: "kept",
       canChange: false,
     });
-    // The SMS page's buttons need mail:read too, as setting a state does.
+    // An SMS's page is as a mail's.
     const [sms] = await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-19T05:00:00.000Z" }]);
     await setMailStates(env, owner, { ids: [sms!.id], state: "done", actor: "synthetic" });
-    const smsOnly = { ...owner, scopes: ["sms:read", "mail:state"] };
-    expect(smsPage(await mail(smsOnly).readSms(sms!.id))).toMatchObject({
+    expect(smsPage(await mail(reader).readSms(sms!.id))).toMatchObject({
       value: "done",
       canChange: false,
     });
@@ -230,10 +229,9 @@ describe("web mail state", () => {
     expect(await mail().setState("sent_x", "done", "new", null)).toEqual({
       status: "not_found",
     });
-    // An SMS also needs sms:read.
+    // An SMS is set as a mail is.
     const [sms] = await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-19T05:00:00.000Z" }]);
-    const noSms = { ...owner, scopes: ["mail:read", "mail:state"] };
-    expect(await mail(noSms).setState(sms!.id, "done", "new", null)).toEqual({
+    expect(await mail(reader).setState(sms!.id, "done", "new", null)).toEqual({
       status: "not_allowed",
     });
     expect(await mail().setState(sms!.id, "done", "new", null)).toEqual({

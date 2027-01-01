@@ -20,7 +20,7 @@ const base = "https://fumi.example.invalid";
 const context = () => env as unknown as McpEnvironment;
 const reader: MailPrincipal = {
   id: "user:synthetic-reader",
-  scopes: ["mail:read", "mail:state", "sms:read"],
+  scopes: ["mail:read", "mail:state"],
   fromAddresses: [],
 };
 const id = (n: number) => `00000000-0000-4000-8000-00000000b${String(n).padStart(3, "0")}`;

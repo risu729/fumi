@@ -83,7 +83,8 @@ Date: 2026-12-11
   Time Travel and anyone with D1 API access can read them, as with the search
   chunks.
 - No new reader: `mail:read` already returns the same bodies, HTML included, to
-  the browser and the AI clients that share the principal. SMS need `sms:read`.
+  the browser and the AI clients that share the principal. SMS need `sms:read`
+  (`mail:read` since 2026-12-31, [ADR 0010](0010-sms-from-the-owners-phone.md)).
 - Nothing new goes to Anthropic, the routing webhooks, owners, logs or Workflow
   step state: the step writes D1 and returns only its status. Push payloads are
   encrypted to the device (RFC 8291). On the lock screen the code is visible

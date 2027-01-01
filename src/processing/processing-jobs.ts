@@ -1,5 +1,6 @@
 import { NonRetryableError } from "cloudflare:workflows";
 import { archiveCandidate } from "../catalog/archive-key.ts";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 
 export const PIPELINE_VERSION = "mime-v1";
@@ -437,7 +438,7 @@ export async function repairProcessing(
   const missing = await session
     .prepare(`SELECT s.raw_key FROM archive_sources s
     LEFT JOIN processing_jobs j ON j.raw_key = s.raw_key AND j.pipeline_version = ?
-    WHERE j.raw_key IS NULL AND s.rowid > ? AND s.rowid <= ? ORDER BY s.rowid LIMIT ?`)
+    WHERE j.raw_key IS NULL AND ${MAIL_SOURCE_SQL} AND s.rowid > ? AND s.rowid <= ? ORDER BY s.rowid LIMIT ?`)
     .bind(PIPELINE_VERSION, window.after, window.through, PROCESSING_REPAIR_LIMIT)
     .all<{ raw_key: string }>();
   for (const source of missing.results) {

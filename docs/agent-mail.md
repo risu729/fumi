@@ -67,31 +67,32 @@ Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An
 unlisted principal has no access. Grants contain `scopes`, `fromAddresses` and
 optional `fromDomains`; every field is validated. The scopes are `mail:read`,
 `mail:draft`, `mail:send`, `mail:import`, `mail:routing`, `mail:routing:write`,
-`mail:state` ([mail state](mail-state.md#changing-it)) and `sms:read`.
-(`mail:events` is deprecated and stripped if still present in `MAIL_GRANTS`;
-[#790](https://github.com/risu729/fumi/issues/790).) `mail:import` grants the
-operator archive-repair and processing-retry routes
-(`/api/admin/archive/*`). `mail:routing` is the operator scope
-for the `/api/admin/routing/*` routes, including activation, and the routing
-rule read tools below; it grants no mail read or send. Without it, `mail:read`
-still shows the [outcome of each live mail](web-client.md#outcome) in the web
-client's list: whether it was notified, the deciding rule's label or ID or the
-classifier's reason code, the category and the owner plugin's ID, but no rule's
-expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
-`read_email`, `batch_read_email` and `read_email_thread` tools return the same
-outcome as `routing_outcome` to any `mail:read` principal, service principals
-included (2026-12-11, with the owner's ask that the MCP read show what the mail
-page shows). The live rule change tools need `mail:routing:write` in addition to
-`mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
-only the [SMS](sms.md) tools and the last SMS time in `get_profile`. Since
-2026-12-28 `read_sms` returns the SMS's `routing_outcome` with it, the same
-summary `mail:read` gets of a mail. No mail scope grants SMS, and `sms:read`
-grants no mail. `mail:state` adds `set_mail_state` to `mail:read`
-([mail state](mail-state.md)); setting an SMS's state also needs `sms:read`.
-Deploy a release that knows a new scope before adding it to `MAIL_GRANTS`: the
-whole secret is validated at once, so a scope the running code does not know
-makes every principal's grant fail. A domain grant permits any local part at
-that exact domain, without permitting its subdomains or unrelated addresses. The
+and `mail:state` ([mail state](mail-state.md#changing-it)).
+(`mail:events` and `sms:read` are retired: they grant nothing, and are stripped
+if still present in `MAIL_GRANTS`;
+[#790](https://github.com/risu729/fumi/issues/790),
+[#787](https://github.com/risu729/fumi/issues/787).) `mail:import` grants the
+operator archive-repair and processing-retry routes (`/api/admin/archive/*`).
+`mail:routing` is the operator scope for the `/api/admin/routing/*` routes,
+including activation, and the routing rule read tools below; it grants no mail
+read or send. Without it, `mail:read` still shows the
+[outcome of each live mail](web-client.md#outcome) in the web client's list:
+whether it was notified, the deciding rule's label or ID or the classifier's
+reason code, the category and the owner plugin's ID, but no rule's expression
+and no policy text (owner, 2026-12-09 16:44 UTC). The MCP `read_email`,
+`batch_read_email` and `read_email_thread` tools return the same outcome as
+`routing_outcome` to any `mail:read` principal, service principals included
+(2026-12-11, with the owner's ask that the MCP read show what the mail page
+shows). The live rule change tools need `mail:routing:write` in addition to
+`mail:routing`; `mail:routing:write` alone grants nothing. `mail:read` also
+reads the [SMS](sms.md) of the owner's phone, with the last SMS time in
+`get_profile`. Since 2026-12-28 `read_sms` returns the SMS's `routing_outcome`
+with it, the same summary as for a mail. `mail:state` adds `set_mail_state` to
+`mail:read` ([mail state](mail-state.md)), for mail and SMS alike. Deploy a
+release that knows a new scope before adding it to `MAIL_GRANTS`: the whole
+secret is validated at once, so a scope the running code does not know makes
+every principal's grant fail. A domain grant permits any local part at that
+exact domain, without permitting its subdomains or unrelated addresses. The
 provider must also have verified the sending domain.
 
 This is one owner's mailbox: `mail:read` permits all inbound and sent records,
@@ -125,7 +126,7 @@ an archive CC/BCC.
 
 | Tools | Contract |
 | --- | --- |
-| `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `sms:read`, `sms.last_received_at` |
+| `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `mail:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
@@ -141,11 +142,11 @@ an archive CC/BCC.
 | `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the caller's [scheduled sends](#scheduled-sends) |
 | `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
-| `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence (an `sms_` ID also needs `sms:read`) ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
+| `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing` and `mail:routing:write`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
 | `get_routing_policy`, `update_routing_policy`, `rollback_routing_policy` | `mail:routing` to read; with `mail:routing:write`, change the live classifier policy as a new policy with `expected_policy_id` ([changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp)) |
-| `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters; `read_sms` carries `routing_outcome` as `read_email` does ([SMS](sms.md#reading)) |
-| `set_mail_state` | `mail:read` and `mail:state` (an `sms_` ID also `sms:read`): set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
+| `search_sms`, `read_sms` | `mail:read`: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters; `read_sms` carries `routing_outcome` as `read_email` does ([SMS](sms.md#reading)) |
+| `set_mail_state` | `mail:read` and `mail:state`: set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON
 Schema. Results include structured data and machine-readable error codes. Mail,
@@ -213,8 +214,8 @@ its `filters` accept `in:sent` and `in:inbox`
 A caller can get a JSON-RPC error even over HTTP 200. Check the current
 connection's `tools/list` and `get_profile` before relying on an earlier list.
 A portal may prefix `search_sms` as `fumi_search_sms`. The name on the direct
-connection to fumi is `search_sms`. It requires `sms:read`. Mail search can
-work without that scope.
+connection to fumi is `search_sms`. It requires `mail:read`, as mail search
+does.
 
 - JSON-RPC `-32602` with `error.data.code: "tool_unavailable"` means fumi
   did not list that name for this connection. An unknown name and a tool
@@ -237,7 +238,8 @@ On 2026-12-21 the
 [reported searches](https://github.com/risu729/fumi/issues/488) with `{}`,
 `{"state":"new"}` and `{"state":"kept"}` succeeded through the portal. A
 synthetic mail-only connection reproduced an RPC rejection for all three while
-mail search worked. A connection with `sms:read` succeeded. The original
+mail search worked. A connection with `sms:read`, the scope SMS needed then,
+succeeded. The original
 caller's generic message omitted the RPC code. Neither the original grant nor
 the point of rejection can be inferred from that message.
 
@@ -328,7 +330,7 @@ or `{ searched: false }` when the filters exclude sent mail.
 
 Migration `0021` adds nullable `subject` and `attachment_count` columns to
 `outbound_operations`, an index of the sends by time (rebuilt without the
-principal in `0076`), and a partial index of unprojected rows. The subject and
+principal in `0077`), and a partial index of unprojected rows. The subject and
 attachment count were only in each operation's R2 `input.json`; recipients and
 the sender were already in D1. The Worker writes both columns with each new
 operation. Rows stored before the migration, or by the running Worker while the
@@ -868,7 +870,7 @@ For example, after reviewing revision 3, a `send_draft` call could use
 - The reviewed envelope, including reply headers, quotes and attachment
   hashes, is frozen. Editing a draft automatically cancels its pending send.
   The same revision cannot be submitted or scheduled again under another key or
-  by another principal (`draft_conflict`; migrations 0067 and 0076), unless the
+  by another principal (`draft_conflict`; migrations 0067 and 0077), unless the
   provider refused it (`rejected`). A fresh approved revision can be scheduled
   with a new key.
 - A scheduled reply requires an observable [conversation](#conversation).
