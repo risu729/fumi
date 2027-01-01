@@ -14,7 +14,7 @@ import { readMail, searchMail } from "../src/mail/mail-read.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { canonicalReceipt, parseReceipt } from "../src/catalog/receipt-schema.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import type { Receipt } from "../src/index.ts";
+import type { Receipt } from "../src/ingress/email.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
 
 // FORWARD_TO is synthetic-forward@gmail.com in vitest.config.ts.

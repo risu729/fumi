@@ -203,3 +203,20 @@ export function formatSafeError(prefix: string, summary: SafeErrorSummary): stri
   if (summary.httpStatus !== undefined) parts.push(`HTTP ${summary.httpStatus}`);
   return `${prefix} (${parts.join(", ")})`;
 }
+
+/** The error log of one failed stage of the Worker's event handlers. */
+export function logStageError(
+  event: string,
+  status: "deferred" | "failed" | "not_accepted",
+  error: unknown,
+  extra?: Record<string, string>,
+): void {
+  console.error(
+    JSON.stringify({
+      event,
+      status,
+      ...(extra ?? {}),
+      ...safeErrorSummary(error),
+    }),
+  );
+}
