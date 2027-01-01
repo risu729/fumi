@@ -439,12 +439,11 @@ removed with the R2 readers afterwards.
   `retire`, `rollback`, `settings` or `manifest`), `rule_id`, `rolled_back_to`,
   `enabled`, `generation`, `fallback`, `notify_received_after` and the
   destination as columns (`destination_id`, `destination_kind`,
-  `destination_url`, `destination_auth_ref`, `destination_timeout_ms`). The
-  columns `destination_service_ref`, `destination_offer_url` and
-  `destination_status_url` and the table `routing_destination_fields` belonged
-  to the destination adapters retired in
-  [#799](https://github.com/risu729/fumi/issues/799); nothing reads or writes
-  them.
+  `destination_url`, `destination_auth_ref`, `destination_timeout_ms`).
+  The columns and the table of the destination adapters retired in
+  [#799](https://github.com/risu729/fumi/issues/799) were dropped by migration
+  0082, so a rollback cannot go past
+  [#862](https://github.com/risu729/fumi/pull/862).
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
   `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`,
   `label`, `push` (migration 0047), `spam` (migration 0054), `expires_at`
