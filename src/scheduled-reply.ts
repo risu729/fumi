@@ -4,20 +4,12 @@
  * change the frozen message. Only mail observed and indexed by fumi counts.
  */
 import { CONVERSATION_LIMITS, discoverConversation } from "./mail-conversation.ts";
-import {
-  CURRENT_EXTRACTION_SQL,
-  HEADER_MESSAGE_ID,
-  SENT_ID,
-  SENT_STATES_SQL,
-} from "./mail-read.ts";
+import { HEADER_MESSAGE_ID } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, SENT_ID, SENT_STATES_SQL } from "./mail-record.ts";
 import { messageIds, replyLinkIds, REPLY_LINK_VERSION } from "./mail-reply-links.ts";
-import {
-  digest,
-  OutboundError,
-  sentInput,
-  type NormalizedMail,
-  type OutboundContext,
-} from "./outbound.ts";
+import { sentInput, type NormalizedMail, type OutboundContext } from "./outbound.ts";
+import { sha256Hex } from "./sha256.ts";
+import { OutboundError } from "./outbound-error.ts";
 import type { MailPrincipal } from "./principal.ts";
 
 interface Mail {
@@ -125,7 +117,7 @@ export async function scheduledReply(
   // two cron runs or two scheduled replies cannot both pass a stale conversation
   // read: the first submission's parent is indexed in its claim batch.
   const ids = JSON.stringify([...known].sort());
-  const hash = await digest(JSON.stringify({ ids, mails, sends, gmail }));
+  const hash = await sha256Hex(JSON.stringify({ ids, mails, sends, gmail }));
   const sql = `
     NOT EXISTS (
       SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (

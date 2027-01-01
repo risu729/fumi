@@ -13,13 +13,11 @@ import {
   conversationAnchor,
   conversationMail,
   HEADER_MESSAGE_ID,
-  MailReadError,
-  type MailReadEnvironment,
   readMailRows,
-  SENT_ID,
-  SENT_STATES_SQL,
   SENT_TIME_SQL,
 } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
+import { type MailReadEnvironment, SENT_ID, SENT_STATES_SQL } from "./mail-record.ts";
 import { messageIds, replyLinkIds } from "./mail-reply-links.ts";
 import type { MailPrincipal } from "./principal.ts";
 

@@ -11,7 +11,6 @@ import { hasScope, type MailPrincipal } from "./principal.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
   MAX_SEARCH_FILTERS,
-  MailReadError,
   linkIndex,
   listPendingDownloads,
   readMail,
@@ -23,8 +22,9 @@ import {
   ruleLabelReader,
   type RuleLabels,
   searchMail,
-  SENT_ID,
 } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
+import { SENT_ID } from "./mail-record.ts";
 import { conversationSummary } from "./mail-conversation.ts";
 import {
   createDraft,
@@ -43,9 +43,9 @@ import {
   bindArchivedAttachment,
   INLINE_ATTACHMENT_BASE64_CHARACTERS,
   OUTBOUND_LIMITS,
-  OutboundError,
   type OutboundContext,
 } from "./outbound.ts";
+import { OutboundError } from "./outbound-error.ts";
 import { scheduleSend, listScheduledSends, cancelScheduledSend } from "./outbound-schedule.ts";
 import { searchMailContent } from "./content-search.ts";
 import { getMailHealth } from "./mail-health.ts";

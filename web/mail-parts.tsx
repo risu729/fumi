@@ -13,7 +13,8 @@ import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import UserCheck from "lucide-react/icons/user-check";
 import { type ComponentType, type MouseEvent, useEffect, useRef, useState } from "react";
-import type { MailListRow, MailOutcome } from "../src/web-context.ts";
+import type { MailListRow } from "../src/web-context.ts";
+import type { MailOutcome } from "../src/mail-facts.ts";
 import { phase, span, useNow } from "./expiry.ts";
 import { useShortcuts } from "./shortcuts.ts";
 

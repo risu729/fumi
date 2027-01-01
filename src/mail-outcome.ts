@@ -2,9 +2,31 @@
 // read_email and read_sms tools say it (docs/web-client.md, "Outcome"): one summary of the
 // dispatch's record, safe for `mail:read` and `sms:read` because it holds no match
 // expression.
-import type { RoutingRecord } from "./mail-read.ts";
 import { jobOutcome, NOTE_IGNORE_PREFIX } from "./routing-outcome.ts";
-import type { MailOutcome } from "./web-context.ts";
+import type { MailOutcome } from "./mail-facts.ts";
+
+/**
+ * What the routing dispatch recorded for an original: its job, its notification's lane
+ * and the owner plugin that took it.
+ */
+export interface RoutingRecord {
+  /** The job: `waiting`, `complete`, `ignored`, `held` or `dead`, and why. */
+  state: string;
+  job_failure_code: string | null;
+  /** The static rule that ended the routing without a notification, when one did. */
+  job_rule_id: string | null;
+  /** ADR 0017's outcome of the job; null on jobs written before it (`jobOutcome`). */
+  job_outcome: string | null;
+  /** The spam flag of the decision (ADR 0021 decision 4): 1, 0, or null. */
+  job_spam: number | null;
+  /** The notification's lane, the rule that sent it and its payload's classification. */
+  action_state: string | null;
+  action_rule_id: string | null;
+  action_category: string | null;
+  action_evidence: string | null;
+  /** The owner plugin whose lane is `handled`. */
+  owner: string | null;
+}
 
 // Codes and IDs are fumi's own symbols, but the category and the evidence code pass
 // through the classifier's answer: anything that is not such a symbol reads as missing.

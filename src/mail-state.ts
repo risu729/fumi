@@ -6,7 +6,7 @@
 // because every Portal client shares one principal.
 import * as v from "valibot";
 import { IDENTITY_VERSION } from "./mail-identity.ts";
-import { MailReadError } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 
 export interface MailStateEnvironment {

@@ -1,16 +1,14 @@
 /** Send at or after the approved time (ADR 0025). No session or provider
  * credential is stored. The scheduled handler resolves the current grant. */
 import { resolveGrant } from "./auth.ts";
-import { MailReadError } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
 import {
   authorizedSender,
   claimOperation,
   deliverClaimed,
-  digest,
   freezeScheduledMail,
   getDraft,
   getSendStatus,
-  OutboundError,
   pageCursor,
   pageLimit,
   pageState,
@@ -20,11 +18,12 @@ import {
   sentEnvelope,
   sentInput,
   validateSendKey,
-  withOutboundErrors,
   type NormalizedMail,
   type OutboundContext,
   type ScheduledStatus,
 } from "./outbound.ts";
+import { sha256Hex } from "./sha256.ts";
+import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import type { MailPrincipal } from "./principal.ts";
 import { scheduledReply } from "./scheduled-reply.ts";
 
@@ -91,7 +90,7 @@ async function requestHash(request: Request, when: When) {
   const input = "draft" in request ? { draft: request.draft } : { mail: request.mail };
   // Object property order and equivalent UTC offsets carry no intent. Array
   // order, the exact draft revision, and every authored field do.
-  return digest(
+  return sha256Hex(
     JSON.stringify({ version: "scheduled-request-v1", ...when, ...input }, (_key, value: unknown) =>
       value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(
@@ -180,7 +179,7 @@ async function reserve(
     draft: draft ?? null,
     forward_message_id: forward ?? null,
   });
-  const inputHash = await digest(json);
+  const inputHash = await sha256Hex(json);
   const operation = `send_${crypto.randomUUID()}`;
   const inputKey = `outbound/sent/${operation}/input.json`;
   // Only the schedule knows this private key until dispatch creates a Sent row.

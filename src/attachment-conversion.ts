@@ -1,4 +1,4 @@
-import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-record.ts";
 import * as v from "valibot";
 import {
   CONVERSION_LIMITS,

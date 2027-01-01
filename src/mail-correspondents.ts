@@ -7,7 +7,7 @@
  * Header values are untrusted claims by the sender. A row only says what a mail named; it
  * never grants access or proves who sent it. The browser shows them as text.
  */
-import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
 import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
 
 interface CorrespondentEnvironment {

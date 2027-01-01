@@ -5,7 +5,7 @@ import {
   type PushSaveResult,
   type PushSubscriptionInput,
   type WebPush,
-} from "../src/web-context.ts";
+} from "../src/push-types.ts";
 
 export interface Subscribed extends PushSubscriptionInput {
   unsubscribe(): Promise<unknown>;

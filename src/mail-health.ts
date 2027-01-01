@@ -1,4 +1,5 @@
-import { CURRENT_EXTRACTION_SQL, inboundMessageId, MailReadError } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, inboundMessageId } from "./mail-record.ts";
+import { MailReadError } from "./mail-read-error.ts";
 import { createDeadline } from "./bounded-io.ts";
 import { CURRENT_IDENTITY_SQL } from "./mail-identity.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";

@@ -3,9 +3,9 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 import * as v from "valibot";
 import { apiOrigin } from "./auth.ts";
-import { controlFree, truncateBytes } from "./outbound-compose.ts";
+import { controlFree, truncateBytes } from "./plain-text.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import { sha256Hex } from "./search-text.ts";
+import { sha256Hex } from "./sha256.ts";
 import {
   WEB_PUSH_DEVICES,
   type PushDevice,
@@ -13,7 +13,7 @@ import {
   type PushSaveResult,
   type PushState,
   type WebPush,
-} from "./web-context.ts";
+} from "./push-types.ts";
 
 declare global {
   namespace Cloudflare {

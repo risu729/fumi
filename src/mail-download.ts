@@ -1,7 +1,7 @@
 // Attachment downloads for the web client (ADR 0013): the bytes of one part of a mail,
 // always saved as a file, never shown by the browser.
 import { HttpError } from "./auth.ts";
-import { truncateBytes } from "./outbound-compose.ts";
+import { truncateBytes } from "./plain-text.ts";
 
 /** `/api/web/mail/mail_<id>/attachment/<index>`: one attachment, by its part index. */
 export const MAIL_ATTACHMENT_ROUTE =

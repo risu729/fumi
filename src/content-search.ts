@@ -1,10 +1,7 @@
 import { NonRetryableError } from "cloudflare:workflows";
-import {
-  CURRENT_EXTRACTION_SQL,
-  MailReadError,
-  parseContentSearch,
-  type MailReadEnvironment,
-} from "./mail-read.ts";
+import { parseContentSearch } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-record.ts";
+import { MailReadError } from "./mail-read-error.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { pairBoundary, truncateCodeUnits } from "./utf16.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";

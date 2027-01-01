@@ -1,7 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import Trash2 from "lucide-react/icons/trash-2";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { PushDevice, PushState } from "../src/web-context.ts";
+import type { PushDevice, PushState } from "../src/push-types.ts";
 import { say } from "./notice.tsx";
 import { useOwnZone } from "./own-zone.ts";
 import { deviceName, onPushChange, thisDevice, turnOff, turnOn } from "./push-device.ts";
