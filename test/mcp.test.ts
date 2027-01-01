@@ -902,16 +902,16 @@ describe("official MCP HTTP transport", () => {
         );
       const id = `sent_${String(sent["operation_id"])}`;
       expect((await get("owner", id)).status).toBe(200);
-      // Another principal's record, a missing record and a caller without mail:read
+      expect((await get("other", id)).status).toBe(200);
+      // A missing record and a caller without mail:read
       // are all unavailable downloads, like inbound mail, never 500 internal_error.
       const refused = await Promise.all([
-        get("other", id),
         get("owner", "sent_send_synthetic-missing"),
         get("sender", id),
       ]);
-      expect(refused.map((response) => response.status)).toEqual([404, 404, 404]);
+      expect(refused.map((response) => response.status)).toEqual([404, 404]);
       expect(await Promise.all(refused.map(async (response) => response.json()))).toEqual(
-        Array.from({ length: 3 }, () => ({ error: { code: "mail_unavailable" } })),
+        Array.from({ length: 2 }, () => ({ error: { code: "mail_unavailable" } })),
       );
     } finally {
       fetchSpy.mockRestore();

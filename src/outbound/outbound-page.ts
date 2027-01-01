@@ -1,4 +1,4 @@
-// Pages over a principal's own rows, in the order they were written.
+// Pages over the mailbox's outgoing rows, in the order they were written.
 import { db, fail, type OutboundContext } from "./outbound-input.ts";
 
 export function pageLimit(limit = 20): number {
@@ -9,13 +9,11 @@ export function pageLimit(limit = 20): number {
 export async function pageState(
   ctx: OutboundContext,
   table: "outbound_drafts" | "outbound_operations" | "outbound_schedules",
-  owner: string,
   cursor: string | undefined,
 ) {
   if (cursor === undefined) {
     const snapshot = await db(ctx)
-      .prepare(`SELECT coalesce(max(rowid),0) FROM ${table} WHERE principal_id = ?`)
-      .bind(owner)
+      .prepare(`SELECT coalesce(max(rowid),0) FROM ${table}`)
       .first<number>("coalesce(max(rowid),0)");
     return { snapshot: snapshot ?? 0, after: 0 };
   }

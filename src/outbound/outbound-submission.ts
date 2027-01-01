@@ -72,9 +72,7 @@ async function getSendStatusImpl(
   // One batch is one snapshot: an event projected between two separate reads
   // could pair an unknown submission with a delivered recipient.
   const [operations, recipients, schedules] = await session.batch([
-    session
-      .prepare("SELECT * FROM outbound_operations WHERE operation_id = ? AND principal_id = ?")
-      .bind(operationId, principal.id),
+    session.prepare("SELECT * FROM outbound_operations WHERE operation_id = ?").bind(operationId),
     session
       .prepare(
         "SELECT address, kind, state, event_timestamp FROM outbound_recipients WHERE operation_id = ? ORDER BY kind, address",
@@ -82,9 +80,9 @@ async function getSendStatusImpl(
       .bind(operationId),
     session
       .prepare(
-        "SELECT operation_id,state,send_at,draft_id,draft_revision,failure_code,created_at,updated_at FROM outbound_schedules WHERE operation_id=? AND principal_id=? AND state<>'dispatched'",
+        "SELECT operation_id,state,send_at,draft_id,draft_revision,failure_code,created_at,updated_at FROM outbound_schedules WHERE operation_id=? AND state<>'dispatched'",
       )
-      .bind(operationId, principal.id),
+      .bind(operationId),
   ]);
   const operation = operations?.results[0] as Operation | undefined;
   const schedule = schedules?.results[0] as ScheduledStatus | undefined;
@@ -133,7 +131,7 @@ async function sendDraftImpl(
   idempotencyKey: string,
 ) {
   scope(principal, "mail:send");
-  const draft = await loadDraft(ctx, principal, draftId);
+  const draft = await loadDraft(ctx, draftId);
   if (draft.revision !== expectedRevision) fail("draft_conflict");
   const { forward, rest } = await forwarded(ctx, principal, draft.input);
   return submit(
@@ -237,7 +235,7 @@ export function prepareOperation(
 ) {
   const { operationId, key, hash, requestHash, inputKey, receiptKey, draft, now } = details;
   const draftFence = draft
-    ? " AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id = ? AND principal_id = ? AND revision = ?)"
+    ? " AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id = ? AND revision = ?)"
     : "";
   return [
     session
@@ -262,7 +260,7 @@ export function prepareOperation(
         input.payload.attachments.length,
         replyParent(input),
         ...(guard?.bindings ?? []),
-        ...(draft ? [draft.id, principalId, draft.revision] : []),
+        ...(draft ? [draft.id, draft.revision] : []),
       ),
     ...(["to", "cc", "bcc"] as const).flatMap((kind) =>
       input[kind].map((recipient) =>
@@ -285,7 +283,6 @@ export async function freezeScheduledMail(
   const { forward, rest } = await forwarded(ctx, principal, value, true);
   const input = await compose(
     ctx,
-    principal,
     await normalize(ctx, principal, rest, {
       currentParent: true,
       forward: forward !== undefined,
@@ -389,7 +386,7 @@ async function submit(
   } else {
     await checkReservation(session, principal.id, key);
     // The archived input is the composed message, so the sent record matches what was submitted.
-    input = await compose(ctx, principal, authored, forward);
+    input = await compose(ctx, authored, forward);
     json = JSON.stringify({
       version: "outbound-v1",
       input,
@@ -463,14 +460,13 @@ export function claimOperation(session: D1DatabaseSession, operationId: string) 
 export async function rejectExpiredClaim(
   session: D1DatabaseSession,
   operationId: string,
-  principalId: string,
   now: number,
 ) {
   await session.batch([
     session
       .prepare(`UPDATE outbound_operations SET state='rejected',failure_code='schedule_expired',updated_at=?
-      WHERE operation_id=? AND principal_id=? AND state='submitting' AND provider_message_id IS NULL`)
-      .bind(now, operationId, principalId),
+      WHERE operation_id=? AND state='submitting' AND provider_message_id IS NULL`)
+      .bind(now, operationId),
     session
       .prepare(`DELETE FROM outbound_recipients WHERE operation_id=? AND EXISTS (
       SELECT 1 FROM outbound_operations WHERE operation_id=? AND failure_code='schedule_expired')`)

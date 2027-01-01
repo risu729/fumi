@@ -1,4 +1,5 @@
-// A principal's outgoing attachments: uploaded, or copied from archived mail.
+// Outgoing attachments: uploaded, or copied from archived mail. `principal_id` records who
+// stored one; any draft or send of the mailbox can name it (ADR 0008).
 import { DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -35,7 +36,7 @@ export function archivedAttachmentName(original: {
   };
 }
 
-/** Store immutable bytes as this principal's outgoing attachment. */
+/** Store immutable bytes as an outgoing attachment. */
 async function stageAttachment(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -122,7 +123,7 @@ async function uploadFileImpl(
   return stageAttachment(ctx, principal, file.bytes, sha256, filename, contentType);
 }
 
-/** Grant an immutable extracted original attachment to this principal. */
+/** Copy an immutable extracted original into the outgoing attachments. */
 async function bindArchivedAttachmentImpl(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -192,7 +193,7 @@ async function bindArchivedAttachmentImpl(
 }
 
 /** The files of a composed message, for a draft that sends them again. The ones it took from
- * another mail are not this principal's to name, so they are stored anew, checked. */
+ * another mail are not outgoing attachments yet, so they are stored anew, checked. */
 async function ownFilesImpl(
   ctx: OutboundContext,
   principal: MailPrincipal,

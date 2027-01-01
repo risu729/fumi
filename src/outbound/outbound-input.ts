@@ -299,9 +299,9 @@ export async function normalize(
         fail("invalid_attachment");
       const row = await db(ctx)
         .prepare(
-          "SELECT attachment_id, sha256, size, filename, content_type, object_key FROM outbound_attachments WHERE attachment_id = ? AND principal_id = ?",
+          "SELECT attachment_id, sha256, size, filename, content_type, object_key FROM outbound_attachments WHERE attachment_id = ?",
         )
-        .bind(ref["attachment_id"], principal.id)
+        .bind(ref["attachment_id"])
         .first<AttachmentReference>();
       if (!row || row.sha256 !== ref["sha256"]) fail("attachment_not_found");
       return row;

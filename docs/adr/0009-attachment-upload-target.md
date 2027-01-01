@@ -68,8 +68,9 @@ Date: 2026-12-09
     SHA-256. A body with other bytes is refused and does not consume it; five
     refused PUTs end the upload.
   - The handler re-resolves the creating principal's grant at PUT time, and the
-    staged attachment belongs to that principal only. Nothing is sent without a
-    separate send call over MCP.
+    staged attachment belongs to that principal only (since 2026-12-31 to the
+    [shared mailbox](0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox)).
+    Nothing is sent without a separate send call over MCP.
 
 - A WAF rate limiting rule covers `/api/uploads/`.
 

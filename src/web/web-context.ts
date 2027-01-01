@@ -495,7 +495,7 @@ export interface SentPage {
 }
 
 /**
- * `not_found`: no send of this principal has this ID, or it was taken back;
+ * `not_found`: no send has this ID, or it was taken back;
  * `content_unavailable`: its stored message is missing or altered.
  */
 /** One SMS on its page (docs/web-client.md, "SMS"). Its text is the sender's. */
@@ -523,7 +523,7 @@ export type SentPageResult =
 
 /**
  * One mail or send of a conversation (docs/web-client.md, "Conversation"): a `mail_<id>`
- * (one per copy group) or one of this principal's sends, `sent_<operation id>`.
+ * (one per copy group) or a send, `sent_<operation id>`.
  */
 export interface ConversationRow {
   id: string;

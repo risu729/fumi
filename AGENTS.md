@@ -105,6 +105,20 @@ lines and a function at 200. It lists the files that were over when this was
 set: lower their numbers as they shrink, and never raise one or add a file.
 Split the code instead.
 
+## One mailbox
+
+fumi is one owner's mailbox, and its principals are the owner's sign-in and
+agents
+([ADR 0008](docs/adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox)).
+
+- Mail, drafts, attachments, scheduled sends and sent mail are shared. Never
+  filter a read or a write of them on `principal_id`: on those tables it records
+  who did something.
+- Check what the acting principal may do on every call: its scopes, and the From
+  addresses and domains of its grant.
+- Keep bound to one principal: idempotency keys, upload and download URLs, and
+  push subscriptions.
+
 ## Configuration defaults
 
 - Do not set a configuration option to the value its tool already uses. Leave it

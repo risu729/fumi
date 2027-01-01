@@ -52,13 +52,8 @@ function parentAttachments(input: NormalizedMail, parent: ParentMail): Attachmen
 }
 
 /** A follow-up uses only the accepted send's RFC Message-ID and verified input. */
-export async function sentParent(
-  ctx: OutboundContext,
-  principal: MailPrincipal,
-  id: string,
-  quote: boolean,
-) {
-  const operation = await operationFor(ctx, principal, id.slice(5));
+export async function sentParent(ctx: OutboundContext, id: string, quote: boolean) {
+  const operation = await operationFor(ctx, id.slice(5));
   if (operation.state === "prepared" || operation.state === "rejected") fail("send_not_found");
   const messageId = sentMessageId(operation) ?? fail("reply_headers_unavailable");
   const input = await sentInput(ctx, operation);
@@ -93,7 +88,6 @@ export async function sentParent(
  */
 export async function compose(
   ctx: OutboundContext,
-  principal: MailPrincipal,
   input: NormalizedMail,
   forward?: string,
 ): Promise<NormalizedMail> {
@@ -103,7 +97,7 @@ export async function compose(
   let parent: ParentMail | null;
   try {
     if (forward === undefined && SENT_ID.test(parentKey)) {
-      ({ headers, parent } = await sentParent(ctx, principal, parentKey, input.quote !== false));
+      ({ headers, parent } = await sentParent(ctx, parentKey, input.quote !== false));
     } else {
       parent = await loadParent(
         db(ctx),
@@ -153,11 +147,7 @@ async function previewMailImpl(ctx: OutboundContext, principal: MailPrincipal, i
     fail("forbidden");
   return {
     input: publicMail(
-      await compose(
-        ctx,
-        principal,
-        await normalize(ctx, principal, input, { currentParent: true }),
-      ),
+      await compose(ctx, await normalize(ctx, principal, input, { currentParent: true })),
     ),
     policy: { allowed: true },
     submitted: false,

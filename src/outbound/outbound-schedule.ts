@@ -183,7 +183,7 @@ async function reserve(
     httpMetadata: { contentType: "application/json" },
   });
   const fence = draft
-    ? "AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id=? AND principal_id=? AND revision=?)"
+    ? "AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id=? AND revision=?)"
     : "";
   // The seconds to take it back start here, not before its files were read.
   const now = Date.now();
@@ -211,7 +211,7 @@ async function reserve(
       now,
       now,
       ...reply.bindings,
-      ...(draft ? [draft.id, principal.id, draft.revision] : []),
+      ...(draft ? [draft.id, draft.revision] : []),
     )
     .run();
   if (inserted.meta.changes) return getSendStatus(ctx, principal, operation);
@@ -229,14 +229,14 @@ async function list(
 ) {
   authorize(principal);
   const limit = pageLimit(options.limit);
-  const page = await pageState(ctx, "outbound_schedules", principal.id, options.cursor);
+  const page = await pageState(ctx, "outbound_schedules", options.cursor);
   const { results } = await ctx.MAIL_CATALOG.withSession("first-primary")
     .prepare(
       `SELECT rowid AS sequence,operation_id,state,send_at,draft_id,draft_revision,failure_code,created_at,updated_at
-      FROM outbound_schedules WHERE principal_id=? AND state IN ('scheduled','needs_review')
+      FROM outbound_schedules WHERE state IN ('scheduled','needs_review')
         AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`,
     )
-    .bind(principal.id, page.after, page.snapshot, limit + 1)
+    .bind(page.after, page.snapshot, limit + 1)
     .all<ScheduledStatus & { sequence: number }>();
   return {
     scheduled_sends: results.slice(0, limit).map(({ sequence: _sequence, ...row }) => ({
@@ -275,16 +275,16 @@ export const DRAFT_WAITS_SQL = `q.state='scheduled' AND q.state IN ('scheduled',
  * nor is one that never started. */
 const NEWER_SQL = `(SELECT operation_id FROM (
     SELECT o.operation_id,o.created_at FROM outbound_operations o
-      WHERE o.principal_id=s.principal_id AND o.draft_id=s.draft_id
+      WHERE o.draft_id=s.draft_id
         AND o.state NOT IN ('rejected','prepared') AND +o.created_at>s.created_at
     UNION ALL SELECT o.operation_id,o.created_at FROM outbound_operations o
-      WHERE o.principal_id=s.principal_id AND o.state NOT IN ('rejected','prepared')
+      WHERE o.state NOT IN ('rejected','prepared')
         AND o.draft_id>='draft_again_'||s.operation_id||'_' AND o.draft_id<'draft_again_'||s.operation_id||'_g'
     UNION ALL SELECT q.operation_id,q.created_at FROM outbound_schedules q
-      WHERE q.principal_id=s.principal_id AND q.draft_id=s.draft_id
+      WHERE q.draft_id=s.draft_id
         AND ${DRAFT_WAITS_SQL} AND q.created_at>s.created_at
     UNION ALL SELECT q.operation_id,q.created_at FROM outbound_schedules q
-      WHERE q.principal_id=s.principal_id AND ${DRAFT_WAITS_SQL}
+      WHERE ${DRAFT_WAITS_SQL}
         AND q.draft_id>='draft_again_'||s.operation_id||'_' AND q.draft_id<'draft_again_'||s.operation_id||'_g'
   ) ORDER BY created_at DESC LIMIT 1)`;
 const waitingSql = (newer: string) => `SELECT s.operation_id,s.state,s.send_at,s.draft_id,
@@ -309,16 +309,16 @@ async function listWaiting(ctx: OutboundContext, principal: MailPrincipal, limit
   const [held, waits] = await db.batch<WaitingRecord>([
     db
       .prepare(
-        `${waitingSql("NULL")} WHERE s.principal_id=? AND s.state='needs_review'
+        `${waitingSql("NULL")} WHERE s.state='needs_review'
         AND s.input_key IS NOT NULL AND ${NEWER_SQL} IS NULL ORDER BY s.send_at DESC,s.rowid LIMIT ?`,
       )
-      .bind(principal.id, limit),
+      .bind(limit),
     db
       .prepare(
-        `${waitingSql(NEWER_SQL)} WHERE s.principal_id=? AND s.state='scheduled'
+        `${waitingSql(NEWER_SQL)} WHERE s.state='scheduled'
         ORDER BY s.send_at,s.rowid LIMIT ?`,
       )
-      .bind(principal.id, limit),
+      .bind(limit),
   ]);
   return {
     held: await withMail(ctx, held!.results),
@@ -331,22 +331,22 @@ async function oneWaiting(ctx: OutboundContext, principal: MailPrincipal, operat
   authorize(principal, false, true);
   const { results } = await ctx.MAIL_CATALOG.withSession("first-primary")
     .prepare(
-      `${waitingSql(NEWER_SQL)} WHERE s.operation_id=? AND s.principal_id=?
-        AND s.state IN ('scheduled','needs_review')`,
+      `${waitingSql(NEWER_SQL)} WHERE s.operation_id=? AND s.state IN ('scheduled','needs_review')`,
     )
-    .bind(operation, principal.id)
+    .bind(operation)
     .all<WaitingRecord>();
   return (await withMail(ctx, results))[0] ?? null;
 }
 
 /** The last send since of what this one was to send, or of a draft made of it. */
 async function sentSince(ctx: OutboundContext, principal: MailPrincipal, operation: string) {
+  authorize(principal);
   return ctx.MAIL_CATALOG.withSession("first-primary")
     .prepare(
       `SELECT ${NEWER_SQL} AS newer FROM outbound_operations s
-        WHERE s.operation_id=? AND s.principal_id=?`,
+        WHERE s.operation_id=?`,
     )
-    .bind(operation, principal.id)
+    .bind(operation)
     .first<string>("newer");
 }
 async function messageOf(ctx: OutboundContext, row: { input_key: string; input_hash: string }) {
@@ -365,11 +365,9 @@ async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string
   const [, rows] = await db.batch<{ state: string }>([
     db
       .prepare(`UPDATE outbound_schedules SET state='cancelled',failure_code=NULL,updated_at=?
-      WHERE operation_id=? AND principal_id=? AND state IN ('scheduled','needs_review')`)
-      .bind(Date.now(), id, principal.id),
-    db
-      .prepare("SELECT state FROM outbound_schedules WHERE operation_id=? AND principal_id=?")
-      .bind(id, principal.id),
+      WHERE operation_id=? AND state IN ('scheduled','needs_review')`)
+      .bind(Date.now(), id),
+    db.prepare("SELECT state FROM outbound_schedules WHERE operation_id=?").bind(id),
   ]);
   const state = rows?.results[0]?.state;
   if (!state) fail("send_not_found");
@@ -468,9 +466,9 @@ async function dispatch(
         row.draft_id === null ? undefined : { id: row.draft_id, revision: row.draft_revision! },
     },
     {
-      sql: `EXISTS (SELECT 1 FROM outbound_schedules WHERE operation_id=? AND principal_id=?
+      sql: `EXISTS (SELECT 1 FROM outbound_schedules WHERE operation_id=?
       AND state='scheduled' AND send_at BETWEEN ? AND ?) AND (${reply.sql})`,
-      bindings: [operationId, principal.id, now - GRACE, now, ...reply.bindings],
+      bindings: [operationId, now - GRACE, now, ...reply.bindings],
     },
   );
   // One transaction, including the reply and revision fences. An old Worker
@@ -495,7 +493,7 @@ async function dispatch(
   // remains between this final time check and the provider call.
   const claimedAt = clock();
   if (claimedAt > row.send_at + GRACE) {
-    await rejectExpiredClaim(db, operationId, principal.id, claimedAt);
+    await rejectExpiredClaim(db, operationId, claimedAt);
     return "held" as const;
   }
   await deliverClaimed(ctx, db, principal, operationId, message, row.input_hash, receiptKey);

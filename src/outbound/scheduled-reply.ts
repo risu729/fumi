@@ -1,5 +1,5 @@
 /**
- * A scheduled reply can be sent only in the conversation the principal saw
+ * A scheduled reply can be sent only in the conversation its author saw
  * at approval. Header claims can stop a send. They cannot grant access or
  * change the frozen message. Only mail observed and indexed by fumi counts.
  */
@@ -55,7 +55,6 @@ export async function scheduledReply(
   const found = { rawKeys: new Set<string>(), sends: new Map<string, { at: string }>() };
   const { known, truncated } = await discoverConversation(
     ctx,
-    principal,
     [id, ...messageIds(input.headers["References"])],
     found,
     gmail,
@@ -77,8 +76,8 @@ export async function scheduledReply(
     db
       .prepare(`SELECT operation_id,input_key,input_hash,provider_message_id,reply_parent_message_id
       FROM outbound_operations WHERE operation_id IN (SELECT value FROM json_each(?))
-        AND principal_id=? AND state='accepted' ORDER BY operation_id`)
-      .bind(operations, principal.id),
+        AND state='accepted' ORDER BY operation_id`)
+      .bind(operations),
   ]);
   const mails = (mailRows?.results ?? []) as Mail[];
   const sends = (sendRows?.results ?? []) as Sent[];
@@ -132,7 +131,7 @@ export async function scheduledReply(
     ) AND NOT EXISTS (
       SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (
         SELECT 1 FROM outbound_operations o WHERE o.operation_id=json_extract(j.value,'$.operation_id')
-          AND o.principal_id=? AND o.state='accepted' AND o.input_hash=json_extract(j.value,'$.input_hash')
+          AND o.state='accepted' AND o.input_hash=json_extract(j.value,'$.input_hash')
           AND o.provider_message_id=json_extract(j.value,'$.provider_message_id')
           AND o.reply_parent_message_id=json_extract(j.value,'$.reply_parent_message_id')
       )
@@ -149,10 +148,10 @@ export async function scheduledReply(
     ) AND NOT EXISTS (
       SELECT 1 FROM outbound_operations o WHERE o.reply_parent_message_id IS NOT NULL
         AND o.reply_parent_message_id IN (SELECT value FROM json_each(?))
-        AND o.principal_id=? AND ${SENT_STATES_SQL} AND o.operation_id NOT IN (SELECT value FROM json_each(?))
+        AND ${SENT_STATES_SQL} AND o.operation_id NOT IN (SELECT value FROM json_each(?))
     ) AND NOT EXISTS (
       SELECT 1 FROM outbound_operations o WHERE o.provider_message_id IN (SELECT value FROM json_each(?))
-        AND +o.principal_id=? AND ${SENT_STATES_SQL} AND o.operation_id NOT IN (SELECT value FROM json_each(?))
+        AND ${SENT_STATES_SQL} AND o.operation_id NOT IN (SELECT value FROM json_each(?))
     ) AND NOT EXISTS (
       SELECT 1 FROM gmail_messages WHERE account_namespace=? AND thread_id=?
         AND raw_key NOT IN (SELECT value FROM json_each(?))
@@ -164,16 +163,13 @@ export async function scheduledReply(
       JSON.stringify(mails),
       REPLY_LINK_VERSION,
       JSON.stringify(sends),
-      principal.id,
       ids,
       rawKeys,
       ids,
       rawKeys,
       ids,
-      principal.id,
       operations,
       ids,
-      principal.id,
       operations,
       gmail?.namespace ?? null,
       gmail?.thread ?? null,

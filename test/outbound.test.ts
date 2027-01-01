@@ -146,9 +146,10 @@ describe("durable outbound submission in workerd", () => {
       input.payload.text,
     );
     expect(send).toHaveBeenCalledTimes(1);
-    await expect(
-      getSendStatus(ctx, { ...principal, id: "different-owner" }, result.operation_id),
-    ).rejects.toMatchObject({ code: "send_not_found" });
+    // The record is the mailbox's, whoever reads it.
+    expect(
+      await getSendStatus(ctx, { ...principal, id: "different-owner" }, result.operation_id),
+    ).toEqual(result);
   });
 
   it("serializes concurrent same-key calls and rejects changed content", async () => {
@@ -379,14 +380,8 @@ describe("durable outbound submission in workerd", () => {
       sendMail(ctx, { ...principal, scopes: ["mail:send"] }, reply, "blind"),
     ).rejects.toMatchObject({ code: "forbidden" });
     await expect(
-      sendMail(ctx, { ...principal, id: "other" }, reply, "other"),
-    ).rejects.toMatchObject({ code: "send_not_found" });
-    await expect(
       sendMail(ctx, principal, { ...reply, reply_message_id: "sent_send_missing" }, "missing"),
     ).rejects.toMatchObject({ code: "send_not_found" });
-    await expect(createDraft(ctx, { ...principal, id: "other" }, reply)).rejects.toMatchObject({
-      code: "send_not_found",
-    });
     await expect(
       previewMail(ctx, principal, { ...reply, from_address: undefined }),
     ).rejects.toMatchObject({ code: "from_address_required" });
@@ -794,7 +789,7 @@ describe("durable outbound submission in workerd", () => {
       .run();
   });
 
-  it("binds attachment bytes/hash/owner and detects storage mutation", async () => {
+  it("binds attachment bytes and hash and detects storage mutation", async () => {
     const { ctx, send } = context();
     const attachment = await uploadAttachment(ctx, principal, {
       filename: "synthetic.txt",
@@ -809,7 +804,13 @@ describe("durable outbound submission in workerd", () => {
       },
     };
     await expect(
-      previewMail(ctx, { ...principal, id: "other-owner" }, attached),
+      previewMail(ctx, principal, {
+        ...attached,
+        payload: {
+          text: "Body",
+          attachments: [{ attachment_id: attachment.attachment_id, sha256: "0".repeat(64) }],
+        },
+      }),
     ).rejects.toMatchObject({ code: "attachment_not_found" });
     await ctx.MAIL_ARCHIVE.put(`outbound/attachments/${attachment.attachment_id}`, "modified");
     await expect(sendMail(ctx, principal, attached, "mutated")).rejects.toMatchObject({

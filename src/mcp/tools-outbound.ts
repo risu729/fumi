@@ -25,7 +25,7 @@ const INCOMPLETE_NOTE =
   "It can be saved without recipients (to: []) or a body (payload: {}) for the owner to complete; sending it then fails with invalid_recipients or invalid_body.";
 
 const REPLY_NOTE =
-  "For reply_message_id use a mail_ ID or, for a follow-up, your own accepted sent_ ID with an RFC Message-ID. Replies require mail:read and explicit recipients. Use a permitted from_address for new mail, sent_ follow-ups and replies to imported or Gmail-forwarded mail. Other live replies can default to the trusted SMTP envelope recipient, never MIME To. Fumi quotes the parent Gmail-style below your text unless quote is false. Only include_attachments true adds the parent's attachments. An empty or unchanged subject gets Re: unless already prefixed.";
+  "For reply_message_id use a mail_ ID or, for a follow-up, an accepted sent_ ID with an RFC Message-ID. Replies require mail:read and explicit recipients. Use a permitted from_address for new mail, sent_ follow-ups and replies to imported or Gmail-forwarded mail. Other live replies can default to the trusted SMTP envelope recipient, never MIME To. Fumi quotes the parent Gmail-style below your text unless quote is false. Only include_attachments true adds the parent's attachments. An empty or unchanged subject gets Re: unless already prefixed.";
 
 const SCHEDULE_NOTE =
   "Only with explicit approval of this message and time, set send_at to an RFC 3339 timestamp with Z or a numeric UTC offset, up to 30 days ahead. The five-minute pass never sends early. Approval survives logout. Over 15 minutes late, changed permissions or observed reply context require new review and a new key. Reuse the same key, input and time for retries. Omit send_at to submit now.";
@@ -56,7 +56,7 @@ export const outboundTools = {
     scopes: [],
     anyScope: ["mail:draft", "mail:send"],
     description:
-      "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed), for this principal. A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. For a file on disk that a command can PUT, create_attachment_upload keeps its bytes out of the call. Does not send mail.",
+      "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed). A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. For a file on disk that a command can PUT, create_attachment_upload keeps its bytes out of the call. Does not send mail.",
     run(input, { env, p }) {
       return uploadAttachment(env, p, input);
     },
@@ -74,7 +74,7 @@ export const outboundTools = {
     scopes: ["mail:read"],
     anyScope: ["mail:draft", "mail:send"],
     description:
-      "Copy a selected archived attachment, or a file fumi downloaded from the mail's link, into immutable outgoing attachment storage for this principal. Supply exact parent message_id, the part_N attachment_id or link_N download_id, and the SHA-256 returned by read_email. The bytes are copied inside Fumi and never pass through the call. Returns an attachment_id/hash usable in drafts and sends. Does not send mail.",
+      "Copy a selected archived attachment, or a file fumi downloaded from the mail's link, into immutable outgoing attachment storage. Supply exact parent message_id, the part_N attachment_id or link_N download_id, and the SHA-256 returned by read_email. The bytes are copied inside Fumi and never pass through the call. Returns an attachment_id/hash usable in drafts and sends. Does not send mail.",
     async run(a, { env, p }) {
       const link = linkIndex(a.attachment_id);
       return bindArchivedAttachment(
@@ -88,7 +88,7 @@ export const outboundTools = {
   },
   create_draft: {
     scopes: ["mail:draft"],
-    description: `Save a draft with explicit recipients, a permitted sender, subject and text/html payload. ${REPLY_NOTE} The draft stores your own text. ${INCOMPLETE_NOTE} preview_email shows the composed message. Returns saved input and revision for review. Does not send.`,
+    description: `Save a draft with explicit recipients, a permitted sender, subject and text/html payload. ${REPLY_NOTE} The draft stores your own text, for every sign-in of this mailbox. ${INCOMPLETE_NOTE} preview_email shows the composed message. Returns saved input and revision for review. Does not send.`,
     async run(input, { env, p }) {
       return publicResult(env, await createDraft(env, p, await inputWithReply(env, p, input)));
     },
@@ -96,7 +96,7 @@ export const outboundTools = {
   get_draft: {
     scopes: ["mail:draft"],
     description:
-      "Read this principal's saved draft, including current revision and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
+      "Read a saved draft of the shared mailbox, whoever wrote it, including current revision and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
     readOnly: true,
     async run(input, { env, p }) {
       return publicResult(env, await getDraft(env, p, input.draft_id));
@@ -105,7 +105,7 @@ export const outboundTools = {
   list_drafts: {
     scopes: ["mail:draft"],
     description:
-      "List this principal's saved drafts with bounded pagination. Read a selected draft using get_draft.",
+      "List the mailbox's saved drafts, whoever wrote them, with bounded pagination. Read a selected draft using get_draft.",
     readOnly: true,
     async run(a, { env, p }) {
       const page = await listDrafts(env, p, {
@@ -144,7 +144,7 @@ export const outboundTools = {
   send_draft: {
     scopes: ["mail:draft", "mail:send"],
     description:
-      "Send the reviewed draft at expected_revision with a stable idempotency_key. Requires both draft and send scopes. A changed revision is rejected. Editing the draft cancels a scheduled send. accepted is not delivery proof. " +
+      "Send the reviewed draft at expected_revision with a stable idempotency_key. Requires both draft and send scopes. A changed revision is rejected, and so is one already submitted or scheduled under another key (draft_conflict). Editing the draft cancels a scheduled send. accepted is not delivery proof. " +
       SCHEDULE_NOTE,
     idempotent: true,
     openWorld: true,
@@ -175,7 +175,7 @@ export const outboundTools = {
   get_send_status: {
     scopes: ["mail:send"],
     description:
-      "Read the current schedule state or this principal's submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send.",
+      "Read the current schedule state or a submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send.",
     readOnly: true,
     run(input, { env, p }) {
       return getSendStatus(env, p, input.operation_id);
@@ -184,7 +184,7 @@ export const outboundTools = {
   list_scheduled_sends: {
     scopes: ["mail:send"],
     description:
-      "List your scheduled and needs_review operations by ID and time, including draft revision when applicable. No message content. Follow next_page_token for more.",
+      "List the mailbox's scheduled and needs_review operations, whoever scheduled them, by ID and time, including draft revision when applicable. No message content. Follow next_page_token for more.",
     readOnly: true,
     run(a, { env, p }) {
       return listScheduledSends(env, p, {
@@ -196,7 +196,7 @@ export const outboundTools = {
   cancel_scheduled_send: {
     scopes: ["mail:send"],
     description:
-      "Cancel your scheduled operation by operation_id before it is claimed. Repeating a cancellation is safe. too_late_to_cancel means submission has started. Check get_send_status.",
+      "Cancel a scheduled operation by operation_id before it is claimed. Repeating a cancellation is safe. too_late_to_cancel means submission has started. Check get_send_status.",
     idempotent: true,
     run(input, { env, p }) {
       return cancelScheduledSend(env, p, input.operation_id);

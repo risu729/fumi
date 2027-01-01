@@ -135,7 +135,7 @@ beforeEach(async () => {
 });
 
 describe("conversation", () => {
-  it("links earlier mail, replies, replies to replies and this principal's sends by Message-ID", async () => {
+  it("links earlier mail, replies, replies to replies and sends by Message-ID", async () => {
     const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
     // A send answering the root, and a support desk's reply to that send, which names
     // two IDs in In-Reply-To.
@@ -154,7 +154,7 @@ describe("conversation", () => {
       inReplyTo: "<reply@example.invalid>",
       references: "<root@example.invalid> <reply@example.invalid>",
     });
-    // Neither another principal's send nor mail with only the same subject belongs.
+    // Another sign-in's send belongs; mail with only the same subject does not.
     const theirs = await sent(
       other,
       "theirs",
@@ -173,21 +173,14 @@ describe("conversation", () => {
       inReplyTo: "<y@example.invalid>",
     });
 
-    const expected = [root, send, desk, reply, deeper];
+    const expected = [root, send, theirs, desk, reply, deeper];
     // From any member, the same conversation.
     expect(ids(await readMailConversation(env, owner, root))).toEqual(expected);
     expect(ids(await readMailConversation(env, owner, deeper))).toEqual(expected);
     expect(ids(await readMailConversation(env, owner, desk))).toEqual(expected);
     expect(ids(await readSentConversation(env, owner, send.slice(5)))).toEqual(expected);
     expect((await readMailConversation(env, owner, root)).truncated).toBe(false);
-    // Another principal sees its own send, never this one's.
-    expect(ids(await readMailConversation(env, other, root))).toEqual([
-      root,
-      theirs,
-      reply,
-      deeper,
-    ]);
-    expect(await readSentConversation(env, other, send.slice(5))).toBeNull();
+    expect(ids(await readSentConversation(env, other, send.slice(5)))).toEqual(expected);
   });
 
   it("follows a chain of In-Reply-To alone from its newest mail, a few replies deep", async () => {
@@ -284,17 +277,15 @@ describe("conversation", () => {
         plans.push(...results.map((row) => row.detail));
       }
     spy.mockRestore();
-    // Each lookup goes through the index of its key, never a scan of a table or of all of
-    // the principal's sends.
+    // Each lookup goes through the index of its key, never a scan of a table.
     for (const index of [
       "SEARCH l USING COVERING INDEX mail_reply_links_message_id (message_id=?)",
       "SEARCH mail_extractions USING INDEX mail_extractions_message_id (<expr>=?)",
-      "SEARCH o USING INDEX outbound_operations_reply_parent (reply_parent_message_id=? AND principal_id=?)",
+      "SEARCH o USING INDEX outbound_operations_reply_parent (reply_parent_message_id=?)",
       "SEARCH o USING INDEX outbound_operations_provider (provider_message_id=?)",
     ])
       expect(plans).toContain(index);
     expect(plans.filter((detail) => /^SCAN (?!json_each)/.test(detail))).toEqual([]);
-    expect(plans.filter((detail) => detail.includes("outbound_operations_owner"))).toEqual([]);
   });
 });
 
@@ -345,11 +336,6 @@ describe("web conversation", () => {
     expect(await web().conversation("mail_missing")).toEqual({ status: "not_found" });
     expect(await web().conversation("sent_missing")).toEqual({ status: "not_found" });
     expect(await web().conversation("../x")).toEqual({ status: "not_found" });
-    // Another principal's send is not found, and its conversation shows no such send.
-    const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
-    const send = await sent(owner, "send", 5, "<send@fumi.invalid>", "<root@example.invalid>");
-    expect(await web(other).conversation(send)).toEqual({ status: "not_found" });
-    expect(ready(await web(other).conversation(root)).rows.map((row) => row.id)).toEqual([root]);
     expect(await web({ ...owner, scopes: ["mail:send"] }).conversation("mail_x")).toEqual({
       status: "not_allowed",
     });
@@ -389,11 +375,6 @@ describe("MCP read_email conversation", () => {
         expect.objectContaining({ id: root }),
         expect.objectContaining({ id: desk, from: "desk@example.invalid" }),
       ],
-      truncated: false,
-    });
-    // Another principal's read never lists this principal's send.
-    expect((await read(desk, "metadata", other))["conversation"]).toEqual({
-      messages: [],
       truncated: false,
     });
     // The bodiless formats stay as they were.

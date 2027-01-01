@@ -122,7 +122,7 @@ beforeEach(async () => {
 });
 
 describe("web sent list", () => {
-  it("lists this principal's sends and imported sent mail, newest first", async () => {
+  it("lists fumi's sends, whoever sent them, and imported sent mail, newest first", async () => {
     const older = await sent(sender, "older", "2026-12-10T22:00:00.000Z");
     const newer = await sent(sender, "newer", "2026-12-11T06:00:00.000Z", {
       to: ["solo@example.invalid"],
@@ -152,6 +152,7 @@ describe("web sent list", () => {
           imported: false,
           delivery: "pending",
         },
+        expect.objectContaining({ id: theirs, delivery: "pending" }),
         {
           id: imported,
           sentAt: "2026-12-11T03:00:00.000Z",
@@ -178,11 +179,7 @@ describe("web sent list", () => {
       null,
       null,
       null,
-    ]);
-    // Another principal sees its own sends, never this one's; imports are the archive's.
-    expect(ready(await webMail(env, other, "UTC").sent(null)).rows.map((row) => row.id)).toEqual([
-      theirs,
-      imported,
+      null,
     ]);
   });
 
@@ -281,9 +278,9 @@ describe("web sent page", () => {
     });
   });
 
-  it("finds no other principal's send and no ID that is not a send", async () => {
+  it("opens a send whoever sent it, and no ID that is not a send", async () => {
     const id = await sent(other, "theirs", "2026-12-11T06:00:00.000Z");
-    expect(await mail().readSent(id)).toEqual({ status: "not_found" });
+    expect(await mail().readSent(id)).toMatchObject({ status: "ready" });
     expect(await mail().readSent("sent_missing")).toEqual({ status: "not_found" });
     expect(await mail().readSent("mail_synthetic")).toEqual({ status: "not_found" });
     expect(await mail().readSent("sent_../x")).toEqual({ status: "not_found" });

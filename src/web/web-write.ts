@@ -1,5 +1,5 @@
 // Writing mail in the web client (ADR 0030, docs/web-client.md "Writing"): drafts and sends
-// are those of the MCP tools (src/outbound/), for the request's principal. Nothing a mail
+// are those of the MCP tools (src/outbound/), checked against the request's principal. Nothing a mail
 // says decides who gets an answer without the owner: its addresses only fill the fields.
 import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
@@ -115,13 +115,14 @@ function ownOf(principal: MailPrincipal, one: string): string | null {
   );
 }
 
-/** The addresses this principal last sent from, then the ones its grant names. */
+/** The addresses mail was last sent from that this principal may use, then the ones its grant
+ * names. */
 async function senders(env: WebWriteEnvironment, principal: MailPrincipal): Promise<string[]> {
   const { results } = await env.MAIL_CATALOG.prepare(
-    `SELECT from_address FROM outbound_operations WHERE principal_id=? AND state<>'rejected'
+    `SELECT from_address FROM outbound_operations WHERE state<>'rejected'
       GROUP BY from_address ORDER BY MAX(created_at) DESC LIMIT ?`,
   )
-    .bind(principal.id, WEB_WRITE_LIMITS.senders)
+    .bind(WEB_WRITE_LIMITS.senders)
     .all<{ from_address: string }>();
   const found = [...results.map((row) => row.from_address), ...principal.fromAddresses];
   return [...new Set(found)]
@@ -147,23 +148,20 @@ const EMPTY: Written = {
 /** The draft last kept that answers or forwards this mail and has not been sent. */
 async function draftAbout(
   env: WebWriteEnvironment,
-  principal: MailPrincipal,
   field: "reply_message_id" | "forward_message_id",
   rawKey: string,
 ): Promise<string | null> {
   return env.MAIL_CATALOG.prepare(
-    `SELECT d.draft_id FROM outbound_drafts d WHERE d.principal_id=?
-      AND json_extract(d.input_json,'$.${field}')=? AND ${NOT_SENT} ORDER BY d.updated_at DESC LIMIT 1`,
+    `SELECT d.draft_id FROM outbound_drafts d WHERE
+      json_extract(d.input_json,'$.${field}')=? AND ${NOT_SENT} ORDER BY d.updated_at DESC LIMIT 1`,
   )
-    .bind(principal.id, rawKey)
+    .bind(rawKey)
     .first<string>("draft_id");
 }
 
 /** A draft whose current revision has not been handed over, and does not wait to be. */
-const NOT_SENT = `NOT EXISTS (SELECT 1 FROM outbound_operations o WHERE o.principal_id=d.principal_id
-    AND o.draft_id=d.draft_id AND o.draft_revision=d.revision AND o.state<>'rejected')
-  AND NOT EXISTS (SELECT 1 FROM outbound_schedules q WHERE q.principal_id=d.principal_id
-    AND q.draft_id=d.draft_id AND q.draft_revision=d.revision AND q.state='scheduled')`;
+const NOT_SENT = `NOT EXISTS (SELECT 1 FROM outbound_operations o WHERE o.draft_id=d.draft_id AND o.draft_revision=d.revision AND o.state<>'rejected')
+  AND NOT EXISTS (SELECT 1 FROM outbound_schedules q WHERE q.draft_id=d.draft_id AND q.draft_revision=d.revision AND q.state='scheduled')`;
 
 /** The answer that was begun, when it is Reply to all's: nobody is missing from it. */
 async function openedForAll(
@@ -186,7 +184,7 @@ async function followUp(
   kind: "reply" | "replyAll",
   id: string,
 ): Promise<WriteOpening> {
-  const begun = await draftAbout(env, principal, "reply_message_id", id);
+  const begun = await draftAbout(env, "reply_message_id", id);
   if (begun && kind === "reply") return openDraft(env, principal, begun);
   const [{ operation, input }, own, about] = await Promise.all([
     sentRecord(env, principal, id.slice(5)),
@@ -216,11 +214,7 @@ async function followUp(
 }
 
 /** The addresses among these that the last mail to them did not reach. */
-async function unreached(
-  env: WebWriteEnvironment,
-  principal: MailPrincipal,
-  { to, cc, bcc }: Written,
-): Promise<string[]> {
+async function unreached(env: WebWriteEnvironment, { to, cc, bcc }: Written): Promise<string[]> {
   const everyone = [...to, ...cc, ...bcc];
   if (!everyone.length) return [];
   // CROSS JOIN: from the few that failed (outbound_recipients_failed), not from all that was
@@ -230,13 +224,13 @@ async function unreached(
       CROSS JOIN outbound_operations o ON o.operation_id=r.operation_id
       WHERE r.state IN ('bounced','rejected','suppressed','failed')
         AND lower(r.address) IN (SELECT value FROM json_each(?))
-        AND o.principal_id=? AND o.state<>'rejected'
+        AND o.state<>'rejected'
         AND NOT EXISTS (SELECT 1 FROM outbound_operations l
           JOIN outbound_recipients n ON n.operation_id=l.operation_id
-          WHERE l.principal_id=o.principal_id AND l.created_at>o.created_at
+          WHERE l.created_at>o.created_at
             AND l.state<>'rejected' AND lower(n.address)=lower(r.address))`,
   )
-    .bind(JSON.stringify(everyone.map((one) => one.toLowerCase())), principal.id)
+    .bind(JSON.stringify(everyone.map((one) => one.toLowerCase())))
     .all<{ address: string }>();
   const failed = new Set(results.map(({ address: one }) => one));
   return everyone.filter((one) => failed.has(one.toLowerCase()));
@@ -257,7 +251,7 @@ async function openMail(
   const rawKey = await resolveMailRawKey(env, principal, id);
   const how = kind === "forward" ? "forward" : "reply";
   // One that was begun is gone on with, whoever began it; Reply to all looks at it below.
-  const begun = await draftAbout(env, principal, `${how}_message_id` as const, rawKey);
+  const begun = await draftAbout(env, `${how}_message_id` as const, rawKey);
   if (begun && kind !== "replyAll") return openDraft(env, principal, begun);
   const [sender, own, about] = await Promise.all([
     readMailSender(env, principal, id),
@@ -362,7 +356,7 @@ async function openDraft(
       // What most recipients see, when an agent wrote both.
       text: html ? htmlToText(html) : (body ?? ""),
       html: html ?? null,
-      files: await filesOf(env, principal, attachments),
+      files: await filesOf(env, attachments),
       about: mail === null ? null : { how, id: mail },
       quote: input.quote !== false,
       originals: input.include_attachments ?? how === "forward",
@@ -381,15 +375,14 @@ const nothingAbout = () => ({ who: null, files: [] });
 
 async function filesOf(
   env: WebWriteEnvironment,
-  principal: MailPrincipal,
   attachments: { attachment_id: string; sha256: string }[],
 ): Promise<WrittenFile[]> {
   if (!attachments.length) return [];
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT attachment_id,filename,size FROM outbound_attachments
-      WHERE principal_id=? AND attachment_id IN (SELECT value FROM json_each(?))`,
+      WHERE attachment_id IN (SELECT value FROM json_each(?))`,
   )
-    .bind(principal.id, JSON.stringify(attachments.map((one) => one.attachment_id)))
+    .bind(JSON.stringify(attachments.map((one) => one.attachment_id)))
     .all<{ attachment_id: string; filename: string; size: number }>();
   const known = new Map(results.map((row) => [row.attachment_id, row]));
   return attachments.map(({ attachment_id: id, sha256 }) => ({
@@ -421,7 +414,10 @@ async function drafted(
     subject: written.subject,
     payload: {
       text: written.text,
-      ...(written.html === null ? {} : { html: written.html }),
+      // Its text is what the screen showed: HTML that says something else would go unseen.
+      ...(written.html === null || htmlToText(written.html) !== written.text
+        ? {}
+        : { html: written.html }),
       attachments: written.files.map(({ id, sha256 }) => ({ attachment_id: id, sha256 })),
     },
     ...(written.replyTo === null ? {} : { reply_to: written.replyTo }),
@@ -520,23 +516,23 @@ async function draftThere(env: WebWriteEnvironment, principal: MailPrincipal, id
 /** The drafts that were made of a send to send it again, and what was sent of them, each the
  * last first. A draft's ID ends with the places of its recipients among those of the send, as
  * the bits of a hexadecimal number: the owner may have put another address in it since. */
-async function madeOf(env: WebWriteEnvironment, principal: MailPrincipal, operation: string) {
-  const range = [principal.id, againDraft(operation), `${againDraft(operation)}g`];
+async function madeOf(env: WebWriteEnvironment, operation: string) {
+  const range = [againDraft(operation), `${againDraft(operation)}g`];
   const [drafts, sends] = await env.MAIL_CATALOG.withSession("first-primary").batch<{
     draft_id: string;
     operation_id: string;
   }>([
     env.MAIL_CATALOG.prepare(
       `SELECT draft_id FROM outbound_drafts
-        WHERE principal_id=? AND draft_id>=? AND draft_id<? ORDER BY created_at DESC`,
+        WHERE draft_id>=? AND draft_id<? ORDER BY created_at DESC`,
     ).bind(...range),
     env.MAIL_CATALOG.prepare(
       `SELECT draft_id,operation_id FROM (
         SELECT draft_id,operation_id,created_at FROM outbound_operations
-          WHERE principal_id=?1 AND draft_id>=?2 AND draft_id<?3
+          WHERE draft_id>=?1 AND draft_id<?2
             AND state NOT IN ('rejected','prepared')
         UNION ALL SELECT q.draft_id,q.operation_id,q.created_at FROM outbound_schedules q
-          WHERE q.principal_id=?1 AND q.draft_id>=?2 AND q.draft_id<?3 AND ${DRAFT_WAITS_SQL}
+          WHERE q.draft_id>=?1 AND q.draft_id<?2 AND ${DRAFT_WAITS_SQL}
       ) ORDER BY created_at DESC`,
     ).bind(...range),
   ]);
@@ -563,7 +559,7 @@ async function draftAgain(
   const isFor = (one: string) => !failed || failed.has(one.toLowerCase());
   const bit = (index: number) => 1n << BigInt(index);
   const wanted = everyone.reduce((sum, one, index) => (isFor(one) ? sum | bit(index) : sum), 0n);
-  const { sent, kept: all } = await madeOf(env, principal, operation);
+  const { sent, kept: all } = await madeOf(env, operation);
   // One that is also for somebody it has reached is of a time before that: it is no answer.
   const kept = all.filter((one) => !(one.places & ~wanted));
   const left = wanted & ~together(sent);
@@ -777,7 +773,7 @@ export function webWrite(
           ? openDraft(env, principal, source.id)
           : openMail(env, principal, source.kind, source.id));
         return ready.status === "ready"
-          ? { ...ready, failed: await unreached(env, principal, ready.written) }
+          ? { ...ready, failed: await unreached(env, ready.written) }
           : ready;
       });
       if (opening.status === "refused" || opening.status === "conflict")
@@ -863,9 +859,9 @@ export function webWrite(
       try {
         const { results } = await env.MAIL_CATALOG.prepare(
           `SELECT d.draft_id,d.updated_at,d.input_json FROM outbound_drafts d
-            WHERE d.principal_id=? AND ${NOT_SENT} ORDER BY d.updated_at DESC,d.draft_id LIMIT ?`,
+            WHERE ${NOT_SENT} ORDER BY d.updated_at DESC,d.draft_id LIMIT ?`,
         )
-          .bind(principal.id, WEB_WRITE_LIMITS.drafts + 1)
+          .bind(WEB_WRITE_LIMITS.drafts + 1)
           .all<StoredDraft>();
         return {
           status: "ready",

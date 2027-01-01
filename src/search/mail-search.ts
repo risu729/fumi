@@ -34,7 +34,7 @@ interface Cursor {
   snapshot: number;
   /** mail_identity rowid snapshot; copy groups are fixed for the whole traversal. */
   groups: number;
-  /** The largest outbound_operations rowid of this principal when the search started. */
+  /** The largest outbound_operations rowid when the search started. */
   sent: number;
   /** Order key of the last result: its time as an ISO string ('' for none) and public ID. */
   beforeTime: string;
@@ -116,17 +116,16 @@ function sentSummary(row: SentRow, collapsed: boolean) {
 
 async function searchSentMail(
   env: MailReadEnvironment,
-  principal: MailPrincipal,
   filters: { clauses: string[]; values: (string | number)[] },
   snapshot: number,
   cursor: Cursor | null,
   limit: number,
 ) {
-  const clauses = ["o.principal_id=?", "o.rowid<=?", SENT_STATES_SQL, ...filters.clauses];
-  const values: (string | number)[] = [principal.id, snapshot, ...filters.values];
+  const clauses = ["o.rowid<=?", SENT_STATES_SQL, ...filters.clauses];
+  const values: (string | number)[] = [snapshot, ...filters.values];
   if (cursor) {
     // The bound lets the index start at the token's position instead of scanning every
-    // newer send of the principal; the ISO comparison keeps the exact merged order.
+    // newer send; the ISO comparison keeps the exact merged order.
     clauses.push(
       `o.created_at<=? AND (${SENT_TIME_SQL}<? OR (${SENT_TIME_SQL}=? AND 'sent_'||o.operation_id<?))`,
     );
@@ -147,9 +146,9 @@ async function searchSentMail(
     ).bind(...values, limit + 1),
     env.MAIL_CATALOG.prepare(
       `SELECT COUNT(*) AS count FROM outbound_operations o
-       WHERE o.principal_id=? AND o.rowid<=? AND ${SENT_STATES_SQL}
+       WHERE o.rowid<=? AND ${SENT_STATES_SQL}
        AND (o.attachment_count IS NULL OR o.attachment_count<0)`,
-    ).bind(principal.id, snapshot),
+    ).bind(snapshot),
   ]);
   return {
     rows: page!.results as SentRow[],
@@ -315,12 +314,8 @@ export async function searchMail(
     (await env.MAIL_CATALOG.prepare(
       `SELECT (SELECT COALESCE(MAX(rowid),0) FROM archive_sources) AS snapshot,
        (SELECT COALESCE(MAX(rowid),0) FROM mail_identity) AS groups,
-       (SELECT COALESCE(MAX(rowid),0) FROM outbound_operations WHERE principal_id=?) AS sent`,
-    )
-      // The token is readable by its holder, so the sent snapshot is this principal's latest
-      // rowid: it moves only with this principal's own sends, never with other principals'.
-      .bind(principal.id)
-      .first<{ snapshot: number; groups: number; sent: number }>())!;
+       (SELECT COALESCE(MAX(rowid),0) FROM outbound_operations) AS sent`,
+    ).first<{ snapshot: number; groups: number; sent: number }>())!;
   // The unary `+` on source_kind here and in archiveFilterSql keeps SQLite from reading
   // every source of the kind through the primary key instead of the page's own originals.
   const clauses = ["s.rowid<=?", ...parsed.clauses];
@@ -385,7 +380,7 @@ export async function searchMail(
       expand,
       limit,
     }),
-    sentFilters ? searchSentMail(env, principal, sentFilters, snapshots.sent, cursor, limit) : null,
+    sentFilters ? searchSentMail(env, sentFilters, snapshots.sent, cursor, limit) : null,
   ]);
   // Each source returns at most limit + 1 rows after the cursor in the same order, so
   // the first limit rows of their merge are the page and the next row proves more.
@@ -429,7 +424,6 @@ export async function searchMail(
       sent_operations: sent
         ? {
             searched: true,
-            principal: "this_principal_only",
             states: SENT_STATES,
             metadata_unavailable: sent.unavailable,
           }

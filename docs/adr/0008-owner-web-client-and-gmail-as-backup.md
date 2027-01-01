@@ -1,14 +1,17 @@
 # ADR 0008: fumi's own web client for the owner, and Gmail as a backup only
 
-Status: accepted by the owner on 2026-11-29 at 15:49 UTC
-("build our own client, but for now only update the roadmap; do not start the
-implementation"), choosing the recommended option of a subagent-reviewed
-proposal. Not implemented. Amends the target state of
+Status: accepted by the owner on 2026-11-29 at 15:49 UTC ("build our own client,
+but for now only update the roadmap; do not start the implementation"), choosing
+the recommended option of a subagent-reviewed proposal. Not implemented. Amends
+the target state of
 [ADR 0005](0005-capture-mail-delivered-directly-to-gmail.md): Gmail forwarding
 is no longer planned for retirement. Amended on 2026-12-12 by
 [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): each live mail and
 SMS gets a `new` / `kept` / `done` state, so fumi now has that one piece of
-mailbox state (still no read/unread).
+mailbox state (still no read/unread). Amended on 2026-12-31: drafts and sent
+mail belong to the
+[one shared mailbox](#amendment-2026-12-31-one-shared-mailbox), not to the
+principal that wrote them.
 
 Date: 2026-11-29
 
@@ -76,8 +79,10 @@ send.
   matching `Origin` and a non-cookie header (today a request without an `Origin`
   header passes the check in `src/http.ts`).
 - The browser principal will need `mail:read`, `mail:draft` and `mail:send`
-  grants. Sent records are owned per principal, so mail an agent sends under a
-  `service:` principal does not appear in the browser's sent list.
+  grants. Sent records were owned per principal, so mail an agent sent under a
+  `service:` principal did not appear in the browser's sent list; the
+  [amendment of 2026-12-31](#amendment-2026-12-31-one-shared-mailbox) changed
+  that.
 - Known gaps stay: Gmail does not forward its spam or mail over 25 MiB, and
   routes that bypass fumi are not archived. The Gmail account stays reachable
   for them.
@@ -100,3 +105,43 @@ send.
   [web client options](../web-client-options.md)). Each keeps its own storage,
   so it means either a second copy of all mail or replacing its API, auth and
   stores. Its components and ideas remain usable in fumi's client.
+
+## Amendment 2026-12-31: one shared mailbox
+
+Direction confirmed by the owner on 2026-12-31 at 19:34 UTC
+([#786](https://github.com/risu729/fumi/issues/786)).
+
+The archive was already one mailbox: `mail:read` reads every mail. The outgoing
+side was not. Each query of `outbound_drafts`, `outbound_attachments`,
+`outbound_operations` and `outbound_schedules` filtered on the caller's
+`principal_id`, so a draft or a send of an agent under `service:` was out of the
+owner's sight, and the owner could not stop a mail that it had scheduled.
+
+Decision:
+
+- Drafts, outgoing attachments, scheduled sends and sent mail belong to the
+  mailbox. Every principal with the scope for an action can take it on any of
+  them, whoever made them.
+- `principal_id` on these tables stays as the record of who wrote or sent, and
+  decides nothing about who sees it.
+- What a principal may do is still its own grant in `MAIL_GRANTS`: `mail:draft`
+  and `mail:send`, and the From addresses and domains it may use. They are
+  checked for the one who acts, so a principal cannot send another's draft from
+  an address that its own grant does not allow. A scheduled send is checked at
+  its time against the grant of the one who scheduled it.
+- An idempotency key belongs to the principal that used it: two principals may
+  use the same key for different mail.
+- One revision of a draft is submitted once, whoever sends it and under whatever
+  key, unless the provider refused it. The D1 triggers of migration `0076` hold
+  this also for two sends at the same moment.
+- Capabilities in a URL stay bound to their principal: an upload
+  (`outbound_uploads`), a download (`attachment_downloads`) and a browser's push
+  subscription (`web_push_subscriptions`).
+
+Production held one principal when this was decided, so nobody's view changed
+then.
+
+Alternative: an explicit share of one principal's drafts and sends with another.
+It is a second permission system beside `MAIL_GRANTS` for one owner whose agents
+are all their own, and mail would be hidden until somebody thought of sharing
+it.

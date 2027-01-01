@@ -16,7 +16,7 @@ export const CURRENT_EXTRACTION_SQL =
 
 export const inboundMessageId = (id: string) => `mail_${id}`;
 
-/** A public sent-record ID. Its suffix names a principal's outbound operation. */
+/** A public sent-record ID. Its suffix names an outbound operation. */
 export const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 
 /**
