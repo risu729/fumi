@@ -236,6 +236,15 @@ export const clearMail = (catalog: D1Database) => {
 };
 
 /**
+ * The catalog source of every stored SMS that has none, as the ingest writes it beside
+ * the `sms_messages` row.
+ */
+export const smsSources = (catalog: D1Database) =>
+  catalog.prepare(`INSERT INTO archive_sources (source_kind, source_namespace, external_id, raw_key, receipt_key, received_at, raw_state, receipt_state, raw_sha256, observed_pass, observed_revision)
+    SELECT 'sms', 'sms-v1', substr(sms_id, 5), raw_key, replace(raw_key, '/raw.json', '/receipt.json'), received_at, 'present', 'valid', raw_sha256, 0, 0
+    FROM sms_messages WHERE true ON CONFLICT DO NOTHING`);
+
+/**
  * Synthetic SMS from the owner's phone, as the ingest stores them; returns each one's
  * `sms_<uuid>` and R2 key (for `insertOutcome`). The original's hash is the one
  * `insertOutcome` records.
@@ -248,8 +257,8 @@ export async function insertSms(
     const uuid = crypto.randomUUID();
     return { uuid, id: `sms_${uuid}` };
   });
-  await catalog.batch(
-    rows.map((row, index) => {
+  await catalog.batch([
+    ...rows.map((row, index) => {
       const { uuid, id } = made[index]!;
       return catalog
         .prepare(
@@ -268,7 +277,8 @@ export async function insertSms(
           "a".repeat(64),
         );
     }),
-  );
+    smsSources(catalog),
+  ]);
   return made.map(({ uuid, id }, index) => ({
     id,
     rawKey: `sms/${rows[index]!.at.slice(0, 10)}/${uuid}/raw.json`,

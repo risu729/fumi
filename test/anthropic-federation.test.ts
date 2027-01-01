@@ -11,6 +11,7 @@ import {
 } from "../src/processing/link-selection.ts";
 import { resolveRoutingPolicy, type PolicySource } from "../src/routing/routing-policy.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
+import { smsSources } from "./synthetic-live-mail.ts";
 
 // Both Claude calls through a fake of Cloudflare's `federated_credentials` binding for
 // Anthropic (docs/anthropic-federation.md). Nothing here contacts a network.
@@ -102,6 +103,7 @@ async function original(): Promise<PolicySource> {
     VALUES (?, 'synthetic-device', ?, 'synthetic-message', '+81000000009', NULL, 1, '+817000000001', ?, '2026-12-23T09:00:00.000+09:00', '2026-12-23T00:00:00.000Z', ?, ?)`)
     .bind(`sms_${uuid}`, `env-${uuid}`, BODY, rawKey, "b".repeat(64))
     .run();
+  await smsSources(env.MAIL_CATALOG).run();
   return {
     rawKey,
     rawSha256: "b".repeat(64),

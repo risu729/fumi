@@ -123,14 +123,8 @@ async function json(response: Response) {
   return (await response.json()) as Record<string, unknown>;
 }
 
-let sourceTrigger: string;
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
-  // It covers the deploy of migration 0078 only: the ingest writes the source itself.
-  sourceTrigger = (await env.MAIL_CATALOG.prepare(
-    "SELECT sql FROM sqlite_schema WHERE name='sms_message_source'",
-  ).first<string>("sql"))!;
-  await env.MAIL_CATALOG.exec("DROP TRIGGER sms_message_source");
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -278,23 +272,6 @@ describe("SMS ingest", () => {
     expect(await rowsFor(envelopeId)).toHaveLength(1);
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
     expect(await objects("2026-01-01")).toHaveLength(2);
-  });
-
-  it("completes the source that the trigger of migration 0078 made first", async () => {
-    await env.MAIL_CATALOG.prepare(sourceTrigger).run();
-    try {
-      const now = day("2026-01-20");
-      const body = webhook();
-      const send = async () =>
-        json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now));
-      expect(await send()).toEqual({ status: "stored" });
-      expect(await send()).toEqual({ status: "duplicate" });
-      expect(await sourcesOf("2026-01-20")).toEqual([
-        expect.objectContaining({ raw_size: encoder.encode(body).byteLength }),
-      ]);
-    } finally {
-      await env.MAIL_CATALOG.exec("DROP TRIGGER sms_message_source");
-    }
   });
 
   it("stores no SMS without its source, so the phone's retry stores both", async () => {

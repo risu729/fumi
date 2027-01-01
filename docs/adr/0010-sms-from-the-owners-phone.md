@@ -107,7 +107,7 @@ Date: 2026-12-10
   as `gmail_messages` is for Gmail. Keeping SMS out of the catalog had forced a
   copy of `routing_classifications` for its foreign key alone. SMS still never
   becomes mail: its original stays the signed JSON, mail reads and searches skip
-  it, and it joins no copy group. The move takes three releases
+  it, and it joins no copy group. The move took three releases
   ([#787](https://github.com/risu729/fumi/issues/787)): admit the kind and guard
   the mail queries, move the rows, drop the copied table. The first decision, of
   which the R2 layout, the side table and the order stand:

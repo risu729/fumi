@@ -137,11 +137,7 @@ describe("the D1 schema", () => {
         "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf%' ESCAPE '\\'",
       ).all<{ name: string }>()
     ).results.map((table) => table.name);
-    expect(tables.filter((name) => name.startsWith("sms_")).sort()).toEqual([
-      "sms_messages",
-      // Dropped once SMS classifications live in routing_classifications (#787).
-      "sms_routing_classifications",
-    ]);
+    expect(tables.filter((name) => name.startsWith("sms_")).sort()).toEqual(["sms_messages"]);
     const columns = new Map<string, string[]>();
     for (const { name, column } of (
       await env.MAIL_CATALOG.prepare(
@@ -162,6 +158,6 @@ describe("the D1 schema", () => {
         )
         .map(([other]) => `${name} copies ${other}`),
     );
-    expect(copies).toEqual(["sms_routing_classifications copies routing_classifications"]);
+    expect(copies).toEqual([]);
   });
 });
