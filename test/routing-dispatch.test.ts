@@ -2375,6 +2375,65 @@ describe("durable routing dispatch in workerd", () => {
     expect(destination.requests).toHaveLength(1);
     expect((await rows()).map((row) => row.state)).toEqual(["accepted", "not_applicable"]);
   });
+  it("takes its leases and claims when a trigger writes rows of its own (fumi#769)", async () => {
+    await configure(await withOwner(artifact()));
+    const [swept, arriving] = [await source(1), await source(2, atClock())];
+    const owner = service("not_applicable"),
+      destination = service();
+    const run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    // D1 counts the rows that a trigger writes in `meta.changes`, so each of these updates
+    // reports more than the one row it changed itself.
+    const tables = ["routing_dispatch_jobs", "routing_dispatch_outbox"];
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("CREATE TABLE synthetic_writes(raw_key TEXT)"),
+      ...tables.map((table) =>
+        env.MAIL_CATALOG.prepare(`CREATE TRIGGER synthetic_${table} AFTER UPDATE ON ${table}
+          BEGIN INSERT INTO synthetic_writes VALUES(NEW.raw_key),(NEW.raw_key); END`),
+      ),
+    ]);
+    try {
+      await dispatchRoutingSource(env, swept.rawKey, run);
+      expect(destination.requests).toHaveLength(1);
+      expect((await rows()).map((row) => row.state)).toEqual(["accepted", "not_applicable"]);
+      // The webhook's answer settled the job too, not only its row.
+      expect(
+        await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_jobs WHERE raw_key=?")
+          .bind(swept.rawKey)
+          .first(),
+      ).toEqual({ state: "complete" });
+      owner.setOffer("uncertain");
+      await offerOwnerAtIngress(
+        env,
+        {
+          config: (await loadDispatchConfiguration(env))!,
+          rawKey: arriving.rawKey,
+          rawSha256: arriving.sha,
+          metadata: {
+            subject: "合成の確認",
+            from: "header@example.invalid",
+            to: "",
+            hasAttachments: false,
+          },
+          text: arriving.text,
+          deadline: clock + 20_000,
+        },
+        run,
+      );
+      expect(owner.requests).toHaveLength(2);
+      owner.setStatus("handled");
+      await advance();
+      await reconcileRoutingDispatch(env, run);
+      expect(owner.lookups).toHaveLength(1);
+      expect((await rows()).filter((row) => row.lane !== "action").map((row) => row.state)).toEqual(
+        expect.arrayContaining(["not_applicable", "handled"]),
+      );
+    } finally {
+      await env.MAIL_CATALOG.batch([
+        ...tables.map((table) => env.MAIL_CATALOG.prepare(`DROP TRIGGER synthetic_${table}`)),
+        env.MAIL_CATALOG.prepare("DROP TABLE synthetic_writes"),
+      ]);
+    }
+  });
   it("a handled owner suppresses ordinary action and is not replayed after manifest upgrade", async () => {
     const config = await withOwner(artifact());
     await configure(config);

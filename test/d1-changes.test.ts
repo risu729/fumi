@@ -28,12 +28,8 @@ it("counts the rows a trigger writes, which SQL changes() leaves out", async () 
   expect(results[7]!.meta.changes).toBe(0);
 });
 
-// src/routing/ follows once the split of its dispatch file (#764) has moved these checks.
-const PENDING = /^\.\.\/src\/routing\//;
-
 it("never compares meta.changes with a number of rows", () => {
-  const checked = Object.entries(sources).filter(([path]) => !PENDING.test(path));
-  const compared = checked.flatMap(([path, text]) =>
+  const compared = Object.entries(sources).flatMap(([path, text]) =>
     [...text.matchAll(/meta\.changes(?: \?\? 0\))? *[=!]==? *[1-9]/g)].map(
       (match) => `${path}: ${match[0]}`,
     ),

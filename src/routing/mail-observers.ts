@@ -329,7 +329,7 @@ async function send(
       config.configurationSha256,
     )
     .run();
-  if (claimed.meta.changes !== 1) {
+  if (claimed.meta.changes === 0) {
     // Behind the other due copies, unless another Worker has made this try.
     await db
       .prepare(`UPDATE mail_observer_copies SET next_attempt_at=?
