@@ -568,6 +568,239 @@ describe("private bounded attachment conversion", () => {
     expect((JSON.parse(doc!.coverage_json) as { omitted: string[] }).omitted).toEqual([]);
     await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
   });
+  it("backfills and cleans up wasted blocked attachment_conversions rows in migration 0075", async () => {
+    await env.MAIL_ARCHIVE.put("synthetic/body-json", JSON.stringify({ text: "Body", html: null }));
+    const seedMail = async (
+      id: string,
+      parts: { index: number; mimeType: string; filename: string }[],
+      conversions?: {
+        partIndex: number;
+        sourceMime: string;
+        state?: string;
+        failureCode: string | null;
+      }[],
+    ) => {
+      const raw = `ingest/2026-11-12/${id}/raw.eml`;
+      const manifest = `synthetic/manifest/${id}`;
+      const sha = "d".repeat(64);
+      await env.MAIL_CATALOG.batch([
+        env.MAIL_CATALOG.prepare(
+          "INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES('email_routing','ingress-v1',?,?,?,'2026-11-12T00:00:00.000Z','present','missing',?,0,0)",
+        ).bind(id, raw, `${raw}.receipt`, sha),
+        env.MAIL_CATALOG.prepare(
+          "INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at) VALUES(?,'mime-v1',?,100,'inst','complete','{}',?,?,'synthetic/body-json',?,0)",
+        ).bind(
+          raw,
+          sha,
+          JSON.stringify(
+            parts.map((p) => ({
+              index: p.index,
+              key: `synthetic/mig/${id}/${p.index}`,
+              sha256: sha,
+              size: 10,
+              mimeType: p.mimeType,
+              filename: p.filename,
+            })),
+          ),
+          parts.length,
+          manifest,
+        ),
+        ...(conversions ?? []).map((b) =>
+          env.MAIL_CATALOG.prepare(
+            "INSERT INTO attachment_conversions(raw_key,part_index,manifest_key,mime_sha256,source_key,source_sha256,source_size,source_mime,policy_hash,state,failure_code,result_key,result_sha256,result_size,provenance_json,updated_at) VALUES(?,?,?,?,?,?,10,?,'old-policy',?,?,?,?,?,?,0)",
+          ).bind(
+            raw,
+            b.partIndex,
+            manifest,
+            sha,
+            `synthetic/mig/${id}/${b.partIndex}`,
+            sha,
+            b.sourceMime,
+            b.state ?? "blocked",
+            b.failureCode,
+            b.state === "complete" ? `synthetic/res/${id}/${b.partIndex}` : null,
+            b.state === "complete" ? sha : null,
+            b.state === "complete" ? 10 : null,
+            b.state === "complete" ? "{}" : null,
+          ),
+        ),
+        env.MAIL_CATALOG.prepare(
+          "INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json,next_attempt_at) VALUES(?,?,'ready','{}',0)",
+        ).bind(raw, manifest),
+        env.MAIL_CATALOG.prepare(
+          "INSERT INTO mail_search_chunks(raw_key,part,ordinal,text,sha256,original_sha256,representation,source_part) VALUES(?,'body',0,'hello',?,?,'original_text','body')",
+        ).bind(raw, sha, sha),
+      ]);
+      return raw;
+    };
+
+    const staleRaw = await seedMail(
+      "mig-stale",
+      [
+        { index: 0, mimeType: "application/pkcs7-signature", filename: "smime.p7s" },
+        { index: 1, mimeType: "application/x-pkcs7-signature", filename: "smime.p7s" },
+        { index: 2, mimeType: "application/tlsrpt+gzip", filename: "report.json.gz" },
+        { index: 3, mimeType: "application/msword", filename: "budget.docx" },
+        { index: 4, mimeType: "image/jpg", filename: "photo.jpg" },
+        { index: 5, mimeType: "application/octet-stream", filename: "invoice.pdf" },
+      ],
+      [
+        {
+          partIndex: 0,
+          sourceMime: "application/pkcs7-signature",
+          failureCode: "unsupported_format",
+        },
+        {
+          partIndex: 1,
+          sourceMime: "application/x-pkcs7-signature",
+          failureCode: "unsupported_format",
+        },
+        { partIndex: 2, sourceMime: "application/tlsrpt+gzip", failureCode: "unsupported_format" },
+        { partIndex: 3, sourceMime: "application/msword", failureCode: "unsupported_format" },
+        { partIndex: 4, sourceMime: "image/jpg", failureCode: "unsupported_format" },
+        { partIndex: 5, sourceMime: "application/octet-stream", failureCode: "unsupported_format" },
+        { partIndex: 1005, sourceMime: "text/plain", failureCode: "native_text_indexed" },
+      ],
+    );
+    const mdOnlyRaw = await seedMail("mig-md-only", [
+      { index: 0, mimeType: "text/markdown", filename: "notes.md" },
+    ]);
+    const txtGenericRaw = await seedMail("mig-txt-generic", [
+      { index: 0, mimeType: "application/octet-stream", filename: "readme.txt" },
+    ]);
+    const dlMdRaw = await seedMail("mig-dl-md", []);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,object_key,sha256,size,mime_type,filename,created_at) VALUES(?,2,'https://files.example.com/n.md','fetched','synthetic/dl/n',?,10,'application/octet-stream','notes.md',0)",
+    )
+      .bind(dlMdRaw, "d".repeat(64))
+      .run();
+    const keepRaw = await seedMail(
+      "mig-keep",
+      [
+        { index: 0, mimeType: "image/gif", filename: "anim.gif" },
+        { index: 1, mimeType: "text/calendar", filename: "invite.ics" },
+        { index: 2, mimeType: "application/ics", filename: "event.ics" },
+        { index: 3, mimeType: "application/msword", filename: "legacy.doc" },
+        { index: 4, mimeType: "application/octet-stream", filename: "unknown.bin" },
+        { index: 5, mimeType: "application/msword", filename: "budget.docx" },
+        { index: 6, mimeType: "application/vnd.ms-powerpoint", filename: "deck.pptx" },
+        { index: 7, mimeType: "application/pdf", filename: "done.pdf" },
+        { index: 8, mimeType: "application/octet-stream", filename: ".txt" },
+      ],
+      [
+        { partIndex: 0, sourceMime: "image/gif", failureCode: "unsupported_format" },
+        { partIndex: 1, sourceMime: "text/calendar", failureCode: "unsupported_format" },
+        { partIndex: 2, sourceMime: "application/ics", failureCode: "unsupported_format" },
+        { partIndex: 3, sourceMime: "application/msword", failureCode: "unsupported_format" },
+        { partIndex: 4, sourceMime: "application/octet-stream", failureCode: "unsupported_format" },
+        { partIndex: 5, sourceMime: "application/msword", failureCode: "source_size" },
+        {
+          partIndex: 6,
+          sourceMime: "application/vnd.ms-powerpoint",
+          failureCode: "unsupported_format",
+        },
+        { partIndex: 7, sourceMime: "application/pdf", state: "complete", failureCode: null },
+      ],
+    );
+    // Clear any prior pending entries so we assert exactly what migration 0075 queued.
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_search_pending");
+
+    const migration = env.TEST_MIGRATIONS.find(
+      (entry) => entry.name === "0075_cleanup_attachment_conversions.sql",
+    );
+    expect(migration).toBeDefined();
+    const runMigration = async () => {
+      await env.MAIL_CATALOG.batch(migration!.queries.map((sql) => env.MAIL_CATALOG.prepare(sql)));
+    };
+    await runMigration();
+    // Re-running is idempotent.
+    await runMigration();
+
+    const remaining = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key,part_index,source_mime,state,failure_code FROM attachment_conversions ORDER BY raw_key,part_index",
+      ).all()
+    ).results;
+    expect(remaining).toEqual([
+      {
+        raw_key: keepRaw,
+        part_index: 0,
+        source_mime: "image/gif",
+        state: "blocked",
+        failure_code: "unsupported_format",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 1,
+        source_mime: "text/calendar",
+        state: "blocked",
+        failure_code: "unsupported_format",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 2,
+        source_mime: "application/ics",
+        state: "blocked",
+        failure_code: "unsupported_format",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 3,
+        source_mime: "application/msword",
+        state: "blocked",
+        failure_code: "unsupported_format",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 4,
+        source_mime: "application/octet-stream",
+        state: "blocked",
+        failure_code: "unsupported_format",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 5,
+        source_mime: "application/msword",
+        state: "blocked",
+        failure_code: "source_size",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 6,
+        source_mime: "application/vnd.ms-powerpoint",
+        state: "blocked",
+        failure_code: "unsupported_format",
+      },
+      {
+        raw_key: keepRaw,
+        part_index: 7,
+        source_mime: "application/pdf",
+        state: "complete",
+        failure_code: null,
+      },
+    ]);
+    const docs = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key FROM mail_search_documents ORDER BY raw_key",
+      ).all<{
+        raw_key: string;
+      }>()
+    ).results.map((r) => r.raw_key);
+    expect(docs).toEqual([keepRaw]);
+    const chunkRaws = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT DISTINCT raw_key FROM mail_search_chunks ORDER BY raw_key",
+      ).all<{ raw_key: string }>()
+    ).results.map((r) => r.raw_key);
+    expect(chunkRaws).toEqual([keepRaw]);
+    const pendingRaws = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key FROM mail_search_pending ORDER BY raw_key",
+      ).all<{ raw_key: string }>()
+    ).results.map((r) => r.raw_key);
+    expect(pendingRaws).toEqual([dlMdRaw, mdOnlyRaw, staleRaw, txtGenericRaw].sort());
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
+  });
   it("does not discover live mail received before liveSince or mail without attachments", async () => {
     const old = await source(undefined, undefined, "old-live");
     const toMarkdown = vi.fn(async (file: { name: string }) => ({
