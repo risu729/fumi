@@ -11,8 +11,7 @@
         "max-lines-per-function": ["error", { "max": 200 }]
       }
     },
-    // Over a ceiling when it was set. Only ever lower a number, and remove a file that fits:
-    // #764 splits routing-dispatch.ts.
+    // Over a ceiling when it was set. Only ever lower a number, and remove a file that fits.
     { "files": ["web/composer.tsx"], "rules": { "max-lines": ["error", { "max": 1050 }] } },
     {
       "files": ["src/extraction/attachment-conversion.ts"],
@@ -47,10 +46,6 @@
     {
       "files": ["src/extraction/attachment-conversion.ts"],
       "rules": { "max-lines-per-function": ["error", { "max": 550 }] }
-    },
-    {
-      "files": ["src/routing/routing-dispatch.ts"],
-      "rules": { "max-lines-per-function": ["error", { "max": 300 }] }
     },
     {
       "files": ["web/composer.tsx"],
