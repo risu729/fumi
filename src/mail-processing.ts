@@ -387,8 +387,9 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       logDeferred("mail_observers", error);
     });
     // The header identity and copy group (ADR 0004), now rather than at the next
-    // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing:
-    // neither reads what the other writes. A failure is repaired by Cron.
+    // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing,
+    // which writes the same row itself when it needs it first. A failure is repaired by
+    // Cron.
     const identityStep = `index-${IDENTITY_VERSION}`;
     const identity = step
       .do(identityStep, previewRetry, () =>

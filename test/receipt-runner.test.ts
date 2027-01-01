@@ -286,6 +286,10 @@ describe("head start at receipt (ADR 0029)", () => {
     expect(line(log)).toMatchObject({ status: "owner_pending" });
     expect(fetched).not.toHaveBeenCalled();
     expect(await row("mail_pushes", second.rawKey)).toBeNull();
+    // A copy of the message routed meanwhile finds these offers through the identity.
+    for (const mail of [first, second])
+      // oxlint-disable-next-line no-await-in-loop -- Two rows.
+      expect(await row("mail_identity", mail.rawKey)).toMatchObject({ status: "complete" });
   });
 
   it("waits for an owner that is still answering, and pushes once it declined", async () => {

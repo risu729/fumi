@@ -6,6 +6,7 @@
 // whatever this did not finish.
 import { DurableObject } from "cloudflare:workers";
 import { withTimeout } from "./shared/bounded-io.ts";
+import { indexMailIdentity } from "./catalog/mail-identity.ts";
 import { notifyMailLive } from "./mail/mail-live.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { pushMail } from "./mail-push.ts";
@@ -214,6 +215,24 @@ export async function runReceipt(
     await routingSignals(env, rawKey, rawSha256);
   })().catch(() => undefined);
 
+  // A copy of the same message may be about to notify, and finds what an owner answers here
+  // only through this mail's identity (docs/routing-dispatch.md, "Copies of one message").
+  // Apart from the offer, so the push does not wait for it. The Workflow writes what fails.
+  const identified = (async () => {
+    const prepared = await early.offer.catch(() => null);
+    if (prepared?.status !== "ready" || !(await catalogued)) return;
+    await indexMailIdentity(env, rawKey);
+  })().catch((error) => {
+    console.error(
+      JSON.stringify({
+        event: "mail_identity",
+        status: "deferred",
+        ingestId,
+        ...safeErrorSummary(error),
+      }),
+    );
+  });
+
   const headStart = async (): Promise<HeadStart> => {
     const instanceId = await started;
     if (instanceId === null) return "not_started";
@@ -248,7 +267,7 @@ export async function runReceipt(
     headStartError = safeErrorSummary(error);
     return "deferred";
   });
-  await Promise.all([requested, offered, signals]);
+  await Promise.all([requested, offered, signals, identified]);
   await Promise.all(notices);
   const line = JSON.stringify({
     event: "receipt_runner",

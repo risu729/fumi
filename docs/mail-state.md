@@ -168,6 +168,7 @@ Routing writes `done` itself in these cases (ADR 0017 item 7, ADR 0021 decision
 | --- | --- |
 | A rule with outcome `ignore` matched | `rule:<rule id>` |
 | An owner answered `handled`: at ingress, in the routing pass, or by a later receipt or lookup that a pass finds while the job is still due | `owner:<pluginId>` |
+| The mail is about to notify and an owner answered `handled` for another [copy of the message](routing-dispatch.md#copies-of-one-message) | `owner:<pluginId>` |
 | The classifier answered `ignore` with a reason that a matched `authDomain` sender note allows, with `allowModelIgnore` on | `model` (note `sender note <id>`) |
 | The classifier answered the reason `spam` for mail, with `allowSpamIgnore` on ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 5) | `model` (note `spam`) |
 

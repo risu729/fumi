@@ -30,6 +30,8 @@ import {
 } from "../src/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
 import { resolveRoutingPolicy } from "../src/routing-policy.ts";
+import { indexMailIdentity } from "../src/catalog/mail-identity.ts";
+import { routingSignals } from "../src/routing-auth.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 import { artifactJson, readRuleSet, ruleSetStatements } from "../src/routing-config-store.ts";
 import { countTrips } from "./count-trips.ts";
@@ -164,7 +166,11 @@ async function source(
   const manifestKey = `derived/${id}/manifest`;
   const text = options.text ?? "合成の確認コード: 123456";
   const sha = options.raw === undefined ? rawSha : await dispatchDigest(options.raw);
-  if (options.raw !== undefined) await env.MAIL_ARCHIVE.put(rawKey, options.raw, { sha256: sha });
+  if (options.raw !== undefined)
+    await env.MAIL_ARCHIVE.put(rawKey, options.raw, {
+      sha256: sha,
+      customMetadata: { sha256: sha },
+    });
   const textSha = await dispatchDigest(text);
   await env.MAIL_ARCHIVE.put(textKey, text);
   const htmlKey =
@@ -453,6 +459,7 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM mail_state_changes"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_state_start"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_auth_domains"),
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_identity"),
   ]);
 });
 
@@ -2551,7 +2558,14 @@ describe("durable routing dispatch in workerd", () => {
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.destination.offerFields = [];
     await configure(config);
-    await source();
+    const mail = await source();
+    // As the receipt workflow and the rules leave it by then.
+    await indexMailIdentity(env, mail.rawKey);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,'example.com','pass',1)",
+    )
+      .bind(mail.rawKey, mail.sha)
+      .run();
     const run = webhookRuntime(
       { synthetic: signingSecret },
       async () => new Response(null, { status: 202 }),
@@ -2615,8 +2629,8 @@ describe("durable routing dispatch in workerd", () => {
     expect(result).toMatchObject({ status: "complete", processed: 1 });
     expect((await rows())[0]?.state).toBe("accepted");
     // 16 before ADR 0020: the dispatch configuration and the classifier policy are now
-    // read from D1 rows.
-    expect(trips).toBeLessThanOrEqual(18);
+    // read from D1 rows. One more finds copies of the same message.
+    expect(trips).toBeLessThanOrEqual(19);
   });
   it("signs one accepted webhook with identifiers and classification only", async () => {
     const config = artifact();
@@ -6704,5 +6718,284 @@ Joe.
     const row = await ownerRow();
     expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
     expect(row!.payload_json).not.toContain("123456");
+  });
+});
+
+describe("copies of one message", () => {
+  const copyRaw = (
+    to: string,
+    options: { authenticated?: boolean; bodyHash?: string; from?: string } = {},
+  ) =>
+    [
+      `Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <${to}>; Thu, 12 Nov 2026 16:55:00 +0000`,
+      `Authentication-Results: mx.cloudflare.net; ${options.authenticated === false ? "dkim=fail header.d=example.com header.s=synthetic header.b=AAAAAAAA; dmarc=fail" : "dkim=pass header.d=example.com header.s=synthetic header.b=AAAAAAAA; dmarc=pass"} header.from=example.com policy.dmarc=reject; spf=none`,
+      "X-CF-SpamH-Score: 1",
+      `DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=synthetic; h=from:to:subject:message-id; bh=${options.bodyHash ?? "c3ludGhldGljLWJvZHktaGFzaA=="}; b=AAAA`,
+      `From: Example <${options.from ?? "notice@example.com"}>`,
+      "To: owner@example.net",
+      "Subject: Synthetic notice",
+      "Message-ID: <synthetic-copy@example.com>",
+      "",
+      "Body",
+      "",
+    ].join("\r\n");
+  /** Two live copies of one message, sent to two addresses a few seconds apart. */
+  async function copies(second: Parameters<typeof copyRaw>[1] = {}) {
+    return {
+      first: await source(1, { ...atClock(), raw: copyRaw("first@example.net") }),
+      second: await source(2, { ...atClock(), raw: copyRaw("second@example.net", second) }),
+    };
+  }
+  const job = (rawKey: string) =>
+    env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code,outcome FROM routing_dispatch_jobs WHERE raw_key=?",
+    )
+      .bind(rawKey)
+      .first();
+  const mailState = (rawKey: string) =>
+    env.MAIL_CATALOG.prepare("SELECT state,actor FROM mail_states WHERE raw_key=?")
+      .bind(rawKey)
+      .first();
+  /** The offer a pass left for a copy, in the given state. */
+  async function offer(
+    rawKey: string,
+    lane: string,
+    state: string,
+    attempts = 1,
+    manifestKey = "synthetic",
+  ) {
+    await indexMailIdentity(env, rawKey);
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,
+      source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,
+      state,attempts,created_at,updated_at) VALUES(?,?,?,1,1,?,1,?,'synthetic','{}','{}','','[]',?,?,?,?)`)
+      .bind(
+        await routingOperationId(rawKey, lane),
+        rawKey,
+        lane,
+        rawSha,
+        manifestKey,
+        state,
+        attempts,
+        clock,
+        clock,
+      )
+      .run();
+  }
+
+  it("does not notify, and closes, a copy of a message an owner handled", async () => {
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_state_start(id,start_at) VALUES(1,'2026-11-01T00:00:00.000Z')",
+    ).run();
+    await configure(await withOwner(artifact()));
+    const { first, second } = await copies();
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, second.rawKey, run);
+    // The receipt workflow writes the identity beside routing.
+    await indexMailIdentity(env, second.rawKey);
+    // One login explains one notice: the owner declines the other copy.
+    owner.setOffer("not_applicable");
+    await dispatchRoutingSource(env, first.rawKey, run);
+    expect(owner.requests).toHaveLength(2);
+    expect(destination.requests).toHaveLength(0);
+    expect(await job(first.rawKey)).toEqual({
+      state: "ignored",
+      failure_code: "copy_handled",
+      outcome: "ignore",
+    });
+    expect(await mailState(first.rawKey)).toEqual({
+      state: "done",
+      actor: "owner:synthetic-owner",
+    });
+  });
+
+  it("notifies a message once and leaves its copy open", async () => {
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_state_start(id,start_at) VALUES(1,'2026-11-01T00:00:00.000Z')",
+    ).run();
+    await configure(artifact());
+    const { first, second } = await copies();
+    const destination = service("handled");
+    const run = runtime({ "active-a": destination.binding });
+    await dispatchRoutingSource(env, first.rawKey, run);
+    // Hours later the message is still the same one.
+    clock += 3 * 60 * 60_000;
+    await dispatchRoutingSource(env, second.rawKey, run);
+    expect(destination.requests).toHaveLength(1);
+    expect(await job(second.rawKey)).toEqual({
+      state: "ignored",
+      failure_code: "copy_notified",
+      outcome: "leave",
+    });
+    expect(await mailState(second.rawKey)).toBeNull();
+  });
+
+  it("sends one notification when two copies are routed at the same time", async () => {
+    await configure(artifact());
+    const { first, second } = await copies();
+    const destination = service("handled");
+    const run = runtime({ "active-a": destination.binding });
+    let gates = 0;
+    await dispatchRoutingSource(env, first.rawKey, {
+      ...run,
+      gateNotification: async () => {
+        // The other copy is notified after this one looked for copies.
+        if (++gates === 2) await dispatchRoutingSource(env, second.rawKey, run);
+        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
+      },
+    });
+    expect(gates).toBe(2);
+    expect(destination.requests).toHaveLength(1);
+    expect(await job(first.rawKey)).toMatchObject({ state: "waiting" });
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(1);
+    expect(await job(first.rawKey)).toMatchObject({
+      state: "ignored",
+      failure_code: "copy_notified",
+    });
+    expect((await rows()).map((row) => [row.state, row.attempts]).toSorted()).toEqual([
+      ["handled", 1],
+      ["revoked", 0],
+    ]);
+  });
+
+  it("is refused by the claim while the other copy is being sent", async () => {
+    await configure(artifact());
+    const { first, second } = await copies();
+    const destination = service("handled");
+    let gates = 0;
+    await dispatchRoutingSource(env, first.rawKey, {
+      ...runtime({ "active-a": destination.binding }),
+      gateNotification: async () => {
+        if (++gates === 2) {
+          await routingSignals(env, second.rawKey, second.sha);
+          await offer(second.rawKey, "action", "sending");
+        }
+        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
+      },
+    });
+    expect(gates).toBe(2);
+    expect(destination.requests).toHaveLength(0);
+    expect((await rows()).map((row) => [row.state, row.attempts]).toSorted()).toEqual([
+      ["ready", 0],
+      ["sending", 1],
+    ]);
+  });
+
+  it.each([
+    ["action", "retry"],
+    ["action", "uncertain"],
+    ["owner:synthetic-owner", "retry"],
+    ["owner:synthetic-owner", "uncertain"],
+  ])("waits at most 15 minutes for a copy whose %s offer is %s", async (lane, state) => {
+    await configure(artifact());
+    const { first, second } = await copies();
+    await offer(first.rawKey, lane, state);
+    const destination = service("handled");
+    const run = runtime({ "active-a": destination.binding });
+    await dispatchRoutingSource(env, second.rawKey, run);
+    expect(destination.requests).toHaveLength(0);
+    expect(await job(second.rawKey)).toEqual({
+      state: "waiting",
+      failure_code: "copy_pending",
+      outcome: "notify",
+    });
+    clock += 15 * 60_000;
+    await dispatchRoutingSource(env, second.rawKey, run);
+    expect(destination.requests).toHaveLength(1);
+    expect(await job(second.rawKey)).toMatchObject({ state: "complete", outcome: "notify" });
+  });
+
+  it("does not notify while a copy is being sent, however long ago it was received", async () => {
+    await configure(artifact());
+    const { first, second } = await copies();
+    await offer(first.rawKey, "action", "sending");
+    clock += 60 * 60_000;
+    const destination = service("handled");
+    await dispatchRoutingSource(env, second.rawKey, runtime({ "active-a": destination.binding }));
+    expect(destination.requests).toHaveLength(0);
+    expect(await job(second.rawKey)).toMatchObject({ failure_code: "copy_pending" });
+  });
+
+  it.each([
+    ["was never sent", "action", "ready", 0, "synthetic"],
+    [
+      "has a result nothing looks up again",
+      "owner:synthetic-owner",
+      "uncertain",
+      1,
+      "synthetic",
+      "reconciliation_exhausted",
+    ],
+    ["was given up", "action", "dead", 5, "synthetic"],
+    ["was refused", "action", "rejected", 1, "synthetic"],
+    ["was withdrawn", "action", "revoked", 1, "synthetic"],
+    ["was declined by an owner", "owner:synthetic-owner", "not_applicable", 1, "synthetic"],
+    ["only notified its failed extraction", "action", "accepted", 1, "mime-v1:failed"],
+  ])(
+    "notifies when the other copy %s",
+    async (_name, lane, state, attempts, manifestKey, failure?: string) => {
+      await configure(artifact());
+      const { first, second } = await copies();
+      await offer(first.rawKey, lane, state, attempts, manifestKey);
+      if (failure)
+        await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET failure_code=?")
+          .bind(failure)
+          .run();
+      const destination = service("handled");
+      await dispatchRoutingSource(env, second.rawKey, runtime({ "active-a": destination.binding }));
+      expect(destination.requests).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["its sender is not authenticated", { authenticated: false }],
+    ["its body is another one", { bodyHash: "YW5vdGhlci1ib2R5LWhhc2g=" }],
+    ["its sender is another address", { from: "other@example.com" }],
+  ])("notifies mail with the same Message-ID when %s", async (_name, options) => {
+    await configure(artifact());
+    const { first, second } = await copies(options);
+    const destination = service("handled");
+    const run = runtime({ "active-a": destination.binding });
+    await dispatchRoutingSource(env, first.rawKey, run);
+    await dispatchRoutingSource(env, second.rawKey, run);
+    expect(destination.requests).toHaveLength(2);
+  });
+
+  it("lets no unauthenticated mail stand in for the message it imitates", async () => {
+    await configure(artifact());
+    const forged = await source(1, {
+      ...atClock(),
+      raw: copyRaw("first@example.net", { authenticated: false }),
+    });
+    const real = await source(2, { ...atClock(), raw: copyRaw("second@example.net") });
+    const destination = service("handled");
+    const run = runtime({ "active-a": destination.binding });
+    await dispatchRoutingSource(env, forged.rawKey, run);
+    await dispatchRoutingSource(env, real.rawKey, run);
+    expect(destination.requests).toHaveLength(2);
+  });
+
+  it("notifies when this mail's identity cannot be written", async () => {
+    await configure(artifact());
+    const { first, second } = await copies();
+    const destination = service("handled");
+    const run = runtime({ "active-a": destination.binding });
+    await dispatchRoutingSource(env, first.rawKey, run);
+    const archive = new Proxy(env.MAIL_ARCHIVE, {
+      get(target, property) {
+        if (property === "get")
+          return (key: string, options?: R2GetOptions) =>
+            key === second.rawKey && options?.range
+              ? Promise.reject(new Error("synthetic R2 outage"))
+              : target.get(key, options);
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await dispatchRoutingSource({ ...env, MAIL_ARCHIVE: archive }, second.rawKey, run);
+    expect(destination.requests).toHaveLength(2);
   });
 });

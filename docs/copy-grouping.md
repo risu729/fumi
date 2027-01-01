@@ -39,7 +39,9 @@ after receipt
 ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md), 2026-12-18);
 a failed step leaves the original to the repair below, and an original that
 already has a current row is left alone. Imported originals and re-extractions
-skip the step; the repair indexes imports in its ordered batches.
+skip the step; the repair indexes imports in its ordered batches. Routing writes
+the same row earlier when it needs it to find
+[copies that already notified](routing-dispatch.md#copies-of-one-message).
 
 `repairMailIdentity` runs as a repair in every scheduled invocation (every five
 minutes). It selects up to 200 present originals that have no `mail_identity`
