@@ -898,7 +898,7 @@ export async function activateRoutingDispatch(
     AND NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox WHERE state IN ('sending','uncertain'))`)
     .bind(config.configurationSha256)
     .run();
-  if (update.meta.changes !== 1) return "draining";
+  if (update.meta.changes === 0) return "draining";
   // Sources that arrived while dispatch was inactive have no job row.
   await requestFullScan(db, "routing_dispatch");
   return "active";
@@ -963,7 +963,7 @@ async function saveReceipt(
     )
     .run();
   if (
-    result.meta.changes === 1 &&
+    result.meta.changes > 0 &&
     row.lane.startsWith("owner:") &&
     (state === "rejected" ||
       state === "dead" ||
@@ -976,7 +976,7 @@ async function saveReceipt(
       state,
       attempts: row.attempts,
     });
-  return result.meta.changes === 1;
+  return result.meta.changes > 0;
 }
 
 /**
@@ -1197,7 +1197,7 @@ export async function reconcileRoutingDispatch(
       WHERE operation_id=? AND state='uncertain' AND lease_until<=?`)
       .bind(token, now + 30_000, row.operation_id, now)
       .run();
-    if (lease.meta.changes !== 1) continue;
+    if (lease.meta.changes === 0) continue;
     checked++;
     // Status carries only stable operation identity and request hash, never new mail fields.
     // oxlint-disable-next-line no-await-in-loop -- One authenticated, bounded status call per lease.
@@ -1229,7 +1229,7 @@ export async function reconcileRoutingDispatch(
           row.operation_id,
         )
         .run();
-      if (exhausted && recorded.meta.changes === 1 && row.lane.startsWith("owner:"))
+      if (exhausted && recorded.meta.changes > 0 && row.lane.startsWith("owner:"))
         logPluginError({
           rawKey: row.raw_key,
           pluginId: row.target_id,
@@ -1702,7 +1702,7 @@ async function attempt(
       .bind(now, now, operationId)
       .run();
     // A concurrent worker settled or claimed the lane first: the next pass reads it.
-    if (expired.meta.changes !== 1) return "held";
+    if (expired.meta.changes === 0) return "held";
     logPluginError({
       rawKey: item.rawKey,
       pluginId: row.target_id,
@@ -1976,7 +1976,7 @@ async function attempt(
     if (gate.outcome !== "allow") return "held";
   }
   claimed ??= await claim(row.request_sha256).run();
-  if (claimed.meta.changes !== 1) return "held";
+  if (claimed.meta.changes === 0) return "held";
   budget.remaining--;
   if (adapter.kind === "webhook") {
     const result = await exchangeWebhook(adapter, transport, operationId, row.payload_json);
@@ -2000,7 +2000,7 @@ async function attempt(
       .run();
     // A lost lease means recovery already moved the row; the job must not settle on
     // this attempt's result.
-    return written.meta.changes === 1 ? state : "held";
+    return written.meta.changes > 0 ? state : "held";
   }
   // No configuration, authorization or data lookup is started after this claim.
   // Interruption or missing acknowledgement leaves the durable sending row uncertain.
@@ -2102,7 +2102,7 @@ async function markOwnerSettleTimeout(
       AND COALESCE(failure_code,'') NOT IN ('reconciliation_exhausted','owner_settle_timeout')`)
     .bind(now, row.operation_id)
     .run();
-  if (marked.meta.changes === 1)
+  if (marked.meta.changes > 0)
     logPluginError({
       rawKey: row.raw_key,
       pluginId: row.target_id,
@@ -2979,7 +2979,7 @@ export async function repairRoutingDispatch(
         )
         .bind(token, Date.now() + LEASE, item.rawKey, Date.now()),
     ]);
-    if (lease?.meta.changes !== 1) continue;
+    if ((lease?.meta.changes ?? 0) === 0) continue;
     processed++;
     try {
       // oxlint-disable-next-line no-await-in-loop -- Complete each lane's durable decision before advancing.
@@ -3175,7 +3175,7 @@ async function ingressRound(
       .bind(item.rawKey),
     outboxRow(db, operationId),
   ]);
-  if (lease?.meta.changes !== 1) return "busy";
+  if ((lease?.meta.changes ?? 0) === 0) return "busy";
   let released = false;
   try {
     const prior = priorRows?.results[0] as { state: Outbox["state"] } | undefined;
