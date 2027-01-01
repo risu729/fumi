@@ -819,7 +819,9 @@ export function MailList(props: {
           });
       }}
     >
-      {all.length === 0 ? <div className="px-4 py-6 text-sm text-muted">{props.empty}</div> : null}
+      {all.length === 0 && props.empty ? (
+        <div className="px-4 py-6 text-sm text-muted">{props.empty}</div>
+      ) : null}
       {props.sections.map((section) =>
         section.rows.length === 0 ? null : (
           <section

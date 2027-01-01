@@ -10,6 +10,7 @@ import { partsShownInFrame } from "./mail-html.ts";
 import { mayLoadRemoteImages } from "./remote-image-gate.ts";
 import { readHandling, readMailHandling } from "./mail-handling.ts";
 import {
+  countProcessingLiveMail,
   listFilterSql,
   listLiveMail,
   MailReadError,
@@ -167,6 +168,15 @@ function position(page: string): { time: string; id: string } | null {
   }
 }
 
+/**
+ * Cloudflare's recorded SMTP envelope sender fallback when MIME From headers are absent.
+ * Sender-supplied untrusted input, bounded and rendered as text only.
+ */
+function envelopeSenderFallback(value: string | null): string | null {
+  const trimmed = value?.trim() ?? "";
+  return trimmed === "" || trimmed === "<>" ? null : bounded(trimmed);
+}
+
 type Listed = Awaited<ReturnType<typeof listLiveMail>>[number];
 /** A mail as a row of the list or of search results shows it. */
 function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map()): MailListRow {
@@ -175,7 +185,8 @@ function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map
   return {
     id: mail.id,
     receivedAt: mail.received_at,
-    from: metadata.from?.name || metadata.from?.address || null,
+    from:
+      metadata.from?.name || metadata.from?.address || envelopeSenderFallback(mail.envelope_from),
     to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
     subject: metadata.subject,
     preview: mail.preview,
@@ -296,7 +307,7 @@ async function list(
   // beside mail where the sign-in may read them (`sms:read`), and the two merged.
   // The rules' labels are read beside the rows; without them rules show by ID. `kind`
   // leaves one of the two out: SMS alone is an empty list to a sign-in without the scope.
-  const [mailRows, smsRows, labels, start] = await Promise.all([
+  const [mailRows, smsRows, labels, start, processingCount] = await Promise.all([
     kind === "sms"
       ? []
       : listLiveMail(env, principal, {
@@ -315,6 +326,9 @@ async function list(
       : [],
     readRuleLabels(env),
     canSetState(principal) ? safeStateStart(env) : null,
+    page === null && kind !== "sms" && where.showsProcessing
+      ? countProcessingLiveMail(env, principal)
+      : 0,
   ]);
   const found = [
     ...mailRows.map((row) => ({
@@ -351,6 +365,7 @@ async function list(
     now: now(),
     timeZone,
     stateChange: canSetState(principal) ? { start } : null,
+    processingCount,
   };
 }
 

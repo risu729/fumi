@@ -118,7 +118,7 @@ export interface MailListRow {
   id: string;
   /** When fumi received it (ISO 8601), or null when the catalog has no time. */
   receivedAt: string | null;
-  /** The sender's display name, or else its address; null when neither is known. */
+  /** The sender's display name, else its MIME From address, else Cloudflare's recorded SMTP envelope sender; null when none is known. */
   from: string | null;
   /** The first To address of the headers, and how many more there are. */
   to: { address: string; others: number } | null;
@@ -311,6 +311,8 @@ export type MailListResult =
       now: number;
       timeZone: string;
       stateChange: ListStateChange;
+      /** Bounded count of recent live mail still awaiting MIME extraction. */
+      processingCount: number;
     }
   /** `operator`: the query holds an operator the list does not read itself. */
   | { status: "invalid"; reason: "operator" }
