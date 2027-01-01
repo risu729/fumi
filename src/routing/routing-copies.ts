@@ -3,8 +3,8 @@
 // (docs/routing-dispatch.md, "Copies of one message").
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import { CURRENT_IDENTITY_SQL, indexMailIdentity } from "../catalog/mail-identity.ts";
-import { AuthDomainUnavailableError, routingSignals } from "../routing-auth.ts";
-import { FAILED_MANIFEST } from "../routing-outcome.ts";
+import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
+import { FAILED_MANIFEST } from "./routing-outcome.ts";
 
 export interface RoutingCopyEnvironment {
   MAIL_ARCHIVE: R2Bucket;

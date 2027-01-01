@@ -3,7 +3,7 @@
 import * as v from "valibot";
 import { searchMailContent } from "../search/content-search.ts";
 import { readCorrespondents } from "../mail/mail-correspondents.ts";
-import { readRuleLabels } from "../routing-dispatch-config.ts";
+import { readRuleLabels } from "../routing/routing-dispatch-config.ts";
 import { labelled, mailOutcome } from "../mail/mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
 import { partsShownInFrame } from "../mail/mail-html.ts";

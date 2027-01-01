@@ -5,7 +5,7 @@ import {
   ROUTING_LIMITS,
   RoutingConfigError,
   shadowClaimState,
-} from "../src/routing.ts";
+} from "../src/routing/routing.ts";
 
 const mail = {
   subject: "お支払い確認 12345",

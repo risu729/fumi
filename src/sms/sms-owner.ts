@@ -1,5 +1,5 @@
-import { offerSmsOwners } from "../routing-dispatch.ts";
-import { routingRuntime } from "../routing-runtime.ts";
+import { offerSmsOwners } from "../routing/routing-dispatch.ts";
+import { routingRuntime } from "../routing/routing-runtime.ts";
 
 /**
  * Offers a newly stored SMS to its exclusive owners in the ingest request's `waitUntil`

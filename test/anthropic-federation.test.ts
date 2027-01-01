@@ -9,7 +9,7 @@ import {
   LINK_SELECTION_MODEL,
   selectLinkDownloads,
 } from "../src/processing/link-selection.ts";
-import { resolveRoutingPolicy, type PolicySource } from "../src/routing-policy.ts";
+import { resolveRoutingPolicy, type PolicySource } from "../src/routing/routing-policy.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 // Both Claude calls through a fake of Cloudflare's `federated_credentials` binding for

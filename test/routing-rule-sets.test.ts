@@ -6,17 +6,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { readRuleSet } from "../src/routing-config-store.ts";
-import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { readRuleSet } from "../src/routing/routing-config-store.ts";
+import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
   observeRoutingDispatch,
   repairRoutingDispatch,
-} from "../src/routing-dispatch.ts";
-import { compileShadowRouter, ROUTING_LIMITS, routingLabelSchema } from "../src/routing.ts";
-import { listRoutingRules } from "../src/routing-rules.ts";
-import { changeRuleSet } from "../src/routing-rule-sets.ts";
+} from "../src/routing/routing-dispatch.ts";
+import { compileShadowRouter, ROUTING_LIMITS, routingLabelSchema } from "../src/routing/routing.ts";
+import { listRoutingRules } from "../src/routing/routing-rules.ts";
+import { changeRuleSet } from "../src/routing/routing-rule-sets.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { BoundedReadError, cancelStream, readStreamBytes } from "./shared/bounded-io.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { standardWebhookHeaders, validSigningSecret } from "./webhook-signature.ts";
 
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));

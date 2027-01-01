@@ -23,7 +23,7 @@ import { htmlToText } from "../extraction/html-text.ts";
 import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../extraction/link-expiry.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { readSignInLinks, signInSubject } from "../extraction/sign-in-link.ts";
-import { readSignInPart, routedOriginal } from "../sign-in-offer.ts";
+import { readSignInPart, routedOriginal } from "../routing/sign-in-offer.ts";
 import {
   SIGN_IN_LINK_DEFAULT_MINUTES,
   SIGN_IN_LINK_EXPIRED_MS,

@@ -5,8 +5,8 @@ import {
   ruleSetStatements,
   type StoredPolicy,
   type StoredRuleSet,
-} from "../src/routing-config-store.ts";
-import { parseDispatchArtifact } from "../src/routing-dispatch-config.ts";
+} from "../src/routing/routing-config-store.ts";
+import { parseDispatchArtifact } from "../src/routing/routing-dispatch-config.ts";
 
 /**
  * Test fixtures for the routing configuration in D1 (ADR 0020). `storeRuleSet` stands

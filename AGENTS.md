@@ -98,8 +98,7 @@ for the top-level `web/` as for `src/web/`, and keeps heavy modules
 (certificate, image and archive code) out of both, `mcp/`, `ingress/` and every
 `*-view.ts`. Put a new file in the folder it belongs to, never directly in
 `src/`. When an import would go the wrong way, move the shared piece to a folder
-above both instead of weakening the test. The files that the test lists as not
-yet moved are still directly in `src/`, and their imports are not checked.
+above both instead of weakening the test.
 
 [`.oxlintrc.json`](.oxlintrc.json) caps a file of `src/` and `web/` at 1,000
 lines and a function at 200. It lists the files that were over when this was

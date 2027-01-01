@@ -25,30 +25,6 @@ const FOLDERS = [
 /** The Worker's entry point, which wires the folders together. Nothing in src/ imports it. */
 const ENTRY = "src/index.ts";
 
-/** Files that wait for their folder (#762). Only ever remove names. */
-const NOT_YET_MOVED = new Set([
-  "mail-observers.ts",
-  "owner-ingress.ts",
-  "plugin-offer.ts",
-  "routing-auth.ts",
-  "routing-config-store.ts",
-  "routing-dispatch-config.ts",
-  "routing-dispatch.ts",
-  "routing-outcome.ts",
-  "routing-owner-manifest.ts",
-  "routing-owner-repin.ts",
-  "routing-policy-changes.ts",
-  "routing-policy.ts",
-  "routing-rpc-owners.ts",
-  "routing-rule-changes.ts",
-  "routing-rule-sets.ts",
-  "routing-rules.ts",
-  "routing-runtime.ts",
-  "routing.ts",
-  "sign-in-offer.ts",
-  "webhook-signature.ts",
-]);
-
 /** Large modules that the folders of LIGHT must never load. */
 const HEAVY = [
   "@resvg/resvg-wasm",
@@ -176,11 +152,9 @@ const k = () => import("./k.ts");
     const stray = Object.keys(sources).filter((path) => {
       if (!path.startsWith("src/") || path === ENTRY) return false;
       const folder = folderOf(path);
-      return folder ? !FOLDERS.includes(folder) : !NOT_YET_MOVED.has(path.slice("src/".length));
+      return !folder || !FOLDERS.includes(folder);
     });
     expect(stray).toEqual([]);
-    const moved = [...NOT_YET_MOVED].filter((name) => !(`src/${name}` in sources));
-    expect(moved).toEqual([]);
   });
 
   it("imports only from folders above its own", () => {
@@ -200,7 +174,6 @@ const k = () => import("./k.ts");
   });
 
   it("loads the bulk importers from the entry point alone (#793)", () => {
-    // Also for the files not yet moved, whose imports are otherwise not checked.
     const users = [...imports].filter(
       ([path, targets]) =>
         folderOf(path) !== "importers" &&

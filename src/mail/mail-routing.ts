@@ -2,7 +2,10 @@
 // that read its record, and the outcome they say.
 import { labelled, mailOutcome, type RoutingRecord } from "./mail-outcome.ts";
 import type { MailRow } from "./mail-rows.ts";
-import { type DispatchConfigurationSource, readRuleLabels } from "../routing-dispatch-config.ts";
+import {
+  type DispatchConfigurationSource,
+  readRuleLabels,
+} from "../routing/routing-dispatch-config.ts";
 
 /**
  * The active rules' labels, read at most once for all the mail of one request, and only

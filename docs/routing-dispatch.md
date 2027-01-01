@@ -61,8 +61,8 @@ it.
 
 Decision ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md), owner,
 2026-12-11 03:33 UTC): exclusive owners are offered at receipt, not after the
-MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it.
-Since [ADR 0029](adr/0029-start-live-mail-near-the-catalog.md) the
+MIME Workflow. `src/routing/owner-ingress.ts` and `offerOwnerAtIngress`
+implement it. Since [ADR 0029](adr/0029-start-live-mail-near-the-catalog.md) the
 [head start](processing-workflows.md#head-start) makes the offer, not the email
 handler itself.
 
@@ -206,9 +206,10 @@ forcing synthetic notifications.
 
 Decision ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner,
 2026-12-25): a plugin adopted with `mode: "observer"` in its manifest is given a
-copy of each new mail it matches, and decides nothing. `src/mail-observers.ts`
-does this apart from the executor above: it reads the owner lanes and the
-outcome, and keeps its rows in a table that no other part reads.
+copy of each new mail it matches, and decides nothing.
+`src/routing/mail-observers.ts` does this apart from the executor above: it
+reads the owner lanes and the outcome, and keeps its rows in a table that no
+other part reads.
 
 - **When.** In the mail Workflow, beside routing, once the MIME extraction is
   complete (`copy-observers-v1-<n>`). While an exclusive owner may still take
@@ -1322,9 +1323,10 @@ such mail the text a reader of its HTML sees, as the
 ### Sign-in offers
 
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) decisions 5, 7,
-8 and 9, in `src/sign-in-offer.ts` and `src/routing-dispatch.ts`. Two offer
-fields that a notification destination is never granted, and an
-[observer](#observers) only `authenticatedDomain`:
+8 and 9, in `src/routing/sign-in-offer.ts` and
+`src/routing/routing-dispatch.ts`. Two offer fields that a notification
+destination is never granted, and an [observer](#observers) only
+`authenticatedDomain`:
 
 ```json
 {

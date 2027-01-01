@@ -1,6 +1,6 @@
 // The email event: archives the original and its receipt in R2, forwards to Gmail as a backup
 // and hands the stored mail on (docs/ingress.md). Mail content cannot choose actions.
-import { INGRESS_OWNER_LIMITS } from "../owner-ingress.ts";
+import { INGRESS_OWNER_LIMITS } from "../routing/owner-ingress.ts";
 import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES } from "../catalog/limits.ts";
 import type { ArchiveReceipt } from "../catalog/receipt-schema.ts";
 import { requestProcessing } from "../processing/processing-jobs.ts";

@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { handleRoutingPolicy } from "./routing-policy-http.ts";
-import { routingRuntime } from "../routing-runtime.ts";
+import { routingRuntime } from "../routing/routing-runtime.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
@@ -9,11 +9,11 @@ import {
   reconcileRoutingDispatch,
   recordRoutingDispatchReceipt,
   dispatchRoutingSource,
-} from "../routing-dispatch.ts";
-import { readDispatchBytes } from "../plugin-offer.ts";
-import { readRoutingOwnerManifest } from "../routing-owner-manifest.ts";
-import { routingRpcOwnerBindings } from "../routing-rpc-owners.ts";
-import { repinOwnerManifests } from "../routing-owner-repin.ts";
+} from "../routing/routing-dispatch.ts";
+import { readDispatchBytes } from "../routing/plugin-offer.ts";
+import { readRoutingOwnerManifest } from "../routing/routing-owner-manifest.ts";
+import { routingRpcOwnerBindings } from "../routing/routing-rpc-owners.ts";
+import { repinOwnerManifests } from "../routing/routing-owner-repin.ts";
 
 const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const receiptSchema = v.strictObject({

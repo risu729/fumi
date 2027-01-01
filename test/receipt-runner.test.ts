@@ -8,7 +8,7 @@ import {
 } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import type { PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
+import type { PluginOfferRequest, RoutingOfferService } from "../src/routing/plugin-offer.ts";
 import {
   processingInstanceId,
   readProcessingJob,

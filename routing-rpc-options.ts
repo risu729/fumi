@@ -1,4 +1,7 @@
-import { ROUTING_RPC_OWNER_LIMIT, ROUTING_RPC_OWNER_REF } from "./src/routing-rpc-owners.ts";
+import {
+  ROUTING_RPC_OWNER_LIMIT,
+  ROUTING_RPC_OWNER_REF,
+} from "./src/routing/routing-rpc-owners.ts";
 
 /** Trusted deployment metadata only; absent pairs add no service capability. */
 export function routingRpcOptions(values: Record<string, string | undefined>) {

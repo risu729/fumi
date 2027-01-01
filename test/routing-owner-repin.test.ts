@@ -1,20 +1,20 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchDigest } from "../src/plugin-offer.ts";
-import { readRuleSet } from "../src/routing-config-store.ts";
-import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { dispatchDigest } from "../src/routing/plugin-offer.ts";
+import { readRuleSet } from "../src/routing/routing-config-store.ts";
+import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
   repairRoutingDispatch,
   routingDispatchStatus,
-} from "../src/routing-dispatch.ts";
+} from "../src/routing/routing-dispatch.ts";
 import {
   compareManifestVersions,
   repinOwnerManifests,
   SIGHTING_MAX_AGE_MS,
-} from "../src/routing-owner-repin.ts";
+} from "../src/routing/routing-owner-repin.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic owners only.

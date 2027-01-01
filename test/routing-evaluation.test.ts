@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { searchMail } from "../src/search/mail-search.ts";
 import { sha256Hex } from "../src/shared/model-request.ts";
 import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/mail/remote-image-gate.ts";
-import { resolveRoutingPolicy, type PolicySource } from "../src/routing-policy.ts";
+import { resolveRoutingPolicy, type PolicySource } from "../src/routing/routing-policy.ts";
 import { contractTrial, examples, replay, scores, type Example } from "./routing-evaluation.ts";
 import { storePolicy } from "./routing-store.ts";
 import { insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
