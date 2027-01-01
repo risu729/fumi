@@ -836,7 +836,10 @@ function decidedBy(
     (offer) => offer.lane.startsWith("owner:") && offer.state === "handled",
   );
   if (handled) return { ...base, kind: "plugin", plugin_id: handled.lane.slice("owner:".length) };
-  const action = offers.find((offer) => offer.lane === "action");
+  // A job that ended without a notification may keep the withdrawn offer of one it had
+  // started: the gate, the cutoff or a copy of the message then decided, not that offer.
+  const action =
+    job.state === "ignored" ? undefined : offers.find((offer) => offer.lane === "action");
   const code = action?.evidence_code ?? job.reason;
   const outcome: DecidedBy["outcome"] = action ? "notify" : job.outcome;
   if (code === "static_rule") {

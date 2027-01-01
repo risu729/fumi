@@ -580,7 +580,8 @@ the job is restated only on the next routing pass.
   `static_rule` is a rule (`by: "rule"`), a code starting with `model_` is the
   classifier (`by: "model"`, the rest of the code as `reason`, such as
   `policy_exclusion` or `action_required`), and any other code is shown as the
-  reason in words (`received_before_cutoff`, `notification_not_configured`).
+  reason in words (`received_before_cutoff`, `copy_notified`,
+  `notification_not_configured`).
 - **The rule.** The dispatch keeps the ID of the static rule that decided
   (migration 0035, from this change on): on the `action` lane
   (`routing_dispatch_outbox.rule_id`) for a notification, written with the

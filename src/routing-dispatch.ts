@@ -3,6 +3,9 @@ import {
   NOTE_IGNORE_PREFIX,
   SPAM_EVIDENCE,
   type RoutingOutcome,
+  COPY_HANDLED_EVIDENCE,
+  COPY_NOTIFIED_EVIDENCE,
+  FAILED_MANIFEST,
 } from "./routing-outcome.ts";
 import {
   AuthDomainUnavailableError,
@@ -36,6 +39,7 @@ import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./shared/scan-schedule.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import { copyRoutedSql, routedCopy } from "./routing/routing-copies.ts";
 import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { SignInSource } from "./sign-in-offer.ts";
 import { htmlToText } from "./extraction/html-text.ts";
@@ -226,8 +230,6 @@ const SMS_OWNER_WINDOW = 20_000;
 /** Every pass looks for SMS of the last day without a current job; the hourly full pass
  * looks across all of them, as it does for mail. */
 const SMS_RECENT_MS = 24 * 60 * 60 * 1000;
-/** The `manifest_key` of a failure notification's outbox row: there is no manifest. */
-const FAILED_MANIFEST = "mime-v1:failed";
 /** The `manifest_key` of an owner row built at ingress (ADR 0012): there is no MIME
  * manifest yet. Its `extraction_updated_at` is 0. */
 const INGRESS_MANIFEST = "ingress-owner-v1";
@@ -296,6 +298,10 @@ const LEASE = 180_000;
 const INGRESS_LEASE = 45_000;
 const MAX_ATTEMPTS = 5;
 const MAX_RECONCILIATIONS = 5;
+/** Whether copies of the same message are looked at before this source notifies: an SMS
+ * has none, and a failure notification says nothing about the message. */
+const hasCopies = (item: RoutingDispatchSource) =>
+  item.basis !== "sms" && item.manifestKey !== FAILED_MANIFEST;
 /** A generic webhook row that has been sent at least once stays with the
  * destination generation that received it (ADR 0003): its receiver holds the
  * `webhook-id` deduplication state, a new destination would not. */
@@ -1818,7 +1824,13 @@ async function attempt(
   // grant identity a retry compares must be the ones checked above. A stored rule set is
   // never changed, so it is still current while no newer one exists (ADR 0020). A
   // notification is not sent once an owner is known to have handled the source: its late
-  // answer can be reconciled while the classifier or the gate runs.
+  // answer can be reconciled while the classifier or the gate runs. Nor is it sent when a
+  // copy of the same message settled it or is being sent, so of two copies routed at the
+  // same time only one notifies.
+  const copyRouted =
+    lane === "action" && hasCopies(item)
+      ? copyRoutedSql(item.rawKey, now < received + OWNER_SETTLE_MS)
+      : null;
   const claim = (requestSha256: string) => {
     attemptExpiresAt = Date.now() + adapter.timeoutMs;
     return db
@@ -1830,7 +1842,8 @@ async function attempt(
       WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)
     AND (SELECT max(id) FROM routing_rule_sets)=?
     AND (lane!='action' OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox o
-      WHERE o.raw_key=routing_dispatch_outbox.raw_key AND o.lane!='action' AND o.state='handled'))`)
+      WHERE o.raw_key=routing_dispatch_outbox.raw_key AND o.lane!='action' AND o.state='handled'))
+    ${copyRouted ? `AND NOT ${copyRouted.sql}` : ""}`)
       .bind(
         token,
         Date.now() + 30_000,
@@ -1856,6 +1869,7 @@ async function attempt(
         config.configurationSha256,
         Date.now(),
         config.stored.id,
+        ...(copyRouted?.binds ?? []),
       );
   };
   let claimed: D1Result | undefined;
@@ -2634,6 +2648,55 @@ async function routeOne(
           ? "spam"
           : null,
       resolution.outcome === "unknown" ? null : resolution.spam === true,
+    );
+    return;
+  }
+  // The same message may have reached fumi at another address too (docs/copy-grouping.md).
+  // It is notified once: not after an owner handled a copy or a copy notified, and while a
+  // copy's offer has no answer this mail waits for it, at most 15 minutes after receipt.
+  const copy = hasCopies(send)
+    ? await routedCopy(env, item, now < received + OWNER_SETTLE_MS, now)
+    : null;
+  if (copy?.status === "open") {
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "waiting",
+      "copy_pending",
+      now,
+      token,
+      null,
+      "notify",
+      null,
+      null,
+      resolution.spam === true,
+    );
+    return;
+  }
+  if (copy) {
+    const handled = copy.status === "handled";
+    const evidence = handled ? COPY_HANDLED_EVIDENCE : COPY_NOTIFIED_EVIDENCE;
+    await db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code=?,updated_at=?
+      WHERE operation_id=? AND state IN ('ready','retry','revoked')`)
+      .bind(evidence, now, action)
+      .run();
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "ignored",
+      evidence,
+      now,
+      token,
+      null,
+      // The owner that handled the copy closes this mail too, as the message it took needs
+      // nothing more; a notified message is still owed.
+      handled ? "ignore" : "leave",
+      handled ? copy.lane : null,
+      null,
+      resolution.spam === true,
     );
     return;
   }

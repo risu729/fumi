@@ -1105,6 +1105,26 @@ describe("explain_routing", () => {
     });
   });
 
+  it("explains a notification withdrawn for a copy of the message by the job, not by its offer", async () => {
+    const copy = await source(day(0), "copy");
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
+        revision,state,failure_code,outcome,updated_at) VALUES (?,?,1,3,'ignored','copy_notified','leave',?)`).bind(
+        copy.rawKey,
+        "a".repeat(64),
+        NOW,
+      ),
+      offer(copy.rawKey, "action", "revoked", {
+        classification: { category: null, urgent: false, evidenceCode: "static_rule" },
+      }),
+    ]);
+    expect((await explainRouting(env, copy.messageId)).decided_by).toMatchObject({
+      kind: "unresolved",
+      outcome: "leave",
+      evidence_code: "copy_notified",
+    });
+  });
+
   it("explains plugin claims and classifier outcomes without returning granted mail input", async () => {
     const owned = await source(day(0), "owned");
     const classified = await source(day(0), "classified");

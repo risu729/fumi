@@ -143,6 +143,9 @@ const reasons = new Map([
   ["owner_revoked", "The plugin is no longer enabled."],
   ["prior_owner_claim", "An earlier plugin request took priority."],
   ["prior_routing_outcome", "fumi kept an earlier routing result."],
+  ["copy_handled", "A plugin handled another copy of this message."],
+  ["copy_notified", "Another copy of this message already notified the bot."],
+  ["copy_pending", "Waiting for the result of another copy of this message."],
   ["ingress_held", "Routing paused when the message arrived."],
 ]);
 

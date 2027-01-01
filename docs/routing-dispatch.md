@@ -272,8 +272,8 @@ Each source ends in one of four outcomes
 | Outcome | Job state | Written when |
 | --- | --- | --- |
 | `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier or a [failure](#failed-mime-processing) starts the notification |
-| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), the notification gate, or an owner result that asked to suppress the notification |
-| `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), or a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`) |
+| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), the notification gate, an owner result that asked to suppress the notification, or a [copy](#copies-of-one-message) that already notified (`copy_notified`) |
+| `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`), or a [copy](#copies-of-one-message) an owner handled (`copy_handled`) |
 | `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
 
 A job whose notification is already out keeps `notify` when a later pass finds
@@ -299,7 +299,8 @@ was sent with. A Worker older than the column leaves it as it is.
 `leave` and `ignore` look the same to dispatch; they differ in the
 [mail state](mail-state.md#routing-closes-mail). An `ignore` rule writes `done`
 with actor `rule:<id>`, and an owner that answers `handled` writes `done` with
-actor `owner:<pluginId>`, in the same batch as the job update. Everything else
+actor `owner:<pluginId>`, on a [copy](#copies-of-one-message) too, in the same
+batch as the job update. Everything else
 leaves the state alone: `leave`, `notify`, `unknown`, an `ignore` fallback (no
 rule decided it), the cutoff, the gate and dead jobs.
 
@@ -324,6 +325,61 @@ records a terminal ignored job and revokes a ready/no-effect retry outbox; Cron
 does not repeatedly query ignored sources. Explicit targeted re-evaluation after
 a new source revision or a new configuration revision can reconsider a policy
 ignore. Completed and uncertain operations stay protected.
+
+### Copies of one message
+
+A sender, or a forwarding service, may deliver one message to two of the owner's
+addresses, usually 1 to 12 seconds apart. Ingress archives every delivery and
+routing decides each one, but the message notifies once
+([issue 742](https://github.com/risu729/fumi/issues/742), 2027-01-01). Until
+then each copy could notify, and a copy whose twin an owner had handled did: on
+2026-12-28 Kogane handled one copy of a login notice and declined the other,
+because one login explains one notice.
+
+The check (`src/routing/routing-copies.ts`) runs when a mail is about to notify:
+after its own owners declined it and a rule or the classifier chose `notify`.
+Owners are still offered each copy, and a copy that ends in `leave` or `ignore`
+keeps that outcome.
+
+- **What counts as a copy.** Another live mail in the same
+  [copy group](copy-grouping.md#groups) by the rule `message_id_dkim` (the same
+  Message-ID and From, and a shared DKIM body hash), when Cloudflare's verdict
+  authenticates the same From domain for both (`routing_auth_domains`, the
+  `authDomain` rule input). A sender can write any Message-ID and body hash, so
+  without the second condition a forged mail could stop the notification of the
+  message it imitates. Mail without an authenticated sender always notifies. The
+  recipient and the time between the copies do not matter: it is the same
+  message at another address or hours later.
+
+- **The result of the copy.**
+
+  | Another copy | This mail |
+  | --- | --- |
+  | An owner answered `handled` | `ignored`, outcome `ignore`, code `copy_handled`; the same owner closes it |
+  | Its notification was accepted | `ignored`, outcome `leave`, code `copy_notified`; its [state](mail-state.md) stays as it is |
+  | An offer is being sent (`sending`) | `waiting`, code `copy_pending`; a later pass looks again |
+  | An offer was sent and waits for a retry or a receipt | The same, until 15 minutes after this mail's receipt or until nothing will look it up again; then it notifies |
+  | Anything else: held, never sent, declined, refused, given up, left or ignored | It notifies |
+
+  A notification of a [failed extraction](#failed-mime-processing) neither
+  counts for another copy nor looks for one: it says nothing about the message.
+
+- **Two copies at once.** A copy can start sending after this mail looked, so
+  the sending claim checks the stored identities, senders and offers again in
+  its own statement. D1 runs one claim after the other, and the second is
+  refused and waits.
+
+- **Order of work.** The receipt workflow indexes the copy group beside routing,
+  so routing writes this mail's identity itself when it is still missing, and
+  the [owner offer at ingress](#owner-offers-at-ingress) has it written beside
+  the offer. When the identity or the sender cannot be read
+  (`routing_copies`, `identity_unavailable` in the log), the mail notifies: a
+  second notification is better than none. For the same reason a copy that is
+  offered or handled but not indexed yet does not stop this mail.
+
+- **Web Push is apart.** It drops a second copy of the same code or link by its
+  [own key](verification-codes.md), and does not look at what an owner did with
+  another copy.
 
 ## Private administrator artifact
 
@@ -1014,7 +1070,8 @@ chosen over "rules only" and "notify everything").
   does not depend on the account: a takeover can stop its Gmail forwarding.
   Revision 5 drops that rule, so such mail goes through the security rules or
   the classifier like any other, and an alert that also arrives through Gmail
-  may wake the bot twice. The cutoff stays at 2026-12-10T06:55:11.954Z, because
+  may wake the bot twice (unless it is a [copy](#copies-of-one-message) of the
+  same message). The cutoff stays at 2026-12-10T06:55:11.954Z, because
   no such copy arrived after it and moving it would ignore the held HTML-only
   mail the owner chose to have classified late.
 - **HTML-only mail (owner, 2026-12-10 09:45 UTC).** Until then, mail without a
