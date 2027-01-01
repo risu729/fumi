@@ -116,6 +116,7 @@ describe("sign-in links of live mail", () => {
     const now = RECEIVED + MINUTE;
     expect(await buildMailSignInLink(env, rawKey, { now, checkSender: verified })).toEqual({
       status: "link",
+      changed: true,
     });
     expect(await row(rawKey)).toMatchObject({
       link_url: url,
@@ -127,6 +128,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(await buildMailSignInLink(env, rawKey, { now, checkSender: verified })).toEqual({
       status: "current",
+      changed: false,
     });
   });
 
@@ -139,7 +141,7 @@ describe("sign-in links of live mail", () => {
     const rawKey = await insert("no-list", { ...input, html: `<a href="${url}">Sign in</a>` });
     expect(
       await buildMailSignInLink(env, rawKey, { now: RECEIVED + MINUTE, checkSender: check }),
-    ).toEqual({ status: "candidates" });
+    ).toEqual({ status: "candidates", changed: true });
     const stored = await row(rawKey);
     expect(stored).toMatchObject({ link_url: null, link_host: null, lifetime_stated: 0 });
     // Only the list's link is marked as offered.
@@ -167,7 +169,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(
       await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "candidates" });
+    ).toEqual({ status: "candidates", changed: true });
     expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
       cross_device: "device",
       candidates: [{ url, offered: false }],
@@ -196,7 +198,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(
       await buildMailSignInLink(env, grouped, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "link" });
+    ).toEqual({ status: "link", changed: true });
     const relayed = await insert("relayed", {
       relayed: true,
       envelopeTo: "fumi@example.test",
@@ -212,12 +214,12 @@ describe("sign-in links of live mail", () => {
           checkSender: verified,
         },
       ),
-    ).toEqual({ status: "candidates" });
+    ).toEqual({ status: "candidates", changed: true });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_sign_in_links");
     const forwarding = { ...env, FORWARD_TO: "Owner@Gmail.example" };
     expect(
       await buildMailSignInLink(forwarding, relayed, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "link" });
+    ).toEqual({ status: "link", changed: true });
     // The envelope recipient of a relayed mail is fumi's own address, not compared.
     const toFumi = await insert("relayed-fumi", {
       relayed: true,
@@ -227,13 +229,13 @@ describe("sign-in links of live mail", () => {
     });
     expect(
       await buildMailSignInLink(forwarding, toFumi, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "candidates" });
+    ).toEqual({ status: "candidates", changed: true });
   });
 
   it("stores no row without a candidate, and nothing for old mail", async () => {
     const plain = await insert("none", { html: `<a href="${url}">View details</a>` });
     expect(await buildMailSignInLink(env, plain, { now: RECEIVED, checkSender: verified })).toEqual(
-      { status: "none" },
+      { status: "none", changed: false },
     );
     const subject = await insert("subject", {
       subject: "Weekly digest",
@@ -241,7 +243,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(
       await buildMailSignInLink(env, subject, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "none" });
+    ).toEqual({ status: "none", changed: false });
     const late = await insert("late", { html: `<a href="${url}">Sign in</a>` });
     // No lifetime stated: 30 minutes, then 12 hours as expired.
     expect(
@@ -249,7 +251,7 @@ describe("sign-in links of live mail", () => {
         now: RECEIVED + 30 * MINUTE + 12 * 60 * MINUTE,
         checkSender: verified,
       }),
-    ).toEqual({ status: "expired" });
+    ).toEqual({ status: "expired", changed: false });
     expect(await row(plain)).toBeNull();
     expect(await row(late)).toBeNull();
   });
@@ -268,7 +270,7 @@ describe("sign-in links of live mail", () => {
     // The next attempt builds the row.
     expect(
       await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
-    ).toEqual({ status: "link" });
+    ).toEqual({ status: "link", changed: true });
     expect(await row(rawKey)).toMatchObject({ link_url: url });
   });
 
@@ -295,6 +297,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(await buildMailSignInLink(env, passing, { now: RECEIVED })).toEqual({
       status: "link",
+      changed: true,
     });
     expect(await row(passing)).toMatchObject({ link_url: url, domain: "example.com" });
     // SPF alone authenticates the domain, but no signature covers `To`: no list link.
@@ -306,6 +309,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(await buildMailSignInLink(env, spfOnly, { now: RECEIVED })).toEqual({
       status: "candidates",
+      changed: true,
     });
     expect(await row(spfOnly)).toMatchObject({ link_url: null, domain: "example.com" });
     const failing = await insert("cloudflare-fail", {
@@ -316,6 +320,7 @@ describe("sign-in links of live mail", () => {
     });
     expect(await buildMailSignInLink(env, failing, { now: RECEIVED })).toEqual({
       status: "candidates",
+      changed: true,
     });
     expect(await row(failing)).toMatchObject({ link_url: null, domain: null });
   });
@@ -325,6 +330,7 @@ describe("sign-in links of live mail", () => {
     await env.MAIL_ARCHIVE.put(rawKey, "From: a@example.com\r\n\r\nOther bytes\r\n");
     expect(await buildMailSignInLink(env, rawKey, { now: RECEIVED })).toEqual({
       status: "candidates",
+      changed: true,
     });
     expect(await row(rawKey)).toMatchObject({ domain: null });
   });

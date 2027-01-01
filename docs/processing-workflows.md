@@ -86,9 +86,15 @@ email() - store - accept - ReceiptRunner - mark the job running - extract - prev
   stored, up to 256 KiB. Anything else, and any mail that no object is known to
   have taken within 3 seconds, only has its Workflow requested.
 - **The Workflow stays in charge.** It is created for every mail, repeats each
-  step, and finds the finished ones done: `extract-mime-v1` returns this
-  attempt's complete extraction without writing it again, the preview and
-  sign-in link steps answer `current`, and the push is claimed once per mail.
+  step, and finds the finished ones done. Each stage looks at its own table
+  first and answers `changed: false` when nothing was left to do: on a first
+  attempt `index-mime-v1` finds the source catalogued with both its objects and
+  does not read R2 again, `extract-mime-v1` returns this attempt's complete
+  extraction, the preview and sign-in link steps answer `current`, the identity
+  step `absent`, and the push is claimed once per mail. Open lists are told only
+  of a stage that changed something
+  ([#773](https://github.com/risu729/fumi/issues/773)). A stage the object did
+  not finish is done by its step as if there had been no head start.
   Only the Workflow completes or fails the job, records a blocked extraction,
   writes lifecycle events, routes, asks the classifier and notifies.
 - **The job row.** The object inserts it as `running` with an empty
@@ -104,9 +110,10 @@ email() - store - accept - ReceiptRunner - mark the job running - extract - prev
   offered or sent before `accept`, which follows the stored original and
   receipt. `accept` does the same work itself when `prepare` did not arrive or
   could not read the rules.
-- **The original** is extracted from the bytes in memory. They must have the
-  receipt's SHA-256, and the stored object's checksum must match it before the
-  extraction is recorded.
+- **The original** is parsed once, for the owner's offer and the extraction
+  (`parseOnce` in `src/extraction/mime-extraction.ts`), from the bytes in
+  memory. They must have the receipt's SHA-256, and the stored object's checksum
+  must match it before the extraction is recorded.
 - **The push** is sent only when the preview and the sign-in link were both read
   without an error, and after the exclusive owner's offer has ended. The rules'
   inputs and the devices are read while the offer runs; the owner lanes are

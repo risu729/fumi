@@ -8,7 +8,7 @@ import {
   processingInstanceId,
   readProcessingJob,
 } from "./processing-jobs.ts";
-import { indexArchiveSourceAgain } from "../catalog/reconcile.ts";
+import { catalogued, indexArchiveSourceAgain } from "../catalog/reconcile.ts";
 import { extractArchiveMail } from "../extraction/mime-extraction.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import { routingRuntime } from "../routing/routing-runtime.ts";
@@ -40,6 +40,14 @@ import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../shared/
 /** Tries of the catalog commit within one attempt of its step: the head start (ADR 0029)
  * may commit the same source at that moment. */
 const INDEX_TRIES = 3;
+/** What the catalog step answers for a source the head start has catalogued. */
+const CATALOGUED = {
+  indexed: 0,
+  /** None found now; the head start recorded its own. */
+  issues: 0,
+  rawState: "present",
+  receiptState: "valid",
+} as const;
 // The BIMI check (ADR 0018) records a temporary failure itself and the scheduled pass
 // retries it, so the step retries only briefly.
 const bimiRetry: WorkflowStepConfig = {
@@ -105,11 +113,18 @@ async function readAttempt(db: D1DatabaseSession, rawKey: string, instanceId: st
 
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** A step that writes what the mail list shows: open lists are told once it is written,
-   * inside the step, so a replayed Workflow does not tell them again. */
+   * inside the step, so a replayed Workflow does not tell them again. They are not told of
+   * a stage that answers `changed: false`, most often because the head start at receipt
+   * (ADR 0029) did its work. */
   private shown<T>(step: string, rawKey: string, operation: () => Promise<T>): Promise<T> {
     return redacted(step, rawKey, async () => {
       const result = await operation();
-      await notifyMailLive(this.env);
+      const unchanged =
+        typeof result === "object" &&
+        result !== null &&
+        "changed" in result &&
+        result.changed === false;
+      if (!unchanged) await notifyMailLive(this.env);
       return result;
     });
   }
@@ -216,12 +231,17 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
             // attempt with its own identity can make progress, never a retry of this one.
             throw new NonRetryableError("Processing attempt is no longer active");
           }
-          return indexArchiveSourceAgain(
+          // The head start at receipt has catalogued most live mail. A retry of a failed
+          // mail looks at R2 again: what is there may have been repaired.
+          if (params.attempt === 0 && (await catalogued(this.env.MAIL_CATALOG, params.rawKey)))
+            return { ...CATALOGUED, changed: false };
+          const observed = await indexArchiveSourceAgain(
             this.env.MAIL_ARCHIVE,
             this.env.MAIL_CATALOG,
             params.rawKey,
             { instanceId: event.instanceId, tries: INDEX_TRIES },
           );
+          return { ...observed, changed: true };
         }),
       );
       // Read once, as the attempt was accepted: an attempt's mark never changes.
@@ -247,9 +267,11 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       await step.do("complete-mime-v1", retry, () =>
         redacted("complete-mime-v1", params.rawKey, () => completeProcessing(session, params)),
       );
+      const { indexed, issues, rawState, receiptState } = result;
+      const catalog = { indexed, issues, rawState, receiptState };
       extracted = {
         status: attempt.keepRouting ? "reextracted" : "extracted",
-        ...result,
+        ...catalog,
         attachmentCount: extraction.attachmentCount,
       };
     } catch (error) {
@@ -350,7 +372,10 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     const identityStep = `index-${IDENTITY_VERSION}`;
     const identity = step
       .do(identityStep, previewRetry, () =>
-        this.shown(identityStep, params.rawKey, () => indexMailIdentity(this.env, params.rawKey)),
+        this.shown(identityStep, params.rawKey, async () => {
+          const status = await indexMailIdentity(this.env, params.rawKey);
+          return { status, changed: status !== "absent" };
+        }),
       )
       .catch((error) => {
         logDeferred("mail_identity", params.rawKey, error);
@@ -416,9 +441,9 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // its DNS lookups and fetches. A failure is retried by Cron.
     try {
       await step.do("check-bimi-v1", bimiRetry, () =>
-        this.shown("check-bimi-v1", params.rawKey, async () => {
-          await checkMailBimi(this.env, params.rawKey);
-        }),
+        this.shown("check-bimi-v1", params.rawKey, async () => ({
+          changed: (await checkMailBimi(this.env, params.rawKey)) !== null,
+        })),
       );
     } catch (error) {
       logDeferred("mail_bimi", params.rawKey, error);

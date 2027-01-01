@@ -94,15 +94,15 @@ function deliveredTo(source: Source, forwardTo: string | undefined): string | nu
 }
 
 /**
- * The Workflow step beside the preview: builds the row of one live mail. Returns only a
- * status. Throws when a part or the original could not be read, so that the step is
- * tried again.
+ * The Workflow step beside the preview, also run at receipt: builds the row of one live
+ * mail. Returns only a status, and whether it wrote the row. Throws when a part or the
+ * original could not be read, so that the step is tried again.
  */
 export async function buildMailSignInLink(
   env: SignInLinkEnvironment,
   rawKey: string,
   options: SignInLinkOptions = {},
-): Promise<{ status: string }> {
+): Promise<{ status: string; changed: boolean }> {
   const now = options.now ?? Date.now();
   const source = await env.MAIL_CATALOG.prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,
       json_extract(e.metadata_json,'$.subject') AS subject,
@@ -119,32 +119,33 @@ export async function buildMailSignInLink(
       AND e.status='complete' AND ${CURRENT_EXTRACTION_SQL} AND e.raw_sha256=s.raw_sha256`)
     .bind(rawKey)
     .first<Source>();
-  if (!source) return { status: "skipped" };
-  if (source.stored_sha256 === source.raw_sha256) return { status: "current" };
+  if (!source) return { status: "skipped", changed: false };
+  if (source.stored_sha256 === source.raw_sha256) return { status: "current", changed: false };
   const received = Date.parse(source.received_at);
   // Nothing of a mail older than the longest lifetime is ever shown.
   if (
     !Number.isFinite(received) ||
     now >= received + LINK_LIFETIME_MAX_MINUTES * 60_000 + SIGN_IN_LINK_EXPIRED_MS
   )
-    return { status: "expired" };
+    return { status: "expired", changed: false };
   const subject = source.subject ?? "";
-  if (!signInSubject(subject)) return { status: "none" };
+  if (!signInSubject(subject)) return { status: "none", changed: false };
   const [text, html] = await Promise.all([
     readSignInPart(env.MAIL_ARCHIVE, source.body_text_key),
     readSignInPart(env.MAIL_ARCHIVE, source.body_html_key),
   ]);
   if (text === undefined || html === undefined) throw new Error("A body part is missing");
   // What was left unread could hold a warning word: such a mail shows no link.
-  if (!(text?.whole ?? true) || !(html?.whole ?? true)) return { status: "incomplete" };
+  if (!(text?.whole ?? true) || !(html?.whole ?? true))
+    return { status: "incomplete", changed: false };
   const reading = readSignInLinks(subject, {
     text: text?.value ?? null,
     html: html?.value ?? null,
   });
-  if (reading.candidates.length === 0) return { status: "none" };
+  if (reading.candidates.length === 0) return { status: "none", changed: false };
   const stated = linkLifetimeMinutes(text?.value ?? (html === null ? "" : htmlToText(html.value)));
   const expiresAt = received + (stated ?? SIGN_IN_LINK_DEFAULT_MINUTES) * 60_000;
-  if (now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS) return { status: "expired" };
+  if (now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS) return { status: "expired", changed: false };
   const check = await (options.checkSender?.() ??
     checkSender(() => routedOriginal(env.MAIL_ARCHIVE, source.raw_key, source.raw_sha256)));
   // When `signed`, the passing signatures sign every `To` field, so the parsed `To` is
@@ -190,7 +191,7 @@ export async function buildMailSignInLink(
       now,
     )
     .run();
-  return { status: link ? "link" : "candidates" };
+  return { status: link ? "link" : "candidates", changed: true };
 }
 
 /**

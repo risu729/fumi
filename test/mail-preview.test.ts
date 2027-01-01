@@ -81,7 +81,7 @@ describe("mail previews", () => {
       subject: "Your Example sign-in code",
       text: "Hi,\r\n\r\n  Your verification code is 482913.\nIt expires in 10 minutes.",
     });
-    expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "built" });
+    expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "built", changed: true });
     expect(await row(rawKey)).toEqual({
       manifest_key: "synthetic/manifest/text",
       extractor_version: 4,
@@ -92,7 +92,7 @@ describe("mail previews", () => {
       code_expires_at: Date.parse("2026-12-11T03:10:00.000Z"),
       code_lifetime_stated: 1,
     });
-    expect(await buildMailPreview(env, rawKey, 2)).toEqual({ status: "current" });
+    expect(await buildMailPreview(env, rawKey, 2)).toEqual({ status: "current", changed: false });
   });
 
   it("reads HTML-only mail through its text", async () => {
@@ -139,7 +139,7 @@ describe("mail previews", () => {
       text: "Code: 482913",
       sourceKind: "gmail",
     });
-    expect(await buildMailPreview(env, imported, 1)).toEqual({ status: "skipped" });
+    expect(await buildMailPreview(env, imported, 1)).toEqual({ status: "skipped", changed: false });
     expect(await row(imported)).toBeNull();
   });
 
@@ -203,7 +203,7 @@ describe("mail previews", () => {
     )
       .bind(rawKey)
       .run();
-    expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "missing" });
+    expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "missing", changed: true });
     expect(await row(rawKey)).toMatchObject({ preview: null, code_value: null });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_previews");
     expect(await repairMailPreviews(env, 1, true)).toMatchObject({
@@ -284,8 +284,14 @@ describe("mail previews", () => {
     await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?")
       .bind("b".repeat(64), otherDigest)
       .run();
-    expect(await buildMailPreview(env, missingRaw, 1)).toEqual({ status: "skipped" });
-    expect(await buildMailPreview(env, otherDigest, 1)).toEqual({ status: "skipped" });
+    expect(await buildMailPreview(env, missingRaw, 1)).toEqual({
+      status: "skipped",
+      changed: false,
+    });
+    expect(await buildMailPreview(env, otherDigest, 1)).toEqual({
+      status: "skipped",
+      changed: false,
+    });
     expect(await repairMailPreviews(env, 1, true)).toMatchObject({ selected: 0 });
   });
 
@@ -303,6 +309,7 @@ describe("mail previews", () => {
     } as unknown as R2Bucket;
     expect(await buildMailPreview({ ...env, MAIL_ARCHIVE: bucket }, rawKey, 1)).toEqual({
       status: "unchanged",
+      changed: false,
     });
     expect(await row(rawKey)).toBeNull();
   });
@@ -329,7 +336,7 @@ describe("mail previews", () => {
       subject: "Hello",
       text: `${"あ".repeat(8000)}`,
     });
-    expect(await buildMailPreview(env, long, 1)).toEqual({ status: "built" });
+    expect(await buildMailPreview(env, long, 1)).toEqual({ status: "built", changed: true });
     expect(await row(long)).toMatchObject({ preview: "あ".repeat(160) });
   });
 

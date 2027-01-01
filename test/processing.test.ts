@@ -381,6 +381,7 @@ describe("mail processing Workflows in workerd", () => {
     // The preview step keeps only its status in Workflow state; the text goes to D1.
     expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
       status: "built",
+      changed: true,
     });
     expect(
       await env.MAIL_CATALOG.prepare("SELECT preview,code_value FROM mail_previews WHERE raw_key=?")
@@ -430,7 +431,10 @@ describe("mail processing Workflows in workerd", () => {
         .first(),
     ).toEqual({ n: 1 });
     // The header identity and copy group are written at receipt too (ADR 0022).
-    expect(await instance.waitForStepResult({ name: "index-identity-v2" })).toBe("indexed");
+    expect(await instance.waitForStepResult({ name: "index-identity-v2" })).toEqual({
+      status: "indexed",
+      changed: true,
+    });
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT status,identity_version FROM mail_identity WHERE raw_key=?",
@@ -504,6 +508,7 @@ describe("mail processing Workflows in workerd", () => {
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
     expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
       status: "built",
+      changed: true,
     });
     // Run after routing, the preview could not be built before that delay ended.
     expect(Date.now() - started).toBeLessThan(8000);
@@ -549,6 +554,7 @@ describe("mail processing Workflows in workerd", () => {
     await instance.waitForStatus("complete");
     expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
       status: "built",
+      changed: true,
     });
     expect(
       await env.MAIL_CATALOG.prepare("SELECT preview FROM mail_previews WHERE raw_key=?")
@@ -711,6 +717,7 @@ describe("mail processing Workflows in workerd", () => {
     // What is read from the extraction was built again.
     expect(await second.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
       status: "built",
+      changed: true,
     });
     expect(
       await env.MAIL_CATALOG.prepare("SELECT preview FROM mail_previews WHERE raw_key=?")
