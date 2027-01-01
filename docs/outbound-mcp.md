@@ -7,6 +7,41 @@ connectivity remain unverified. The sections below preserve the original design
 rationale; the implementation reference takes precedence for current tool names
 and limits.
 
+## One mailbox, each principal's own grant
+
+Drafts, outgoing attachments, scheduled sends and sent mail belong to the one
+mailbox, as archived mail does
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox),
+owner, 2026-12-31 19:34 UTC). Any principal with the scope for it reads, changes
+and sends a draft, and cancels a scheduled send, whoever made it.
+
+| | Whose |
+| --- | --- |
+| Drafts, attachments, schedules, sent records | The mailbox's; `principal_id` records who made them |
+| Scopes, From addresses and domains | The acting principal's grant, checked on every call |
+| A scheduled send's permissions at its time | The grant of the principal that scheduled it |
+| Idempotency keys | The principal's that used them |
+| Upload and download URLs, push subscriptions | The principal's that asked for them |
+
+One revision of a draft is submitted once, whoever sends it and under whatever
+key, unless the provider refused it (`rejected`). The unique index and the
+triggers of migration `0077_shared_outbound_mailbox.sql` hold this also for two
+sends at the same moment; the second fails with `draft_conflict`. A draft that
+is to go again after an `unknown` outcome needs a new revision, which is a
+deliberate resend. So does one whose send stopped before it reached the provider
+(`prepared`), unless its own key is repeated, which finishes it.
+
+`mail:draft` shows every draft in full: its Bcc, what it quotes and its files,
+which a draft or a send of another principal can name. `mail:send` alone shows
+that a mail was sent or waits, and whom it went to only for the principal's own
+sends; the rest takes `mail:read` (`recipients_omitted` in `get_send_status`).
+Give a principal that must not read the mailbox neither `mail:read` nor
+`mail:draft`.
+
+Migration `0077` changes no rows: it replaces indexes and triggers, and it runs
+before the Worker deployment. An older Worker that still filters by principal
+works with it, so a rollback needs nothing.
+
 ## Scheduling an approved send
 
 [ADR 0025](adr/0025-schedule-outbound-mail.md) adds
@@ -162,7 +197,7 @@ restrictions.
 [Inbound reply API](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/).
 
 fumi stores its own sent records and does not insert its sends into Gmail. Their
-metadata is searchable by their owner with `search_emails`
+metadata is searchable with `search_emails`
 ([searching sent mail](agent-mail.md#searching-sent-mail)). Mail the owner sends
 by hand from Gmail is not in those records and is not captured; hand-written
 mail moves to fumi's own web client, which sends through this path

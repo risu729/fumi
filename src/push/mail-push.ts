@@ -333,7 +333,7 @@ type Recipient = { principal: MailPrincipal; devices: StoredSubscription[] };
 
 /** The devices to push to: of every principal with a subscription whose grant still reads
  * mail (a revoked grant gets nothing). */
-async function readRecipients(
+export async function readRecipients(
   env: MailPushEnvironment,
   db: D1DatabaseSession,
 ): Promise<Recipient[]> {

@@ -1,5 +1,6 @@
 // The record of what was sent: one operation and its archived message, the list, and the
-// fields copied from it for search and conversations.
+// fields copied from it for search and conversations. Sent mail is the mailbox's, whoever
+// sent it: `principal_id` records who did (ADR 0008).
 import { messageIds } from "../mail/mail-reply-links.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -48,14 +49,10 @@ export function sentMessageId(
     : null;
 }
 
-export async function operationFor(
-  ctx: OutboundContext,
-  principal: MailPrincipal,
-  operationId: string,
-): Promise<Operation> {
+export async function operationFor(ctx: OutboundContext, operationId: string): Promise<Operation> {
   const operation = await db(ctx)
-    .prepare("SELECT * FROM outbound_operations WHERE operation_id = ? AND principal_id = ?")
-    .bind(operationId, principal.id)
+    .prepare("SELECT * FROM outbound_operations WHERE operation_id = ?")
+    .bind(operationId)
     .first<Operation>();
   if (!operation || operation.failure_code === "schedule_expired") fail("send_not_found");
   return operation;
@@ -67,9 +64,9 @@ async function getSentMailImpl(
   operationId: string,
 ) {
   scope(principal, "mail:read");
-  const operation = await operationFor(ctx, principal, operationId);
+  const operation = await operationFor(ctx, operationId);
   const input = await sentInput(ctx, operation);
-  // Bcc is returned only through the explicitly owner-scoped sent-record API.
+  // A search never returns Bcc: only the sent record does, and its send status.
   return {
     operation_id: operationId,
     state: operation.state === "submitting" ? "unknown" : operation.state,
@@ -78,10 +75,10 @@ async function getSentMailImpl(
   };
 }
 
-/** One send of this principal as it is recorded, with the message as it was composed. */
+/** One send as it is recorded, with the message as it was composed. */
 async function sentRecordImpl(ctx: OutboundContext, principal: MailPrincipal, operationId: string) {
   scope(principal, "mail:read");
-  const operation = await operationFor(ctx, principal, operationId);
+  const operation = await operationFor(ctx, operationId);
   return { operation, input: await sentInput(ctx, operation) };
 }
 
@@ -119,7 +116,7 @@ async function getSentTextImpl(
   operationId: string,
 ) {
   scope(principal, "mail:read");
-  const operation = await operationFor(ctx, principal, operationId);
+  const operation = await operationFor(ctx, operationId);
   const body = (await sentInput(ctx, operation)).payload?.text;
   if (typeof body !== "string") fail("send_content_unavailable");
   return encoder.encode(body);
@@ -132,12 +129,12 @@ async function listSentMailImpl(
 ) {
   scope(principal, "mail:read");
   const limit = pageLimit(options.limit);
-  const page = await pageState(ctx, "outbound_operations", principal.id, options.cursor);
+  const page = await pageState(ctx, "outbound_operations", options.cursor);
   const rows = await db(ctx)
     .prepare(
-      "SELECT rowid AS sequence,operation_id, state, created_at, updated_at FROM outbound_operations WHERE principal_id = ? AND failure_code IS NOT 'schedule_expired' AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+      "SELECT rowid AS sequence,operation_id, state, created_at, updated_at FROM outbound_operations WHERE failure_code IS NOT 'schedule_expired' AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
     )
-    .bind(principal.id, page.after, page.snapshot, limit + 1)
+    .bind(page.after, page.snapshot, limit + 1)
     .all<{
       sequence: number;
       operation_id: string;

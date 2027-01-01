@@ -1,5 +1,6 @@
 import { addressParser } from "postal-mime";
 import type { Address } from "postal-mime";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 
 /**
@@ -432,7 +433,7 @@ export async function repairMailIdentity(
     await env.MAIL_CATALOG.prepare(
       `SELECT s.raw_key,s.raw_sha256,s.source_kind,i.raw_key IS NOT NULL AS replaced FROM archive_sources s LEFT JOIN mail_identity i ON i.raw_key=s.raw_key
       WHERE (i.raw_key IS NULL OR NOT ${CURRENT_IDENTITY_SQL}) AND s.raw_state='present' AND s.raw_sha256 IS NOT NULL
-      AND s.rowid > ? AND s.rowid <= ? ORDER BY s.rowid DESC LIMIT ?`,
+      AND ${MAIL_SOURCE_SQL} AND s.rowid > ? AND s.rowid <= ? ORDER BY s.rowid DESC LIMIT ?`,
     )
       .bind(window.after, window.through, limit)
       .all<{ raw_key: string; raw_sha256: string; source_kind: string; replaced: number }>()

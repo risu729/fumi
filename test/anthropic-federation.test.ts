@@ -139,7 +139,7 @@ beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await clearRoutingConfiguration();
   await env.MAIL_CATALOG.batch(
-    ["sms_routing_classifications", "routing_model_budget", "sms_messages"].map((table) =>
+    ["routing_classifications", "routing_model_budget", "sms_messages"].map((table) =>
       env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`),
     ),
   );
@@ -202,7 +202,7 @@ describe("Claude calls through a federated credential binding", () => {
     expect(refused.calls).toHaveBeenCalledTimes(5);
     // Claude was never asked, so the day's budget is untouched.
     expect(await calls()).toBe(0);
-    const row = await env.MAIL_CATALOG.prepare("SELECT * FROM sms_routing_classifications").first();
+    const row = await env.MAIL_CATALOG.prepare("SELECT * FROM routing_classifications").first();
     expect(row).toMatchObject({ state: "held", failure_code: `model_${code}`, attempts: 0 });
     expect(JSON.stringify(row)).not.toContain("synthetic detail");
     // Within the wait after a failure nothing is asked; the failure still stands.
@@ -238,7 +238,7 @@ describe("Claude calls through a federated credential binding", () => {
       expect(await classify(await original(), fake.binding)).toMatchObject({ evidenceCode: code });
       expect(await calls()).toBe(1);
       const row = await env.MAIL_CATALOG.prepare(
-        "SELECT attempts,failure_code FROM sms_routing_classifications",
+        "SELECT attempts,failure_code FROM routing_classifications",
       ).first();
       expect(row).toEqual({ attempts: 1, failure_code: code });
       expect(await selectLinks(fake.binding)).toEqual({ ok: false, code });

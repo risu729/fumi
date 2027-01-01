@@ -21,7 +21,8 @@ webhook as mail ("SMS the same way; treat it basically like mail"); see
 [routing dispatch](../routing-dispatch.md#sms). Amended on 2026-12-31 at 19:34
 UTC: the scope `sms:read` is retired and `mail:read` reads SMS too (owner,
 recorded in [#787](https://github.com/risu729/fumi/issues/787); see
-[Reading](#decision) below). Amends
+[Reading](#decision) below), and SMS originals move into the source catalog
+beside mail (see [Storage](#decision)). Amends
 [ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/`
 the only path without Cloudflare Access.
 
@@ -100,8 +101,18 @@ Date: 2026-12-10
     `line_number`. The number is fixed per row at ingest, so a later map (a SIM
     swapped abroad) does not renumber older SMS. Numbers stay out of the
     repository and the code.
-- **Storage.** SMS never becomes mail and never enters the mail catalog or copy
-  groups.
+- **Storage (amended on 2026-12-31).** An SMS original is a row of
+  `archive_sources` with the source kind `sms`, the namespace `sms-v1` and the
+  uuid of its R2 prefix as external ID; `sms_messages` stays as its side table,
+  as `gmail_messages` is for Gmail. Keeping SMS out of the catalog had forced a
+  copy of `routing_classifications` for its foreign key alone. SMS still never
+  becomes mail: its original stays the signed JSON, mail reads and searches skip
+  it, and it joins no copy group. The move takes three releases
+  ([#787](https://github.com/risu729/fumi/issues/787)): admit the kind and guard
+  the mail queries, move the rows, drop the copied table. The first decision, of
+  which the R2 layout, the side table and the order stand:
+- **Storage (2026-12-10).** SMS never becomes mail and never enters the mail
+  catalog or copy groups.
   - R2: the raw signed body, byte for byte, at
     `sms/<YYYY-MM-DD>/<uuid>/raw.json` with a receipt beside it, matching the
     `ingest/<day>/<uuid>/` layout.

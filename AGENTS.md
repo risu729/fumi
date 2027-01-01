@@ -105,6 +105,20 @@ lines and a function at 200. It lists the files that were over when this was
 set: lower their numbers as they shrink, and never raise one or add a file.
 Split the code instead.
 
+## One mailbox
+
+fumi is one owner's mailbox, and its principals are the owner's sign-in and
+agents
+([ADR 0008](docs/adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox)).
+
+- Mail, SMS, drafts, attachments, scheduled sends and sent mail are shared.
+  Never filter a read or a write of them on `principal_id`: on those tables it
+  records who did something.
+- Check what the acting principal may do on every call: its scopes, and the From
+  addresses and domains of its grant.
+- Keep bound to one principal: idempotency keys, upload and download URLs, and
+  push subscriptions.
+
 ## Configuration defaults
 
 - Do not set a configuration option to the value its tool already uses. Leave it
@@ -188,6 +202,11 @@ Split the code instead.
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- Keep one catalog for every channel: a message's original goes in
+  `archive_sources`, what only its channel has in one side table, and routing
+  and state in the shared tables. Never clone a shared table for a channel, and
+  filter queries that need mail with `MAIL_SOURCE_SQL`
+  ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
 - Keep tasks in mise rather than package.json scripts. Reference CI actions by
   release tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.

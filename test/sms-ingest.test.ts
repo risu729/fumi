@@ -108,12 +108,28 @@ async function rowsFor(envelopeId: string) {
   return results;
 }
 
+/** The catalog's SMS sources under a UTC day. */
+async function sourcesOf(date: string) {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    "SELECT * FROM archive_sources WHERE source_kind='sms' AND raw_key LIKE ? ORDER BY raw_key",
+  )
+    .bind(`sms/${date}/%`)
+    .all<Record<string, unknown>>();
+  return results;
+}
+
 async function json(response: Response) {
   return (await response.json()) as Record<string, unknown>;
 }
 
+let sourceTrigger: string;
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+  // It covers the deploy of migration 0078 only: the ingest writes the source itself.
+  sourceTrigger = (await env.MAIL_CATALOG.prepare(
+    "SELECT sql FROM sqlite_schema WHERE name='sms_message_source'",
+  ).first<string>("sql"))!;
+  await env.MAIL_CATALOG.exec("DROP TRIGGER sms_message_source");
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -154,6 +170,24 @@ describe("SMS ingest", () => {
       }),
     ]);
 
+    // The same SMS is a source of the catalog, beside mail.
+    const sources = [
+      expect.objectContaining({
+        source_namespace: "sms-v1",
+        external_id: keys[0]!.split("/")[2],
+        raw_key: keys[0],
+        receipt_key: keys[1],
+        received_at: new Date(now).toISOString(),
+        receipt_snapshot: null,
+        raw_state: "present",
+        receipt_state: "valid",
+        raw_size: encoder.encode(body).byteLength,
+        raw_sha256: receipt.raw.sha256,
+        notify_events: 0,
+      }),
+    ];
+    expect(await sourcesOf("2026-01-01")).toEqual(sources);
+
     // The app regenerates X-Timestamp and the signature on every attempt.
     // The stored SMS, and only it, is handed on to the owner offer (ADR 0014).
     expect(stored).toHaveBeenCalledExactlyOnceWith(keys[0], new Date(now).toISOString());
@@ -166,7 +200,45 @@ describe("SMS ingest", () => {
     expect(await json(retry)).toEqual({ status: "duplicate" });
     expect(stored).toHaveBeenCalledTimes(1);
     expect(await rowsFor(envelopeId)).toHaveLength(1);
+    expect(await sourcesOf("2026-01-01")).toEqual(sources);
     expect(await objects("2026-01-01")).toHaveLength(2);
+  });
+
+  it("completes the source that the trigger of migration 0078 made first", async () => {
+    await env.MAIL_CATALOG.prepare(sourceTrigger).run();
+    try {
+      const now = day("2026-01-20");
+      const body = webhook();
+      const send = async () =>
+        json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now));
+      expect(await send()).toEqual({ status: "stored" });
+      expect(await send()).toEqual({ status: "duplicate" });
+      expect(await sourcesOf("2026-01-20")).toEqual([
+        expect.objectContaining({ raw_size: encoder.encode(body).byteLength }),
+      ]);
+    } finally {
+      await env.MAIL_CATALOG.exec("DROP TRIGGER sms_message_source");
+    }
+  });
+
+  it("stores no SMS without its source, so the phone's retry stores both", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const now = day("2026-01-21");
+    const body = webhook();
+    const envelopeId = JSON.parse(body).id as string;
+    const send = async () => handleSmsIngest(await signed(body, now), smsEnv(), () => now);
+    await env.MAIL_CATALOG.prepare(
+      "CREATE TRIGGER synthetic_outage BEFORE INSERT ON archive_sources BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+    ).run();
+    try {
+      await expect(send()).rejects.toThrow();
+      expect(await rowsFor(envelopeId)).toEqual([]);
+    } finally {
+      await env.MAIL_CATALOG.exec("DROP TRIGGER synthetic_outage");
+    }
+    expect(await json(await send())).toEqual({ status: "stored" });
+    expect(await rowsFor(envelopeId)).toHaveLength(1);
+    expect(await sourcesOf("2026-01-21")).toHaveLength(1);
   });
 
   it("keeps every line: another SIM, another number and a missing recipient", async () => {
@@ -349,6 +421,7 @@ describe("SMS ingest", () => {
       "SELECT COUNT(*) AS n FROM sms_messages WHERE received_at LIKE '2026-01-05%'",
     ).first<{ n: number }>();
     expect(row?.n).toBe(0);
+    expect(await sourcesOf("2026-01-05")).toEqual([]);
   });
 
   it("refuses bodies above 16 KiB, other methods and an unconfigured or invalid configuration", async () => {
@@ -628,6 +701,11 @@ describe("SMS reconcile", () => {
     const [row] = await rowsFor(envelopeId);
     expect(receipt).toMatchObject({ status: "duplicate", duplicateOf: row!["sms_id"] });
     expect(await rowsFor(envelopeId)).toHaveLength(1);
+    const received = (await sourcesOf(new Date(now).toISOString().slice(0, 10))).map(
+      (source) => source["raw_key"],
+    );
+    expect(received).toContain(row!["raw_key"]);
+    expect(received).not.toContain(`${orphan}/raw.json`);
   });
 
   it("keeps a request's own row as stored when only its receipt is missing", async () => {

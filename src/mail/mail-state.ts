@@ -7,6 +7,7 @@
 import * as v from "valibot";
 import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 export interface MailStateEnvironment {
@@ -101,7 +102,8 @@ async function resolve(env: MailStateEnvironment, id: string): Promise<Item> {
     const rows = (
       await db(env)
         .prepare(
-          "SELECT raw_key,source_kind,received_at FROM archive_sources WHERE external_id=? LIMIT 2",
+          `SELECT s.raw_key,s.source_kind,s.received_at FROM archive_sources s
+           WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`,
         )
         .bind(id.slice(5))
         .all<{ raw_key: string; source_kind: string; received_at: string | null }>()

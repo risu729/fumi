@@ -229,8 +229,8 @@ beforeEach(async () => {
   if (objects.length) await env.MAIL_ARCHIVE.delete(objects.map((object) => object.key));
 });
 
-describe("sent body search isolation", () => {
-  it("returns only the caller's own sent bodies and counts, whoever holds a token", async () => {
+describe("sent body search scope", () => {
+  it("returns sent bodies and counts whoever sent them, across pages", async () => {
     const mine = await sent(owner, "mine", "2026-11-11T00:00:00.000Z", {
       payload: { text: "The revised total is 48,200 yen." },
     });
@@ -238,45 +238,29 @@ describe("sent body search isolation", () => {
     const theirs = await sent(other, "theirs", "2026-11-12T00:00:00.000Z", {
       payload: { text: "Their own total is also 48,200 yen." },
     });
-    await indexSentBodies(env);
-    const later = await sent(other, "later", "2026-11-13T00:00:00.000Z", {
-      payload: { text: "A later 48,200 yen note." },
-    });
     expect(await indexSentBodies(env)).toEqual({
       indexed: 1,
       unavailable: 0,
       skipped: 0,
       deferred: 0,
     });
-    const page = await search(owner, { query: "48,200" });
-    expect(page.matches.map((match) => match.message_id)).toEqual([mine]);
-    expect(JSON.stringify(page)).not.toContain("Their own");
-    expect(page.coverage["sent_operations"]).toEqual({
+    const first = await search(owner, { query: "48,200", max_results: 1 });
+    expect(first.matches.map((match) => match.message_id)).toEqual([theirs]);
+    expect(first.coverage["sent_operations"]).toEqual({
       searched: true,
-      principal: "this_principal_only",
       states: ["accepted", "unknown"],
-      indexed: 1,
+      indexed: 2,
       pending: 0,
       unavailable: 0,
       html_only: 0,
     });
-    const first = await search(other, { query: "48,200", max_results: 1 });
-    expect(first.matches.map((match) => match.message_id)).toEqual([later]);
-    expect(first.coverage["sent_operations"]).toMatchObject({ indexed: 2 });
     expect(decode(first.next_page_token!)).toMatchObject({ version: 2, phase: "sent" });
-    // The token is not bound to a principal: the owner holding it gets only its own matches.
-    const borrowed = await search(owner, {
-      query: "48,200",
-      max_results: 1,
-      next_page_token: first.next_page_token!,
-    });
-    expect(borrowed.matches.map((match) => match.message_id)).toEqual([mine]);
     const second = await search(other, {
       query: "48,200",
       max_results: 1,
       next_page_token: first.next_page_token!,
     });
-    expect(second.matches.map((match) => match.message_id)).toEqual([theirs]);
+    expect(second.matches.map((match) => match.message_id)).toEqual([mine]);
   });
 
   it("requires mail:read, never mail:send", async () => {
@@ -289,20 +273,13 @@ describe("sent body search isolation", () => {
     await expect(
       dispatchMailTool("search_mail_content", { query: "Synthetic" }, context(), sender, base),
     ).rejects.toMatchObject({ code: "forbidden" });
-    // A reader that never sent through fumi gets no sent matches and counts of zero.
+    // A reader that never sent through fumi finds what the mailbox sent.
     const reader: MailPrincipal = {
       id: "synthetic-reader",
       scopes: ["mail:read"],
       fromAddresses: [],
     };
-    const page = await search(reader, { query: "Synthetic" });
-    expect(page.matches).toEqual([]);
-    expect(page.coverage["sent_operations"]).toMatchObject({
-      indexed: 0,
-      pending: 0,
-      unavailable: 0,
-      html_only: 0,
-    });
+    expect(await ids(reader, "Synthetic")).toHaveLength(1);
   });
 
   it("removes an operation's chunks when the operation is deleted", async () => {
@@ -872,10 +849,7 @@ describe("sent body citations", () => {
     );
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
-    // Another principal, a missing scope and an HTML-only send get an unavailable download.
-    await expect(
-      handleMailResource(new Request(match!.citation["file_uri"]!), ctx, other, mine, "text"),
-    ).rejects.toBeInstanceOf(MailReadError);
+    // A missing scope and an HTML-only send get an unavailable download.
     await expect(
       handleMailResource(
         new Request(match!.citation["file_uri"]!),
@@ -972,7 +946,7 @@ describe("sent body search cost", () => {
     }
   });
 
-  it("reads a bounded number of rows per page however many of the caller's chunks match", async () => {
+  it("reads a bounded number of rows per page however many chunks match", async () => {
     await bulk(owner, 2000, "bulk");
     const first = await sentStatement({ query: "the common", filters: "in:sent" });
     expect(first.result.matches).toHaveLength(20);
@@ -991,24 +965,5 @@ describe("sent body search cost", () => {
       // Walking rowids in order stops after the 21 rows the page needs.
       expect(meta.rows_read).toBeLessThan(500);
     }
-  });
-
-  it("walks other principals' matches below the caller's without returning them", async () => {
-    await bulk(other, 2000, "theirs");
-    await bulk(owner, 20, "mine");
-    const page = await sentStatement({ query: "the common", filters: "in:sent" });
-    expect(page.result.matches.map((match) => match.message_id)).toEqual(
-      Array.from({ length: 20 }, (_, index) => `sent_mine-${19 - index}`),
-    );
-    expect(page.result.next_page_token).toBeNull();
-    expect(page.result.coverage["sent_operations"]).toMatchObject({ indexed: 20 });
-    const { meta } = await env.MAIL_CATALOG.prepare(page.sql)
-      .bind(...page.values)
-      .all();
-    // Looking for a 21st match of the caller visits each of the other principal's 2,000
-    // matches through two primary-key rows: the accepted response-time signal
-    // (docs/sent-body-search.md#measurements). It stays linear in the matches.
-    expect(meta.rows_read).toBeGreaterThan(2000);
-    expect(meta.rows_read).toBeLessThan(2.1 * 2020);
   });
 });

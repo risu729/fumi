@@ -17,6 +17,7 @@ import {
 } from "./routing-dispatch-config.ts";
 import { routingMetadata, routingRecipient } from "./routing-dispatch.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
 import {
@@ -596,8 +597,6 @@ interface ExplainedSource {
   raw_key: string;
   received_at: string | null;
   provenance: "live" | "historical";
-  /** Where the classifier's answers for its kind are (migration 0032 for SMS). */
-  classifications: "routing_classifications" | "sms_routing_classifications";
 }
 
 async function explainedSource(db: D1Database, messageId: string): Promise<ExplainedSource> {
@@ -612,14 +611,13 @@ async function explainedSource(db: D1Database, messageId: string): Promise<Expla
       message_id: messageId,
       // No SMS is imported: every one came from the phone as it arrived.
       provenance: "live",
-      classifications: "sms_routing_classifications",
     };
   }
   // The same lookup and conflict rule as read_email.
   const sources = (
     await db
-      .prepare(`SELECT raw_key,external_id,received_at,source_kind,notify_events
-        FROM archive_sources WHERE external_id=? LIMIT 2`)
+      .prepare(`SELECT s.raw_key,s.external_id,s.received_at,s.source_kind,s.notify_events
+        FROM archive_sources s WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`)
       .bind(messageId.slice("mail_".length))
       .all<{
         raw_key: string;
@@ -638,7 +636,6 @@ async function explainedSource(db: D1Database, messageId: string): Promise<Expla
     received_at: source.received_at,
     provenance:
       source.source_kind === "email_routing" && source.notify_events === 1 ? "live" : "historical",
-    classifications: "routing_classifications",
   };
 }
 
@@ -686,7 +683,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
       .then((rows) => rows.results),
     db
       .prepare(`SELECT policy_sha256,state,failure_code,result_json,updated_at
-        FROM ${source.classifications} WHERE raw_key=? ORDER BY updated_at DESC,policy_sha256 LIMIT ?`)
+        FROM routing_classifications WHERE raw_key=? ORDER BY updated_at DESC,policy_sha256 LIMIT ?`)
       .bind(source.raw_key, limit + 1)
       .all<{
         policy_sha256: string;

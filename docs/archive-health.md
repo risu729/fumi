@@ -39,11 +39,16 @@ MIME coverage distinguishes current complete extractions, blocked records,
 present originals awaiting an extraction, and stale/unverifiable results.
 Processing counts describe pipeline jobs, so they are not counts of distinct
 mail or proof of delivery. Copy grouping (`copy_grouping`) counts, over the same
-catalog window, originals indexed, blocked or pending for
+mail window, originals indexed, blocked or pending for
 [copy grouping](copy-grouping.md#reads), the rest as unknown, Message-ID
 conflicts, and originals in a group with more than one copy. A counted identity
 row is one collapsed reads use: the current version, written for the catalog's
 SHA-256, on a present original.
+
+Of the sections over the catalog, only `catalog` counts an SMS, in its totals
+and as `sms_sources`. The MIME, copy grouping and forwarding sections look at
+mail alone
+([one catalog](archive-catalog.md#one-catalog-for-every-channel)).
 
 Each catalog and processing section examines at most the latest
 1,000 inserted rows. One additional row

@@ -621,10 +621,8 @@ export async function resolveRoutingPolicy(
   if (!config.enabled) return held("policy_disabled");
   if (!(await currentSource(env, source))) return held("source_changed");
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  // An SMS original is an sms_messages row, not an archive source (migration 0032).
-  const table = source.sms ? "sms_routing_classifications" : "routing_classifications";
   const previous = await db
-    .prepare(`SELECT result_json FROM ${table}
+    .prepare(`SELECT result_json FROM routing_classifications
     WHERE raw_key=? AND policy_sha256=? AND source_sha256=? AND manifest_key=? AND state='complete'`)
     .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey)
     .first<{ result_json: string }>();
@@ -633,21 +631,21 @@ export async function resolveRoutingPolicy(
       ? storedResolution(JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
   await db
-    .prepare(`INSERT INTO ${table}(raw_key,policy_sha256,source_sha256,manifest_key,state,updated_at)
+    .prepare(`INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,updated_at)
     VALUES (?,?,?,?,'pending',?) ON CONFLICT(raw_key,policy_sha256) DO UPDATE SET
       source_sha256=excluded.source_sha256,manifest_key=excluded.manifest_key,state='pending',
       attempts=0,lease_token=NULL,lease_until=0,next_attempt_at=0,result_json=NULL,
       failure_code=NULL,held_since=NULL,updated_at=excluded.updated_at
-      WHERE (${table}.source_sha256!=excluded.source_sha256
-        OR ${table}.manifest_key!=excluded.manifest_key)
-      AND ${table}.lease_until<=?`)
+      WHERE (routing_classifications.source_sha256!=excluded.source_sha256
+        OR routing_classifications.manifest_key!=excluded.manifest_key)
+      AND routing_classifications.lease_until<=?`)
     .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now, now)
     .run();
   /** A hold that spends no attempt: recorded, and a failure an hour after the first or
    * once no attempt is left. */
   const unjudged = async (code: string) => {
     const row = await db
-      .prepare(`UPDATE ${table} SET state='held',result_json=NULL,failure_code=?,
+      .prepare(`UPDATE routing_classifications SET state='held',result_json=NULL,failure_code=?,
       held_since=COALESCE(held_since,?),updated_at=?
       WHERE raw_key=? AND policy_sha256=? AND source_sha256=? AND manifest_key=? AND state!='complete'
       AND lease_until<=? RETURNING (attempts>=3 OR held_since<=?) AS failed`)
@@ -696,7 +694,7 @@ export async function resolveRoutingPolicy(
   const request = classifierRequest(source, config, matched, signals, content, now);
   const token = crypto.randomUUID();
   const reservation = await db
-    .prepare(`UPDATE ${table} SET state='pending',attempts=attempts+1,
+    .prepare(`UPDATE routing_classifications SET state='pending',attempts=attempts+1,
     lease_token=?,lease_until=?,updated_at=? WHERE raw_key=? AND policy_sha256=? AND source_sha256=?
     AND manifest_key=? AND state!='complete' AND lease_until<=? AND next_attempt_at<=? AND attempts<3 RETURNING attempts`)
     .bind(
@@ -713,7 +711,7 @@ export async function resolveRoutingPolicy(
     .first();
   if (!reservation) {
     const failed = await db
-      .prepare(`SELECT 1 AS failed FROM ${table} WHERE raw_key=? AND policy_sha256=? AND source_sha256=?
+      .prepare(`SELECT 1 AS failed FROM routing_classifications WHERE raw_key=? AND policy_sha256=? AND source_sha256=?
       AND manifest_key=? AND state!='complete' AND lease_until<=?
       AND (attempts>=3 OR held_since<=?)`)
       .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now, now - UNJUDGED_MS)
@@ -759,7 +757,7 @@ export async function resolveRoutingPolicy(
   }
   const finishedAt = runtime.now?.() ?? Date.now();
   const saved = await db
-    .prepare(`UPDATE ${table} SET state=?,result_json=?,failure_code=?,
+    .prepare(`UPDATE routing_classifications SET state=?,result_json=?,failure_code=?,
     attempts=attempts-?,held_since=CASE WHEN ? THEN COALESCE(held_since,?) END,
     lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?
     WHERE raw_key=? AND policy_sha256=? AND lease_token=? AND lease_until>? RETURNING held_since`)

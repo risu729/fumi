@@ -545,7 +545,6 @@ export async function searchMailContent(
   if (position.phase === "sent") {
     const rows = await searchSentBodies(
       env.MAIL_CATALOG,
-      principal,
       phrase,
       sentFilter!,
       position.before,
@@ -597,7 +596,7 @@ export async function searchMailContent(
     SUM(CASE WHEN d.status='ready' AND d.manifest_key=e.manifest_key THEN 1 ELSE 0 END) AS indexed_messages
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}`).first(),
-    sentFilter ? sentBodyCoverage(env.MAIL_CATALOG, principal) : { searched: false },
+    sentFilter ? sentBodyCoverage(env.MAIL_CATALOG) : { searched: false },
   ]);
   return {
     matches: [

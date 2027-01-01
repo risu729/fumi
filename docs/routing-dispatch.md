@@ -1189,8 +1189,7 @@ destination as live mail.
   with no SMS content, unless no owner matched or dispatch is inactive.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
   the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`.
-  Results are kept in `sms_routing_classifications` (migration 0032), the same
-  shape as `routing_classifications`, whose rows must name an archive source.
+  Results are kept in `routing_classifications` beside those of mail.
 - **Notification.** The body is the ordinary notification with `messageId` =
   `sms_<uuid>`, the `read_sms` ID; the receiver reads it with `read_sms` (scope
   `mail:read`). Every check before the send claims that
@@ -1199,9 +1198,10 @@ destination as live mail.
   [risu729/tayori#57](https://github.com/risu729/tayori/pull/57).
 - **Explanation.** `explain_routing` and the web client's
   [handling](web-client.md#handling) read an SMS's job, lanes and
-  `sms_routing_classifications` as they read a mail's. Both need `mail:routing`.
-- **Not yet covered.** Rule usage and the policy status route read only mail's
-  jobs and classifications.
+  classifications as they read a mail's. Both need `mail:routing`.
+- **Counts.** The policy status route counts the classifications of mail and SMS
+  together. Rule usage does not cover SMS yet: it reads only mail's jobs and
+  classifications.
 - **Triggers.** There is no Workflow hook: every scheduled pass (every 5
   minutes) selects the last day's SMS without a current job through the
   `received_at` index, ahead of mail, and due SMS retries share the leftover

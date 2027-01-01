@@ -12,15 +12,23 @@ described in [content search](content-search.md) (the optional
 archive-only and was retired on 2026-12-31 at 21:08 UTC in
 [#800](https://github.com/risu729/fumi/issues/800)).
 
+Since the owner's decision of 2026-12-31 at 19:34 UTC
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox),
+[#786](https://github.com/risu729/fumi/issues/786)) a search finds the mailbox's
+sent mail, whoever sent it: the statement and the counts no longer filter on
+`principal_id`, and `sent_operations` has no `principal` field. What this page
+says about isolation between principals is why the index was built as it was,
+and is no longer how it behaves. The separate tables stay, for the archive's own
+statements and counts.
+
 ## Summary
 
-- Add a lexical index of the bodies of mail each principal sent through fumi, in
-  its own tables (`sent_search_chunks`, `sent_search_fts`), apart from the
-  archive's `mail_search_*` tables. Archive search statements never read them.
-- Every query of the sent index joins `outbound_operations` on the caller's
-  verified principal ID, so results, excerpts and counts only ever come from the
-  caller's own sends.
-- `search_mail_content` searches the caller's sent bodies beside the archive,
+- Add a lexical index of the bodies of mail sent through fumi, in its own tables
+  (`sent_search_chunks`, `sent_search_fts`), apart from the archive's
+  `mail_search_*` tables. Archive search statements never read them.
+- Every query of the sent index joins `outbound_operations` for the send's state
+  and the filters. Until 2026-12-31 it also compared the caller's principal ID.
+- `search_mail_content` searches the sent bodies beside the archive,
   with `in:sent` and `in:inbox` in `filters`, as part 1 does for
   `search_emails`. Sent matches come first, then archive matches, behind one
   continuation token.
@@ -81,8 +89,8 @@ design.
 - Text and HTML bodies together are at most 256 KiB
   (`OUTBOUND_LIMITS.bodyBytes`).
 
-- Sent records belong to one principal (`outbound_operations.principal_id`). The
-  archive is single-owner: `mail:read` reads every archived message.
+- Sent records belonged to one principal (`outbound_operations.principal_id`).
+  The archive is single-owner: `mail:read` reads every archived message.
 
 - `/api/mail/sent_<id>/body` answers `{"input": …}` as JSON: the composed
   message, including Bcc, with attachment object keys removed and
@@ -106,6 +114,9 @@ design.
   it.
 
 ## Isolation
+
+Isolation between principals ended on 2026-12-31
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox)).
 
 ### Separate tables
 
@@ -171,7 +182,7 @@ outcome:
 A column on `outbound_operations` rather than a separate documents table keeps
 the work list a partial index, as `0021` does with `attachment_count IS NULL`,
 so the scheduled stage does not scan every operation to find unindexed ones. It
-also lets the caller's coverage counts read only the caller's rows.
+also keeps the coverage counts on one table.
 
 ### Why a separate FTS5 table
 
@@ -212,7 +223,6 @@ JOIN sent_search_chunks c ON c.id = sent_search_fts.rowid
 JOIN outbound_operations o ON o.operation_id = c.operation_id
 WHERE sent_search_fts MATCH ?            -- the quoted phrase
   AND sent_search_fts.rowid < ?          -- token position
-  AND o.principal_id = ?                 -- verified caller, never an argument
   AND o.state IN ('accepted','unknown','submitting')
   AND json_extract(o.body_search_json,'$.status') = 'ready'
   AND <sentFilterSql clauses over o>     -- from:, to:, subject:, after:, before:, has:
@@ -221,16 +231,15 @@ LIMIT ?
 ```
 
 FTS5 returns matches in descending `rowid`, and each passes or fails the
-principal, state and filter checks through two primary-key lookups. `snippet()`
+state and filter checks through two primary-key lookups. `snippet()`
 and the excerpt are computed only for rows that pass. The walk stops after
 `limit + 1` passing rows.
 
-The walk also visits other principals' matching chunks and the caller's chunks
-that the filters reject, like the archive search with a selective filter
-([content search](content-search.md#coverage-and-resource-bounds)). In fumi's
-single-owner deployments the other principals are the owner's own agents, and
-their sends are few next to the archive. The alternative, a second FTS5 column
-holding a fixed-length principal key
+The walk also visits matching chunks that the filters reject, like the archive
+search with a selective filter
+([content search](content-search.md#coverage-and-resource-bounds)). While the
+statement also filtered on the principal, it visited other principals' matches
+too. The alternative, a second FTS5 column holding a fixed-length principal key
 (`principal_key:"<hex>" AND text:"<phrase>"`), would let FTS5 intersect the two
 before any row lookup, but every query would then read the position lists of
 every chunk of the caller (about 14 trigram lists for a 16-character key). Which
@@ -243,8 +252,7 @@ a later change, after measuring with synthetic data (question 6); see
 `search_mail_content` keeps requiring `mail:read` only, as `read_email` on a
 `sent_` ID and part 1 do. `mail:send` or `mail:draft` is not required and does
 not grant this search: a principal that can send but not read cannot read its
-sent records today. A `mail:read` principal that never sent through fumi gets no
-sent matches and counts of zero.
+sent records today.
 
 ## What is indexed
 
@@ -358,7 +366,7 @@ more during bursts or backfill (see the latency bullet above; question 5).
 ### `search_mail_content`
 
 - `filters` accepts `in:sent` and `in:inbox`, which ignore case. Without `in:`,
-  the caller's sent bodies and the archive are both searched, as in
+  the sent bodies and the archive are both searched, as in
   `search_emails`. `in:sent` searches sent bodies and archived sent mail, as
   `search_emails` selects it ([mailboxes](agent-mail.md#searching-sent-mail));
   `in:inbox` searches only the archive, as live ingress or Gmail `INBOX`. Other
@@ -369,7 +377,7 @@ more during bursts or backfill (see the latency bullet above; question 5).
   of `archiveFilterSql` can read labels; its other clauses are unchanged.
 - `get_profile`'s `search_coverage` text, which today says `search_mail_content`
   and `search_mail_semantic` are "both over archived mail only", names the
-  caller's sent bodies for `search_mail_content`. The `search_mail_content` tool
+  sent bodies for `search_mail_content`. The `search_mail_content` tool
   description mentions sent mail and `in:`.
 
 Order and pages: matches are not ordered by relevance or time today; they follow
@@ -394,7 +402,7 @@ traversal. This lasts only until the new version is live. Tokens without
 as archive-phase tokens with the same `before`, `query` and `filter`, so a
 traversal started before the change continues through the archive with the order
 and results it had (owner decision, 2026-11-24). The token is not bound to a
-principal: another principal holding it gets only its own matches.
+principal.
 
 A sent match keeps every field of an archive match, so clients parse both alike:
 
@@ -429,7 +437,7 @@ A sent match keeps every field of an archive match, so clients parse both alike:
   `payload.text` from the verified `input.json`, as `text/plain; charset=utf-8`
   with the headers `/body` already sends. `sha256` is the digest of those bytes,
   as archive body citations hash their `/text` download. It needs `mail:read`
-  and the caller's own operation, and answers HTTP 404 `mail_unavailable`
+  and answers HTTP 404 `mail_unavailable`
   otherwise, as other `sent_` downloads do. It contains no recipients, so no
   Bcc.
 - Citing `/body` instead would not work: its bytes are JSON of the whole record,
@@ -440,13 +448,11 @@ A sent match keeps every field of an archive match, so clients parse both alike:
   [0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)). `expand_copies`
   affects only archive matches.
 
-Top-level coverage gains `sent_operations`, counted over the caller's own
-operations only:
+Top-level coverage gains `sent_operations`, counted over the sends:
 
 ```json
 "sent_operations": {
   "searched": true,
-  "principal": "this_principal_only",
   "states": ["accepted", "unknown"],
   "indexed": 412,
   "pending": 3,
@@ -491,10 +497,9 @@ now.
 
 Estimates, except where [measurements](#measurements) give a number.
 
-- **Bound parameters.** The sent statement binds the phrase, the cursor, the
-  principal and the limit, plus at most two values for each of up to 33
-  operators: 70 of D1's
-  100. `MAX_SEARCH_FILTERS` stays 33.
+- **Bound parameters.** The sent statement binds the phrase, the cursor and the
+  limit, plus at most two values for each of up to 33 operators: 69 of D1's 100.
+  `MAX_SEARCH_FILTERS` stays 33.
 - **D1 rows written.** At most 31 chunk rows per operation, each with the FTS5
   rows its trigger writes, and one update. For example, 30 sends a day of about
   3,000 UTF-16 units each add 30 chunk rows a day, about 11,000 a year.
@@ -504,9 +509,8 @@ Estimates, except where [measurements](#measurements) give a number.
   A trigram index is larger than the text it indexes; the size ratio for fumi's
   mail has not been measured.
 - **D1 rows read per search.** The sent walk reads two primary-key rows per
-  visited match. The coverage counts read the caller's own operations through
-  `outbound_operations_sent` (`0021`), so they grow with the caller's sends, as
-  part 1's `metadata_unavailable` count does.
+  visited match. The coverage counts read every operation, so they grow with the
+  sends, as part 1's `metadata_unavailable` count does.
 - **Scheduled run.** One partial-index read of at most five rows, at most five
   R2 reads and SHA-256 digests of up to 6 MiB each, and five D1 batches of at
   most 33 statements.
@@ -519,21 +523,10 @@ Estimates, except where [measurements](#measurements) give a number.
   quoted or forwarded third-party mail. Excerpts are untrusted data, as archive
   excerpts are, and nothing in them selects tools, recipients, credentials or
   permissions. Indexing never fetches URLs from the text.
-- **No cross-principal results.** The principal comes only from the verified
-  Access identity. Every sent statement filters on `o.principal_id`, so another
-  principal's chunks never reach a result row, `snippet()`, an excerpt or a
-  citation.
-- **No cross-principal counts.** `sent_operations` counts only the caller's
-  operations. The archive's aggregate counts never include sent mail.
+- **Access.** `mail:read` finds every sent body, as it finds every archived one.
+  The archive's aggregate counts never include sent mail.
 - **Tokens.** A token holds the caller's query, filters, phase and the ID of the
-  caller's own last chunk. Like part 1's snapshot, that ID grows with every
-  principal's indexed chunks, so the gap between two of a caller's IDs shows
-  roughly how much other principals sent between them; part 1 accepted the same
-  for `outbound_operations` rowids. A forged `before` returns only the caller's
-  own matches.
-- **Timing.** The walk visits other principals' matching chunks, so response
-  time grows with them. With every principal configured by the owner, this is
-  accepted rather than closed; question 6 names the alternative.
+  last chunk. A forged `before` returns only other matches of the same search.
 - **Bcc.** Bcc addresses are never indexed or matched by `to:`, and the `/text`
   download and citations contain no recipients. Text the author typed into the
   body is indexed as written.
@@ -550,8 +543,7 @@ item
 The index is rebuildable from `input.json`. The `sent_search_operation_delete`
 trigger removes an operation's chunks when its row is deleted, so a future
 deletion of a sent record needs to delete the row and `input.json`; deleting
-only the R2 object would leave its chunks searchable. Removing a principal from
-`MAIL_GRANTS` makes its chunks unreachable but does not delete them. Archive
+only the R2 object would leave its chunks searchable. Archive
 content repeated in forwards and quotes is covered by the retention decision,
 not by this change.
 
@@ -565,11 +557,12 @@ measured.
   token, with no temporary sort, with and without filters.
 - 2,000 of the caller's own chunks match: each page of 20 reads fewer than 500
   rows, as the archive search does.
-- 2,000 matching chunks of another principal sit below 20 of the caller's: a
-  page of 20 read 4,079 rows, about two per visited match (the test bounds it
-  below 2.1), because the walk looks for a 21st match of the caller through all
-  of them. This is the response-time signal the owner accepted; with one
-  principal today, no principal-key column is added (question 6).
+- While each principal found only its own sends: with 2,000 matching chunks of
+  another principal below 20 of the caller's, a page of 20 read 4,079 rows,
+  about two per visited match, because the walk
+  looks for a 21st match of the caller through all of them. This is the
+  response-time signal the owner accepted; with one principal today, no
+  principal-key column is added (question 6).
 - The trigram index size for real mail was not measured: repeated synthetic text
   compresses unlike mail.
 
@@ -592,8 +585,8 @@ The searched content and IDs are kept out of this repository.
 
 `test/sent-body-search.test.ts`, all synthetic, covers:
 
-- Two principals sending the same phrase: each finds only its own, with matching
-  counts, and a token from one returns only the other's own matches.
+- Two principals sending the same phrase: each finds both sends, with matching
+  counts.
 - `in:sent`, `in:inbox`, `to:` with a Bcc-only address, `after:`/`before:`, and
   every state: `prepared`, `rejected`, `accepted`, `unknown`, a surviving
   `submitting`.
