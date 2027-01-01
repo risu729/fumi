@@ -4,7 +4,12 @@ import { inboundMessageId } from "../shared/mail-record.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { observe } from "./routing-dispatch-control.ts";
 import { attemptOffer, ownerOffer } from "./routing-dispatch-delivery.ts";
-import { INGRESS_LEASE, jobStatements } from "./routing-dispatch-job.ts";
+import {
+  INGRESS_LEASE,
+  jobStatements,
+  leaseStatements,
+  releaseStatement,
+} from "./routing-dispatch-job.ts";
 import { dueRetry, outboxRow, routingOperationId } from "./routing-dispatch-outbox.ts";
 import {
   INGRESS_MANIFEST,
@@ -89,30 +94,24 @@ async function ingressRound(
   runtime: RoutingDispatchRuntime,
 ): Promise<{ state: LaneState; sent: boolean } | "busy"> {
   const now = runtime.now?.() ?? Date.now();
-  const token = crypto.randomUUID();
+  const turn: RoutingTurn = {
+    env,
+    db,
+    config,
+    token: crypto.randomUUID(),
+    runtime,
+    budget: { remaining: 1 },
+  };
   const { candidate, owner } = match;
   const lane = `owner:${candidate.pluginId}`;
   const operationId = await routingOperationId(item.rawKey, lane);
-  const release = () =>
-    db
-      .prepare(
-        "UPDATE routing_dispatch_jobs SET lease_token=NULL,lease_until=0 WHERE raw_key=? AND lease_token=?",
-      )
-      .bind(item.rawKey, token);
+  const release = () => releaseStatement(turn, item);
   // The job row, the lease and what the round reads under it, in one round trip: a mail
   // the owner waits for waits for each. One offer of at most the adapter
   // timeout, not a classification: a shorter lease than Cron's, so an interrupted round
   // does not keep the Workflow hook out for long.
   const [, lease, priorRows, laneRows] = await db.batch<Record<string, unknown>>([
-    db
-      .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
-      VALUES(?,?,?,?,'waiting',?)`)
-      .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now),
-    db
-      .prepare(
-        `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
-      )
-      .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now()),
+    ...leaseStatements(turn, item, now, INGRESS_LEASE),
     // An outcome another pass already recorded for this source stands, as in `routeSource`.
     db
       .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
@@ -126,7 +125,6 @@ async function ingressRound(
   try {
     const prior = priorRows?.results[0] as { state: Outbox["state"] } | undefined;
     if (prior) return { state: prior.state, sent: false };
-    const turn: RoutingTurn = { env, db, config, token, runtime, budget: { remaining: 1 } };
     const result = await attemptOffer(turn, {
       ...ownerOffer(item, candidate, owner),
       known: (laneRows?.results[0] as Outbox | undefined) ?? null,

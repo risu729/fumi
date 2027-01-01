@@ -4,6 +4,7 @@ import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { RoutingOutcome } from "./routing-outcome.ts";
 
+/** The job lease of one source in a pass, which may wait for the classifier. */
 export const LEASE = 180_000;
 
 /** The job lease of one owner offer at ingress: above the claim's 30-second outbox lease
@@ -40,6 +41,32 @@ interface JobLease {
   /** The row's lease. */
   token: string;
 }
+
+/** Takes the lease of a source's job row, which it adds when there is none, with no other
+ * lease on it: the second statement changes one row when it did. */
+export const leaseStatements = (
+  { db, config, token }: JobLease,
+  item: RoutingDispatchSource,
+  now: number,
+  duration: number,
+) => [
+  db
+    .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+      VALUES(?,?,?,?,'waiting',?)`)
+    .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now),
+  db
+    .prepare(
+      `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
+    )
+    .bind(token, Date.now() + duration, item.rawKey, Date.now()),
+];
+/** Releases only this exact lease. */
+export const releaseStatement = ({ db, token }: JobLease, item: RoutingDispatchSource) =>
+  db
+    .prepare(
+      "UPDATE routing_dispatch_jobs SET lease_token=NULL,lease_until=0 WHERE raw_key=? AND lease_token=?",
+    )
+    .bind(item.rawKey, token);
 
 export async function recordJob(
   lease: JobLease,
