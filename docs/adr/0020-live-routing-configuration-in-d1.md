@@ -70,8 +70,9 @@ Date: 2026-12-12
   policy still current" checks), a SHA-256 of the whole artifact (the control
   row, the claim fences in `routing-dispatch.ts`, shadow decisions,
   `list_routing_rules`' `expected_` hash) and a SHA-256 of the policy (the key
-  of `routing_classifications` and `sms_routing_classifications`, shown by
-  `explain_routing` and the mail page).
+  of `routing_classifications` and, until
+  [#787](https://github.com/risu729/fumi/issues/787),
+  `sms_routing_classifications`, shown by `explain_routing` and the mail page).
 - **Readers.** Dispatch and its claim fences (`routing-dispatch.ts`), offers at
   ingress (`owner-ingress.ts`), the manifest pass and its candidate sync
   (`routing-owner-repin.ts`), rule listing and usage (`routing-rules.ts`), rule

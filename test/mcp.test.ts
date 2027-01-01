@@ -26,6 +26,10 @@ const mailer: MailPrincipal = {
 };
 const context = () => ({
   ...env,
+  // No alarm of the Worker's own bindings goes off behind a test.
+  OUTBOUND_SCHEDULER: {
+    getByName: () => ({ arm: async () => undefined }),
+  } as unknown as DurableObjectNamespace,
   EMAIL: {
     send: vi.fn(async () => ({ messageId: "synthetic-provider-id" })),
   } as unknown as SendEmail,
@@ -518,7 +522,11 @@ describe("official MCP HTTP transport", () => {
         input: { reply_message_id: id, quote: false },
       });
       const saved = await client.callTool({ name: "get_draft", arguments: { draft_id } });
-      expect(saved.structuredContent).toMatchObject({ input: { reply_message_id: id } });
+      expect(saved.structuredContent).toMatchObject({
+        input: { reply_message_id: id },
+        created_by: mailer.id,
+        updated_by: mailer.id,
+      });
       expect(send).toHaveBeenCalledTimes(1);
       const submitted = await client.callTool({
         name: "send_draft",

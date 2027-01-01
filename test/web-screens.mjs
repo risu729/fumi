@@ -3456,6 +3456,12 @@ async function visit(size, colorScheme) {
       "a".repeat(64),
     )
     .run();
+  await catalog
+    .prepare(
+      `INSERT INTO archive_sources (source_kind, source_namespace, external_id, raw_key, receipt_key, received_at, raw_state, receipt_state, raw_sha256, observed_pass, observed_revision)
+       SELECT 'sms', 'sms-v1', substr(sms_id, 5), raw_key, 'sms/synthetic/receipt.json', received_at, 'present', 'valid', raw_sha256, 0, 0 FROM sms_messages`,
+    )
+    .run();
   // The classifier flagged it, as its page says and a tap there explains.
   await catalog.batch([
     catalog
@@ -3626,7 +3632,10 @@ async function visit(size, colorScheme) {
   await smsInfo.getByText("fumi recorded nothing more", { exact: false }).waitFor();
   await page.keyboard.press("Escape");
   await smsInfo.waitFor({ state: "detached" });
-  await catalog.prepare("DELETE FROM sms_messages").run();
+  await catalog.batch([
+    catalog.prepare("DELETE FROM sms_messages"),
+    catalog.prepare("DELETE FROM archive_sources WHERE source_kind='sms'"),
+  ]);
   // A kept mail is marked on its row and is the "To do" list (no start time is set, so no
   // other mail is new); its page says what is owed, and Done records the owner's decision.
   await catalog
@@ -5031,11 +5040,18 @@ async function writeMail(size, colorScheme) {
   await field("Message").waitFor();
   await button("Delete the draft").click();
   await said("Draft deleted");
-  // The new mail is sent with the keyboard, and goes once its seconds are over.
+  // The new mail is sent with the keyboard, and goes once its seconds are over. An agent
+  // began it, and that is said.
+  await catalog
+    .prepare("UPDATE outbound_drafts SET principal_id='service:synthetic' WHERE input_json LIKE ?")
+    .bind("%A new synthetic mail%")
+    .run();
   await page.goto(`${access.origin}/drafts`);
   await drafts.filter({ hasText: "A new synthetic mail" }).click();
   await field("Message").waitFor();
   await page.getByText("notes.txt").waitFor();
+  await page.getByText("Begun by an agent, last changed by you.").waitFor();
+  await shot("write-agent");
   await field("Message").press("Control+Enter");
   await said("Sending");
   await page.locator("output").getByText("Sent", { exact: true }).waitFor({ timeout: 25_000 });

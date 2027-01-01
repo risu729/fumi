@@ -8,6 +8,7 @@ import {
 } from "../src/routing/routing-policy.ts";
 import { handleRoutingPolicy } from "../src/http/routing-policy-http.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
+import { smsSources } from "./synthetic-live-mail.ts";
 
 const now = Date.parse("2026-11-12T00:00:00Z");
 const config = {
@@ -155,6 +156,7 @@ async function smsSource(text: string): Promise<PolicySource> {
     VALUES (?, 'synthetic-device', ?, 'synthetic-message', '+81000000009', NULL, 1, '+817000000001', ?, '2026-11-12T09:00:00.000+09:00', '2026-11-12T00:00:00.000Z', ?, ?)`)
     .bind(`sms_${uuid}`, `env-${uuid}`, text, rawKey, "b".repeat(64))
     .run();
+  await smsSources(env.MAIL_CATALOG).run();
   return {
     rawKey,
     rawSha256: "b".repeat(64),

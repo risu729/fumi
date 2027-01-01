@@ -5,8 +5,9 @@ import { OutboundError } from "./outbound-error.ts";
 import { mailAddress } from "../shared/mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "../shared/mail-record.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
+import type { ScheduleAlarmEnvironment } from "./schedule-alarm.ts";
 
-export interface OutboundContext {
+export interface OutboundContext extends ScheduleAlarmEnvironment {
   MAIL_CATALOG: D1Database;
   MAIL_ARCHIVE: R2Bucket;
   EMAIL: SendEmail;

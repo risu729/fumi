@@ -28,7 +28,7 @@ const REPLY_NOTE =
   "For reply_message_id use a mail_ ID or, for a follow-up, an accepted sent_ ID with an RFC Message-ID. Replies require mail:read and explicit recipients. Use a permitted from_address for new mail, sent_ follow-ups and replies to imported or Gmail-forwarded mail. Other live replies can default to the trusted SMTP envelope recipient, never MIME To. Fumi quotes the parent Gmail-style below your text unless quote is false. Only include_attachments true adds the parent's attachments. An empty or unchanged subject gets Re: unless already prefixed.";
 
 const SCHEDULE_NOTE =
-  "Only with explicit approval of this message and time, set send_at to an RFC 3339 timestamp with Z or a numeric UTC offset, up to 30 days ahead. The five-minute pass never sends early. Approval survives logout. Over 15 minutes late, changed permissions or observed reply context require new review and a new key. Reuse the same key, input and time for retries. Omit send_at to submit now.";
+  "Only with explicit approval of this message and time, set send_at to an RFC 3339 timestamp with Z or a numeric UTC offset, up to 30 days ahead. It goes at that time, never early. Approval survives logout. Over 15 minutes late, changed permissions or observed reply context require new review and a new key. Reuse the same key, input and time for retries. Omit send_at to submit now.";
 
 /** Archive IDs resolve to raw keys. Sent IDs stay opaque until outbound looks them up. */
 async function inputWithReply<T extends { reply_message_id?: string | undefined }>(
@@ -96,7 +96,7 @@ export const outboundTools = {
   get_draft: {
     scopes: ["mail:draft"],
     description:
-      "Read a saved draft of the shared mailbox, whoever wrote it, including current revision and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
+      "Read a saved draft of the shared mailbox, whoever wrote it, including current revision, who began it (created_by) and who changed it last (updated_by), and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
     readOnly: true,
     async run(input, { env, p }) {
       return publicResult(env, await getDraft(env, p, input.draft_id));
@@ -105,7 +105,7 @@ export const outboundTools = {
   list_drafts: {
     scopes: ["mail:draft"],
     description:
-      "List the mailbox's saved drafts, whoever wrote them, with bounded pagination. Read a selected draft using get_draft.",
+      "List the mailbox's saved drafts, whoever wrote them (created_by, updated_by), with bounded pagination. Read a selected draft using get_draft.",
     readOnly: true,
     async run(a, { env, p }) {
       const page = await listDrafts(env, p, {

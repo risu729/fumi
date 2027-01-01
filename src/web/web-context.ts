@@ -635,6 +635,15 @@ export interface Written {
   replyTo: string | null;
 }
 
+/** Who wrote something, for the sign-in that looks at it: itself, an agent's own sign-in
+ * (`service:`) or another person's. */
+export type DraftAuthor = "you" | "agent" | "other";
+/** Who began a draft, and who changed it last. */
+export interface DraftAuthors {
+  created: DraftAuthor;
+  changed: DraftAuthor;
+}
+
 export interface DraftRevision {
   id: string;
   revision: number;
@@ -648,6 +657,8 @@ export type WriteOpening =
   | {
       status: "ready";
       draft: DraftRevision | null;
+      /** Null while nothing is saved. */
+      authors: DraftAuthors | null;
       written: Written;
       /** Addresses to send from, the one last used first; any other that the principal's
        * grant allows can be typed. */

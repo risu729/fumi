@@ -44,11 +44,10 @@ message (routing jobs, offers and classifications, mail state) is keyed by the
 same `raw_key` and shared. Never copy such a table for one channel: the copy's
 only reason was a foreign key, and every reader then needs a branch
 ([#787](https://github.com/risu729/fumi/issues/787)). `test/sms-source.test.ts`
-fails when a table has the columns of another one or is named after it. One such
-copy is left, `sms_routing_classifications`: migration `0078_sms_sources.sql`
-copied its rows, and the Worker of that release no longer uses it. The one
-before could still write to it during the deploy, so the next release copies the
-newer rows again before it drops the table (#787).
+fails when a table has the columns of another one or is named after it. The one
+such copy, `sms_routing_classifications`, was merged into
+`routing_classifications` by `0078_sms_sources.sql` and dropped by
+`0080_drop_sms_routing_classifications.sql`.
 
 Migration `0076_sms_source.sql` admits the `sms` source kind
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md)), rebuilding the table as

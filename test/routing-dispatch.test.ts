@@ -46,6 +46,7 @@ import {
   storeRuleSet,
   storeUncheckedRuleSet,
 } from "./routing-store.ts";
+import { smsSources } from "./synthetic-live-mail.ts";
 
 type Artifact = DispatchConfiguration["artifact"];
 type Request = PluginOfferRequest & {
@@ -511,6 +512,7 @@ async function sms(
     VALUES (?, 'synthetic-device', ?, 'synthetic-message', ?, NULL, 1, '+817000000001', ?, '2026-11-12T09:00:00.000+09:00', ?, ?, ?)`)
     .bind(`sms_${uuid}`, `env-${uuid}`, sender, text, receivedAt, rawKey, rawSha)
     .run();
+  await smsSources(env.MAIL_CATALOG).run();
   return { id: `sms_${uuid}`, rawKey };
 }
 

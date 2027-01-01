@@ -5,8 +5,8 @@ import { createDraft, getDraft, updateDraft } from "../src/outbound/outbound-dra
 import { sendMail } from "../src/outbound/outbound-submission.ts";
 import {
   dispatchScheduledSends,
-  dispatchUndoable,
   scheduleSend,
+  UNDO_SECONDS,
 } from "../src/outbound/outbound-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { WriteOpening, WriteSource, Written } from "../src/web/web-context.ts";
@@ -24,15 +24,18 @@ const send = vi.fn(async (_message: EmailMessage | EmailMessageBuilder) => ({
   messageId: "<synthetic@fumi.invalid>",
 }));
 const { id: ownerId, ...grant } = owner;
+/** When the alarm of the scheduled sends was asked for. */
+let armed: number[] = [];
 const environment = {
   ...env,
   EMAIL: { send },
+  OUTBOUND_SCHEDULER: { getByName: () => ({ arm: async (at: number) => void armed.push(at) }) },
   MAIL_GRANTS: JSON.stringify({ [ownerId]: grant }),
 } as unknown as WebWriteEnvironment;
-/** The sends whose seconds run. */
-let waiting: string[] = [];
-const write = (principal = owner) =>
-  webWrite(environment, principal, "UTC", Date.now, (operation) => void waiting.push(operation));
+const write = (principal = owner) => webWrite(environment, principal, "UTC");
+/** The alarm once the seconds to take a send back have passed. */
+const secondsPass = () =>
+  dispatchScheduledSends(environment, () => Date.now() + UNDO_SECONDS * 1000);
 const ready = async (source: WriteSource, principal = owner) => {
   const opening = await write(principal).open(source);
   if (opening.status !== "ready") throw new Error(opening.status);
@@ -118,7 +121,7 @@ async function received(id: string, metadata: Record<string, unknown> = {}) {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  waiting = [];
+  armed = [];
   send.mockClear();
   await env.MAIL_CATALOG.batch(
     [
@@ -334,14 +337,13 @@ describe("sending what is written", () => {
 
   it("goes out once its seconds are over", async () => {
     const draft = await saved(mail);
+    const asked = Date.now();
     const answer = await write().send("attempt-1", draft);
     if (answer.status !== "waiting") throw new Error(answer.status);
-    expect(waiting).toEqual([answer.operation]);
-    let clock = Date.now();
-    const pass = async (ms: number) => {
-      clock += ms;
-    };
-    await dispatchUndoable(environment, answer.operation, pass, () => clock);
+    expect(armed).toHaveLength(1);
+    expect(armed[0]).toBeGreaterThanOrEqual(asked + UNDO_SECONDS * 1000);
+    expect(armed[0]).toBeLessThanOrEqual(Date.now() + UNDO_SECONDS * 1000);
+    await secondsPass();
     expect(await write().outcome(answer.operation)).toBe("sent");
     expect(send).toHaveBeenCalledOnce();
     expect(await write().takeBack(answer.operation)).toBe("gone");
@@ -455,7 +457,7 @@ describe("sending at a set time", () => {
     const at = inAnHour();
     const answer = await write().send("later", draft, at);
     if (answer.status !== "scheduled") throw new Error(answer.status);
-    expect(waiting).toEqual([]);
+    expect(armed).toEqual([Date.parse(at)]);
     // The same attempt once more is the same send.
     expect(await write().send("later", draft, at)).toEqual(answer);
     expect(await waitingRows()).toEqual([
@@ -575,7 +577,7 @@ describe("a send that is not what its page showed any more", () => {
     // From the moment it waits, not only once it has gone.
     expect(await waitingRows()).toHaveLength(1);
     expect((await waitingRows())[0]).toMatchObject({ id: `sent_${again.operation}`, held: null });
-    await dispatchUndoable(environment, again.operation, async () => {});
+    await secondsPass();
     expect(send).toHaveBeenCalledOnce();
     expect(await waitingRows()).toEqual([]);
     const newer = `sent_${again.operation}`;
@@ -712,7 +714,7 @@ describe("a sent mail", () => {
     send.mockClear();
     const again = await write().send("again", { id: answer.id, revision: draft.revision });
     if (again.status !== "waiting") throw new Error(again.status);
-    await dispatchUndoable(environment, again.operation, async () => {});
+    await secondsPass();
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]![0]).toMatchObject({
       to: ["bob@two.example"],
@@ -755,7 +757,7 @@ describe("a sent mail", () => {
       if (draft.status !== "draft") throw new Error(draft.status);
       const again = await write().send(key, { id: draft.id, revision: 1 });
       if (again.status !== "waiting") throw new Error(again.status);
-      await dispatchUndoable(environment, again.operation, async () => {});
+      await secondsPass();
       return { draft: draft.id, operation: again.operation };
     };
     send.mockRejectedValueOnce(
@@ -845,7 +847,7 @@ describe("a sent mail", () => {
     send.mockRejectedValueOnce(
       Object.assign(new Error("synthetic"), { code: "E_SENDER_NOT_VERIFIED" }),
     );
-    await dispatchUndoable(environment, answer.operation, async () => {});
+    await secondsPass();
     expect(await page(answer.operation)).toMatchObject({
       mail: { notSent: { state: "refused", why: null }, newer: null, followUp: false },
     });

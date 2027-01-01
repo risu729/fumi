@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http/http.ts";
 import {
   handleSmsIngest,
+  parseSmsWebhook,
   reconcileSms,
   SMS_INGEST_PATH,
   SMS_LIMITS,
@@ -122,17 +123,86 @@ async function json(response: Response) {
   return (await response.json()) as Record<string, unknown>;
 }
 
-let sourceTrigger: string;
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
-  // It covers the deploy of migration 0078 only: the ingest writes the source itself.
-  sourceTrigger = (await env.MAIL_CATALOG.prepare(
-    "SELECT sql FROM sqlite_schema WHERE name='sms_message_source'",
-  ).first<string>("sql"))!;
-  await env.MAIL_CATALOG.exec("DROP TRIGGER sms_message_source");
 });
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("parseSmsWebhook", () => {
+  const parse = (body: string | Uint8Array) =>
+    parseSmsWebhook(typeof body === "string" ? encoder.encode(body) : body);
+  const change = (options: Parameters<typeof webhook>[0]) => parse(webhook(options));
+
+  it("accepts each field up to its limit and reads an absent one as null", () => {
+    const longest = {
+      messageId: "m".repeat(256),
+      message: "",
+      sender: "s".repeat(128),
+      recipient: "r".repeat(32),
+      simNumber: -1,
+      receivedAt: "2026-12-10T20:15:00.000+09:00",
+    };
+    const envelope = { deviceId: "d".repeat(128), event: "e".repeat(64), id: "i".repeat(128) };
+    expect(
+      change({ envelope: { ...envelope, other: 1 }, payload: { ...longest, other: 1 } }),
+    ).toEqual({
+      ok: true,
+      sms: {
+        deviceId: envelope.deviceId,
+        event: envelope.event,
+        envelopeId: envelope.id,
+        messageId: longest.messageId,
+        sender: longest.sender,
+        recipient: longest.recipient,
+        simNumber: -1,
+        message: "",
+        deviceReceivedAt: longest.receivedAt,
+      },
+    });
+    for (const absent of [undefined, null])
+      expect(change({ payload: { recipient: absent, simNumber: absent } })).toMatchObject({
+        ok: true,
+        sms: { recipient: null, simNumber: null },
+      });
+  });
+
+  it("names which part of a body it does not understand", () => {
+    const reason = (parsed: ReturnType<typeof parse>) => (parsed.ok ? null : parsed.reason);
+    for (const body of ["", "{", new Uint8Array([0x22, 0xff, 0x22])])
+      expect(reason(parse(body))).toBe("invalid_json");
+    for (const body of ["null", "1", '"text"', "[]", "{}"])
+      expect(reason(parse(body))).toBe("invalid_envelope");
+    for (const envelope of [
+      { deviceId: "" },
+      { deviceId: "d".repeat(129) },
+      { event: "e".repeat(65) },
+      { id: "i".repeat(129) },
+      { id: 1 },
+    ])
+      expect(reason(change({ envelope }))).toBe("invalid_envelope");
+    for (const payload of [undefined, null, [], "text"])
+      expect(reason(parse(JSON.stringify({ deviceId: "d", event: "e", id: "i", payload })))).toBe(
+        "invalid_payload",
+      );
+    for (const payload of [
+      { messageId: "" },
+      { messageId: "m".repeat(257) },
+      { message: undefined },
+      { message: null },
+      { sender: "" },
+      { sender: "s".repeat(129) },
+      { recipient: "" },
+      { recipient: "r".repeat(33) },
+      { simNumber: 1.5 },
+      { simNumber: 2 ** 53 },
+      { simNumber: "1" },
+      { receivedAt: "yesterday" },
+      { receivedAt: `2026-12-10T20:15:00.000+09:00${" ".repeat(64)}` },
+    ])
+      expect(reason(change({ payload }))).toBe("invalid_payload");
+  });
 });
 
 describe("SMS ingest", () => {
@@ -202,23 +272,6 @@ describe("SMS ingest", () => {
     expect(await rowsFor(envelopeId)).toHaveLength(1);
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
     expect(await objects("2026-01-01")).toHaveLength(2);
-  });
-
-  it("completes the source that the trigger of migration 0078 made first", async () => {
-    await env.MAIL_CATALOG.prepare(sourceTrigger).run();
-    try {
-      const now = day("2026-01-20");
-      const body = webhook();
-      const send = async () =>
-        json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now));
-      expect(await send()).toEqual({ status: "stored" });
-      expect(await send()).toEqual({ status: "duplicate" });
-      expect(await sourcesOf("2026-01-20")).toEqual([
-        expect.objectContaining({ raw_size: encoder.encode(body).byteLength }),
-      ]);
-    } finally {
-      await env.MAIL_CATALOG.exec("DROP TRIGGER sms_message_source");
-    }
   });
 
   it("stores no SMS without its source, so the phone's retry stores both", async () => {
@@ -483,15 +536,20 @@ describe("SMS ingest", () => {
       [["not", "an", "object"], signingKeys],
       [{ ...config, lines: {} }, signingKeys],
       [{ ...config, lines: null }, signingKeys],
+      [{ deviceIds: Array.from({ length: 9 }, (_, index) => `device-${index}`) }, signingKeys],
       [
         {
-          ...config,
+          deviceIds: ["device-0", "device-1", "device-2"],
           lines: Array.from({ length: 17 }, (_, index) => ({
-            deviceId: device,
+            deviceId: `device-${Math.floor(index / 8)}`,
             simNumber: (index % 8) + 1,
             number: `+8170000000${String(index).padStart(2, "0")}`,
           })),
         },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 9, number: "+817000000001" }] },
         signingKeys,
       ],
       [

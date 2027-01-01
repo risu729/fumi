@@ -5,8 +5,8 @@ import { buildMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import {
   cancelScheduledSend,
   dispatchScheduledSends,
-  dispatchUndoable,
   listScheduledSends,
+  nextScheduledSend,
   scheduleSend,
   sendWithUndo,
   UNDO_SECONDS,
@@ -721,11 +721,9 @@ describe("scheduled submission in workerd", () => {
   });
 
   describe("a send that can be taken back (ADR 0030)", () => {
-    const now = async (ctx: ReturnType<typeof context>["ctx"], id: string) => {
-      const waits: number[] = [];
-      const result = await dispatchUndoable(ctx, id, async (ms) => waits.push(ms));
-      return { result, waits };
-    };
+    /** The pass once the seconds of every send so far are over. */
+    const now = (ctx: ReturnType<typeof context>["ctx"]) =>
+      dispatchScheduledSends(ctx, () => Date.now() + UNDO_SECONDS * 1000);
 
     it("goes once its seconds have passed, whatever arrived in the conversation", async () => {
       const { ctx, send } = context();
@@ -744,16 +742,16 @@ describe("scheduled submission in workerd", () => {
         { code: "idempotency_conflict" },
       );
       await received("undo-answer", true);
-      const { result, waits } = await now(ctx, waiting.operation_id);
-      expect(result).toBe("submitted");
-      expect(waits).toHaveLength(1);
-      expect(waits[0]).toBeGreaterThan((UNDO_SECONDS - 5) * 1000);
-      expect(waits[0]).toBeLessThanOrEqual(UNDO_SECONDS * 1000);
+      const goes = "send_at" in waiting ? Date.parse(waiting.send_at) : 0;
+      expect(await nextScheduledSend(ctx)).toBe(goes);
+      expect(await dispatchScheduledSends(ctx, () => goes - 1)).toMatchObject({ submitted: 0 });
+      expect(await dispatchScheduledSends(ctx, () => goes)).toMatchObject({ submitted: 1 });
       expect(send).toHaveBeenCalledOnce();
       expect(await getSendStatus(ctx, owner, waiting.operation_id)).toMatchObject({
         state: "accepted",
       });
-      expect((await now(ctx, waiting.operation_id)).result).toBe("skipped");
+      expect(await nextScheduledSend(ctx)).toBeNull();
+      expect(await now(ctx)).toMatchObject({ submitted: 0 });
       expect(send).toHaveBeenCalledOnce();
     });
 
@@ -762,33 +760,15 @@ describe("scheduled submission in workerd", () => {
       const draft = await createDraft(ctx, owner, mail);
       const revision = { id: draft.draft_id, revision: 1 };
       const { operation_id } = await sendWithUndo(ctx, owner, "first", revision);
-      const result = dispatchUndoable(ctx, operation_id, async () => {
-        await cancelScheduledSend(ctx, owner, operation_id);
-      });
-      expect(await result).toBe("skipped");
+      await cancelScheduledSend(ctx, owner, operation_id);
+      expect(await now(ctx)).toMatchObject({ submitted: 0 });
       expect(send).not.toHaveBeenCalled();
       const again = await sendWithUndo(ctx, owner, "second", revision);
-      expect((await now(ctx, again.operation_id)).result).toBe("submitted");
+      expect(await now(ctx)).toMatchObject({ submitted: 1 });
       expect(send).toHaveBeenCalledOnce();
       await expect(cancelScheduledSend(ctx, owner, again.operation_id)).rejects.toMatchObject({
         code: "too_late_to_cancel",
       });
-    });
-
-    it("is sent by the scheduled pass when its own request ended before", async () => {
-      const { ctx, send } = context();
-      const parent = await received("undo-pass");
-      const draft = await createDraft(ctx, owner, {
-        ...mail,
-        reply_message_id: parent,
-        quote: false,
-      });
-      await sendWithUndo(ctx, owner, "undo", { id: draft.draft_id, revision: 1 });
-      expect(await dispatchScheduledSends(ctx)).toMatchObject({ submitted: 0 });
-      await received("undo-pass-answer", true);
-      const later = Date.now() + 5 * 60_000;
-      expect(await dispatchScheduledSends(ctx, () => later)).toMatchObject({ submitted: 1 });
-      expect(send).toHaveBeenCalledOnce();
     });
 
     it("starts the seconds once the send is ready", async () => {
@@ -812,31 +792,11 @@ describe("scheduled submission in workerd", () => {
       );
     });
 
-    it("is left to the pass when it would be submitted too late in its request", async () => {
+    it("is tried again after seconds when a storage error met it, later each time", async () => {
       const { ctx, send } = context();
       const draft = await createDraft(ctx, owner, mail);
-      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
-        id: draft.draft_id,
-        revision: 1,
-      });
-      let time = Date.now();
-      const wait = async (ms: number) => {
-        // Its files took five more seconds.
-        time += ms + 5_000;
-      };
-      expect(await dispatchUndoable(ctx, operation_id, wait, () => time)).toBe("deferred");
-      expect(send).not.toHaveBeenCalled();
-      expect(await dispatchScheduledSends(ctx, () => time)).toMatchObject({ submitted: 1 });
-      expect(send).toHaveBeenCalledOnce();
-    });
-
-    it("keeps a storage error to itself and leaves the send to the pass", async () => {
-      const { ctx, send } = context();
-      const draft = await createDraft(ctx, owner, mail);
-      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
-        id: draft.draft_id,
-        revision: 1,
-      });
+      const waiting = await sendWithUndo(ctx, owner, "undo", { id: draft.draft_id, revision: 1 });
+      const goes = "send_at" in waiting ? Date.parse(waiting.send_at) : 0;
       const broken = {
         ...ctx,
         MAIL_ARCHIVE: {
@@ -845,21 +805,29 @@ describe("scheduled submission in workerd", () => {
           },
         } as unknown as R2Bucket,
       };
-      expect((await now(broken, operation_id)).result).toBe("deferred");
-      const later = Date.now() + 5 * 60_000;
-      expect(await dispatchScheduledSends(ctx, () => later)).toMatchObject({ submitted: 1 });
+      let next = goes;
+      const pauses: number[] = [];
+      while (next < goes + 4 * 60_000) {
+        const time = next;
+        // oxlint-disable-next-line no-await-in-loop -- Each try follows the pause of the one before.
+        expect(await dispatchScheduledSends(broken, () => time)).toMatchObject({ deferred: 1 });
+        // oxlint-disable-next-line no-await-in-loop -- See above.
+        next = (await nextScheduledSend(ctx))!;
+        pauses.push((next - time) / 1000);
+      }
+      expect(pauses).toEqual([5, 5, 10, 20, 40, 60, 60, 60]);
+      expect(await dispatchScheduledSends(ctx, () => next)).toMatchObject({ submitted: 1 });
       expect(send).toHaveBeenCalledOnce();
     });
 
-    it("goes once when its request and the pass meet", async () => {
+    it("goes once when the alarm and the scheduled handler meet", async () => {
       const { ctx, send } = context();
       const draft = await createDraft(ctx, owner, mail);
       const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
         id: draft.draft_id,
         revision: 1,
       });
-      const later = Date.now() + UNDO_SECONDS * 1000;
-      await Promise.all([now(ctx, operation_id), dispatchScheduledSends(ctx, () => later)]);
+      await Promise.all([now(ctx), now(ctx)]);
       expect(send).toHaveBeenCalledOnce();
       expect(await getSendStatus(ctx, owner, operation_id)).toMatchObject({ state: "accepted" });
     });
@@ -872,7 +840,7 @@ describe("scheduled submission in workerd", () => {
         revision: 1,
       });
       await updateDraft(ctx, owner, draft.draft_id, 1, { ...mail, subject: "Another subject" });
-      expect((await now(ctx, operation_id)).result).toBe("skipped");
+      expect(await now(ctx)).toMatchObject({ submitted: 0, held: 0 });
       expect(send).not.toHaveBeenCalled();
       expect(await getSendStatus(ctx, owner, operation_id)).toMatchObject({
         state: "needs_review",
@@ -890,14 +858,14 @@ describe("scheduled submission in workerd", () => {
       const draft = await createDraft(ctx, owner, mail);
       const revision = { id: draft.draft_id, revision: 1 };
       const first = await sendWithUndo(ctx, owner, "first", revision);
-      expect((await now(ctx, first.operation_id)).result).toBe("submitted");
+      expect(await now(ctx)).toMatchObject({ submitted: 1 });
       // The key that was refused still reports its own send.
       expect(await sendWithUndo(ctx, owner, "first", revision)).toMatchObject({
         operation_id: first.operation_id,
         state: "rejected",
       });
       const second = await sendWithUndo(ctx, owner, "second", revision);
-      expect((await now(ctx, second.operation_id)).result).toBe("submitted");
+      expect(await now(ctx)).toMatchObject({ submitted: 1 });
       expect(send).toHaveBeenCalledTimes(2);
       expect(await getSendStatus(ctx, owner, second.operation_id)).toMatchObject({
         state: "unknown",
@@ -909,8 +877,8 @@ describe("scheduled submission in workerd", () => {
 
     it("leaves an approved schedule to its own time", async () => {
       const { ctx, send } = context();
-      const scheduled = await scheduleSend(ctx, owner, "later", at, schedule());
-      expect((await now(ctx, scheduled.operation_id)).result).toBe("skipped");
+      await scheduleSend(ctx, owner, "later", at, schedule());
+      expect(await now(ctx)).toMatchObject({ submitted: 0 });
       expect(send).not.toHaveBeenCalled();
     });
   });

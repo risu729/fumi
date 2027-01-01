@@ -202,6 +202,11 @@ agents
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- What the owner or an agent set for a time, such as a scheduled send, runs from
+  a Durable Object alarm (or a Workflow's `sleepUntil`), never from a new stage
+  that the five-minute cron polls. The cron may only repair a wake that was lost
+  ([ADR 0025](docs/adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm),
+  [#772](https://github.com/risu729/fumi/issues/772)).
 - Keep one catalog for every channel: a message's original goes in
   `archive_sources`, what only its channel has in one side table, and routing
   and state in the shared tables. Never clone a shared table for a channel, and

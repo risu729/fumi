@@ -95,7 +95,10 @@ putting subject lines or addresses in keys. Add a Durable Object only for a
 demonstrated coordination need, such as active-account fencing or a serialized
 claim that cannot be handled transactionally by its existing owner, or for a
 place near the catalog that a Worker event cannot choose
-([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md)). No DO per message by
+([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md)), or for an alarm at a
+set time
+([ADR 0025](adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm)).
+No DO per message by
 default. Workflows is the selected orchestration layer; D1 terminal
 state persists beyond the managed execution-history retention.
 

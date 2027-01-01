@@ -137,9 +137,9 @@ an archive CC/BCC.
 | `preview_email` | Validate without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part or downloaded file |
 | `create_attachment_upload` | Declare a file and get a single-use PUT target for its bytes ([uploading attachment bytes](#uploading-attachment-bytes)) |
-| `create_draft`, `get_draft`, `list_drafts`, `update_draft` | Owner isolation and revision checks |
+| `create_draft`, `get_draft`, `list_drafts`, `update_draft` | The mailbox's drafts, whoever wrote them (`created_by`, `updated_by`); revision checks |
 | `send_email`, `send_draft`, `forward_emails` | Explicit content and stable idempotency key; Gmail-style reply quote and forward block |
-| `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the caller's [scheduled sends](#scheduled-sends) |
+| `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the mailbox's [scheduled sends](#scheduled-sends) |
 | `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
@@ -853,11 +853,14 @@ For example, after reviewing revision 3, a `send_draft` call could use
 ```
 
 - The response has `state: "scheduled"`, the UTC `send_at` and a
-  `send_` operation ID. The existing five-minute pass can submit it at or
-  after the requested time through 15 minutes late, inclusive. The queue
-  has no fixed count limit. Work runs in due order, reading small pages
-  within a time budget. A transient storage failure moves behind other
-  eligible work.
+  `send_` operation ID. An alarm submits it at the requested time, never
+  before, and a retry or the five-minute repair can still submit it through 15
+  minutes late, inclusive
+  ([how](adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm)).
+  The queue has no fixed count limit. Work runs in due order, reading small
+  pages within a time budget. A send that meets a transient storage failure
+  moves behind other eligible work and is tried again after 5 seconds, then at
+  doubling pauses up to a minute.
 - Scheduling uses the same scopes as sending. The explicit approval survives
   logout, Access token expiry and Access-only revocation. The Worker stores no
   token. At dispatch it checks the `MAIL_GRANTS` entry of the principal that
@@ -908,15 +911,14 @@ For example, after reviewing revision 3, a `send_draft` call could use
   that the owner can take it back
   ([ADR 0030](adr/0030-redesign-the-web-client.md)). `outbound_schedules.undo`
   (migration 0067) marks it. It needs no observable conversation and goes
-  whatever arrived in it meanwhile, as any immediate send does. The request that
-  asked for it submits it when the seconds have passed. If that one ended, met a
-  storage error or was not ready to submit within 13 seconds of its start, the
-  five-minute pass submits it, under the same 15 minutes. As with any send, one
-  that stops after its claim ends as `unknown`. `list_scheduled_sends` shows it
-  while it waits. An edit of the draft (`draft_changed`) or its deletion
-  (`draft_deleted`), which only the web client does, holds it in `needs_review`
-  and the owner gets [a push](web-client.md#notifications): they believe that it
-  went. Any other pending send of the draft is cancelled by both.
+  whatever arrived in it meanwhile, as any immediate send does. The same alarm
+  submits it when the seconds have passed, under the same 15 minutes. As with
+  any send, one that stops after its claim ends as `unknown`.
+  `list_scheduled_sends` shows it while it waits. An edit of the draft
+  (`draft_changed`) or its deletion (`draft_deleted`), which only the web client
+  does, holds it in `needs_review` and the owner gets
+  [a push](web-client.md#notifications): they believe that it went. Any other
+  pending send of the draft is cancelled by both.
 
 ## Sending and recovery
 
