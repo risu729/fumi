@@ -303,8 +303,8 @@ search without a word.
   `is:todo`, `is:done`, `is:unmarked`), a result (`outcome:<result>`,
   `-outcome:<result>`, including several choices per operator) and the spam flag
   (`is:spam`), the list reads it itself (`listReads` in `web/search-query.ts`,
-  `listFilterSql` in `src/mail-read.ts`): live mail and SMS, newest first, both
-  ways, kept up to date, with the clauses the search tools use for those
+  `listFilterSql` in `src/mail/mail-read.ts`): live mail and SMS, newest first,
+  both ways, kept up to date, with the clauses the search tools use for those
   operators, so `/mail?q=is:done` lists what `search_emails` with `is:done`
   finds (copies included). Anything else (words, From, To, Date, Files,
   `-is:spam`, `subject:`, `in:`) is the [search](#search): live and imported
@@ -326,7 +326,7 @@ search without a word.
 
 These are the rows the MCP tool `search_emails`
 returns for `archive_source: "email_routing"` with `expand_copies: true`, but
-the list has its own query (`listLiveMail` in `src/mail-read.ts`).
+the list has its own query (`listLiveMail` in `src/mail/mail-read.ts`).
 `searchMail` looks up the copy group of every row before it returns it, which
 read about 6,000 catalog rows for one page of 50 (measured on synthetic data
 in the review of the first version, 2026-12-11); this list is read again once
@@ -547,14 +547,14 @@ phone does not show.
 It is read with the row from the [routing dispatch](routing-dispatch.md)'s own
 records (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the
 `action` lane of `routing_dispatch_outbox` (the notification) and an
-`owner:<plugin>` lane in state `handled`. `mailOutcome` in `src/mail-outcome.ts`
-turns them into `outcome`, which the MCP `read_email`, `batch_read_email` and
-`read_email_thread` tools also return as `routing_outcome` in full and metadata.
-The owner asked, on seeing how the mail page shows how fumi handled a mail and
-its DKIM results, for the MCP read to show them too (2026-12-11 15:33 UTC:
-"make replies and so on show in the MCP response too, as related mail? DKIM and
-the like too"); the read carries the list's summary, not the `mail:routing`
-details:
+`owner:<plugin>` lane in state `handled`. `mailOutcome` in
+`src/mail/mail-outcome.ts` turns them into `outcome`, which the MCP
+`read_email`, `batch_read_email` and `read_email_thread` tools also return as
+`routing_outcome` in full and metadata. The owner asked, on seeing how the mail
+page shows how fumi handled a mail and its DKIM results, for the MCP read to
+show them too (2026-12-11 15:33 UTC: "make replies and so on show in the MCP
+response too, as related mail? DKIM and the like too"); the read carries the
+list's summary, not the `mail:routing` details:
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
@@ -730,12 +730,12 @@ the address says what is shown, and the MCP tools take the same query
   until days can start in the owner's time zone: in Tokyo the UTC day starts at
   09:00.
 - **Where suggestions come from.** `mail_correspondents` (migration 0039,
-  `src/mail-correspondents.ts`) holds one row per address a mail names in its
-  From or To header (the first 20 To addresses), lower-cased, with the display
-  name it gave, read in SQL from the extraction's header metadata of live and
-  imported mail; a group address or a value that is not an address (no `@`, a
-  space) is left out. Cc is not read, as `to:` does not search it. The mail
-  processing Workflow reads each new mail in a step after its reply links
+  `src/mail/mail-correspondents.ts`) holds one row per address a mail names in
+  its From or To header (the first 20 To addresses), lower-cased, with the
+  display name it gave, read in SQL from the extraction's header metadata of
+  live and imported mail; a group address or a value that is not an address (no
+  `@`, a space) is left out. Cc is not read, as `to:` does not search it. The
+  mail processing Workflow reads each new mail in a step after its reply links
   (`list-correspondents-v1`); a scheduled pass reads at most 1,000 mails, oldest
   source first, between full passes only new sources, and a new extraction is
   read again (`mail_correspondent_sources`). The box reads the 1,000 senders
@@ -883,8 +883,8 @@ A result, as the server function returns it (`MailSearchResult` in
 ```
 
 The rows' fields are read in one catalog query for the page's mails
-(`readMailRows` in `src/mail-read.ts`); an ID that two sources share names no
-mail and is left out.
+(`readMailRows` in `src/mail/mail-read.ts`); an ID that two sources share names
+no mail and is left out.
 
 ## Sent
 
@@ -1051,7 +1051,7 @@ owner began and the other way round. It needs `mail:read`, `mail:draft` and
 
 ## Mail page
 
-`/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`,
+`/m/<id>` shows one mail (`readMailPage` in `src/mail/mail-read.ts`,
 `web/routes/_panes.m.$id.tsx`): its subject, the sender's name (its address when
 it has none), the full time, the header's addresses (the sender's address when
 its name is shown above and is not the address itself, then the To, Cc and Bcc
@@ -1178,11 +1178,11 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   the frame can show by `cid:`, the page's loader cleans the HTML as the frame's
   route does and leaves out each part the cleaned document loads from
   `/api/web/mail/<id>/inline/<index>` (`partsShownInFrame` in
-  `src/mail-html.ts`). A link to a part, an image in a comment or in a dropped
-  element or attribute, and an image part fumi does not serve by its recorded
-  type and size stay in the strip. Shown as plain text, such images are not
-  shown at all. A part can be shown as an image when it is declared as PNG, JPEG
-  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as
+  `src/mail/mail-html.ts`). A link to a part, an image in a comment or in a
+  dropped element or attribute, and an image part fumi does not serve by its
+  recorded type and size stay in the strip. Shown as plain text, such images are
+  not shown at all. A part can be shown as an image when it is declared as PNG,
+  JPEG (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as
   `application/octet-stream` with a name ending in `.png`, `.jpg`, `.jpeg`,
   `.gif` or `.webp`, is not a body text part, is recorded at most 16 MiB
   (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current extraction. Its
@@ -1349,15 +1349,15 @@ opened from a row's icon and sender until 2026-12-24 are gone
 ([ADR 0030](adr/0030-redesign-the-web-client.md)): a tap on a row opens the
 mail.
 
-- **"Authentication and delivery"** (`readMailSender` in `src/mail-read.ts`):
-  one line each, with its icon and word: "Reply-To" when the mail has one,
-  "Envelope from" (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's
-  `envelope.from`; "none, as a bounce has" for an empty one or `<>`), "Envelope
-  to" (the SMTP `RCPT TO` from the receipt's `envelope.to`: the address fumi
-  received the mail at, whatever its To says; for mail Gmail forwarded, fumi's
-  own address), "Sent by" (the server that handed the mail to Cloudflare: its
-  address, then its reverse DNS name when the field has one, and the name it
-  called itself in HELO when that differs; see
+- **"Authentication and delivery"** (`readMailSender` in
+  `src/mail/mail-read.ts`): one line each, with its icon and word: "Reply-To"
+  when the mail has one, "Envelope from" (the SMTP `MAIL FROM` Cloudflare was
+  given, from the receipt's `envelope.from`; "none, as a bounce has" for an
+  empty one or `<>`), "Envelope to" (the SMTP `RCPT TO` from the receipt's
+  `envelope.to`: the address fumi received the mail at, whatever its To says;
+  for mail Gmail forwarded, fumi's own address), "Sent by" (the server that
+  handed the mail to Cloudflare: its address, then its reverse DNS name when the
+  field has one, and the name it called itself in HELO when that differs; see
   [Authentication](#authentication)), then one line per DKIM, SPF, DMARC and ARC
   result: its result word with an icon (a check for `pass`, a mark of alarm for
   `fail`, `softfail` and `permerror`), its domain, and the DMARC policy. A last
@@ -1521,8 +1521,8 @@ Folding leaves stored bodies, excerpts and search unchanged.
 A mail with an HTML part in its current extraction (`html: true`) shows that
 part in an `<iframe>` from `/api/web/mail/<id>/html`, as decided in
 [ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)
-(`src/mail-html.ts`, `readMailHtml` in `src/mail-read.ts`). Mail HTML is never
-part of the page's own HTML.
+(`src/mail/mail-html.ts`, `readMailHtml` in `src/mail/mail-read.ts`). Mail HTML
+is never part of the page's own HTML.
 
 - **Frame.**
   `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`: no
@@ -1569,33 +1569,33 @@ part of the page's own HTML.
   or the system's sans-serif rather than the browser's default serif (on the
   root, so any font rule of the mail wins), at `small` (13 px) rather than 16 px
   (on the body: a size the mail sets on its root alone is not kept; `rem` stays
-  16 px). Both are in the preface of the mail's document (`src/mail-html.ts`).
-  The scale is measured again whenever the frame or the mail changes size, at
-  the next frame, with the frame's own scroll bar hidden (it shows only for a
-  mail taller than 20,000 px, which is then also cut off at the right). What
-  scaling cannot bring in, because it grows with the frame or the window (a
-  `width: 100%` box with padding beside it, also in a body that scrolls by
-  itself), is cut off at the frame's edge, and when nothing else would stick out
-  the mail is not scaled. In the dark colour scheme the page's script recolours
-  the frame's document as mail apps do (owner, 2026-12-11 15:10 UTC:
-  "HTML first is fine, but I want the background colour to follow the theme";
-  `web/mail-dark.ts`). It reads each element's colours as the browser computed
-  them for the mail as written, all before writing any, then sets with
-  `!important`: each background lighter than a relative luminance of
+  16 px). Both are in the preface of the mail's document
+  (`src/mail/mail-html.ts`). The scale is measured again whenever the frame or
+  the mail changes size, at the next frame, with the frame's own scroll bar
+  hidden (it shows only for a mail taller than 20,000 px, which is then also cut
+  off at the right). What scaling cannot bring in, because it grows with the
+  frame or the window (a `width: 100%` box with padding beside it, also in a
+  body that scrolls by itself), is cut off at the frame's edge, and when nothing
+  else would stick out the mail is not scaled. In the dark colour scheme the
+  page's script recolours the frame's document as mail apps do (owner,
+  2026-12-11 15:10 UTC: "HTML first is fine, but I want the background colour to
+  follow the theme"; `web/mail-dark.ts`). It reads each element's colours as the
+  browser computed them for the mail as written, all before writing any, then
+  sets with `!important`: each background lighter than a relative luminance of
   0.4 made dark, keeping its hue and transparency (white becomes
-  `rgb(18 18 18)`, a yellow highlight a dark olive); each text colour
-  whose contrast with the background it ends up on is under 4.5:1 made light,
-  keeping its hue, when that reads better; light borders made dark and dark
-  borders under a contrast of 1.5:1 with their background made light. Dark
-  backgrounds (a brand's header) and text that reads well on them stay. Images,
-  and an element drawn on a picture (a gradient, or a background image that
-  repeats or is sized to cover or fit; not a small icon placed once) with
-  everything in it, are left as written, its text colour pinned so it does not
-  take the lighter colour of its parent. The frame's ground is the app's surface
-  (`#17191c`), and the frame stays hidden until it is recoloured, so no white
-  page flashes first, or for at most 2 s should the page's script not run
-  (`reveal` in `web/app.css`). A change of the system's scheme reloads the
-  frame. In the light scheme the frame shows the mail as written on white.
+  `rgb(18 18 18)`, a yellow highlight a dark olive); each text colour whose
+  contrast with the background it ends up on is under 4.5:1 made light, keeping
+  its hue, when that reads better; light borders made dark and dark borders
+  under a contrast of 1.5:1 with their background made light. Dark backgrounds
+  (a brand's header) and text that reads well on them stay. Images, and an
+  element drawn on a picture (a gradient, or a background image that repeats or
+  is sized to cover or fit; not a small icon placed once) with everything in it,
+  are left as written, its text colour pinned so it does not take the lighter
+  colour of its parent. The frame's ground is the app's surface (`#17191c`), and
+  the frame stays hidden until it is recoloured, so no white page flashes first,
+  or for at most 2 s should the page's script not run (`reveal` in
+  `web/app.css`). A change of the system's scheme reloads the frame. In the
+  light scheme the frame shows the mail as written on white.
 
 - **Route.** Only for `GET`/`HEAD` with `Sec-Fetch-Dest: iframe` and
   `Sec-Fetch-Site: same-origin`, which a navigation, a script, an image or
@@ -1657,9 +1657,9 @@ part of the page's own HTML.
   rest as proposed"), recorded in
   [ADR 0016](adr/0016-remote-mail-images-through-fumi.md).
 
-- **Images.** As decided in ADR 0016 (`src/mail-image.ts`). The cleaner points
-  an image's `src`, the `background` attribute of `body`, `table`, `tr`, `td`
-  and `th`, and each `url(…)` in an inline `style` at
+- **Images.** As decided in ADR 0016 (`src/mail/mail-image.ts`). The cleaner
+  points an image's `src`, the `background` attribute of `body`, `table`, `tr`,
+  `td` and `th`, and each `url(…)` in an inline `style` at
   `/api/web/mail/<id>/image/<key>`, where `<key>` is the first 128 bits of the
   address's SHA-256 in hex, for an absolute `http(s)` address (`//host/x` is
   read as https) that has no user name, is not fumi's own host and passes the
@@ -1728,10 +1728,10 @@ part of the page's own HTML.
   so the owner's browser asks for it, without a referrer, when the address does
   not look like tracking (owner, 2026-12-24 09:28 UTC,
   [ADR 0016 amendment](adr/0016-remote-mail-images-through-fumi.md#amendment-2026-12-24)):
-  `directImage` (`src/mail-image.ts`) wants `https`, a file's name at the end,
-  at most 200 characters, no query, only plain words in the host and path, no
-  open-tracking path and no action or login word, and a frame names at most 40.
-  The others stay with fumi's route, which answers 502. Mail treated as spam
+  `directImage` (`src/mail/mail-image.ts`) wants `https`, a file's name at the
+  end, at most 200 characters, no query, only plain words in the host and path,
+  no open-tracking path and no action or login word, and a frame names at most
+  40. The others stay with fumi's route, which answers 502. Mail treated as spam
   never does this, also after "Show images".
 
 - **Images fetched at receipt.** A live mail's remote images are fetched once,
@@ -1740,12 +1740,12 @@ part of the page's own HTML.
   `src/mail-image-prefetch.ts`): only by the first processing within 30 minutes
   of receipt, never for imported mail or a mail that may not load remote images
   by itself. The step runs after routing and asks `mayFetchAtReceipt`
-  (`src/remote-image-gate.ts`), so a mail routing marked as spam, or has not
-  decided yet, is not fetched: fetching spam's images would tell its sender the
-  address is live. The age and the gate are checked again by every fetch step. A
-  plan step cleans the HTML as the frame does and returns the image keys still
-  to fetch (never addresses); each fetch step takes 8 keys, 4 at a time, with
-  the fetcher and limits above, stores a served image at
+  (`src/mail/remote-image-gate.ts`), so a mail routing marked as spam, or has
+  not decided yet, is not fetched: fetching spam's images would tell its sender
+  the address is live. The age and the gate are checked again by every fetch
+  step. A plan step cleans the HTML as the frame does and returns the image keys
+  still to fetch (never addresses); each fetch step takes 8 keys, 4 at a time,
+  with the fetcher and limits above, stores a served image at
   `mail-images/<raw key>/<image key>` and records every outcome in
   `mail_remote_images` (`stored`, the fetch outcome, or `mail_cap` past 16 MiB
   of stored images per mail), so a retried step skips what it did. The image
@@ -1759,11 +1759,11 @@ part of the page's own HTML.
 - **Held images (spam).** A mail treated as spam loads no remote image until the
   owner asks (owner, 2026-12-12 04:51 UTC,
   [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 5).
-  `mayLoadRemoteImages` (`src/remote-image-gate.ts`) decides it for the frame
-  route, the image route and the mail page, from the routing job of the mail's
-  current bytes ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 6): held
-  when the decision has `spam` 1, and while routing has not decided (no job, a
-  job for other bytes, a job `waiting` without an outcome, or `held` with
+  `mayLoadRemoteImages` (`src/mail/remote-image-gate.ts`) decides it for the
+  frame route, the image route and the mail page, from the routing job of the
+  mail's current bytes ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 6):
+  held when the decision has `spam` 1, and while routing has not decided (no
+  job, a job for other bytes, a job `waiting` without an outcome, or `held` with
   outcome `unknown`); loaded once a decision is stored without the flag, for a
   job held before outcomes were stored (migration 0048, such as the backlog held
   while no destination was configured), for imported mail and for a live capture
@@ -1848,7 +1848,7 @@ while subjects such as a sign-in notice repeat on more than a hundred unrelated
 mails.
 
 Implemented so far, the links (migration `0037_mail_reply_links.sql`,
-`src/mail-reply-links.ts`):
+`src/mail/mail-reply-links.ts`):
 
 - `mail_reply_links`: one row per Message-ID a mail names, parsed ID by ID from
   its current `mime-v1` extraction: every In-Reply-To ID, then the References
@@ -1885,7 +1885,7 @@ mail and of a send show the conversation:
 - any other mail, and a send, has "This conversation" under it, all of it with
   the open one marked.
 
-It is read by `src/mail-conversation.ts` for `web/conversation.tsx` (server
+It is read by `src/mail/mail-conversation.ts` for `web/conversation.tsx` (server
 function `getConversation`). Members, oldest first:
 
 - From the anchor's own Message-ID and the IDs it names (In-Reply-To, then the
@@ -2085,7 +2085,7 @@ from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 | --- | --- |
 | `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `notifications.tsx`, `push-device.ts`, `push-switch.ts` (this browser's [notifications](#notifications)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with
 `title`, `body`, `path` and the optional `tag` and `copy`, with the

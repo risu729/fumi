@@ -25,8 +25,8 @@ import {
 import { reconcileArchive, indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
 import worker from "../src/index.ts";
-import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
-import { readMail } from "../src/mail-read.ts";
+import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
+import { readMail } from "../src/mail/mail-read.ts";
 import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
 
 const receivedAt = "2026-11-10T00:00:00.000Z";

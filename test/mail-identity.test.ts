@@ -7,8 +7,8 @@ import {
   parseHeaderIdentity,
   repairMailIdentity,
 } from "../src/catalog/mail-identity.ts";
-import { getMailHealth } from "../src/mail-health.ts";
-import { readMailThread, searchMail } from "../src/mail-read.ts";
+import { getMailHealth } from "../src/mail/mail-health.ts";
+import { readMailThread, searchMail } from "../src/mail/mail-read.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {

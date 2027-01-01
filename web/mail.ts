@@ -67,13 +67,13 @@ export const getToDo = createServerFn({ method: "GET" })
 
 /** One mail for its page; `id` is the `mail_<id>` of the page's address. */
 export const getMail = createServerFn({ method: "GET" })
-  // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
+  // The Worker checks the ID (src/mail/mail-read.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.read(data.id));
 
 /** The files of one mail for the list's viewer, or null when they cannot be read. */
 export const getMailFiles = createServerFn({ method: "GET" })
-  // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
+  // The Worker checks the ID (src/mail/mail-read.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   // As the mail's page lists them, without the images its HTML shows.
   .handler(async ({ data }) => {
@@ -130,7 +130,7 @@ export const getSms = createServerFn({ method: "GET" })
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.readSms(data.id));
 
-// The Worker checks every value (src/mail-state.ts); this only keeps the types honest.
+// The Worker checks every value (src/mail/mail-state.ts); this only keeps the types honest.
 const askOf = (input: MailStateAsk): MailStateAsk => ({
   id: typeof input?.id === "string" ? input.id : "",
   state: input?.state === "kept" || input?.state === "new" ? input.state : "done",

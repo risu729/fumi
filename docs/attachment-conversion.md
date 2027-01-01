@@ -50,8 +50,8 @@ their OOXML types, and generic types (`application/octet-stream` and similar)
 fall back to the filename extension (including `.eml` → `message/rfc822`).
 Plain-text and Markdown files (`text/plain`, `text/markdown`, `.txt`, `.md`,
 `.markdown`) are indexed natively as UTF-8 by lexical search
-([`src/content-search.ts`](../src/content-search.ts)) and skipped by
-`attachment_conversions` discovery, alongside non-document transport parts
+([`src/search/content-search.ts`](../src/search/content-search.ts)) and skipped
+by `attachment_conversions` discovery, alongside non-document transport parts
 (`application/pkcs7-signature`, `application/x-pkcs7-signature`, and
 `application/tlsrpt+gzip`). Password lookup treats a downloaded file like an
 attachment of its mail.

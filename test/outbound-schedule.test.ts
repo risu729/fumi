@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildMailReplyLinks } from "../src/mail-reply-links.ts";
+import { buildMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import {
   cancelScheduledSend,
   dispatchScheduledSends,

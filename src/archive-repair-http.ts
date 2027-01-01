@@ -6,7 +6,7 @@ import {
   type AttachmentConversionEnvironment,
 } from "./extraction/attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
-import { repairContentSearch } from "./content-search.ts";
+import { repairContentSearch } from "./search/content-search.ts";
 
 export interface ArchiveRepairEnvironment extends AttachmentConversionEnvironment {
   MAIL_PROCESSING: Parameters<typeof repairProcessing>[1];

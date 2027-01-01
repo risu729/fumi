@@ -22,10 +22,10 @@ import {
   ruleLabelReader,
   type RuleLabels,
   searchMail,
-} from "./mail-read.ts";
+} from "./mail/mail-read.ts";
 import { MailReadError } from "./shared/mail-read-error.ts";
 import { SENT_ID } from "./shared/mail-record.ts";
-import { conversationSummary } from "./mail-conversation.ts";
+import { conversationSummary } from "./mail/mail-conversation.ts";
 import {
   createDraft,
   getDraft,
@@ -47,8 +47,8 @@ import {
 } from "./outbound.ts";
 import { OutboundError } from "./outbound-error.ts";
 import { scheduleSend, listScheduledSends, cancelScheduledSend } from "./outbound-schedule.ts";
-import { searchMailContent } from "./content-search.ts";
-import { getMailHealth } from "./mail-health.ts";
+import { searchMailContent } from "./search/content-search.ts";
+import { getMailHealth } from "./mail/mail-health.ts";
 import { truncateCodeUnits } from "./shared/utf16.ts";
 import {
   explainRouting,
@@ -63,11 +63,16 @@ import {
   getRoutingPolicy,
   senderNotesFromInput,
 } from "./routing-policy-changes.ts";
-import { createAttachmentDownload, DOWNLOAD_LIMITS } from "./attachment-download.ts";
+import { createAttachmentDownload, DOWNLOAD_LIMITS } from "./mail/attachment-download.ts";
 import { createAttachmentUpload, UPLOAD_LIMITS } from "./attachment-upload.ts";
 import { readSms, searchSms, SMS_READ_LIMITS, smsProfile } from "./sms-read.ts";
-import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail-live.ts";
-import { MAIL_STATE_LIMITS, safeStateOfMail, safeStateOfSms, setMailStates } from "./mail-state.ts";
+import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail/mail-live.ts";
+import {
+  MAIL_STATE_LIMITS,
+  safeStateOfMail,
+  safeStateOfSms,
+  setMailStates,
+} from "./mail/mail-state.ts";
 
 export interface McpEnvironment extends OutboundContext, MailLiveEnvironment {
   API_ORIGIN?: string;

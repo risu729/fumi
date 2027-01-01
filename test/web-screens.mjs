@@ -691,7 +691,7 @@ for (const [id, rawKey, text] of [
   ]);
 
 // The addresses From and To suggest, as the scheduled fill reads them from the
-// mails' headers (src/mail-correspondents.ts).
+// mails' headers (src/mail/mail-correspondents.ts).
 await catalog
   .prepare(
     `INSERT INTO mail_correspondents(raw_key,field,address,name) VALUES

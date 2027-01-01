@@ -15,7 +15,7 @@ const LONGEST = 2048;
 
 /**
  * The text of a mail as plain text and the web addresses in it, in order: `http` and
- * `https` addresses only, as links of the frame keep them (src/mail-html.ts), and none to
+ * `https` addresses only, as links of the frame keep them (src/mail/mail-html.ts), and none to
  * `ownHost`, fumi's own host, whose pages take a link followed from fumi as its own.
  */
 export function textLinks(text: string, ownHost: string): (string | TextLink)[] {

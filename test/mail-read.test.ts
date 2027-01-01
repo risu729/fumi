@@ -9,7 +9,7 @@ import {
   readMailThread,
   resolveMailRawKey,
   searchMail,
-} from "../src/mail-read.ts";
+} from "../src/mail/mail-read.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {

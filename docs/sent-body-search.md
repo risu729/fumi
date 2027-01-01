@@ -35,9 +35,9 @@ archive-only and was retired on 2026-12-31 at 21:08 UTC in
   [semantic search](#semantic-search)).
 - One new migration,
   [`0024_sent_body_search.sql`](../migrations/0024_sent_body_search.sql). Code:
-  `src/sent-body-search.ts` (indexing stage, sent statement, coverage),
-  `searchMailContent` in `src/content-search.ts` (phases and tokens), chunking
-  shared in `src/search-text.ts`, and the `/text` download in
+  `src/search/sent-body-search.ts` (indexing stage, sent statement, coverage),
+  `searchMailContent` in `src/search/content-search.ts` (phases and tokens),
+  chunking shared in `src/search/search-text.ts`, and the `/text` download in
   `handleMailResource` (`src/mcp.ts`) and `getSentText` (`src/outbound.ts`).
 
 ## What existed before
@@ -308,8 +308,8 @@ where `skipped` counts `rejected` rows marked `not_sent`.
    malformed input gets `unavailable` and is not read again.
 
 4. Chunk `payload.text` with the archive's chunking: `chunks()` in
-   `src/content-search.ts`, moved to a shared module, and `truncateCodeUnits`
-   from `src/shared/utf16.ts`.
+   `src/search/content-search.ts`, moved to a shared module, and
+   `truncateCodeUnits` from `src/shared/utf16.ts`.
 
 5. Publish in one D1 batch, which commits atomically:
 

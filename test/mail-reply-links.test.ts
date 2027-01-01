@@ -6,7 +6,7 @@ import {
   REPLY_LINK_IDS,
   repairMailReplyLinks,
   replyLinkIds,
-} from "../src/mail-reply-links.ts";
+} from "../src/mail/mail-reply-links.ts";
 import {
   projectSentReplyParents,
   sendMail,

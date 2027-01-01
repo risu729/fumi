@@ -11,9 +11,9 @@ import {
   ROUTING_JOINS,
   routingRecord,
   ruleLabelReader,
-} from "./mail-read.ts";
+} from "./mail/mail-read.ts";
 import { MailReadError } from "./shared/mail-read-error.ts";
-import type { RoutingRecord } from "./mail-outcome.ts";
+import type { RoutingRecord } from "./mail/mail-outcome.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { VERIFICATION_CODE_BODY_CHARACTERS } from "./extraction/verification-code.ts";
 

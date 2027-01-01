@@ -1,5 +1,5 @@
 // How stored mail is named and read: the bindings, the public IDs and the SQL conditions that
-// every reader of it shares. A leaf: src/mail-read.ts and the modules it imports both use it.
+// every reader of it shares. A leaf: src/mail/mail-read.ts and the modules it imports both use it.
 
 export interface MailReadEnvironment {
   MAIL_CATALOG: D1Database;

@@ -89,7 +89,7 @@ describe("mailbox export source migration", () => {
         )
         .replace("'gmail','mailbox_export'", "'gmail'"),
     ).toBe(tablesBefore[0]!.replace("archive_sources_standalone", "archive_sources"));
-    // Same names and the same expressions, so INDEXED BY in src/mail-read.ts still applies.
+    // Same names and the same expressions, so INDEXED BY in src/mail/mail-read.ts still applies.
     const normalize = (sql: string) => sql.replace(/\s+/g, " ").replace(/\( /g, "(");
     expect((await indexes(db)).map((index) => ({ ...index, sql: normalize(index.sql) }))).toEqual(
       indexesBefore.map((index) => ({ ...index, sql: normalize(index.sql) })),

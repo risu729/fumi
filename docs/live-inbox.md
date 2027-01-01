@@ -11,8 +11,8 @@ decision.
 1. **A page connects.** While it is on screen and reaches the newest mail, the
    list opens a WebSocket to `/api/web/live` (`web/live.ts`). `src/http.ts`
    checks the origin and the Access JWT as for every request, and `openMailLive`
-   (`src/mail-live.ts`) also requires the `Origin` header and `mail:read`. It
-   hands the connection to the Durable Object `MailLive`, one object for all
+   (`src/mail/mail-live.ts`) also requires the `Origin` header and `mail:read`.
+   It hands the connection to the Durable Object `MailLive`, one object for all
    pages, with the JWT's expiry.
 2. **Something the list shows is written.** The writer then calls
    `notifyMailLive`, or `notifyMailLiveLater` where an API answer should not

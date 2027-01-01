@@ -6,7 +6,7 @@ import {
   createAttachmentDownload,
   DOWNLOAD_LIMITS,
   handleAttachmentDownload,
-} from "../src/attachment-download.ts";
+} from "../src/mail/attachment-download.ts";
 import { handleHttp } from "../src/http.ts";
 import { handleMcp, type McpEnvironment } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";

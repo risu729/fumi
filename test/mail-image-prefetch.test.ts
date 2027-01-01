@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { imageKey, MAIL_IMAGE_LIMITS } from "../src/mail-image.ts";
+import { imageKey, MAIL_IMAGE_LIMITS } from "../src/mail/mail-image.ts";
 import {
   IMAGE_PREFETCH,
   planImagePrefetch,
@@ -15,7 +15,7 @@ import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 const gate = vi.hoisted(() => ({ load: true }));
 // The real receipt gate stays closed until routing stores the spam boolean.
-vi.mock("../src/remote-image-gate.ts", () => ({ mayFetchAtReceipt: async () => gate.load }));
+vi.mock("../src/mail/remote-image-gate.ts", () => ({ mayFetchAtReceipt: async () => gate.load }));
 
 const settings = { ...env, API_ORIGIN: "https://mail.example.invalid" };
 const received = Date.parse("2026-12-11T03:00:00.000Z");

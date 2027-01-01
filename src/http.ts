@@ -2,17 +2,22 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "./shared/auth.ts";
 import { handleMailResource, handleMcp } from "./mcp.ts";
-import { readAttachmentConversion } from "./mail-read.ts";
+import { readAttachmentConversion } from "./mail/mail-read.ts";
 import { MailReadError } from "./shared/mail-read-error.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
-import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./attachment-download.ts";
+import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./mail/attachment-download.ts";
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./shared/principal.ts";
-import { MAIL_LIVE_PATH, notifyMailLive, notifyMailLiveLater, openMailLive } from "./mail-live.ts";
+import {
+  MAIL_LIVE_PATH,
+  notifyMailLive,
+  notifyMailLiveLater,
+  openMailLive,
+} from "./mail/mail-live.ts";
 import { safeErrorSummary } from "./shared/error-summary.ts";
 
 type App = { Bindings: Env };

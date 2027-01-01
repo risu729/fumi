@@ -3,8 +3,8 @@ import { parseReceipt } from "./catalog/receipt-schema.ts";
 import { mailAddress } from "./shared/mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./shared/mail-record.ts";
 import { DOWNLOAD_PART_BASE } from "./extraction/conversion-part.ts";
-import { messageIds } from "./mail-reply-links.ts";
-import { indexSentBody } from "./sent-body-search.ts";
+import { messageIds } from "./mail/mail-reply-links.ts";
+import { indexSentBody } from "./search/sent-body-search.ts";
 
 /** How long a send waits to index its body before answering (ADR 0022). */
 const SEND_INDEX_TIMEOUT_MS = 5000;

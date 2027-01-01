@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanMailHtml, mailDocumentHeaders, textDocument } from "../src/mail-html.ts";
-import { imageKey } from "../src/mail-image.ts";
+import { cleanMailHtml, mailDocumentHeaders, textDocument } from "../src/mail/mail-html.ts";
+import { imageKey } from "../src/mail/mail-image.ts";
 import { hostileMailHtml } from "./hostile-mail.mjs";
 
 const own = "mail.example.invalid";

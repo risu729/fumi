@@ -1,6 +1,6 @@
 // Canonical attachment and link-download MIME resolution and non-document exclusion
 // rules shared by attachment conversion (`src/extraction/attachment-conversion.ts`), lexical search
-// (`src/content-search.ts`), and link downloads (`src/mail-link-downloads.ts`).
+// (`src/search/content-search.ts`), and link downloads (`src/mail-link-downloads.ts`).
 
 /** Declared MIME types that carry no content type signal: filename extension decides. */
 const GENERIC_TYPE_LIST = [
@@ -82,7 +82,7 @@ const NON_DOCUMENT_TYPE_LIST = [
 
 export const NON_DOCUMENT_MIMES: ReadonlySet<string> = new Set(NON_DOCUMENT_TYPE_LIST);
 
-/** Plain-text formats indexed natively as UTF-8 in `src/content-search.ts`. */
+/** Plain-text formats indexed natively as UTF-8 in `src/search/content-search.ts`. */
 const NATIVE_TEXT_TYPE_LIST = ["text/plain", "text/markdown"] as const;
 
 export const NATIVE_TEXT_MIMES: ReadonlySet<string> = new Set(NATIVE_TEXT_TYPE_LIST);

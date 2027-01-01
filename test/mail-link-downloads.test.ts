@@ -7,7 +7,7 @@ import {
   LINK_DOWNLOADS,
   selectMailLinks,
 } from "../src/mail-link-downloads.ts";
-import { indexContentSearchSource, searchMailContent } from "../src/content-search.ts";
+import { indexContentSearchSource, searchMailContent } from "../src/search/content-search.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
@@ -15,7 +15,7 @@ import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const gate = vi.hoisted(() => ({ load: true }));
 // The spam gate is routing's: tested in its own file.
-vi.mock("../src/remote-image-gate.ts", () => ({ mayFetchAtReceipt: async () => gate.load }));
+vi.mock("../src/mail/remote-image-gate.ts", () => ({ mayFetchAtReceipt: async () => gate.load }));
 
 const received = Date.parse("2026-12-11T03:00:00.000Z");
 const rawKey = "ingest/2026-12-11/synthetic-links/raw.eml";

@@ -1,5 +1,5 @@
 /**
- * The mail of one conversation ([web client: conversation](../docs/web-client.md#conversation)):
+ * The mail of one conversation ([web client: conversation](../../docs/web-client.md#conversation)):
  * the earlier mail a mail names in In-Reply-To and References, the mail that names it or
  * them, and the principal's own sends among both, found by Message-ID only, never by
  * subject (owner, 2026-12-11 15:27 UTC). An imported Gmail mail adds its account's Gmail
@@ -16,10 +16,10 @@ import {
   readMailRows,
   SENT_TIME_SQL,
 } from "./mail-read.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
-import { type MailReadEnvironment, SENT_ID, SENT_STATES_SQL } from "./shared/mail-record.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import { type MailReadEnvironment, SENT_ID, SENT_STATES_SQL } from "../shared/mail-record.ts";
 import { messageIds, replyLinkIds } from "./mail-reply-links.ts";
-import type { MailPrincipal } from "./shared/principal.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
 
 export const CONVERSATION_LIMITS = {
   /** Mails and sends shown, kept nearest the anchor in time. */
@@ -51,7 +51,7 @@ interface Found {
   sends: Map<string, { at: string }>;
 }
 
-/** The IDs a mail names, as stored; parsed as its links are (src/mail-reply-links.ts). */
+/** The IDs a mail names, as stored; parsed as its links are (src/mail/mail-reply-links.ts). */
 const NAMED_SQL = `CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.inReplyTo') END AS in_reply_to,
   CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.references') END AS refs`;
 

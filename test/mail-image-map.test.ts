@@ -5,7 +5,7 @@ import {
   imageMap,
   imageMapKey,
   keepImageMap,
-} from "../src/mail-image-map.ts";
+} from "../src/mail/mail-image-map.ts";
 
 describe("image maps of recently opened mails", () => {
   beforeEach(() => clearImageMaps());

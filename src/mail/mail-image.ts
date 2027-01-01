@@ -7,9 +7,9 @@
 // removed instead. The owner's browser asks a sender itself only for an image whose sender
 // refused fumi and that does not look like tracking (`directImage`).
 // docs/web-client.md has the rules.
-import { HttpError } from "./shared/auth.ts";
-import { fetchLinkFile } from "./extraction/link-fetch.ts";
-import { ACTION_STEMS, checkImageUrl, LOGIN_STEMS } from "./extraction/link-policy.ts";
+import { HttpError } from "../shared/auth.ts";
+import { fetchLinkFile } from "../extraction/link-fetch.ts";
+import { ACTION_STEMS, checkImageUrl, LOGIN_STEMS } from "../extraction/link-policy.ts";
 
 /** Limits of one image fetch: smaller than a link download's, as a page waits for it. */
 export const MAIL_IMAGE_LIMITS = {

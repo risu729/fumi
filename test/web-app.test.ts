@@ -4,10 +4,10 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
-import { imageKey } from "../src/mail-image.ts";
-import { clearImageMaps } from "../src/mail-image-map.ts";
-import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
-import { indexMailContent } from "../src/content-search.ts";
+import { imageKey } from "../src/mail/mail-image.ts";
+import { clearImageMaps } from "../src/mail/mail-image-map.ts";
+import { MAIL_PAGE_LIMITS } from "../src/mail/mail-read.ts";
+import { indexMailContent } from "../src/search/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
 import {
   NO_FILTERS,
@@ -25,7 +25,7 @@ import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-liv
 // Whether a mail may load its remote images by itself; the spam boolean that decides it
 // in production does not exist yet (ADR 0019 decision 5).
 const gate = vi.hoisted(() => ({ load: true }));
-vi.mock("../src/remote-image-gate.ts", () => ({ mayLoadRemoteImages: async () => gate.load }));
+vi.mock("../src/mail/remote-image-gate.ts", () => ({ mayLoadRemoteImages: async () => gate.load }));
 
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";

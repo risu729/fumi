@@ -5,9 +5,9 @@
 // set_mail_state reports its own `actor`; the verified principal ID is stored beside it,
 // because every Portal client shares one principal.
 import * as v from "valibot";
-import { IDENTITY_VERSION } from "./catalog/mail-identity.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
+import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 export interface MailStateEnvironment {
   MAIL_CATALOG: D1Database;

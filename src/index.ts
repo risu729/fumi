@@ -8,14 +8,14 @@ import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.t
 import { dispatchScheduledSends } from "./outbound-schedule.ts";
 import { pushFailedSends } from "./send-push.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound.ts";
-import { repairMailReplyLinks } from "./mail-reply-links.ts";
-import { repairMailCorrespondents } from "./mail-correspondents.ts";
+import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
+import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
 import { repairMailBimi } from "./security/bimi.ts";
 import { repairMailSmime } from "./security/smime-check.ts";
-import { indexSentBodies } from "./sent-body-search.ts";
+import { indexSentBodies } from "./search/sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./attachment-upload.ts";
 import { reconcileSms } from "./sms-ingest.ts";
-import { repairContentSearch } from "./content-search.ts";
+import { repairContentSearch } from "./search/content-search.ts";
 import { repairMailObservers } from "./mail-observers.ts";
 import { repairMailPreviews } from "./mail-preview.ts";
 import { scrubMailSignInLinks } from "./mail-sign-in-link.ts";
@@ -38,7 +38,7 @@ import {
   RELAY_LOOKUP_TIMEOUT_MS,
 } from "./gmail-relay.ts";
 
-export { MailLive } from "./mail-live.ts";
+export { MailLive } from "./mail/mail-live.ts";
 export { MailProcessing } from "./mail-processing.ts";
 export { ReceiptRunner } from "./receipt-runner.ts";
 export { TakeoutImport } from "./gmail-takeout-workflow.ts";

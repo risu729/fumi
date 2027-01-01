@@ -9,15 +9,15 @@ import {
   cleanMailHtml,
   mailDocumentHeaders,
   textDocument,
-} from "./mail-html.ts";
-import { mayLoadRemoteImages } from "./remote-image-gate.ts";
+} from "./mail/mail-html.ts";
+import { mayLoadRemoteImages } from "./mail/remote-image-gate.ts";
 import {
   inlineImageResponse,
   MAIL_IMAGE_ROUTE,
   MAIL_INLINE_ROUTE,
   remoteImageResponse,
   storedImageResponse,
-} from "./mail-image.ts";
+} from "./mail/mail-image.ts";
 import { receiptImage, recordRefusal, refusedImages } from "./mail-image-prefetch.ts";
 import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./security/bimi-view.ts";
 import {
@@ -29,17 +29,17 @@ import {
   pdfRequestRefusal,
   pdfResponse,
 } from "./mail-download.ts";
-import { imageMap, imageMapKey, keepImageMap } from "./mail-image-map.ts";
+import { imageMap, imageMapKey, keepImageMap } from "./mail/mail-image-map.ts";
 import {
   readMailDownload,
   readMailHtml,
   readMailHtmlKey,
   readMailInline,
   readMailPdf,
-} from "./mail-read.ts";
+} from "./mail/mail-read.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
-import type { MailLiveEnvironment } from "./mail-live.ts";
+import type { MailLiveEnvironment } from "./mail/mail-live.ts";
 import type { MailReadEnvironment } from "./shared/mail-record.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";

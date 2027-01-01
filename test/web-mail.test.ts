@@ -17,16 +17,16 @@ import {
   readMailRows,
   outcomeResultSql,
   searchMail,
-} from "../src/mail-read.ts";
+} from "../src/mail/mail-read.ts";
 import { MailReadError } from "../src/shared/mail-read-error.ts";
-import { indexMailContent } from "../src/content-search.ts";
+import { indexMailContent } from "../src/search/content-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
-import { mailOutcome } from "../src/mail-outcome.ts";
+import { mailOutcome } from "../src/mail/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
 import { listReads } from "../web/search-query.ts";
-import { listFilterSql } from "../src/mail-read.ts";
+import { listFilterSql } from "../src/mail/mail-read.ts";
 import { SEARCH_OUTCOMES, SEARCH_STATES } from "../src/shared/search-values.ts";
 import {
   clearMail,
@@ -1386,7 +1386,7 @@ describe("web mail list", () => {
           truncated: false,
           omitted: 0,
         },
-        // The page shows the HTML part in its frame (src/mail-html.ts), not here.
+        // The page shows the HTML part in its frame (src/mail/mail-html.ts), not here.
         html: true,
         answers: false,
         // Not treated as spam: its remote images load by themselves (ADR 0019).
