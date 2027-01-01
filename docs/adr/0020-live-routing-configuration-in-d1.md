@@ -112,6 +112,9 @@ Column names below are the agent's proposal.
   `destination_offer_url`, `destination_status_url`, `destination_auth_ref`,
   `destination_service_ref`, `destination_timeout_ms`,
   `destination_offer_fields` (all null for owner-only dispatch).
+  Since 2027-01-01 ([#799](https://github.com/risu729/fumi/issues/799)) a
+  destination is a webhook only; the columns of the other kinds were dropped by
+  migration 0082.
 - `routing_rules`: `rule_set_id`, `rule_id`, `priority`, `match` (CEL text),
   `outcome` (CHECK on the allowed values), `category`, `urgent`, `label`,
   `added_at`, `changed_at`. Primary key (`rule_set_id`, `rule_id`). Every write
