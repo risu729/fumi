@@ -11,9 +11,10 @@
  * Runs as a Workflow step beside routing. A mail an exclusive owner may still take is
  * asked about again later, and one an owner handled is never copied. The scheduled pass
  * retries what is due and looks once an hour for mail the step left. Only fixed states,
- * counts and IDs are logged.
+ * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
 import { canonicalOfferJson, dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
+import { safeErrorSummary, type SafeErrorSummary } from "./error-summary.ts";
 import { routingSignals } from "./routing-auth.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { DispatchConfiguration, DispatchOwner } from "./routing-dispatch-config.ts";
@@ -210,7 +211,7 @@ async function openCopy(
     input = await copyInput(env, item, observer);
   } catch (error) {
     // No row yet: the next pass looks again, for as long as the mail is new.
-    log(item.rawKey, observer.pluginId, "input_deferred", 0);
+    log(item.rawKey, observer.pluginId, "input_deferred", 0, undefined, safeErrorSummary(error));
     await requestFullScan(db, "mail_observers");
     throw error;
   }
@@ -377,6 +378,7 @@ function log(
   result: string,
   attempts: number,
   elapsedMs?: number,
+  diagnostic?: SafeErrorSummary,
 ) {
   const line = JSON.stringify({
     event: "mail_observer",
@@ -385,6 +387,7 @@ function log(
     result,
     attempts,
     ...(elapsedMs === undefined ? {} : { elapsedMs }),
+    ...(diagnostic ?? {}),
   });
   if (result === "handled" || result === "not_applicable") console.log(line);
   else console.error(line);

@@ -141,84 +141,43 @@ describe("archive and forward ingress in workerd", () => {
       "Archive reconciliation did not complete",
     );
     expect(error).toHaveBeenCalledTimes(19);
-    expect(error).toHaveBeenNthCalledWith(
-      1,
-      JSON.stringify({ event: "archive_reconcile", status: "failed" }),
+    const parsed = error.mock.calls.map(
+      (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
-    expect(error).toHaveBeenNthCalledWith(
-      2,
-      JSON.stringify({ event: "processing_repair", status: "failed" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      3,
-      JSON.stringify({ event: "mail_identity", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      4,
-      JSON.stringify({ event: "mail_preview_repair", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      5,
-      JSON.stringify({ event: "mail_sign_in_links", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      6,
-      JSON.stringify({ event: "mail_reply_links", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      7,
-      JSON.stringify({ event: "mail_correspondents", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      8,
-      JSON.stringify({ event: "content_search_repair", status: "deferred" }),
-    );
-    // The configuration is read from the catalog too (ADR 0020), so the manifest pass
-    // finds it unreadable.
-    expect(error).toHaveBeenNthCalledWith(
-      9,
-      JSON.stringify({ event: "owner_manifest_repin", status: "invalid_config", owners: [] }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      10,
-      JSON.stringify({ event: "outbound_reconcile", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      11,
-      JSON.stringify({ event: "sent_search_projection", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      12,
-      JSON.stringify({ event: "sent_reply_projection", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      13,
-      JSON.stringify({ event: "scheduled_sends", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      14,
-      JSON.stringify({ event: "send_failure_push", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      15,
-      JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      16,
-      JSON.stringify({ event: "sent_body_search", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      17,
-      JSON.stringify({ event: "mail_observers", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      18,
-      JSON.stringify({ event: "mail_bimi", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      19,
-      JSON.stringify({ event: "mail_smime", status: "deferred" }),
-    );
+    const expected = [
+      { event: "archive_reconcile", status: "failed" },
+      { event: "processing_repair", status: "failed" },
+      { event: "mail_identity", status: "deferred" },
+      { event: "mail_preview_repair", status: "deferred" },
+      { event: "mail_sign_in_links", status: "deferred" },
+      { event: "mail_reply_links", status: "deferred" },
+      { event: "mail_correspondents", status: "deferred" },
+      { event: "content_search_repair", status: "deferred" },
+      // The configuration is read from the catalog too (ADR 0020), so the manifest pass
+      // finds it unreadable.
+      { event: "owner_manifest_repin", status: "invalid_config", owners: [] },
+      { event: "outbound_reconcile", status: "deferred" },
+      { event: "sent_search_projection", status: "deferred" },
+      { event: "sent_reply_projection", status: "deferred" },
+      { event: "scheduled_sends", status: "deferred" },
+      { event: "send_failure_push", status: "deferred" },
+      { event: "attachment_upload_cleanup", status: "deferred" },
+      { event: "sent_body_search", status: "deferred" },
+      { event: "mail_observers", status: "deferred" },
+      { event: "mail_bimi", status: "deferred" },
+      { event: "mail_smime", status: "deferred" },
+    ];
+    for (const [index, entry] of expected.entries()) {
+      expect(parsed[index]).toMatchObject(entry);
+      if (entry.event !== "owner_manifest_repin") {
+        expect(parsed[index]).toMatchObject({
+          errorName: expect.any(String),
+        });
+        expect(Array.isArray(parsed[index]?.["stack"])).toBe(true);
+      }
+    }
+    expect(JSON.stringify(error.mock.calls)).not.toContain("private database diagnostic");
+    expect(JSON.stringify(error.mock.calls)).not.toContain("recipient and key");
   });
 
   it("preserves exact multipart bytes, checksum, private envelope and forwarding provenance", async () => {

@@ -263,8 +263,12 @@ notified as a failure
 ([failed MIME processing](routing-dispatch.md#failed-mime-processing)). A
 blocked row keeps the earlier derived keys, but no reader serves them; see
 [agent mail](agent-mail.md#tools-and-bounded-results).
-Storage/service outages throw fixed diagnostics for Workflow retries. No
-exception text, body, address, filename or subject enters Workflow results/logs.
+Storage/service outages log sanitized diagnostic metadata (`errorName`,
+`errorCode`, `httpStatus`, and sanitized `stack` frames from
+[`src/error-summary.ts`](../src/error-summary.ts)) and throw a safe summary
+error for Workflow retries ([#816](https://github.com/risu729/fumi/issues/816)).
+No exception message text, body, address, filename or subject enters Workflow
+results/logs.
 
 ## Persistence and retries
 

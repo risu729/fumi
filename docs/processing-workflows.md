@@ -121,7 +121,12 @@ email() - store - accept - ReceiptRunner - mark the job running - extract - prev
   has the job, or it could not be recorded) or
   `deferred` (a step failed); `acceptedMs`, `cataloguedMs`, `extractedMs`,
   `readMs` and `pushedMs` are milliseconds since receipt. The email handler logs
-  `not_accepted` when it fell back to the Workflow. No line has mail content.
+  `not_accepted` when it fell back to the Workflow. Failure logs include
+  sanitized diagnostic metadata (`errorName`, `errorCode`, `httpStatus`, and
+  sanitized `stack` frames from
+  [`src/error-summary.ts`](../src/error-summary.ts);
+  [#816](https://github.com/risu729/fumi/issues/816)) and never mail content or
+  exception message text.
 
 Measured in production, as medians in seconds after receipt. Before: eight mails
 with a code or link from 2026-12-22 to 2026-12-24

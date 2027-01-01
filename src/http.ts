@@ -12,6 +12,7 @@ import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./principal.ts";
 import { MAIL_LIVE_PATH, notifyMailLive, notifyMailLiveLater, openMailLive } from "./mail-live.ts";
+import { safeErrorSummary } from "./error-summary.ts";
 
 type App = { Bindings: Env };
 // Only a route that lists accessJwt can read c.var.principal: without it the route does
@@ -35,6 +36,11 @@ function errorResponse(error: unknown): Response {
       : error instanceof MailReadError
         ? "mail_unavailable"
         : "internal_error";
+  if (status >= 500) {
+    console.error(
+      JSON.stringify({ event: "http_error", status, code, ...safeErrorSummary(error) }),
+    );
+  }
   return secured(Response.json({ error: { code } }, { status }));
 }
 

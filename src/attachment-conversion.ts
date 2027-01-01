@@ -24,6 +24,7 @@ import { isEncryptedPdf } from "./attachment-conversion-pdf-encryption.ts";
 import { unlockPdf } from "./attachment-conversion-pdf.ts";
 import { archiveCandidate } from "./archive-key.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
+import { safeErrorSummary, safeRawKeyContext } from "./error-summary.ts";
 import libpdfPackage from "@libpdf/core/package.json" with { type: "json" };
 
 declare global {
@@ -786,18 +787,36 @@ async function processRow(
       }
     }
     // Provider exception text is deliberately discarded: it may echo document/password data.
+    // Emit only sanitized diagnostic metadata for unexpected/transient failures (#816).
+    const nextState = submissionWait
+      ? "submitted"
+      : blocked
+        ? "blocked"
+        : remoteStarted
+          ? "unknown"
+          : row.state === "submitted"
+            ? "submitted"
+            : "pending";
+    const failureCode = blocked
+      ? error.code
+      : remoteStarted
+        ? "provider_outcome_unknown"
+        : "temporarily_unavailable";
+    if (!blocked) {
+      console.error(
+        JSON.stringify({
+          event: "attachment_conversion_item",
+          state: nextState,
+          failureCode,
+          ...safeRawKeyContext(row.raw_key),
+          ...safeErrorSummary(caught),
+        }),
+      );
+    }
     await update(
       "state=?,failure_code=?,lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?",
-      submissionWait
-        ? "submitted"
-        : blocked
-          ? "blocked"
-          : remoteStarted
-            ? "unknown"
-            : row.state === "submitted"
-              ? "submitted"
-              : "pending",
-      blocked ? error.code : remoteStarted ? "provider_outcome_unknown" : "temporarily_unavailable",
+      nextState,
+      failureCode,
       now +
         // A broken private dictionary does not change the policy hash, so its blocked items
         // are rechecked hourly like a missing password instead of waiting for a new policy.

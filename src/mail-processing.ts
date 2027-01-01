@@ -29,6 +29,7 @@ import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare
 import { notifyMailLive } from "./mail-live.ts";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import type { ProcessingParams } from "./processing-jobs.ts";
+import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "./error-summary.ts";
 
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
@@ -96,16 +97,35 @@ const observerRetry: WorkflowStepConfig = {
 };
 
 // Service errors may contain SQL parameters or object metadata. Persist/log only
-// fixed diagnostics in Workflows, while its engine owns retries and checkpoints.
-// A NonRetryableError carries only a fixed message and marks an outcome that no
-// retry of this attempt can change, so it passes through and skips the retries.
-async function redacted<T>(operation: () => Promise<T>): Promise<T> {
+// safe structured diagnostics (`safeErrorSummary`) in Workflows, while its engine owns
+// retries and checkpoints (#816). A NonRetryableError carries only a fixed message and
+// marks an outcome that no retry of this attempt can change, so it passes through and
+// skips the retries.
+async function redacted<T>(step: string, rawKey: string, operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
     if (error instanceof NonRetryableError) throw error;
-    // oxlint-disable-next-line preserve-caught-error -- Causes can contain mail and SQL parameters.
-    throw new Error("Mail processing step failed");
+    const summary = safeErrorSummary(error);
+    console.error(
+      JSON.stringify({
+        event: "mail_processing_step",
+        step,
+        ...safeRawKeyContext(rawKey),
+        ...summary,
+      }),
+    );
+    const safe = new Error(formatSafeError("Mail processing step failed", summary));
+    if (summary.errorName !== "Error" && summary.errorName !== "NonRetryableError") {
+      safe.name = summary.errorName;
+    }
+    if (summary.errorCode !== undefined) {
+      Object.assign(safe, { code: summary.errorCode });
+    }
+    if (summary.httpStatus !== undefined) {
+      Object.assign(safe, { status: summary.httpStatus });
+    }
+    throw safe;
   }
 }
 
@@ -124,8 +144,8 @@ async function keepsRouting(db: D1DatabaseSession, rawKey: string, instanceId: s
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** A step that writes what the mail list shows: open lists are told once it is written,
    * inside the step, so a replayed Workflow does not tell them again. */
-  private shown<T>(operation: () => Promise<T>): Promise<T> {
-    return redacted(async () => {
+  private shown<T>(step: string, rawKey: string, operation: () => Promise<T>): Promise<T> {
+    return redacted(step, rawKey, async () => {
       const result = await operation();
       await notifyMailLive(this.env);
       return result;
@@ -137,9 +157,10 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   private async pushSteps(step: WorkflowStep, rawKey: string) {
     for (let round = 0; ; round++) {
       const final = round === MAIL_PUSH.ownerWaitsMs.length;
+      const stepName = `push-mail-v1-${round}`;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
-      const result = await step.do(`push-mail-v1-${round}`, pushRetry, () =>
-        redacted(async () => ({
+      const result = await step.do(stepName, pushRetry, () =>
+        redacted(stepName, rawKey, async () => ({
           status: (await pushMail(this.env, rawKey, { final })).status,
         })),
       );
@@ -153,9 +174,10 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
    * scheduled pass looks at one that is unsettled after the last. */
   private async observerSteps(step: WorkflowStep, rawKey: string) {
     for (let round = 0; ; round++) {
+      const stepName = `copy-observers-v1-${round}`;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
-      const { status } = await step.do(`copy-observers-v1-${round}`, observerRetry, () =>
-        redacted(() => copyToObservers(this.env, rawKey)),
+      const { status } = await step.do(stepName, observerRetry, () =>
+        redacted(stepName, rawKey, () => copyToObservers(this.env, rawKey)),
       );
       const wait = MAIL_PUSH.ownerWaitsMs[round];
       if (status !== "owner_pending" || wait === undefined) return;
@@ -185,11 +207,17 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       try {
         // oxlint-disable-next-line no-await-in-loop -- Steps run in order, as for a new mail.
         await step.do(name, config, () =>
-          this.shown(async () => (await build()) as Rpc.Serializable<unknown>),
+          this.shown(name, rawKey, async () => (await build()) as Rpc.Serializable<unknown>),
         );
-      } catch {
+      } catch (error) {
         console.error(
-          JSON.stringify({ event: "mail_reextraction", step: name, status: "deferred" }),
+          JSON.stringify({
+            event: "mail_reextraction",
+            step: name,
+            status: "deferred",
+            ...safeRawKeyContext(rawKey),
+            ...safeErrorSummary(error),
+          }),
         );
       }
     }
@@ -205,16 +233,33 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       throw new NonRetryableError("Invalid mail processing identity");
     }
     const session = this.env.MAIL_CATALOG.withSession("first-primary");
+    const keyContext = safeRawKeyContext(params.rawKey);
+    const logDeferred = (
+      eventName: string,
+      error: unknown,
+      status: "deferred" | "failed" = "deferred",
+    ) => {
+      console.error(
+        JSON.stringify({
+          event: eventName,
+          status,
+          ...keyContext,
+          ...safeErrorSummary(error),
+        }),
+      );
+    };
     let extracted: { status: string; attachmentCount: number } | undefined;
     // An operator re-extraction (docs/processing-workflows.md#operator-re-extraction).
     let keepRouting = false;
     try {
-      const active = await step.do(`begin-${params.pipelineVersion}`, retry, () =>
-        redacted(() => beginProcessing(session, params)),
+      const beginStep = `begin-${params.pipelineVersion}`;
+      const active = await step.do(beginStep, retry, () =>
+        redacted(beginStep, params.rawKey, () => beginProcessing(session, params)),
       );
       if (!active) return { status: "skipped" };
-      const result = await step.do(`index-${params.pipelineVersion}`, retry, () =>
-        this.shown(async () => {
+      const indexStep = `index-${params.pipelineVersion}`;
+      const result = await step.do(indexStep, retry, () =>
+        this.shown(indexStep, params.rawKey, async () => {
           const current = await readProcessingJob(
             this.env.MAIL_CATALOG.withSession("first-primary"),
             params.rawKey,
@@ -235,10 +280,12 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
       // Read once, as the attempt was accepted: an attempt's mark never changes.
       keepRouting = await step.do("read-attempt-v1", retry, () =>
-        redacted(() => keepsRouting(session, params.rawKey, event.instanceId)),
+        redacted("read-attempt-v1", params.rawKey, () =>
+          keepsRouting(session, params.rawKey, event.instanceId),
+        ),
       );
       const extraction = await step.do("extract-mime-v1", retry, () =>
-        this.shown(() =>
+        this.shown("extract-mime-v1", params.rawKey, () =>
           extractArchiveMail(
             this.env.MAIL_ARCHIVE,
             this.env.MAIL_CATALOG,
@@ -252,16 +299,17 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         throw new NonRetryableError("Mail extraction is blocked");
       }
       await step.do("complete-mime-v1", retry, () =>
-        redacted(() => completeProcessing(session, params)),
+        redacted("complete-mime-v1", params.rawKey, () => completeProcessing(session, params)),
       );
       extracted = {
         status: keepRouting ? "reextracted" : "extracted",
         ...result,
         attachmentCount: extraction.attachmentCount,
       };
-    } catch {
+    } catch (error) {
+      logDeferred("mail_processing", error, "failed");
       const failed = await step.do("record-mime-failure-v1", retry, () =>
-        redacted(() => failProcessing(session, params)),
+        redacted("record-mime-failure-v1", params.rawKey, () => failProcessing(session, params)),
       );
       // A failed outcome is notified too (ADR 0007). Routing reads the failed job itself,
       // so this step only spares the wait for the next scheduled pass. A failed
@@ -269,18 +317,20 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       if (failed && !keepRouting) {
         try {
           await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
-            this.shown(async () =>
+            this.shown("dispatch-routing-failure-v1", params.rawKey, async () =>
               // Read here too: a re-extraction can fail before its mark was read.
               (await keepsRouting(session, params.rawKey, event.instanceId))
                 ? { status: "kept" }
                 : dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
             ),
           );
-        } catch {
-          console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
+        } catch (routingError) {
+          logDeferred("routing_dispatch", routingError);
         }
       }
-      throw new NonRetryableError("Mail processing failed");
+      throw new NonRetryableError(
+        formatSafeError("Mail processing failed", safeErrorSummary(error)),
+      );
     }
     if (keepRouting) {
       await this.rebuildReadings(step, params.rawKey, event.instanceId);
@@ -294,19 +344,23 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // only a status.
     const preview = step
       .do("extract-preview-v1", previewRetry, () =>
-        this.shown(() => buildMailPreview(this.env, params.rawKey)),
+        this.shown("extract-preview-v1", params.rawKey, () =>
+          buildMailPreview(this.env, params.rawKey),
+        ),
       )
-      .catch(() => {
-        console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
+      .catch((error) => {
+        logDeferred("mail_preview", error);
       });
     // The sign-in link the web client shows (docs/sign-in-links.md#in-the-web-client).
     // Not repaired by Cron: a link is shown for minutes, so a failed step leaves none.
     const signIn = step
       .do("sign-in-link-v1", signInRetry, () =>
-        this.shown(() => buildMailSignInLink(this.env, params.rawKey)),
+        this.shown("sign-in-link-v1", params.rawKey, () =>
+          buildMailSignInLink(this.env, params.rawKey),
+        ),
       )
-      .catch(() => {
-        console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
+      .catch((error) => {
+        logDeferred("mail_sign_in_link", error);
       });
     // The code or sign-in link, or the mail of a rule with `push`, pushed to the owner's
     // devices (ADR 0017 items 15 and 16), once
@@ -314,57 +368,66 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // owner's answer, never for the classifier, and nothing else waits for it until the
     // end. Not repaired by Cron: a push is worth only minutes.
     const pushing = Promise.all([preview, signIn]).then(() =>
-      this.pushSteps(step, params.rawKey).catch(() => {
-        console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
+      this.pushSteps(step, params.rawKey).catch((error) => {
+        logDeferred("mail_push", error);
       }),
     );
     const routing = step
       .do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
-        this.shown(() => dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env))),
+        this.shown("dispatch-routing-v1", params.rawKey, () =>
+          dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
+        ),
       )
-      .catch(() => {
-        console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
+      .catch((error) => {
+        logDeferred("routing_dispatch", error);
       });
     // Copies for observers (ADR 0031), beside routing: no other step reads or waits for
     // what this does, and it ends no later than the push above when an owner is slow.
-    const observing = this.observerSteps(step, params.rawKey).catch(() => {
-      console.error(JSON.stringify({ event: "mail_observers", status: "deferred" }));
+    const observing = this.observerSteps(step, params.rawKey).catch((error) => {
+      logDeferred("mail_observers", error);
     });
     // The header identity and copy group (ADR 0004), now rather than at the next
     // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing:
     // neither reads what the other writes. A failure is repaired by Cron.
+    const identityStep = `index-${IDENTITY_VERSION}`;
     const identity = step
-      .do(`index-${IDENTITY_VERSION}`, previewRetry, () =>
-        this.shown(() => indexMailIdentity(this.env, params.rawKey)),
+      .do(identityStep, previewRetry, () =>
+        this.shown(identityStep, params.rawKey, () => indexMailIdentity(this.env, params.rawKey)),
       )
-      .catch(() => {
-        console.error(JSON.stringify({ event: "mail_identity", status: "deferred" }));
+      .catch((error) => {
+        logDeferred("mail_identity", error);
       });
     await Promise.all([routing, preview, signIn, identity]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
       await step.do("link-replies-v1", previewRetry, () =>
-        redacted(() => buildMailReplyLinks(this.env, params.rawKey)),
+        redacted("link-replies-v1", params.rawKey, () =>
+          buildMailReplyLinks(this.env, params.rawKey),
+        ),
       );
-    } catch {
-      console.error(JSON.stringify({ event: "mail_reply_links", status: "deferred" }));
+    } catch (error) {
+      logDeferred("mail_reply_links", error);
     }
     // Senders and To addresses for the web client's filter suggestions; repaired by Cron.
     try {
       await step.do("list-correspondents-v1", previewRetry, () =>
-        redacted(() => buildMailCorrespondents(this.env, params.rawKey)),
+        redacted("list-correspondents-v1", params.rawKey, () =>
+          buildMailCorrespondents(this.env, params.rawKey),
+        ),
       );
-    } catch {
-      console.error(JSON.stringify({ event: "mail_correspondents", status: "deferred" }));
+    } catch (error) {
+      logDeferred("mail_correspondents", error);
     }
     // Lexical indexing owns a separate retry checkpoint and cannot fail MIME completion.
     const indexContent = async (name: string) => {
       try {
         await step.do(name, retry, () =>
-          redacted(() => indexContentSearchSource(this.env, params.rawKey, event.instanceId)),
+          redacted(name, params.rawKey, () =>
+            indexContentSearchSource(this.env, params.rawKey, event.instanceId),
+          ),
         );
-      } catch {
-        console.error(JSON.stringify({ event: "content_search_index", status: "deferred" }));
+      } catch (error) {
+        logDeferred("content_search_index", error);
       }
     };
     await indexContent("index-content-search-v1");
@@ -375,33 +438,39 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // fits a step's timeout.
     try {
       const plan = await step.do("plan-remote-images-v1", previewRetry, () =>
-        redacted(() => planImagePrefetch(this.env, params.rawKey)),
+        redacted("plan-remote-images-v1", params.rawKey, () =>
+          planImagePrefetch(this.env, params.rawKey),
+        ),
       );
       for (let at = 0; at < plan.keys.length; at += IMAGE_PREFETCH.batch) {
         const keys = plan.keys.slice(at, at + IMAGE_PREFETCH.batch);
+        const batchStep = `fetch-remote-images-v1-${at / IMAGE_PREFETCH.batch}`;
         // oxlint-disable-next-line no-await-in-loop -- Steps run in order, one batch each.
-        await step.do(`fetch-remote-images-v1-${at / IMAGE_PREFETCH.batch}`, previewRetry, () =>
-          redacted(() => prefetchImages(this.env, params.rawKey, keys)),
+        await step.do(batchStep, previewRetry, () =>
+          redacted(batchStep, params.rawKey, () => prefetchImages(this.env, params.rawKey, keys)),
         );
       }
-    } catch {
-      console.error(JSON.stringify({ event: "mail_remote_images", status: "deferred" }));
+    } catch (error) {
+      logDeferred("mail_remote_images", error);
     }
     // Files the mail links to (ADR 0023): selected by a model once, then each link
     // downloaded in its own step, after routing has decided whether it is spam and before
     // conversion. Not repaired by Cron: links are fetched only moments after receipt.
     try {
       const links = await step.do("select-links-v1", linkSelectRetry, () =>
-        redacted(() => selectMailLinks(this.env, params.rawKey)),
+        redacted("select-links-v1", params.rawKey, () => selectMailLinks(this.env, params.rawKey)),
       );
       for (const index of links.indexes) {
+        const downloadStep = `download-link-v1-${index}`;
         try {
           // oxlint-disable-next-line no-await-in-loop -- One link per step, in order.
-          await step.do(`download-link-v1-${index}`, linkDownloadRetry, () =>
-            redacted(() => downloadMailLink(this.env, params.rawKey, index)),
+          await step.do(downloadStep, linkDownloadRetry, () =>
+            redacted(downloadStep, params.rawKey, () =>
+              downloadMailLink(this.env, params.rawKey, index),
+            ),
           );
-        } catch {
-          console.error(JSON.stringify({ event: "mail_link_download", status: "failed" }));
+        } catch (error) {
+          logDeferred("mail_link_download", error, "failed");
           try {
             // oxlint-disable-next-line no-await-in-loop -- Closes this link before the next.
             await step.do(`abandon-link-v1-${index}`, () =>
@@ -412,32 +481,32 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
           }
         }
       }
-    } catch {
-      console.error(JSON.stringify({ event: "mail_link_selection", status: "deferred" }));
+    } catch (error) {
+      logDeferred("mail_link_selection", error);
     }
     // The sender's BIMI logo (ADR 0018), after the remote images: nothing above waits on
     // its DNS lookups and fetches. A failure is retried by Cron.
     try {
       await step.do("check-bimi-v1", bimiRetry, () =>
-        this.shown(async () => {
+        this.shown("check-bimi-v1", params.rawKey, async () => {
           await checkMailBimi(this.env, params.rawKey);
         }),
       );
-    } catch {
-      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
+    } catch (error) {
+      logDeferred("mail_bimi", error);
     }
     // The S/MIME signature (ADR 0024), only for mail with a PKCS #7 signature part; it
     // fetches CRLs, so nothing above waits on it. A failure is retried by Cron.
     try {
       await step.do("check-smime-v1", smimeRetry, () =>
-        redacted(async () => {
+        redacted("check-smime-v1", params.rawKey, async () => {
           // The signature part of a checked mail is not counted as a file (ADR 0024).
           if ((await checkMailSmime(this.env, params.rawKey)) !== null)
             await notifyMailLive(this.env);
         }),
       );
-    } catch {
-      console.error(JSON.stringify({ event: "mail_smime", status: "deferred" }));
+    } catch (error) {
+      logDeferred("mail_smime", error);
     }
     // Attachment text for search, converted now rather than by the scheduled repair (ADR
     // 0022), last: OCR collections can take minutes and nothing above waits for them. A
@@ -452,22 +521,27 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     };
     try {
       let conversion = await step.do("convert-attachments-v1", conversionRetry, () =>
-        redacted(() => convertMailAttachments(conversionEnv, params.rawKey)),
+        redacted("convert-attachments-v1", params.rawKey, () =>
+          convertMailAttachments(conversionEnv, params.rawKey),
+        ),
       );
       if (conversion.processed > 0) await indexContent("index-content-search-v1-converted-0");
       for (let round = 1; round <= OCR_COLLECTIONS && conversion.submitted > 0; round++) {
         // oxlint-disable-next-line no-await-in-loop -- Collections are sequential by design.
         await step.sleep(`wait-attachment-ocr-v1-${round}`, "1 minute");
+        const collectStep = `collect-attachments-v1-${round}`;
         // oxlint-disable-next-line no-await-in-loop -- See above.
-        conversion = await step.do(`collect-attachments-v1-${round}`, conversionRetry, () =>
-          redacted(() => convertMailAttachments(conversionEnv, params.rawKey)),
+        conversion = await step.do(collectStep, conversionRetry, () =>
+          redacted(collectStep, params.rawKey, () =>
+            convertMailAttachments(conversionEnv, params.rawKey),
+          ),
         );
         if (conversion.processed > 0)
           // oxlint-disable-next-line no-await-in-loop -- See above.
           await indexContent(`index-content-search-v1-converted-${round}`);
       }
-    } catch {
-      console.error(JSON.stringify({ event: "attachment_conversion", status: "deferred" }));
+    } catch (error) {
+      logDeferred("attachment_conversion", error);
     }
     await Promise.all([pushing, observing]);
     return extracted;
