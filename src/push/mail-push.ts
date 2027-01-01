@@ -16,16 +16,16 @@ import { resolveGrant } from "../shared/auth.ts";
 import { codeView } from "../extraction/code-expiry.ts";
 import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
-import { loadDispatchConfiguration } from "../routing-dispatch-config.ts";
-import { liveRoutingMetadata } from "../routing-dispatch.ts";
-import { AuthDomainUnavailableError } from "../routing-auth.ts";
+import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
+import { liveRoutingMetadata } from "../routing/routing-dispatch.ts";
+import { AuthDomainUnavailableError } from "../routing/routing-auth.ts";
 import {
   signInLinkView,
   SIGN_IN_LINK_COLUMNS,
   SIGN_IN_LINK_JOIN,
 } from "../extraction/sign-in-link-view.ts";
 import type { SignInLinkRow } from "../extraction/sign-in-link-view.ts";
-import type { ShadowRouter } from "../routing.ts";
+import type { ShadowRouter } from "../routing/routing.ts";
 import {
   pushDevices,
   pushToDevices,
@@ -90,7 +90,7 @@ interface PushSource extends SignInLinkRow {
   subject: unknown;
 }
 
-/** What the gate reads of the dispatch configuration (src/routing-dispatch-config.ts). */
+/** What the gate reads of the dispatch configuration (src/routing/routing-dispatch-config.ts). */
 export interface GateConfiguration {
   artifact: { enabled: boolean };
   owners: readonly { pluginId: string }[];
@@ -306,7 +306,7 @@ export async function pushMail(
   if (gate.status === "owner_pending" && !options.final && gate.rulePush)
     return { status: "owner_pending" };
   // No rule asks for it. A push-only rule's match is already vetoed by `ignore` without
-  // push (src/routing.ts), so `ignore_rule` only names why.
+  // push (src/routing/routing.ts), so `ignore_rule` only names why.
   if (!gate.rulePush) return { status: gate.status === "ignore_rule" ? "ignore_rule" : "none" };
 
   // The notification carries the code or link when there is one, whoever asked for it.
@@ -399,7 +399,7 @@ function pushable(row: PushSource, now: number) {
 
 /**
  * Whether Cloudflare's verdict at receipt authenticates the domain of `from`, read as
- * routing reads `authDomain` (src/routing-auth.ts, ADR 0017 item 9). Not when the
+ * routing reads `authDomain` (src/routing/routing-auth.ts, ADR 0017 item 9). Not when the
  * original cannot be read.
  */
 async function authenticatedSender(

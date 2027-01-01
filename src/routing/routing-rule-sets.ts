@@ -1,4 +1,4 @@
-import type { MailPrincipal } from "./shared/principal.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
 import { type RoutingRule, ROUTING_LIMITS, suppressesPushOnlyRules } from "./routing.ts";
 import {
   artifactJson,

@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { dispatchDigest } from "../src/plugin-offer.ts";
+import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 import { handleRoutingAdmin } from "../src/http/routing-admin-http.ts";
 import { handleHttp } from "../src/http/http.ts";
-import { routingRuntime } from "../src/routing-runtime.ts";
+import { routingRuntime } from "../src/routing/routing-runtime.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 beforeAll(async () => {

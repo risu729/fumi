@@ -21,13 +21,13 @@
     { "files": ["src/web/web-mail.ts"], "rules": { "max-lines": ["error", { "max": 1400 }] } },
     { "files": ["src/outbound/outbound.ts"], "rules": { "max-lines": ["error", { "max": 1950 }] } },
     {
-      "files": ["src/**/routing-dispatch.ts"],
+      "files": ["src/routing/routing-dispatch.ts"],
       "rules": { "max-lines": ["error", { "max": 3500 }] }
     },
     {
       "files": [
-        "src/**/routing-rules.ts",
-        "src/**/routing.ts",
+        "src/routing/routing-rules.ts",
+        "src/routing/routing.ts",
         "src/catalog/catalog.ts",
         "src/index.ts",
         "src/search/content-search.ts",
@@ -63,7 +63,7 @@
       "rules": { "max-lines-per-function": ["error", { "max": 550 }] }
     },
     {
-      "files": ["src/**/routing-dispatch.ts"],
+      "files": ["src/routing/routing-dispatch.ts"],
       "rules": { "max-lines-per-function": ["error", { "max": 650 }] }
     },
     {

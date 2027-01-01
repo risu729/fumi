@@ -1,14 +1,14 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { readPolicy, readRuleSet } from "../src/routing-config-store.ts";
+import { readPolicy, readRuleSet } from "../src/routing/routing-config-store.ts";
 import {
   loadDispatchConfiguration,
   parseDispatchArtifact,
   readRuleLabels,
-} from "../src/routing-dispatch-config.ts";
-import { activateRoutingDispatch } from "../src/routing-dispatch.ts";
-import { loadRoutingPolicy, routingPolicyVersion } from "../src/routing-policy.ts";
+} from "../src/routing/routing-dispatch-config.ts";
+import { activateRoutingDispatch } from "../src/routing/routing-dispatch.ts";
+import { loadRoutingPolicy, routingPolicyVersion } from "../src/routing/routing-policy.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 
 // Synthetic configuration only. The marker stands in for a private address in a rule.

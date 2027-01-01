@@ -596,11 +596,11 @@ the job is restated only on the next routing pass.
   over IDs, drafted by an agent for the owner to approve, with the ID in words
   for a rule without one (2026-12-11 16:15 UTC). The answer carries both (`rule`
   and `label`). The label is the active configuration's at the time of reading
-  (`readRuleLabels` in `src/routing-dispatch-config.ts`, one read of the D1 rule
-  set per list page, search page or mail page, without compiling the rules,
-  given up after 1 s); a rule no longer among the active ones, or rules that
-  cannot be read (the log has `rule_labels_read_failed`), name it by its ID in
-  words. The [handling details](#handling) name the rule the same way.
+  (`readRuleLabels` in `src/routing/routing-dispatch-config.ts`, one read of the
+  D1 rule set per list page, search page or mail page, without compiling the
+  rules, given up after 1 s); a rule no longer among the active ones, or rules
+  that cannot be read (the log has `rule_labels_read_failed`), name it by its ID
+  in words. The [handling details](#handling) name the rule the same way.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received
   before the dispatch existed, or not routed yet), a job decided for other bytes
   than the catalog holds now, and a `complete` job with neither lane.

@@ -6,17 +6,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { dispatchDigest } from "../src/plugin-offer.ts";
-import { compileShadowRouter } from "../src/routing.ts";
+import { dispatchDigest } from "../src/routing/plugin-offer.ts";
+import { compileShadowRouter } from "../src/routing/routing.ts";
 import {
   explainRouting,
   listRoutingRules,
   routingRuleUsage,
   USAGE_SQL,
-} from "../src/routing-rules.ts";
+} from "../src/routing/routing-rules.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
-import { loadRoutingPolicy } from "../src/routing-policy.ts";
+import { loadRoutingPolicy } from "../src/routing/routing-policy.ts";
 import { sha256Hex } from "../src/shared/model-request.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.

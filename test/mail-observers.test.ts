@@ -1,15 +1,23 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { copyToObservers, MAIL_OBSERVERS, repairMailObservers } from "../src/mail-observers.ts";
-import { canonicalOfferJson, dispatchDigest } from "../src/plugin-offer.ts";
-import type { OfferResult, PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
+import {
+  copyToObservers,
+  MAIL_OBSERVERS,
+  repairMailObservers,
+} from "../src/routing/mail-observers.ts";
+import { canonicalOfferJson, dispatchDigest } from "../src/routing/plugin-offer.ts";
+import type {
+  OfferResult,
+  PluginOfferRequest,
+  RoutingOfferService,
+} from "../src/routing/plugin-offer.ts";
 import {
   activateRoutingDispatch,
   dispatchRoutingSource,
   routingOperationId,
-} from "../src/routing-dispatch.ts";
-import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
+} from "../src/routing/routing-dispatch.ts";
+import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 

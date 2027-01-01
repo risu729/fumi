@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readRoutingOwnerManifest } from "../src/routing-owner-manifest.ts";
-import { dispatchDigest } from "../src/plugin-offer.ts";
+import { readRoutingOwnerManifest } from "../src/routing/routing-owner-manifest.ts";
+import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 
 const json = JSON.stringify(
   {

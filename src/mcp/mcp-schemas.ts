@@ -5,9 +5,9 @@ import {
   routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,
   senderNoteFields,
-} from "../routing-policy.ts";
-import { ROUTING_USAGE_LIMITS } from "../routing-rules.ts";
-import { routingOutcomeInputSchema, routingRuleSchema } from "../routing.ts";
+} from "../routing/routing-policy.ts";
+import { ROUTING_USAGE_LIMITS } from "../routing/routing-rules.ts";
+import { routingOutcomeInputSchema, routingRuleSchema } from "../routing/routing.ts";
 
 import { LINE_NUMBER } from "../sms/sms-ingest.ts";
 import { setMailStateSchema } from "../mail/mail-state.ts";

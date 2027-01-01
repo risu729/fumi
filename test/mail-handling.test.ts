@@ -14,7 +14,7 @@ import {
   rulesUsed,
 } from "../web/handling-text.ts";
 import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
-import { policyJson } from "../src/routing-config-store.ts";
+import { policyJson } from "../src/routing/routing-config-store.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.

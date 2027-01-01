@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { withFallbackTimeout } from "./shared/bounded-io.ts";
+import { withFallbackTimeout } from "../shared/bounded-io.ts";
 import { compileShadowRouter, readRoutingConfig, ROUTING_LIMITS } from "./routing.ts";
 import { notificationAdapterSchema, dispatchDigest } from "./plugin-offer.ts";
 import { artifactJson, readRuleSet } from "./routing-config-store.ts";
@@ -170,7 +170,7 @@ export async function parseDispatchArtifact(json: string) {
     adoptions,
     /** The enabled exclusive owners. */
     owners: adopted("exclusive"),
-    /** The enabled observers, which routing never consults (src/mail-observers.ts). */
+    /** The enabled observers, which routing never consults (src/routing/mail-observers.ts). */
     observers: adopted("observer"),
     configurationSha256,
     destinationSha256,

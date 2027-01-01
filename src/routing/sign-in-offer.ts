@@ -1,7 +1,7 @@
 /**
  * The `signIn` and `authenticatedDomain` offer fields of an exclusive owner offer
- * ([ADR 0014](../docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md), decisions
- * 5, 7 and 8; [routing dispatch](../docs/routing-dispatch.md#sign-in-offers)).
+ * ([ADR 0014](../../docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md), decisions
+ * 5, 7 and 8; [routing dispatch](../../docs/routing-dispatch.md#sign-in-offers)).
  *
  * `signIn` is `{codes, links}`: the verification code the web client shows (ADR 0011),
  * for mail and SMS, and the sign-in links of a mail (`sign-in-link.ts`).
@@ -17,13 +17,13 @@
  * `authenticatedDomain` that will be offered the source. Nothing here is logged: codes
  * and links are secrets.
  */
-import { senderAuthentication } from "./security/dkim.ts";
-import type { SenderAuthentication } from "./security/dkim.ts";
-import { htmlToText } from "./extraction/html-text.ts";
-import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "./extraction/sign-in-link.ts";
-import type { SignInLink } from "./extraction/sign-in-link.ts";
-import { extractVerificationCode, subjectNamesCode } from "./extraction/verification-code.ts";
-import type { VerificationCode } from "./extraction/verification-code.ts";
+import { senderAuthentication } from "../security/dkim.ts";
+import type { SenderAuthentication } from "../security/dkim.ts";
+import { htmlToText } from "../extraction/html-text.ts";
+import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "../extraction/sign-in-link.ts";
+import type { SignInLink } from "../extraction/sign-in-link.ts";
+import { extractVerificationCode, subjectNamesCode } from "../extraction/verification-code.ts";
+import type { VerificationCode } from "../extraction/verification-code.ts";
 
 export interface SignInOffer {
   /** At most one, in the extractor's `{value, display}` shape. */

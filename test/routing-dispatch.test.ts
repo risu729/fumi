@@ -1,21 +1,21 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
-import type { DispatchConfiguration, OfferField } from "../src/routing-dispatch-config.ts";
+import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
+import type { DispatchConfiguration, OfferField } from "../src/routing/routing-dispatch-config.ts";
 import {
   canonicalOfferJson,
   dispatchDigest,
   exchangeOffer,
   exchangeWebhook,
   readDispatchBytes,
-} from "../src/plugin-offer.ts";
+} from "../src/routing/plugin-offer.ts";
 import type {
   OfferResult,
   PluginAdapter,
   PluginOfferRequest,
   RoutingOfferService,
-} from "../src/plugin-offer.ts";
+} from "../src/routing/plugin-offer.ts";
 import {
   activateRoutingDispatch,
   dispatchRoutingSource,
@@ -27,13 +27,17 @@ import {
   repairRoutingDispatch,
   routingDispatchStatus,
   routingOperationId,
-} from "../src/routing-dispatch.ts";
-import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
-import { resolveRoutingPolicy } from "../src/routing-policy.ts";
+} from "../src/routing/routing-dispatch.ts";
+import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch.ts";
+import { resolveRoutingPolicy } from "../src/routing/routing-policy.ts";
 import { indexMailIdentity } from "../src/catalog/mail-identity.ts";
-import { routingSignals } from "../src/routing-auth.ts";
+import { routingSignals } from "../src/routing/routing-auth.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
-import { artifactJson, readRuleSet, ruleSetStatements } from "../src/routing-config-store.ts";
+import {
+  artifactJson,
+  readRuleSet,
+  ruleSetStatements,
+} from "../src/routing/routing-config-store.ts";
 import { countTrips } from "./count-trips.ts";
 import {
   clearRoutingConfiguration,

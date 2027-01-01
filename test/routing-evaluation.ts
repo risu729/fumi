@@ -1,7 +1,7 @@
 // Synthetic examples for the offline comparison only. The reference label is
 // scored after the replay. Neither classifier gets the label as an input.
 import * as v from "valibot";
-import type { RoutingOutcome } from "../src/routing-outcome.ts";
+import type { RoutingOutcome } from "../src/routing/routing-outcome.ts";
 
 const answer = v.variant("decision", [
   v.strictObject({

@@ -8,16 +8,16 @@ import {
   requestStructuredOutput,
   reserveModelCall,
   sha256Hex as sha256,
-} from "./shared/model-request.ts";
+} from "../shared/model-request.ts";
 import {
   claudeFetch,
   ClaudeRefusedError,
   INTERNAL_ERROR,
   type ClaudeEnvironment,
-} from "./shared/claude-credential.ts";
-import type { ClaudeFetch } from "./shared/model-request.ts";
-import { htmlToText } from "./extraction/html-text.ts";
-import { MIME_LIMITS } from "./extraction/mime-extraction.ts";
+} from "../shared/claude-credential.ts";
+import type { ClaudeFetch } from "../shared/model-request.ts";
+import { htmlToText } from "../extraction/html-text.ts";
+import { MIME_LIMITS } from "../extraction/mime-extraction.ts";
 import { routingInstantSchema, routingReceivedAt } from "./routing.ts";
 import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";

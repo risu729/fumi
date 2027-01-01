@@ -57,14 +57,14 @@ import {
   listRoutingRules,
   routingRuleUsage,
   ROUTING_USAGE_LIMITS,
-} from "../routing-rules.ts";
-import { RuleChangeError } from "../routing-rule-changes.ts";
-import { changeRuleSet } from "../routing-rule-sets.ts";
+} from "../routing/routing-rules.ts";
+import { RuleChangeError } from "../routing/routing-rule-changes.ts";
+import { changeRuleSet } from "../routing/routing-rule-sets.ts";
 import {
   changeRoutingPolicy,
   getRoutingPolicy,
   senderNotesFromInput,
-} from "../routing-policy-changes.ts";
+} from "../routing/routing-policy-changes.ts";
 import { createAttachmentDownload, DOWNLOAD_LIMITS } from "../mail/attachment-download.ts";
 import { createAttachmentUpload, UPLOAD_LIMITS } from "../outbound/attachment-upload.ts";
 import { readSms, searchSms, SMS_READ_LIMITS, smsProfile } from "../sms/sms-read.ts";

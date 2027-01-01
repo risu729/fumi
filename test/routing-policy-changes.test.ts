@@ -6,9 +6,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { readPolicy } from "../src/routing-config-store.ts";
-import { loadRoutingPolicy } from "../src/routing-policy.ts";
-import { changeRoutingPolicy } from "../src/routing-policy-changes.ts";
+import { readPolicy } from "../src/routing/routing-config-store.ts";
+import { loadRoutingPolicy } from "../src/routing/routing-policy.ts";
+import { changeRoutingPolicy } from "../src/routing/routing-policy-changes.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 // Synthetic policy only. The marker stands in for the private classifier prompt.

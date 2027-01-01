@@ -5,7 +5,7 @@ import {
   gateRoutingNotification,
   resolveRoutingPolicy as resolvePolicy,
   type PolicySource,
-} from "../src/routing-policy.ts";
+} from "../src/routing/routing-policy.ts";
 import { handleRoutingPolicy } from "../src/http/routing-policy-http.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
@@ -1381,7 +1381,7 @@ describe("bounded private routing policy in workerd", () => {
   });
   it("leaves the policy hash of a policy without the spam switch as it was", async () => {
     await configure();
-    const { loadRoutingPolicy } = await import("../src/routing-policy.ts");
+    const { loadRoutingPolicy } = await import("../src/routing/routing-policy.ts");
     const text = (await loadRoutingPolicy(env))!.input.text;
     expect(text).not.toContain("allowSpamIgnore");
     await configure({ allowSpamIgnore: true });

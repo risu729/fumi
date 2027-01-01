@@ -1,7 +1,7 @@
 // Exclusive owner offers at receipt (ADR 0012), made by src/ingress/receipt-runner.ts. Mail content stays untrusted
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import PostalMime from "postal-mime";
-import { readEscapePairs } from "./extraction/iso-2022-jp.ts";
+import { readEscapePairs } from "../extraction/iso-2022-jp.ts";
 import {
   addressList,
   boundedAddress,

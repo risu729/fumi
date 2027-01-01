@@ -36,7 +36,7 @@ import {
   loadRoutingPolicy,
   routingPolicyConfigSchema,
   routingPolicyVersion,
-} from "../routing-policy.ts";
+} from "../routing/routing-policy.ts";
 import { truncateCodeUnits } from "../shared/utf16.ts";
 
 /** The model link selection uses (ADR 0023 decision 2): the fastest adequate one in the

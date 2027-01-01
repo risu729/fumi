@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { apiOrigin } from "../shared/auth.ts";
 import { archiveCandidate } from "../catalog/archive-key.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
-import { readDispatchBytes } from "../plugin-offer.ts";
+import { readDispatchBytes } from "../routing/plugin-offer.ts";
 import { reextractProcessing, retryFailedProcessing } from "../processing/processing-jobs.ts";
 
 export interface ProcessingRetryEnvironment {

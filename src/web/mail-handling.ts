@@ -6,9 +6,9 @@ import { MailReadError } from "../shared/mail-read-error.ts";
 import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
-import { loadRoutingPolicy, routingPolicyConfigSchema } from "../routing-policy.ts";
-import { outcomeName } from "../routing.ts";
-import { routingEvidence } from "../routing-rules.ts";
+import { loadRoutingPolicy, routingPolicyConfigSchema } from "../routing/routing-policy.ts";
+import { outcomeName } from "../routing/routing.ts";
+import { routingEvidence } from "../routing/routing-rules.ts";
 import type { MailHandling, MailHandlingLane } from "./web-context.ts";
 
 /** The classifier policy now in force: its SHA-256 and model, or null when unreadable. */

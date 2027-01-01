@@ -12,13 +12,17 @@ import { buildMailPreview } from "../processing/mail-preview.ts";
 import { pushMail } from "../push/mail-push.ts";
 import { buildMailSignInLink } from "../processing/mail-sign-in-link.ts";
 import { extractArchiveMail } from "../extraction/mime-extraction.ts";
-import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "../owner-ingress.ts";
-import type { PreparedOwnerOffer } from "../owner-ingress.ts";
+import {
+  INGRESS_OWNER_LIMITS,
+  offerPreparedOwner,
+  prepareOwnerOffer,
+} from "../routing/owner-ingress.ts";
+import type { PreparedOwnerOffer } from "../routing/owner-ingress.ts";
 import { requestProcessing, startProcessingAtReceipt } from "../processing/processing-jobs.ts";
 import { indexArchiveSourceAgain } from "../catalog/reconcile.ts";
-import { routingSignals } from "../routing-auth.ts";
-import { loadDispatchConfiguration } from "../routing-dispatch-config.ts";
-import type { DispatchConfiguration } from "../routing-dispatch-config.ts";
+import { routingSignals } from "../routing/routing-auth.ts";
+import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
+import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary.ts";
 
 export const RECEIPT_RUNNER = {
