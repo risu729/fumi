@@ -60,7 +60,8 @@ has a verified R2 envelope and a separate D1 row. No `outbound_operations` or
 recipient row is visible until claim. D1 triggers also protect reservations
 against older Workers and cancel pending sends on draft revision changes. A
 scheduled pass deletes unused envelopes after cancellation or a hold and keeps
-the key and status in D1. Logs contain counts and fixed states only.
+the key and status in D1. Logs contain counts, fixed states, operation IDs
+and error names with their stack, never an error's message.
 
 Since 2027-01-01 the alarm of the Durable Object `OutboundScheduler` sends at
 the time, and the five-minute cron repairs an alarm that was lost

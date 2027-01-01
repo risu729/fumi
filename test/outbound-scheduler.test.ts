@@ -159,7 +159,7 @@ describe("the alarm of scheduled sends", () => {
     const gone = await later("gone", Date.now() + 60 * MINUTE, bindings);
     await cancelScheduledSend(bindings, owner, gone.operation_id);
     const next = await later("next", Date.now() + 60 * MINUTE, bindings);
-    const at = Date.now() + 3_000;
+    const at = Date.now() + 30_000;
     await due(next.operation_id, at);
     await use({
       MAIL_ARCHIVE: {
@@ -168,6 +168,8 @@ describe("the alarm of scheduled sends", () => {
         },
       } as unknown as R2Bucket,
     });
+    // The pause after one more failure is a minute.
+    await runInDurableObject(object(), (scheduler) => Object.assign(scheduler, { failures: 4 }));
     await object().arm(Date.now() + 60 * MINUTE);
     await runDurableObjectAlarm(object());
     expect(await alarm()).toBe(at);
