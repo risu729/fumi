@@ -15,11 +15,10 @@ The pre-removal implementation is preserved in git at commit
 [`f2e94c2`](https://github.com/risu729/fumi/commit/f2e94c278257970e26d41707642b45fef20b8bab)
 (`src/managed-mail-corpus.ts`, `src/managed-mail-search.ts`,
 `src/managed-mail-sources.ts`, `src/managed-search-runtime.ts`, and
-`migrations/0013_managed_mail_search.sql`). Release 1 removes all runtime code,
-bindings, and tool definitions while leaving the unused D1 tables and triggers
-from migration `0013` in place for zero-downtime deployment; Release 2 drops
-them in a follow-up migration tracked by
-[#800](https://github.com/risu729/fumi/issues/800).
+`migrations/0013_managed_mail_search.sql`). Release 1 removed all runtime code,
+bindings, and tool definitions; Release 2 dropped the triggers and tables from
+migration `0013` in migration `0072`
+([#800](https://github.com/risu729/fumi/issues/800)).
 
 ## Historical fixture acceptance (2026-11-12)
 
