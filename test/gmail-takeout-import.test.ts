@@ -629,6 +629,21 @@ describe("Google Takeout import", () => {
     ]);
   });
 
+  it("keeps a stored receipt that is not JSON, and fails with the fixed code", async () => {
+    const objects = await upload(mbox(1), ["a/receipt.mbox"]);
+    expect(await drain(config("first", objects))).toMatchObject({ status: "complete" });
+    const key = (await env.MAIL_ARCHIVE.list()).objects
+      .map((object) => object.key)
+      .find((name) => name.endsWith("/receipt.json"))!;
+    await env.MAIL_ARCHIVE.put(key, "{");
+    await env.MAIL_CATALOG.prepare("DELETE FROM gmail_messages").run();
+    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
+    const again = config("again", objects);
+    await startRun(env.MAIL_CATALOG, TAKEOUT, again);
+    await expect(runTakeoutChunk(env, again)).rejects.toThrow("gmail_receipt_conflict");
+    expect(await (await env.MAIL_ARCHIVE.get(key))!.text()).toBe("{");
+  });
+
   it("drives a configured run from a Workflow instance, and stops one whose step keeps failing", async () => {
     const objects = await upload(mbox(TAKEOUT_CHUNK_ENTRIES + 1), ["a/driven.mbox"]);
     const driven = (runId: string) => ({
@@ -671,6 +686,7 @@ describe("Google Takeout import", () => {
     );
     expect(steps).toEqual(["chunk-0", "stop-0"]);
     expect(error.mock.calls.join()).toContain('"event":"gmail_takeout_chunk","status":"failed"');
+    expect(error.mock.calls.join()).toContain('"event":"gmail_takeout_workflow"');
     expect(error.mock.calls.join()).not.toContain("secret detail");
     expect(
       await env.MAIL_CATALOG.prepare(

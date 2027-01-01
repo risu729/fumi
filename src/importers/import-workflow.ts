@@ -54,6 +54,14 @@ export async function driveImport<Config extends ImportConfig>(
   step: WorkflowStep,
 ) {
   const { runId } = event.payload;
+  const logFailure = (part: "step" | "workflow", error: unknown) =>
+    console.error(
+      JSON.stringify({
+        event: `${importer.event}_${part}`,
+        status: "failed",
+        ...safeErrorSummary(error),
+      }),
+    );
   for (let chunk = 0; chunk < MAX_CHUNKS; chunk++) {
     let result;
     try {
@@ -61,9 +69,12 @@ export async function driveImport<Config extends ImportConfig>(
       result = await step.do(`chunk-${chunk}`, retry, async () => {
         try {
           const config = importConfig(importer, env);
-          if (config?.runId !== runId) throw new ImportError(`${importer.name}_not_configured`);
+          if (!config || config.runId !== runId)
+            throw new ImportError(`${importer.name}_not_configured`);
           return await importer.runChunk(env, config);
         } catch (error) {
+          // A chunk logs its own failure and throws a fixed code; this is one outside it.
+          if (!(error instanceof ImportError)) logFailure("step", error);
           throw importStepError(importer, error);
         }
       });
@@ -71,6 +82,8 @@ export async function driveImport<Config extends ImportConfig>(
       const code = error instanceof Error ? error.message : "";
       // The operator removed or changed the configuration; leave the run as is.
       if (isConfigurationCode(importer, code)) throw new NonRetryableError(code);
+      // Also a step that timed out, which has logged nothing itself.
+      logFailure("workflow", error);
       // Every retry failed: record the fixed code so the cron does not restart forever.
       // oxlint-disable-next-line no-await-in-loop -- Runs once, as the instance ends.
       await step.do(`stop-${chunk}`, retry, () =>

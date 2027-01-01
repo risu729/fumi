@@ -582,6 +582,19 @@ describe("Outlook PST import", () => {
     expect(await resumeImport(PST, cron, 4000)).toEqual({ status: "complete" });
   });
 
+  it("keeps the stored text of a configuration, so a run resumes across releases", async () => {
+    // Exactly what production rows hold: the fields in this order, defaults included.
+    const json = `{"runId":"text","accountNamespace":"${namespace}","manifest":{"key":"${manifestKey}","size":1},"onConflict":"stop","attempt":0,"skip":[]}`;
+    const run = importConfig(PST, {
+      PST_IMPORT_CONFIG: JSON.stringify({
+        manifest: { size: 1, key: manifestKey },
+        accountNamespace: namespace,
+        runId: "text",
+      }),
+    })!;
+    expect((await startRun(env.MAIL_CATALOG, PST, run)).config_json).toBe(json);
+  });
+
   it("refuses configurations with unsafe keys, other namespaces or unknown fields", () => {
     const base = {
       runId: "r",
