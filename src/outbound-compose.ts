@@ -1,6 +1,7 @@
 import { readVerified } from "./attachment-conversion-io.ts";
-import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
 import { MIME_LIMITS } from "./mime-extraction.ts";
+import { controlFree, truncateBytes } from "./plain-text.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 
 /**
@@ -50,30 +51,10 @@ const QUOTE_STYLE =
 export const FORWARD_SEPARATOR = "---------- Forwarded message ---------";
 export const QUOTE_TRUNCATED = "[Quoted text truncated by fumi]";
 
-/** Cut to at most `limit` UTF-8 bytes on a code point boundary. */
-export function truncateBytes(value: string, limit: number): string {
-  let result = "";
-  let size = 0;
-  for (const character of value) {
-    size += encoder.encode(character).byteLength;
-    if (size > limit) break;
-    result += character;
-  }
-  return result;
-}
-
 /** Header values are single-line display text in the composed body. */
 function line(value: unknown): string {
   if (typeof value !== "string") return "";
   return controlFree(value, " ").replace(/ {2,}/g, " ").trim();
-}
-
-/** Replace C0 controls and DEL; header text in a composed body stays on one line. */
-export function controlFree(value: string, replacement: string): string {
-  return Array.from(value, (character) => {
-    const code = character.charCodeAt(0);
-    return code < 32 || code === 127 ? replacement : character;
-  }).join("");
 }
 
 function mailbox(value: unknown): string[] {

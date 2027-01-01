@@ -14,8 +14,8 @@ import {
   ClaudeRefusedError,
   INTERNAL_ERROR,
   type ClaudeEnvironment,
-  type ClaudeFetch,
 } from "./claude-credential.ts";
+import type { ClaudeFetch } from "./model-request.ts";
 import { htmlToText } from "./html-text.ts";
 import { MIME_LIMITS } from "./mime-extraction.ts";
 import { routingInstantSchema, routingReceivedAt } from "./routing.ts";

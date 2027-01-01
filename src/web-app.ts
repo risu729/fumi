@@ -40,7 +40,7 @@ import {
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailLiveEnvironment } from "./mail-live.ts";
-import type { MailReadEnvironment } from "./mail-read.ts";
+import type { MailReadEnvironment } from "./mail-record.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";
 import { webPush, type WebPushEnvironment } from "./web-push.ts";

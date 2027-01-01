@@ -1,12 +1,12 @@
-import { SENT_STATES, SENT_STATES_SQL } from "./mail-read.ts";
+import { SENT_STATES, SENT_STATES_SQL } from "./mail-record.ts";
 import type { MailPrincipal } from "./principal.ts";
 import {
   BODY_SEARCH_CHARACTERS,
   chunks,
   InvalidSearchSource,
-  sha256Hex,
   verifiedText,
 } from "./search-text.ts";
+import { sha256Hex } from "./sha256.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 
 /**

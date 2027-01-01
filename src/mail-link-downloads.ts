@@ -14,7 +14,7 @@ import { isClaudeRefusal, type ClaudeEnvironment } from "./claude-credential.ts"
 import { htmlLabels, LINK_SELECTION_MODEL, selectLinkDownloads } from "./link-selection.ts";
 import { CONVERSION_LIMITS } from "./attachment-conversion-io.ts";
 import { isNativeSearchTextMime, resolveAttachmentMime } from "./attachment-mime.ts";
-import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-record.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { mayFetchAtReceipt } from "./remote-image-gate.ts";
 

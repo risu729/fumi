@@ -2,7 +2,7 @@
  * How fumi's calls to Claude are authenticated: through Cloudflare's federated credential
  * binding, which adds a short-lived token outside the Worker (docs/anthropic-federation.md).
  */
-import { abortable } from "./model-request.ts";
+import { abortable, type ClaudeFetch } from "./model-request.ts";
 
 /** Cloudflare's binding, `bindings.federatedCredential` in cloudflare.config.ts. */
 export interface ClaudeBinding {
@@ -20,12 +20,6 @@ declare global {
 export interface ClaudeEnvironment {
   CLAUDE?: ClaudeBinding;
 }
-
-/** Sends a request with the credential, which the caller never sees. */
-export type ClaudeFetch = (
-  url: string,
-  init: RequestInit & { signal: AbortSignal },
-) => Promise<Response>;
 
 /**
  * The refusals that Cloudflare documents, by the code its message starts with: at

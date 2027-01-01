@@ -5,7 +5,7 @@
 
 import { HttpError } from "./auth.ts";
 import type { CertificateSummary } from "./bimi-certificate.ts";
-import type { MailBimi } from "./web-context.ts";
+import type { MailBimi } from "./mail-facts.ts";
 
 /** `/api/web/bimi/<sha256>.png`: a logo drawn by the check, by its PNG's SHA-256. */
 export const BIMI_LOGO_ROUTE = /^\/api\/web\/bimi\/([0-9a-f]{64})\.png$/;

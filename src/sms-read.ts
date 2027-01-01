@@ -6,14 +6,14 @@ import {
   listNoteSql,
   listStateSql,
   type ListPosition,
-  MailReadError,
   recordedOutcome,
   ROUTING_COLUMNS,
   ROUTING_JOINS,
-  type RoutingRecord,
   routingRecord,
   ruleLabelReader,
 } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
+import type { RoutingRecord } from "./mail-outcome.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { VERIFICATION_CODE_BODY_CHARACTERS } from "./verification-code.ts";
 

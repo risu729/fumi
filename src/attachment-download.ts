@@ -2,13 +2,10 @@
 // create_attachment_download returns a single-use GET target for one stored file, for a
 // client that can run a command but holds no Access credential for fumi's own host.
 import { resolveGrant } from "./auth.ts";
-import {
-  DOWNLOAD_HEADERS,
-  MailReadError,
-  type MailReadEnvironment,
-  readAttachmentFile,
-} from "./mail-read.ts";
-import { digest } from "./outbound.ts";
+import { DOWNLOAD_HEADERS, readAttachmentFile } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
+import type { MailReadEnvironment } from "./mail-record.ts";
+import { sha256Hex } from "./sha256.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 
 export const DOWNLOAD_LIMITS = {
@@ -61,7 +58,7 @@ export async function createAttachmentDownload(
       .bind(
         downloadId,
         principal.id,
-        await digest(token),
+        await sha256Hex(token),
         input.message_id,
         input.attachment_id,
         file.sha256,
@@ -116,7 +113,7 @@ export async function handleAttachmentDownload(
       `DELETE FROM attachment_downloads WHERE download_id = ? AND token_sha256 = ? AND expires_at > ?
       RETURNING principal_id, message_id, attachment_id, sha256`,
     )
-    .bind(match[1]!, await digest(token), now)
+    .bind(match[1]!, await sha256Hex(token), now)
     .first<PendingDownload>();
   if (!row) return refuse(404, "download_not_found");
   // Re-resolve the grant: one revoked after the download was created takes effect.

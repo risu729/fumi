@@ -1,7 +1,7 @@
 import type { MailPrincipal } from "./principal.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { mailAddress } from "./mail-address.ts";
-import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./mail-record.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { messageIds } from "./mail-reply-links.ts";
 import { indexSentBody } from "./sent-body-search.ts";
@@ -12,15 +12,16 @@ import {
   ComposeError,
   composeForward,
   composeReply,
-  controlFree,
   formatMailDate,
   forwardSubject,
   htmlToText,
   loadParent,
   replySubject,
-  truncateBytes,
   type ParentMail,
 } from "./outbound-compose.ts";
+import { controlFree, truncateBytes } from "./plain-text.ts";
+import { sha256Hex } from "./sha256.ts";
+import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 
 export interface OutboundContext {
   MAIL_CATALOG: D1Database;
@@ -97,29 +98,6 @@ interface AcceptanceReceipt {
   input_hash?: string;
   provider_message_id?: string;
   accepted_at?: string;
-}
-
-export class OutboundError extends Error {
-  readonly code: string;
-  constructor(code: string) {
-    super(code);
-    this.name = "OutboundError";
-    this.code = code;
-  }
-}
-
-/** Provider/storage diagnostics never become tool errors or leak mail values. */
-export function withOutboundErrors<Args extends unknown[], Result>(
-  action: (...args: Args) => Promise<Result>,
-) {
-  return async (...args: Args): Promise<Result> => {
-    try {
-      return await action(...args);
-    } catch (error) {
-      if (error instanceof OutboundError) throw error;
-      throw new OutboundError("storage_unavailable");
-    }
-  };
 }
 
 export const OUTBOUND_LIMITS = {
@@ -217,13 +195,6 @@ export function authorizedSender(principal: MailPrincipal, sender: unknown) {
   )
     fail("sender_forbidden");
   return from;
-}
-
-export async function digest(value: string | Uint8Array): Promise<string> {
-  const bytes = typeof value === "string" ? encoder.encode(value) : value;
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 function db(ctx: OutboundContext) {
@@ -736,7 +707,7 @@ async function uploadAttachmentImpl(
   const bytes = decodeBase64(input.content_base64);
   if (!bytes.length || bytes.length > OUTBOUND_LIMITS.inlineAttachmentBytes)
     fail("attachment_limit");
-  return stageAttachment(ctx, principal, bytes, await digest(bytes), filename, contentType);
+  return stageAttachment(ctx, principal, bytes, await sha256Hex(bytes), filename, contentType);
 }
 
 /** The same for bytes that the web client was given as a file (src/web-write.ts). */
@@ -749,7 +720,7 @@ async function uploadFileImpl(
   if (!file.bytes.length || file.bytes.length > OUTBOUND_LIMITS.attachmentBytes)
     fail("attachment_limit");
   const { filename, contentType } = attachmentName(file.filename, file.contentType);
-  const sha256 = await digest(file.bytes);
+  const sha256 = await sha256Hex(file.bytes);
   return stageAttachment(ctx, principal, file.bytes, sha256, filename, contentType);
 }
 
@@ -817,7 +788,7 @@ async function bindArchivedAttachmentImpl(
   const object = await ctx.MAIL_ARCHIVE.get(original.key);
   if (!object || object.size !== original.size) fail("attachment_unavailable");
   const bytes = new Uint8Array(await object.arrayBuffer());
-  if ((await digest(bytes)) !== sha256) fail("attachment_unavailable");
+  if ((await sha256Hex(bytes)) !== sha256) fail("attachment_unavailable");
   const { filename, content_type } = archivedAttachmentName(original);
   return stageAttachment(ctx, principal, bytes, sha256, filename, content_type);
 }
@@ -1193,7 +1164,7 @@ async function ownFilesImpl(
       // oxlint-disable-next-line no-await-in-loop -- See above.
       const bytes = new Uint8Array(await object.arrayBuffer());
       // oxlint-disable-next-line no-await-in-loop -- See above.
-      if ((await digest(bytes)) !== file.sha256) fail("attachment_unavailable");
+      if ((await sha256Hex(bytes)) !== file.sha256) fail("attachment_unavailable");
       const { sha256, filename, content_type: type } = file;
       // oxlint-disable-next-line no-await-in-loop -- See above.
       const stored = await stageAttachment(ctx, principal, bytes, sha256, filename, type);
@@ -1224,7 +1195,7 @@ export async function sentEnvelope(
     fail("send_content_unavailable");
   }
   const json = await object.text();
-  if ((await digest(json)) !== operation.input_hash) fail("send_content_unavailable");
+  if ((await sha256Hex(json)) !== operation.input_hash) fail("send_content_unavailable");
   return JSON.parse(json) as { input: NormalizedMail; forward_message_id?: string | null };
 }
 
@@ -1340,7 +1311,7 @@ async function providerMessage(
       )
         fail("attachment_unavailable");
       const content = await object.arrayBuffer();
-      if ((await digest(new Uint8Array(content))) !== reference.sha256)
+      if ((await sha256Hex(new Uint8Array(content))) !== reference.sha256)
         fail("attachment_unavailable");
       return {
         filename: reference.filename,
@@ -1510,7 +1481,7 @@ async function submit(
   const hashes = async (version: string) =>
     Promise.all(
       requests.map(async (request) =>
-        digest(
+        sha256Hex(
           JSON.stringify({
             version,
             input: request,
@@ -1545,7 +1516,7 @@ async function submit(
     if (!archived || archived.size > 6 * 1024 * 1024) fail("send_content_unavailable");
     json = await archived.text();
     hash = operation.input_hash;
-    if ((await digest(json)) !== hash) fail("send_content_unavailable");
+    if ((await sha256Hex(json)) !== hash) fail("send_content_unavailable");
     input = (JSON.parse(json) as { input: NormalizedMail }).input;
   } else {
     await checkReservation(session, principal.id, key);
@@ -1557,7 +1528,7 @@ async function submit(
       draft: draft ?? null,
       forward_message_id: forward ?? null,
     });
-    hash = await digest(json);
+    hash = await sha256Hex(json);
   }
   // Resolve and hash every attachment before writing an operation or claiming it.
   const message = await providerMessage(ctx, input);
@@ -1601,7 +1572,7 @@ async function submit(
   if (
     !archived ||
     archived.size > 6 * 1024 * 1024 ||
-    (await digest(await archived.text())) !== hash
+    (await sha256Hex(await archived.text())) !== hash
   )
     fail("send_content_unavailable");
   const claimed = await session.batch(claimOperation(session, operationId));
@@ -1714,7 +1685,7 @@ export async function deliverClaimed(
       .bind(providerId, Date.now(), operationId)
       .run(),
     ctx.MAIL_ARCHIVE.put(receiptKey, receiptJson, {
-      sha256: await digest(receiptJson),
+      sha256: await sha256Hex(receiptJson),
       httpMetadata: { contentType: "application/json" },
     }),
   ]);
@@ -1894,7 +1865,7 @@ async function verifiedInput(
     return null;
   }
   const json = await object.text();
-  if ((await digest(json)) !== hash) return null;
+  if ((await sha256Hex(json)) !== hash) return null;
   try {
     const input = (JSON.parse(json) as { input?: unknown }).input;
     return input && typeof input === "object" ? (input as Partial<NormalizedMail>) : null;

@@ -8,7 +8,6 @@
  */
 import * as v from "valibot";
 import { BoundedReadError, readStreamBytes } from "./bounded-io.ts";
-import type { ClaudeFetch } from "./claude-credential.ts";
 
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
@@ -136,6 +135,12 @@ export async function returnModelCall(db: D1Database | D1DatabaseSession, now: n
     .bind(new Date(now).toISOString().slice(0, 10))
     .run();
 }
+
+/** Sends a request with the credential, which the caller never sees. */
+export type ClaudeFetch = (
+  url: string,
+  init: RequestInit & { signal: AbortSignal },
+) => Promise<Response>;
 
 export interface StructuredOutputRequest {
   /** From `claudeFetch`, which adds the credential. */

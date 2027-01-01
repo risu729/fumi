@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { PushSubscriptionInput } from "../src/web-context.ts";
+import type { PushSubscriptionInput } from "../src/push-types.ts";
 import { requestContext } from "./request-context.ts";
 
 // The Worker checks every value (src/web-push.ts); the validators here only state their shape.

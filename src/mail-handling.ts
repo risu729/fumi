@@ -2,7 +2,8 @@
 // "Handling"): the evidence `explain_routing` reads, put in the page's terms. Read only
 // under `mail:routing`, because it shows the private rule expressions.
 import * as v from "valibot";
-import { MailReadError, type MailReadEnvironment } from "./mail-read.ts";
+import { MailReadError } from "./mail-read-error.ts";
+import type { MailReadEnvironment } from "./mail-record.ts";
 import { sha256Hex } from "./model-request.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";

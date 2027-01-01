@@ -11,7 +11,7 @@ import { codeExpiresAt } from "./code-expiry.ts";
 import { DEFAULT_LIFETIME_MINUTES } from "./expiry.ts";
 import { htmlToText } from "./html-text.ts";
 import { objectPrefix } from "./object-prefix.ts";
-import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
 import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
 import {
   extractVerificationCode,

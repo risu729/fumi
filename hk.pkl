@@ -39,6 +39,10 @@ steps = (helpers.withWorkerTypes(picked, "types")) {
           "--jsx-a11y-plugin",
           "-A",
           "react/react-in-jsx-scope",
+          // Value imports only, the rule's default: web/router.tsx imports the generated
+          // route tree, which imports its type back.
+          "-D",
+          "import/no-cycle",
         ),
     )
   ["oxfmt"] {

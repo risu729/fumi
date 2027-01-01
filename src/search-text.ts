@@ -1,3 +1,4 @@
+import { sha256Hex } from "./sha256.ts";
 import { pairBoundary } from "./utf16.ts";
 
 /** Chunk length and overlap, in UTF-16 code units, of every lexical index. */
@@ -21,11 +22,6 @@ export interface Chunk {
 // returns the same answer; D1 and R2 request failures stay ordinary errors.
 export class InvalidSearchSource extends Error {}
 export class UnsupportedEncoding extends InvalidSearchSource {}
-
-export const sha256Hex = async (bytes: ArrayBuffer | Uint8Array) =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-    .map((value) => value.toString(16).padStart(2, "0"))
-    .join("");
 
 export async function verifiedText(bucket: R2Bucket, key: string, digest: string, maximum: number) {
   const object = await bucket.get(key);

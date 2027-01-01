@@ -13,7 +13,7 @@ import * as v from "valibot";
 import { ROUTING_LIMITS, routingCategorySchema, routingReceivedAt } from "./routing.ts";
 import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
 import { parseReceipt } from "./receipt-schema.ts";
-import { inboundMessageId } from "./mail-read.ts";
+import { inboundMessageId } from "./mail-record.ts";
 import { validSigningSecret } from "./webhook-signature.ts";
 import {
   notificationAdapterSchema,

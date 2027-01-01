@@ -20,7 +20,7 @@ import { imageType } from "./mail-image.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
 import { isSmimeSignature, readMailSmime, smimeForMcp, smimeSignatureSql } from "./smime-view.ts";
-import { labelled, mailOutcome } from "./mail-outcome.ts";
+import { labelled, mailOutcome, type RoutingRecord } from "./mail-outcome.ts";
 import {
   searchStates,
   searchOutcomes,
@@ -33,19 +33,14 @@ import { truncateCodeUnits } from "./utf16.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { decodeWords } from "postal-mime";
 import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
-
-export interface MailReadEnvironment {
-  MAIL_CATALOG: D1Database;
-  MAIL_ARCHIVE: R2Bucket;
-}
-
-export class MailReadError extends Error {
-  readonly code: string;
-  constructor(code: string) {
-    super(code);
-    this.code = code;
-  }
-}
+import { MailReadError } from "./mail-read-error.ts";
+import {
+  type MailReadEnvironment,
+  CURRENT_EXTRACTION_SQL,
+  inboundMessageId,
+  SENT_STATES,
+  SENT_STATES_SQL,
+} from "./mail-record.ts";
 
 interface MailRow {
   source_kind: "email_routing" | "gmail" | "mailbox_export";
@@ -110,13 +105,6 @@ function textPart(a: Attachment) {
     ? { body_text_part: true, charset: a.charset ?? null }
     : {};
 }
-/**
- * A mail_extractions row `e` is current for its archive_sources row `s` only while it is
- * complete and was extracted from the original the catalog holds now. Every reader of
- * derived content uses this, and it matches current_complete in mail-health.ts.
- */
-export const CURRENT_EXTRACTION_SQL =
-  "e.status='complete' AND s.raw_state='present' AND e.raw_sha256=s.raw_sha256";
 const MAIL_COLUMNS = `s.external_id,s.raw_key,s.received_at,s.raw_size,s.source_kind,s.source_namespace,
  g.message_id AS gmail_message_id,g.thread_id AS gmail_thread_id,g.internal_date AS gmail_internal_date,
  g.label_ids_json AS gmail_label_ids_json,g.imported_at AS gmail_imported_at,
@@ -188,9 +176,6 @@ function bodyPreview(value: string | null): string | null {
   // Detach the small prefix: V8 slices can retain the entire multi-megabyte source string.
   return JSON.parse(JSON.stringify(truncateCodeUnits(value, LIMIT))) as string;
 }
-export const inboundMessageId = (id: string) => `mail_${id}`;
-/** A public sent-record ID. Its suffix names a principal's outbound operation. */
-export const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 
 function requireRead(principal: MailPrincipal) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");
@@ -1182,13 +1167,6 @@ export function parseContentSearch(query: string) {
   const filters = parseSearchFilters(query, true);
   return { archive: archiveFilterSql(filters), sent: sentFilterSql(filters) };
 }
-/**
- * Submission states searched as sent mail: provider acceptance, and the uncertain outcomes
- * that may have reached the provider (a surviving `submitting` claim reads as `unknown`).
- * `prepared` was never submitted and `rejected` was refused by the provider.
- */
-export const SENT_STATES = ["accepted", "unknown"];
-export const SENT_STATES_SQL = "o.state IN ('accepted','unknown','submitting')";
 /** The ISO time of an operation's created_at, so both sources share one order key. */
 export const SENT_TIME_SQL =
   "strftime('%Y-%m-%dT%H:%M:%S',o.created_at/1000,'unixepoch')||printf('.%03dZ',o.created_at%1000)";
@@ -1395,28 +1373,6 @@ async function archivePage(env: MailReadEnvironment, page: ArchivePage): Promise
 function newerFirst(a: { time: string; id: string }, b: { time: string; id: string }) {
   if (a.time !== b.time) return a.time < b.time ? 1 : -1;
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
-}
-/**
- * What the routing dispatch recorded for an original: its job, its notification's lane
- * and the owner plugin that took it.
- */
-export interface RoutingRecord {
-  /** The job: `waiting`, `complete`, `ignored`, `held` or `dead`, and why. */
-  state: string;
-  job_failure_code: string | null;
-  /** The static rule that ended the routing without a notification, when one did. */
-  job_rule_id: string | null;
-  /** ADR 0017's outcome of the job; null on jobs written before it (`jobOutcome`). */
-  job_outcome: string | null;
-  /** The spam flag of the decision (ADR 0021 decision 4): 1, 0, or null. */
-  job_spam: number | null;
-  /** The notification's lane, the rule that sent it and its payload's classification. */
-  action_state: string | null;
-  action_rule_id: string | null;
-  action_category: string | null;
-  action_evidence: string | null;
-  /** The owner plugin whose lane is `handled`. */
-  owner: string | null;
 }
 /**
  * What the web client shows beside a mail: the preview and verification code of its

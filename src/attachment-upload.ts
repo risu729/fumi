@@ -3,7 +3,9 @@
 // streams the bytes to R2, which refuses a body with another digest, and only then
 // turns the pending row into an ordinary staged attachment.
 import { resolveGrant } from "./auth.ts";
-import { attachmentName, digest, OUTBOUND_LIMITS, OutboundError } from "./outbound.ts";
+import { attachmentName, OUTBOUND_LIMITS } from "./outbound.ts";
+import { sha256Hex } from "./sha256.ts";
+import { OutboundError } from "./outbound-error.ts";
 import type { MailPrincipal } from "./principal.ts";
 
 export const UPLOAD_LIMITS = {
@@ -91,7 +93,7 @@ export async function createAttachmentUpload(
         attachmentId,
         principal.id,
         `outbound/attachments/${attachmentId}`,
-        await digest(token),
+        await sha256Hex(token),
         input.sha256,
         input.size,
         filename,
@@ -181,7 +183,7 @@ export async function handleAttachmentUpload(
       .run();
     return Response.json({ error: { code } }, { status });
   };
-  if ((await digest(token)) !== row.token_sha256) return failed(404, "upload_not_found");
+  if ((await sha256Hex(token)) !== row.token_sha256) return failed(404, "upload_not_found");
   if (size !== row.size) return failed(409, "size_mismatch");
   // Re-resolve the grant: one revoked after the upload was created takes effect.
   const grant = resolveGrant(env.MAIL_GRANTS, row.principal_id);

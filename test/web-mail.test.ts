@@ -6,7 +6,6 @@ import { IDENTITY_VERSION } from "../src/mail-identity.ts";
 import {
   listLiveMail,
   MAIL_PAGE_LIMITS,
-  MailReadError,
   readMail,
   readMailDownload,
   ruleLabelReader,
@@ -19,6 +18,7 @@ import {
   outcomeResultSql,
   searchMail,
 } from "../src/mail-read.ts";
+import { MailReadError } from "../src/mail-read-error.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult, MailSearchResult } from "../src/web-context.ts";

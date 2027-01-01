@@ -14,7 +14,7 @@
  */
 import { resolveGrant } from "./auth.ts";
 import { codeView } from "./code-expiry.ts";
-import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./mail-record.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { liveRoutingMetadata } from "./routing-dispatch.ts";
