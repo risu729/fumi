@@ -764,7 +764,8 @@ identity `JSON.stringify([worker, entrypoint])` in the same format as the
 default pair. An owner therefore keeps its credential fingerprint when its
 adoption moves from `default` to its own `ref` in a new activated revision: an
 unfinished row keeps its operation and is retried through the new binding, while
-a different identity is held as changed credentials. An adoption's `ref` picks
+with a different identity a row that was already offered is held as changed
+credentials, and one that was never sent is rebuilt. An adoption's `ref` picks
 the binding. Malformed runtime metadata exposes no named owner, so an adoption
 that uses one is held. Keep `default` until no unfinished outbox row uses it.
 Add an owner only after its Worker deploys the entrypoint: a missing entrypoint
@@ -1350,17 +1351,17 @@ source revision or grant is held when it conflicts with an attempted payload; it
 cannot silently send stale content or mutate the meaning of an idempotency key.
 A changed decision never conflicts with an attempted notification, which keeps
 [its own](#owner-failures). A frozen payload that no attempt has claimed has
-never left fumi; it is rebuilt from the current revision, source, grant and
-decision instead of being held. The sending claim compares the stored request
-hash, source identity and grant with the row the worker read, so a row another
-worker rebuilt meanwhile is held, not sent under a hash or source D1 does not
-keep, and the next pass rebuilds or sends it. Likewise, a worker holds instead
-of sending a row it did not check: one another worker inserted first with a
-different request hash, or one that reappeared after this worker deleted it for
-a rebuild. The next pass sends that row if the decision is unchanged and
-rebuilds it if the decision changed and no attempt has claimed it. Current
-source revisions are retained in the source job even when such a conflict is
-held.
+never left fumi; it is rebuilt from the current revision, source, grant,
+decision and credentials instead of being held. The sending claim compares the
+stored request hash, source identity and grant with the row the worker read, so
+a row another worker rebuilt meanwhile is held, not sent under a hash or source
+D1 does not keep, and the next pass rebuilds or sends it. Likewise, a worker
+holds instead of sending a row it did not check: one another worker inserted
+first with a different request hash, or one that reappeared after this worker
+deleted it for a rebuild. The next pass sends that row if the decision is
+unchanged and rebuilds it if the decision or credentials changed and no attempt
+has claimed it. Current source revisions are retained in the source job even
+when such a conflict is held.
 
 An immutable owner request contains `schemaVersion: 1`, `kind: "owner"`,
 `operationId`, `source: {eventId, rawSha256, receivedAt}`, `pluginId`, manifest

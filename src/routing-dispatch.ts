@@ -1651,15 +1651,22 @@ async function attempt(
         failed(frozen.classification.evidenceCode) !== failed(resolution.evidenceCode))
     );
   };
+  const transport = transportFor(env, runtime);
+  const fingerprint = await credentialIdentity(adapter, transport);
+  // While the adapter has no credentials the row waits: nothing could be sent.
+  const credentialsChanged = (existing: Outbox) =>
+    ready(adapter, transport) && existing.credential_sha256 !== fingerprint;
   // A payload that no attempt has claimed has never left fumi, so it is rebuilt
-  // from the current decision. Only an attempted payload stays frozen and holds.
+  // from the current decision and for the current credentials. Only an attempted
+  // payload stays frozen and holds.
   if (
     row &&
     row.attempts === 0 &&
     (row.revision !== config.artifact.revision ||
       sourceChanged(row) ||
       grantChanged(row) ||
-      classificationChanged(row))
+      classificationChanged(row) ||
+      credentialsChanged(row))
   ) {
     await db
       .prepare(
@@ -1737,7 +1744,7 @@ async function attempt(
     !row && fields.includes("signIn")
       ? item.receivedAt !== null && now < Date.parse(item.receivedAt) + SIGN_IN_KEEP_MS
         ? await projected()
-        : ready(adapter, transportFor(env, runtime))
+        : ready(adapter, transport)
           ? null
           : undefined
       : undefined;
@@ -1789,9 +1796,7 @@ async function attempt(
     return declined?.failure_code === NO_SIGN_IN ? "not_applicable" : "held";
   }
   if (row && row.next_attempt_at > now && row.state !== "revoked") return row.state;
-  const transport = transportFor(env, runtime);
   if (!ready(adapter, transport)) return "held";
-  const fingerprint = await credentialIdentity(adapter, transport);
   if (row && row.credential_sha256 !== fingerprint) {
     const noEffect = row.receipt_json
       ? (JSON.parse(row.receipt_json) as { result?: string }).result

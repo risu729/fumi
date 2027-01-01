@@ -566,6 +566,41 @@ describe("durable routing dispatch in workerd", () => {
         ).toEqual({ failure_code: "credentials_changed" });
     },
   );
+  it("rebuilds a never-sent owner offer for changed credentials instead of holding the mail", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    await configure(config);
+    await source(1, { receivedAt: new Date(clock).toISOString() });
+    const oldOwner = service(),
+      newOwner = service("not_applicable");
+    const run = (binding: RoutingOfferService, identity: string) => {
+      const base = runtime({ owner: binding });
+      base.transport!.rpcIdentities = { owner: identity };
+      return base;
+    };
+    // A drain between this worker's checks and its batch: the offer is stored, and its
+    // claim is refused, so it never leaves fumi.
+    const race = raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", () =>
+      env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_control SET paused=1").run(),
+    );
+    await repairRoutingDispatch(
+      { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: race.catalog },
+      run(oldOwner.binding, "synthetic-old-owner"),
+    );
+    expect(race.raced()).toBe(true);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
+    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_control SET paused=0").run();
+    // While the owner cannot be reached, the offer waits as it was built.
+    await advance();
+    const stored = await rows();
+    await repairRoutingDispatch(env, runtime({}));
+    expect(await rows()).toEqual(stored);
+    await advance();
+    await repairRoutingDispatch(env, run(newOwner.binding, "synthetic-new-owner"));
+    expect(oldOwner.requests).toHaveLength(0);
+    expect(newOwner.requests).toHaveLength(1);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["not_applicable", 1]]);
+  });
   it("maps only the native default RPC capability to an explicitly configured owner", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
