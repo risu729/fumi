@@ -38,12 +38,8 @@
       "rules": { "max-lines-per-function": ["error", { "max": 250 }] }
     },
     {
-      "files": ["web/mail-bar.tsx"],
+      "files": ["src/processing/mail-processing.ts", "web/mail-bar.tsx"],
       "rules": { "max-lines-per-function": ["error", { "max": 300 }] }
-    },
-    {
-      "files": ["src/processing/mail-processing.ts"],
-      "rules": { "max-lines-per-function": ["error", { "max": 350 }] }
     },
     {
       "files": [
