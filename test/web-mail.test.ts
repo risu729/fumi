@@ -74,6 +74,14 @@ function countingEnvironment() {
             counter.rowsRead += result.meta.rows_read;
             return result;
           };
+        if (property === "first")
+          return async (column?: string) => {
+            const result = await target.all();
+            counter.rowsRead += result.meta.rows_read;
+            const row = result.results[0] as Record<string, unknown> | undefined;
+            if (!row) return null;
+            return column === undefined ? row : (row[column] ?? null);
+          };
         const value = Reflect.get(target, property) as unknown;
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -193,6 +201,7 @@ describe("web mail list", () => {
       newer: null,
       // No swipes without mail:state.
       stateChange: null,
+      processingCount: 0,
       rows: [
         {
           id: "mail_synthetic-newer",
@@ -267,9 +276,9 @@ describe("web mail list", () => {
     await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?")
       .bind(gone)
       .run();
-    expect(
-      ready(await mail().list(null)).rows.map((row) => [row.id, row.preview, row.code]),
-    ).toEqual([
+    const staleOrGone = ready(await mail().list(null));
+    expect(staleOrGone.processingCount).toBe(0);
+    expect(staleOrGone.rows.map((row) => [row.id, row.preview, row.code])).toEqual([
       ["mail_synthetic-stale", null, null],
       ["mail_synthetic-gone", null, null],
     ]);
@@ -300,7 +309,9 @@ describe("web mail list", () => {
            '=?UTF-8?B?SGVhZGVyIHN1YmplY3Q=?=','synthetic-single','single','2026-12-11T03:00:00.000Z')`,
       ).bind(key, IDENTITY_VERSION, "a".repeat(64)),
     ]);
-    expect(ready(await mail().list(null)).rows).toEqual([
+    const headerOnly = ready(await mail().list(null));
+    expect(headerOnly.processingCount).toBe(0);
+    expect(headerOnly.rows).toEqual([
       {
         id: "mail_synthetic-headers",
         receivedAt: "2026-12-11T03:00:00.000Z",
@@ -317,6 +328,135 @@ describe("web mail list", () => {
         note: null,
         logo: null,
       },
+    ]);
+  });
+
+  it("hides unextracted live mail behind processingCount, keeps terminal failures visible, and falls back to envelope_from", async () => {
+    const pendingKey = await insertMail(env.MAIL_CATALOG, "synthetic-pending", {
+      receivedAt: "2026-12-11T06:55:00.000Z",
+    });
+    const runningKey = await insertMail(env.MAIL_CATALOG, "synthetic-running", {
+      receivedAt: "2026-12-11T06:50:00.000Z",
+    });
+    const failedKey = await insertMail(env.MAIL_CATALOG, "synthetic-failed", {
+      receivedAt: "2026-12-11T06:40:00.000Z",
+    });
+    const blockedKey = await insertMail(env.MAIL_CATALOG, "synthetic-blocked", {
+      receivedAt: "2026-12-11T06:30:00.000Z",
+    });
+    const noFromKey = await insertMail(env.MAIL_CATALOG, "synthetic-no-from", {
+      receivedAt: "2026-12-11T06:20:00.000Z",
+      metadata: { subject: "No MIME From", from: null },
+    });
+    const longFromKey = await insertMail(env.MAIL_CATALOG, "synthetic-long-from", {
+      receivedAt: "2026-12-11T06:15:00.000Z",
+      metadata: { subject: "Long Envelope From", from: null },
+    });
+    const blankFromKey = await insertMail(env.MAIL_CATALOG, "synthetic-blank-from", {
+      receivedAt: "2026-12-11T06:12:00.000Z",
+      metadata: { subject: "Blank Envelope From", from: null },
+    });
+    const bounceKey = await insertMail(env.MAIL_CATALOG, "synthetic-bounce", {
+      receivedAt: "2026-12-11T06:10:00.000Z",
+      metadata: { subject: "Bounce", from: null },
+    });
+    const longEnvelope = `${"a".repeat(340)}@example.invalid`;
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key IN (?, ?, ?)").bind(
+        pendingKey,
+        runningKey,
+        failedKey,
+      ),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO processing_jobs(raw_key,pipeline_version,attempt,instance_id,state,created_at,updated_at,next_check_at,completed_at,failure_code)
+         VALUES(?,'mime-v1',1,'inst-running','running',1,1,0,NULL,NULL)`,
+      ).bind(runningKey),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='forwarded' WHERE raw_key=?",
+      ).bind(JSON.stringify({ envelope: { from: "envelope-failed@example.invalid" } }), failedKey),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO processing_jobs(raw_key,pipeline_version,attempt,instance_id,state,created_at,updated_at,next_check_at,completed_at,failure_code)
+         VALUES(?,'mime-v1',1,'inst-failed','failed',1,1,0,NULL,'workflow_failed')`,
+      ).bind(failedKey),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE mail_extractions SET status='blocked',failure_code='invalid_mime',metadata_json=NULL WHERE raw_key=?",
+      ).bind(blockedKey),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='forwarded' WHERE raw_key=?",
+      ).bind(
+        JSON.stringify({ envelope: { from: "envelope-blocked@example.invalid" } }),
+        blockedKey,
+      ),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='forwarded' WHERE raw_key=?",
+      ).bind(JSON.stringify({ envelope: { from: "envelope-only@example.invalid" } }), noFromKey),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='forwarded' WHERE raw_key=?",
+      ).bind(JSON.stringify({ envelope: { from: longEnvelope } }), longFromKey),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='forwarded' WHERE raw_key=?",
+      ).bind(JSON.stringify({ envelope: { from: "   " } }), blankFromKey),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='forwarded' WHERE raw_key=?",
+      ).bind(JSON.stringify({ envelope: { from: "<>" } }), bounceKey),
+    ]);
+
+    const listed = ready(await mail().list(null));
+    expect(listed.processingCount).toBe(2);
+    expect(listed.rows.map((row) => [row.id, row.from])).toEqual([
+      ["mail_synthetic-failed", "envelope-failed@example.invalid"],
+      ["mail_synthetic-blocked", "envelope-blocked@example.invalid"],
+      ["mail_synthetic-no-from", "envelope-only@example.invalid"],
+      ["mail_synthetic-long-from", longEnvelope.slice(0, 320)],
+      ["mail_synthetic-blank-from", null],
+      ["mail_synthetic-bounce", null],
+    ]);
+
+    // Compatible filters keep processingCount; incompatible filters, SMS-only, and older pages report 0.
+    for (const q of ["is:new", "is:todo", "-outcome:notified"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Small list of query variants.
+      expect(ready(await mail().list(null, q)).processingCount).toBe(2);
+    }
+    for (const q of ["is:kept", "is:done", "is:spam", "outcome:notified", "-outcome:none"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Small list of query variants.
+      expect(ready(await mail().list(null, q)).processingCount).toBe(0);
+    }
+    expect(ready(await mail().list(null, "", "older", "sms")).processingCount).toBe(0);
+    expect(
+      ready(await mail().list(positionOf(["2026-12-11T06:40:00.000Z", "mail_synthetic-failed"])))
+        .processingCount,
+    ).toBe(0);
+
+    // Once extraction finishes for both pending and running mail, both appear and processingCount drops to 0.
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,body_text_key,manifest_key,updated_at)
+         VALUES(?,'mime-v1',?,100,'inst-done-1','complete',?,'[]','k/b1','k/t1','k/m1',1)`,
+      ).bind(
+        pendingKey,
+        "a".repeat(64),
+        JSON.stringify({
+          subject: "Extracted 1",
+          from: { name: "Real Sender", address: "real@example.invalid" },
+        }),
+      ),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,body_text_key,manifest_key,updated_at)
+         VALUES(?,'mime-v1',?,100,'inst-done-2','complete',?,'[]','k/b2','k/t2','k/m2',1)`,
+      ).bind(
+        runningKey,
+        "a".repeat(64),
+        JSON.stringify({
+          subject: "Extracted 2",
+          from: { name: "Second Sender", address: "second@example.invalid" },
+        }),
+      ),
+    ]);
+    const after = ready(await mail().list(null));
+    expect(after.processingCount).toBe(0);
+    expect(after.rows.slice(0, 2)).toMatchObject([
+      { id: "mail_synthetic-pending", from: "Real Sender", subject: "Extracted 1" },
+      { id: "mail_synthetic-running", from: "Second Sender", subject: "Extracted 2" },
     ]);
   });
 

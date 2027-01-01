@@ -49,6 +49,8 @@ export interface Shown {
   kept: MailListRow[] | null;
   /** More mail is kept than `kept` holds. */
   moreKept: boolean;
+  /** Recent live mail currently awaiting MIME extraction. */
+  processingCount: number;
 }
 const shownOf = (list: Extract<Loaded, { status: "ready" }>): Shown => ({
   rows: list.rows,
@@ -58,6 +60,7 @@ const shownOf = (list: Extract<Loaded, { status: "ready" }>): Shown => ({
   timeZone: list.timeZone,
   kept: list.kept ?? null,
   moreKept: list.moreKept ?? false,
+  processingCount: list.processingCount,
 });
 // The Worker's order of a page (mail before an SMS of the same time), or a row is skipped
 // or shown twice where a fresh page ends.
@@ -78,6 +81,7 @@ function merged(current: Shown, fresh: Shown): Shown {
     timeZone: fresh.timeZone,
     kept: fresh.kept ?? current.kept,
     moreKept: fresh.kept === null ? current.moreKept : fresh.moreKept,
+    processingCount: fresh.newer === null ? fresh.processingCount : current.processingCount,
   };
   const known = new Set(current.rows.map((row) => row.id));
   const overlaps = fresh.rows.some((row) => known.has(row.id));
@@ -443,6 +447,7 @@ export function LiveList(props: {
   // new newest row times the next read afresh. The faster turn passes without a read while
   // the WebSocket is there, and takes over as soon as it is lost.
   const newestAt = shown?.rows[0]?.receivedAt ?? null;
+  const processing = (shown?.processingCount ?? 0) > 0;
   useEffect(() => {
     if (!newest) return undefined;
     let timer = 0;
@@ -453,9 +458,8 @@ export function LiveList(props: {
       const now = latest.current?.now;
       const fresh =
         !failing.current &&
-        newestAt !== null &&
-        now !== undefined &&
-        now - Date.parse(newestAt) < FRESH_MS;
+        (processing ||
+          (newestAt !== null && now !== undefined && now - Date.parse(newestAt) < FRESH_MS));
       timer = window.setTimeout(() => void turn(fresh), fresh ? FAST_MS : REFRESH_MS);
     };
     const turn = async (fast: boolean) => {
@@ -476,7 +480,7 @@ export function LiveList(props: {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [newest, newestAt]);
+  }, [newest, newestAt, processing]);
 
   // The links also work before the page's script runs; then they read the next rows.
   const more = (direction: "older" | "newer") => (event: MouseEvent) => {
@@ -519,6 +523,9 @@ export function LiveList(props: {
         {shown ? (
           <>
             {props.above?.(shown)}
+            {shown.newer === null && shown.processingCount > 0 ? (
+              <ProcessingIndicator count={shown.processingCount} />
+            ) : null}
             {shown.newer === null ? null : (
               <p ref={top} aria-live="polite" className="text-sm">
                 <Link
@@ -537,7 +544,7 @@ export function LiveList(props: {
               now={shown.now}
               timeZone={shown.timeZone}
               stateChange={loaded.status === "ready" ? loaded.stateChange : null}
-              empty={props.empty}
+              empty={shown.newer === null && shown.processingCount > 0 ? null : props.empty}
             />
             {shown.older === null ? (
               props.end
@@ -598,6 +605,24 @@ export const INVALID: Record<MailSearchInvalid, string> = {
   date: "Write dates as YYYY-MM-DD, such as after:2026-12-01.",
   empty: "Type something to search for.",
 };
+
+/**
+ * Subtle indicator shown above the newest page while live mail is awaiting MIME
+ * extraction. Clears automatically when `MailLive` refreshes after extraction.
+ */
+function ProcessingIndicator({ count }: { count: number }) {
+  return (
+    <output className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-hover px-3.5 py-2 text-xs text-muted">
+      <LoaderCircle
+        aria-hidden="true"
+        size={14}
+        strokeWidth={2}
+        className="shrink-0 animate-spin motion-reduce:animate-none"
+      />
+      <span>{count === 1 ? "Processing 1 new message…" : `Processing ${count} new messages…`}</span>
+    </output>
+  );
+}
 
 /**
  * The last read failed (offline, or the sign-in ended), so the rows are as old as the time

@@ -381,11 +381,21 @@ A row, as the server function returns it:
 - **Note.** `note` is what an agent or the owner wrote on a `kept` item
   ([mail state](mail-state.md)), and null for any other state: a note of `done`
   says what was done, which the mail's page shows.
-- **Fields.** `from` is the sender's display name, or else its address. `to` is
-  the first To address of the headers and the number of further ones. `subject`,
-  `from` and `to` come from the extraction's metadata, or from the header fields
-  of the identity row while there is no extraction (ADR 0007); each is checked
-  for its type, and anything else reads as missing. `preview` is the
+- **Fields.** `from` is the sender's display name, else its MIME `From` address,
+  else Cloudflare's recorded SMTP `envelope_from` (when non-empty and not the
+  null bounce reverse-path `<>`) before falling back to `"Unknown sender"`
+  ([#803](https://github.com/risu729/fumi/issues/803)). `to` is the first To
+  address of the headers and the number of further ones. `subject`, `from` and
+  `to` come from the extraction's metadata, or from the header fields of the
+  identity row while there is no extraction (ADR 0007); each is checked for its
+  type, and anything else reads as missing. Live mail whose original is present
+  but still awaiting MIME extraction (no `mail_extractions` row, no complete
+  `mail_identity` row, and no terminal failed `mime-v1` job) is omitted from
+  list rows instead of flashing `"Unknown sender"` placeholders; a bounded
+  `processingCount` on the newest page drives a subtle processing pill until
+  `MailLive` refreshes with the completed row, while terminal extraction
+  failures (`blocked` or failed `processing_jobs`) remain visible in the list
+  ([#803](https://github.com/risu729/fumi/issues/803)). `preview` is the
   `mail_previews` row of the current extraction
   ([verification codes](verification-codes.md#storage)), so mail from before
   2026-11-11 and mail whose row is not built yet have none. `files` counts the
@@ -393,9 +403,9 @@ A row, as the server function returns it:
   parts, not a nameless image with a `Content-ID`, which the HTML shows, and not
   the S/MIME signature part fumi checked
   ([S/MIME signatures](smime.md#showing-it)). This is close to, not the same as,
-  the mail page's rule (see Files under [Mail page](#mail-page)), which
-  reads the HTML: the list does not read each row's HTML. Every text is the
-  sender's: the page writes it as text, never as markup.
+  the mail page's rule (see Files under [Mail page](#mail-page)), which reads
+  the HTML: the list does not read each row's HTML. Every text is the sender's:
+  the page writes it as text, never as markup.
 - **Code.** `code` is the verification code of the same `mail_previews` row, or
   `null`; [To do](#to-do) shows it while it works. A code is shown whatever the
   mail's sender: a phishing mail's code looks like any other

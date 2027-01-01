@@ -1069,7 +1069,9 @@ const SMS_SPAM_SQL = `EXISTS(SELECT 1 FROM routing_dispatch_jobs j2
  * of both and pages both ways. Null for any other query, which the search reads.
  * Bound values: none.
  */
-export function listFilterSql(query: string): { mail: string[]; sms: string[] } | null {
+export function listFilterSql(
+  query: string,
+): { mail: string[]; sms: string[]; showsProcessing: boolean } | null {
   let filters: SearchFilter[];
   try {
     filters = parseSearchFilters(query, false);
@@ -1078,18 +1080,27 @@ export function listFilterSql(query: string): { mail: string[]; sms: string[] } 
   }
   const mail: string[] = [];
   const sms: string[] = [];
+  let showsProcessing = true;
   for (const filter of filters)
     if (filter.kind === "state") {
       mail.push(stateSql(filter.values, "mail"));
       sms.push(stateSql(filter.values, "sms"));
+      if (!filter.values.includes("new")) showsProcessing = false;
     } else if (filter.kind === "outcome") {
       mail.push(outcomeSql(filter, "mail"));
       sms.push(outcomeSql(filter, "sms"));
+      const allowsNone = filter.negated
+        ? !filter.values.includes("none")
+        : filter.values.includes("none") || filter.values.includes("pending");
+      if (!allowsNone) showsProcessing = false;
     } else if (filter.kind === "spam" && filter.value) {
       mail.push(SPAM_SQL);
       sms.push(SMS_SPAM_SQL);
+      showsProcessing = false;
     } else return null;
-  return mail.length === 0 ? { mail, sms } : { mail: [balancedAnd(mail)], sms: [balancedAnd(sms)] };
+  return mail.length === 0
+    ? { mail, sms, showsProcessing }
+    : { mail: [balancedAnd(mail)], sms: [balancedAnd(sms)], showsProcessing };
 }
 /** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */
 function archiveFilterSql(filters: SearchFilter[]) {
@@ -1538,6 +1549,7 @@ function webFields(row: WebRow) {
     state: row.list_state,
     note: row.list_note,
     logo: row.list_logo && bimiLogoPath(row.list_logo),
+    envelope_from: row.envelope_from,
   };
 }
 
@@ -1551,6 +1563,58 @@ const webRow = (row: WebRow) => ({ ...summary(row), ...webFields(row) });
 export interface ListPosition {
   time: string;
   id: string | null;
+}
+
+/**
+ * Live mail whose original is present, has neither a `mail_extractions` row (complete or
+ * blocked) nor complete header identity yet, and has no terminal failed `mime-v1` job.
+ * Hidden from the main web list while extraction is in progress and surfaced via
+ * `processingCount` instead (https://github.com/risu729/fumi/issues/803).
+ */
+const UNEXTRACTED_LIVE_MAIL_SQL =
+  "s.raw_state='present' AND e.raw_key IS NULL AND hi.raw_key IS NULL" +
+  " AND NOT EXISTS (SELECT 1 FROM processing_jobs pj WHERE pj.raw_key=s.raw_key AND pj.pipeline_version='mime-v1' AND pj.state='failed')";
+
+/** Maximum newest live rows checked when counting mail currently awaiting MIME extraction. */
+const PROCESSING_SCAN_LIMIT = 20;
+
+/**
+ * Bounded count of recent live mail currently awaiting MIME extraction (no extraction row,
+ * no header identity row, and no terminal failed `mime-v1` job). Walks at most
+ * `PROCESSING_SCAN_LIMIT` newest `email_routing` rows so catalog reads stay O(1)
+ * (https://github.com/risu729/fumi/issues/803).
+ */
+export async function countProcessingLiveMail(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+): Promise<number> {
+  requireRead(principal);
+  const row = await env.MAIL_CATALOG.prepare(
+    `SELECT COUNT(*) AS count FROM (
+       SELECT s.raw_key, s.raw_state, s.raw_sha256
+       FROM archive_sources s INDEXED BY archive_sources_search_kind_order
+       WHERE s.source_kind='email_routing'
+       ORDER BY ${NEWEST_FIRST}
+       LIMIT ?
+     ) s
+     WHERE s.raw_state='present'
+       AND NOT EXISTS (
+         SELECT 1 FROM mail_extractions e
+         WHERE e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM mail_identity hi
+         WHERE hi.raw_key=s.raw_key AND hi.identity_version='${IDENTITY_VERSION}'
+           AND hi.status='complete' AND hi.raw_sha256=s.raw_sha256
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM processing_jobs pj
+         WHERE pj.raw_key=s.raw_key AND pj.pipeline_version='mime-v1' AND pj.state='failed'
+       )`,
+  )
+    .bind(PROCESSING_SCAN_LIMIT)
+    .first<{ count: number }>();
+  return row?.count ?? 0;
 }
 
 /**
@@ -1586,7 +1650,7 @@ export async function listLiveMail(
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS}
      FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
      ${WEB_JOINS}
-     WHERE s.source_kind='email_routing'${
+     WHERE s.source_kind='email_routing' AND NOT (${UNEXTRACTED_LIVE_MAIL_SQL})${
        // The first bound on the time lets the walk start in the index; the second places
        // it among rows of the same time.
        before
