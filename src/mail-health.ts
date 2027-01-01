@@ -16,8 +16,6 @@ const KNOWN_RECEIPT_SQL = `CASE WHEN receipt_snapshot IS NOT NULL AND length(rec
         THEN CASE WHEN (
           (json_extract(receipt_snapshot,'$.schemaVersion')=1 AND forward_status IN ('forwarded','failed'))
           OR (json_extract(receipt_snapshot,'$.schemaVersion')=3 AND forward_status='failed')
-          OR (json_extract(receipt_snapshot,'$.schemaVersion')=2 AND forward_status='skipped'
-            AND json_extract(receipt_snapshot,'$.forward.reason')='archive_only')
           OR (json_extract(receipt_snapshot,'$.schemaVersion')=4 AND forward_status='skipped'
             AND json_extract(receipt_snapshot,'$.forward.reason')='gmail_relay')
           OR (json_extract(receipt_snapshot,'$.schemaVersion')=5 AND forward_status='skipped'

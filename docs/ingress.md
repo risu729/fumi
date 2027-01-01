@@ -1,15 +1,14 @@
 # Email capture
 
-The default receive mode preserves Gmail forwarding and stores private original
-MIME in R2. Downstream processing handles parsing, extraction, indexing and
-routing independently. The optional [standalone mode](standalone-ingress.md)
-requires confirmed raw storage and skips forwarding; production activation is
-separate. Encrypted attachments remain intact in their original MIME.
+The Email Worker preserves Gmail forwarding as a passive backup and stores
+private original MIME in R2. Downstream processing handles parsing, extraction,
+indexing and routing independently. The unactivated
+[standalone mode](standalone-ingress.md) (`archive-only`, v2 receipts) was
+retired on 2026-12-31 ([#804](https://github.com/risu729/fumi/issues/804)).
+Encrypted attachments remain intact in their original MIME.
 
 Gmail forwarding stays on as a backup that the owner does not use day to day
-([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)); retiring it
-through the archive-only cutover of the
-[roadmap](roadmap.md#phase-2d-gmail-as-a-backup) is optional. Gmail-based
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). Gmail-based
 archive recovery is out of scope; historical backfill remains a migration task.
 Mail delivered directly to Gmail comes back through Gmail's own forwarding and
 is handled as described in
@@ -61,10 +60,9 @@ be affected:
   original or its receipt was not stored in R2, so the sender retries instead
   of silently losing the message.
 
-Future ingress refactors (such as removing unused `archive-only` code in
-[#804](https://github.com/risu729/fumi/issues/804)) must preserve this
-invariant and keep regression test coverage for stored-original forwarding
-failures.
+Ingress refactors (including removing the unused `archive-only` mode in
+[#804](https://github.com/risu729/fumi/issues/804)) must preserve this invariant
+and keep regression test coverage for stored-original forwarding failures.
 
 ### Forward failure reasons
 
@@ -148,10 +146,10 @@ logged afterwards?"; 16:35 UTC,
 "forwarding to Gmail now basically serves only as an archive, to leave a copy of
 the mail in Gmail too, so its importance can be lowered. Whether it completed is
 not that important"). Waiting for the forward delayed every later step by about
-4.5 s (median of 61 live mails, up to 11.9 s). In forwarding mode the handler
-starts the forward, stores the original, and as soon as it is stored writes the
-receipt and starts processing (the owner offer and the Workflow) without waiting
-for Gmail. The email event still waits for the forward, then logs its outcome on
+4.5 s (median of 61 live mails, up to 11.9 s). The handler starts the forward,
+stores the original, and as soon as it is stored writes the receipt and starts
+processing (the owner offer and the Workflow) without waiting for Gmail. The
+email event still waits for the forward, then logs its outcome on
 the `ingest` line, which adds `"receiptForward": "not_awaited"`. That receipt is
 v5:
 
@@ -187,10 +185,9 @@ fails. The original and receipt are separate R2 writes. A stored original with a
 missing receipt is an orphan to reconcile, not proof that forwarding failed. A
 receipt with a missing original is an archive gap. R2 outage and invocation
 termination can prevent both records. Payload-free logs can identify failed
-attempts but cannot reconstruct missing MIME bytes. The standalone mode rejects
-unconfirmed raw storage; its live failure behavior must be accepted before
-forwarding is retired. The separate [catalog reconciler](archive-catalog.md) can
-repair D1 metadata from remaining R2 evidence. The new
+attempts but cannot reconstruct missing MIME bytes. The separate
+[catalog reconciler](archive-catalog.md) can repair D1 metadata from remaining
+R2 evidence. The new
 [Workflows stage](processing-workflows.md) also indexes immediately and repairs
 missing starts; production activation was verified on 2026-11-10. Neither can
 restore missing originals, and no alert destination is configured.

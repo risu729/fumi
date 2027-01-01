@@ -130,7 +130,8 @@ Add the relevant [area labels](docs/repository-conventions.md#issue-labels).
   once the raw MIME and receipt are stored in R2, a Gmail forwarding failure,
   unavailability, or invalid target must never fail the `email()` event, delay
   downstream processing, or affect mail receipt, routing, notifications, or
-  reads. Preserve this invariant across ingress refactors
+  reads. Preserve this invariant across ingress refactors, and do not keep
+  unactivated build-time ingress modes in `src/index.ts`
   ([#804](https://github.com/risu729/fumi/issues/804)).
 - Keep the scope of a task explicit. Merging to main deploys the Worker and
   applies its migrations ([ADR 0002](docs/adr/0002-continuous-deployment.md)),

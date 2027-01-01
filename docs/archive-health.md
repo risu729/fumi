@@ -17,11 +17,12 @@ bucket inventory or a complete archive.
 Retained validated ingress snapshots report known archive-capture and Gmail
 forwarding failures separately. V1 and v3 receipts both count as forwarding
 failures; v3 adds a [failure reason](ingress.md#forward-failure-reasons). V2
-standalone receipts count intentional forwarding omission as
-`receipt_forward_skipped`; it is neither successful forwarding nor a forwarding
-failure. V4 [Gmail relay](gmail-relay.md#health) receipts count there too, and
-also as `receipt_gmail_relay`; `gmail_relay` counts relayed deliveries,
-including dropped copies, over its own 1,000-row window. V5
+standalone receipts were retired on 2026-12-31
+([#804](https://github.com/risu729/fumi/issues/804)). V4
+[Gmail relay](gmail-relay.md#health) receipts count intentional forwarding
+omission as `receipt_forward_skipped` (neither successful forwarding nor a
+forwarding failure) and also as `receipt_gmail_relay`; `gmail_relay` counts
+relayed deliveries, including dropped copies, over its own 1,000-row window. V5
 [receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5)
 count as `receipt_forward_not_recorded`, not as skipped: the mail was forwarded
 and the outcome is only in the log. Their forward failures are not counted, and

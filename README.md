@@ -53,10 +53,10 @@ protection and authenticated reads were verified on 2026-11-12; see the
 
 ## Direction
 
-Optional [standalone ingress](docs/standalone-ingress.md) now supports receiving
-without Gmail forwarding, with explicit storage-failure rejection and compatible
-archive recovery. The default remains forwarding; the cutover is optional, as
-Gmail stays a backup.
+Gmail stays on as a passive backup while fumi captures raw MIME in R2
+([ADR 0008](docs/adr/0008-owner-web-client-and-gmail-as-backup.md)); the
+unactivated [standalone ingress](docs/standalone-ingress.md) mode was retired on
+2026-12-31 ([#804](https://github.com/risu729/fumi/issues/804)).
 
 1. Preserve Gmail forwarding as a backup while capturing raw MIME in R2.
 2. In parallel, backfill historical Gmail and build attachment-aware search/MCP;

@@ -1,6 +1,5 @@
 // Mail content cannot choose actions; HTTP tools require server-resolved grants.
-import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS, ARCHIVE_WRITE_TIMEOUT_MS } from "./limits.ts";
-import { ingressMode } from "../ingress-options.ts";
+import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS } from "./limits.ts";
 import { reconcileArchive } from "./reconcile.ts";
 import { repairProcessing, requestProcessing } from "./processing-jobs.ts";
 import { handleHttp } from "./http.ts";
@@ -51,27 +50,6 @@ type ForwardOutcome =
   | { status: "forwarded" }
   | { status: "failed"; code: "invalid_target" }
   | ({ status: "failed" } & ForwardErrorReason);
-
-// Standalone mode must decide acceptance before the email event ends, so it
-// bounds R2 writes. Forwarding mode keeps awaiting the write as before: a slow
-// write there still captures the original instead of being abandoned.
-async function boundedWrite<T>(write: () => Promise<T>, bounded: boolean): Promise<T> {
-  if (!bounded) return write();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      write(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("Archive write deadline")),
-          ARCHIVE_WRITE_TIMEOUT_MS,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
 
 class CaptureError extends Error {
   readonly code: ArchiveFailure;
@@ -132,14 +110,13 @@ async function archiveRaw(
   bucket: R2Bucket,
   key: string,
   metadata: Record<string, string>,
-  bounded: boolean,
   /** Told of the bytes before they are stored; it neither waits nor throws. */
   captured: (bytes: Uint8Array) => void,
 ): Promise<[ArchiveOutcome, Uint8Array | null]> {
   const bytes = await captureOutcome(message);
   if (!(bytes instanceof Uint8Array)) return [bytes, null];
   captured(bytes);
-  return [await storeRaw(bytes, bucket, key, metadata, bounded), bytes];
+  return [await storeRaw(bytes, bucket, key, metadata), bytes];
 }
 
 /**
@@ -174,7 +151,6 @@ async function storeRaw(
   bucket: R2Bucket,
   key: string,
   metadata: Record<string, string>,
-  bounded: boolean,
 ): Promise<ArchiveOutcome> {
   try {
     const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -182,15 +158,11 @@ async function storeRaw(
       byte.toString(16).padStart(2, "0"),
     ).join("");
     // Typed-array uploads have a fixed known length. R2 validates this checksum.
-    const stored = await boundedWrite(
-      () =>
-        bucket.put(key, bytes, {
-          sha256: digest,
-          httpMetadata: { contentType: "message/rfc822" },
-          customMetadata: { ...metadata, sha256 },
-        }),
-      bounded,
-    );
+    const stored = await bucket.put(key, bytes, {
+      sha256: digest,
+      httpMetadata: { contentType: "message/rfc822" },
+      customMetadata: { ...metadata, sha256 },
+    });
     if (!stored) return { status: "failed", code: "raw_write_failed" };
     return { status: "stored", key, size: bytes.byteLength, sha256 };
   } catch {
@@ -253,13 +225,7 @@ async function relayedCopy(
 }
 
 /** The oldest receipt version that holds the outcome, so v1-only readers keep reading it. */
-function forwardReceipt(forwarding: ForwardOutcome | undefined, relay: boolean) {
-  if (relay) {
-    return { schemaVersion: 4, forward: { status: "skipped", reason: "gmail_relay" } } as const;
-  }
-  if (!forwarding) {
-    return { schemaVersion: 2, forward: { status: "skipped", reason: "archive_only" } } as const;
-  }
+function forwardReceipt(forwarding: ForwardOutcome) {
   if (forwarding.status === "forwarded" || forwarding.code === "invalid_target") {
     return { schemaVersion: 1, forward: forwarding } as const;
   }
@@ -507,14 +473,6 @@ export default {
     if (failed) throw new Error("Archive reconciliation did not complete");
   },
   async email(message, env, ctx): Promise<void> {
-    let mode: ReturnType<typeof ingressMode>;
-    try {
-      mode = ingressMode(env.INGRESS_MODE);
-    } catch {
-      console.error(JSON.stringify({ event: "ingest", status: "invalid_config" }));
-      message.setReject("Mail receiver configuration is invalid");
-      return;
-    }
     const ingestId = crypto.randomUUID();
     const receivedAt = new Date().toISOString();
     const prefix = `ingest/${receivedAt.slice(0, 10)}/${ingestId}`;
@@ -522,10 +480,7 @@ export default {
     const relay = isGmailRelay(message.from, env.FORWARD_TO);
     const rawMetadata = {
       schemaVersion: "1",
-      // A late raw write is not acceptance in standalone mode. The matching
-      // successful receipt must authorize events/actions during reconciliation.
-      eventNotifications: mode === "forward" ? "1" : "0",
-      ...(mode === "archive-only" ? { ingressMode: mode } : {}),
+      eventNotifications: "1",
       ...(relay ? { via: "gmail_forwarding" } : {}),
       ingestId,
       receivedAt,
@@ -536,8 +491,22 @@ export default {
     let forwarding: ForwardOutcome | undefined;
     // A forward the receipt does not wait for (v5): its outcome is only logged.
     let unawaited: Promise<ForwardOutcome> | undefined;
+    let receiptForward:
+      | ReturnType<typeof forwardReceipt>
+      | {
+          readonly schemaVersion: 4;
+          readonly forward: { readonly status: "skipped"; readonly reason: "gmail_relay" };
+        }
+      | {
+          readonly schemaVersion: 5;
+          readonly forward: { readonly status: "skipped"; readonly reason: "not_awaited" };
+        };
     let captured: Uint8Array | null = null;
     if (relay) {
+      receiptForward = {
+        schemaVersion: 4,
+        forward: { status: "skipped", reason: "gmail_relay" },
+      } as const;
       const bytes = await captureOutcome(message);
       if (bytes instanceof Uint8Array) {
         // A copy of mail fumi already holds keeps only its D1 record. When that record
@@ -564,13 +533,7 @@ export default {
           );
           return;
         }
-        archive = await storeRaw(
-          bytes,
-          env.MAIL_ARCHIVE,
-          `${prefix}/raw.eml`,
-          rawMetadata,
-          mode === "archive-only",
-        );
+        archive = await storeRaw(bytes, env.MAIL_ARCHIVE, `${prefix}/raw.eml`, rawMetadata);
         captured = bytes;
       } else archive = bytes;
     } else {
@@ -581,19 +544,25 @@ export default {
         env.MAIL_ARCHIVE,
         `${prefix}/raw.eml`,
         rawMetadata,
-        mode === "archive-only",
         // The object near the catalog prepares meanwhile (ADR 0029). Nothing leaves fumi
         // or is recorded for the mail before it is stored and handed over below.
         (bytes) => ctx.waitUntil(announceReceipt(env, ingestId, bytes)),
       );
-      const forwarded = mode === "forward" ? forward(message, env.FORWARD_TO, ingestId) : undefined;
+      const forwarded = forward(message, env.FORWARD_TO, ingestId);
       [archive, captured] = await archived;
       // Once the original is stored, the receipt and everything after it no longer wait
       // for Gmail (owner, 2026-12-11 16:35 UTC). An unstored original or a bad target
       // keeps the outcome in the receipt: then the receipt is the failure's record.
-      if (forwarded && archive.status === "stored" && validTarget(message, env.FORWARD_TO))
+      if (archive.status === "stored" && validTarget(message, env.FORWARD_TO)) {
         unawaited = forwarded;
-      else forwarding = await forwarded;
+        receiptForward = {
+          schemaVersion: 5,
+          forward: { status: "skipped", reason: "not_awaited" },
+        } as const;
+      } else {
+        forwarding = await forwarded;
+        receiptForward = forwardReceipt(forwarding);
+      }
     }
     const receipt: Receipt = {
       ingestId,
@@ -601,24 +570,13 @@ export default {
       envelope: { from: message.from, to: message.to },
       reportedRawSize: Number.isSafeInteger(message.rawSize) ? message.rawSize : null,
       archive,
-      ...(unawaited
-        ? ({ schemaVersion: 5, forward: { status: "skipped", reason: "not_awaited" } } as const)
-        : forwardReceipt(forwarding, relay)),
+      ...receiptForward,
     };
-    // setReject is permanent, not a request for SMTP retry. Do this before the
-    // best-effort receipt write so its failure cannot hide missing raw bytes.
-    if (mode === "archive-only" && archive.status === "failed") {
-      message.setReject("Message could not be stored");
-    }
     let receiptStatus: "stored" | "failed" = "stored";
     try {
-      const stored = await boundedWrite(
-        () =>
-          env.MAIL_ARCHIVE.put(`${prefix}/receipt.json`, JSON.stringify(receipt), {
-            httpMetadata: { contentType: "application/json" },
-          }),
-        mode === "archive-only",
-      );
+      const stored = await env.MAIL_ARCHIVE.put(`${prefix}/receipt.json`, JSON.stringify(receipt), {
+        httpMetadata: { contentType: "application/json" },
+      });
       if (!stored) receiptStatus = "failed";
     } catch {
       receiptStatus = "failed";
@@ -690,11 +648,9 @@ export default {
       throw new Error("Forwarding did not complete");
     }
     // Gmail keeps its copy, but fumi sees relayed mail nowhere else: ask for a retry like a
-    // failed forward. Archive-only mode has already rejected it above.
-    // A declared size that cannot be stored fails the same way on every retry.
+    // failed forward. A declared size that cannot be stored fails the same way on every retry.
     if (
       relay &&
-      mode === "forward" &&
       archive.status === "failed" &&
       archive.code !== "invalid_size" &&
       archive.code !== "oversize"

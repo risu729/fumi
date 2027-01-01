@@ -85,6 +85,7 @@ only when they change.
 Capture and archive:
 
 - [Initial email capture and ingress runbook](ingress.md)
+- [Standalone email ingress](standalone-ingress.md) (retired)
 - [Mail delivered directly to Gmail](gmail-relay.md)
 - [Mail API activation](mail-activation.md)
 - [Archive catalog and reconciliation](archive-catalog.md)
