@@ -117,6 +117,36 @@ SHA-256. Missing or changed bytes defer the whole projection; partial chunks are
 never published. A fixed retry delay allows other mail to proceed. No message
 content, paths or exception details are emitted in scheduled logs.
 
+### Coverage counts
+
+`extracted_messages` and `indexed_messages` are stored, not counted
+([#770](https://github.com/risu729/fumi/issues/770)). Before, every search
+joined `mail_extractions`, `archive_sources` and `mail_search_documents` in
+full, so each one read more rows as the archive grew. A search now reads one
+row, `mail_search_coverage_totals`.
+
+Migration `0081` adds:
+
+- `mail_search_current`, a view of the messages with a current extraction, each
+  with `indexed` 1 when the index holds that extraction, else 0;
+- `mail_search_coverage`, the same rows stored. Triggers on the three tables
+  replace the row of a message whose state changed, in the transaction that
+  changed it;
+- `mail_search_coverage_totals`, one row that two triggers on
+  `mail_search_coverage` add to and subtract from.
+
+A full repair pass (hourly, and every operator archive repair) compares the
+stored rows and totals with the view. If they differ, it corrects them and logs
+`content_search_coverage` with status `corrected`: a trigger was missed, and
+that needs a fix. A migration that rebuilds one of the three tables must drop
+the view and its triggers first, and create them again.
+
+`test/search-coverage.test.ts` compares the counts with a full count after every
+pair of changes, and fails when a search statement reads a whole mail table. It
+leaves out the two counts of sent mail, which still read `outbound_operations`
+until [#802](https://github.com/risu729/fumi/issues/802) moves sent mail into
+this index.
+
 ## Consistency and recovery
 
 D1 atomically replaces one message's chunks and coverage under an extraction
