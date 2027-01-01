@@ -62,10 +62,18 @@ against older Workers and cancel pending sends on draft revision changes. A
 scheduled pass deletes unused envelopes after cancellation or a hold and keeps
 the key and status in D1. Logs contain counts and fixed states only.
 
+Since 2027-01-01 the alarm of the Durable Object `OutboundScheduler` sends at
+the time, and the five-minute cron repairs an alarm that was lost
+([amendment](adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm),
+with how to stop the alarm). The `scheduled_sends` log says which of them wrote
+it: `by` is `alarm` or `repair`. `armed` in a repair's line is `true` when the
+alarm was asked for again, `null` when nothing waits, and `false`, which marks
+the cron run failed, when the object did not answer.
+
 The `scheduled_sends` log counts provider attempts that returned a status
 as `submitted`, including `rejected` and `unknown`. Check `get_send_status`
 for the outcome. An error that escapes the per-message dispatch counts as
-`deferred` and marks the pass failed, even if the claim may have committed.
+`deferred`, which is logged as an error, even if the claim may have committed.
 Only rows still in `scheduled` can be attempted again.
 
 The dispatch pass checks the grant bound to its Worker version before

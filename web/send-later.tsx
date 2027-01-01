@@ -71,7 +71,6 @@ function Times({ onPick }: { onPick: (at: Date) => void }) {
             Send then
           </button>
         </div>
-        <p className="mt-2 text-[13px] text-faint">It goes within five minutes of that time.</p>
       </form>
     </div>
   );

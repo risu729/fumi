@@ -7,7 +7,9 @@ The owner removed the proposed limit on simultaneous schedules and accepted the
 fine. The rest is fine"). Implemented in the Worker and MCP with synthetic mail.
 No other ADR is amended or replaced. Storage, tool names, error codes and the
 implementation details below are agent choices, not confirmed separately by the
-owner.
+owner. Amended on 2027-01-01: a
+[Durable Object alarm](#amendment-2027-01-01-send-at-the-time-by-an-alarm)
+replaces the five-minute cron as what sends.
 
 Date: 2026-12-21
 
@@ -64,3 +66,69 @@ Cancellation in D1 can stop a pending send while a secret rotation propagates.
 - Loading the latest draft at dispatch would allow a later edit to change the
   approved content. Keeping a user's Access token would store a credential
   that can expire before the intended time.
+
+## Amendment 2027-01-01: send at the time, by an alarm
+
+Status: accepted. The owner approved
+[#772](https://github.com/risu729/fumi/issues/772) on 2027-01-01 at 17:53 UTC
+("go with that for 1 to 3 and 5"; it was item 2), knowing that Cloudflare's
+rollback cannot return to a version before this release. The details below are
+agent choices.
+
+### Context
+
+The five-minute cron runs its stages one after another, so a send went up to
+five minutes and the time of the stages before it late. The web client's send
+by hand, which waits ten seconds so that it can be taken back
+([ADR 0030](0030-redesign-the-web-client.md)), was sent by the request that
+asked for it. That request had to be done within 30 seconds of its answer, and
+left the send to the cron when it was not under way after 13.
+
+### Decision
+
+- One SQLite-backed Durable Object, `OutboundScheduler`
+  (`src/outbound/outbound-scheduler.ts`), sends both. Its alarm is set for the
+  earliest `next_attempt_at` of the `scheduled` rows. It runs the same dispatch
+  as the cron did, then sets the alarm for the next row. Everything decided
+  above holds: never early, held when more than 15 minutes late, the current
+  grant and conversation checked again, one claim in D1 before the provider is
+  called.
+- D1 stays the only record of what is to be sent. The object stores nothing but
+  its alarm, so losing the alarm loses no send.
+- Storing the row and setting the alarm are two steps, and the second can fail.
+  The Worker tries it three times after its answer, and again when the same key
+  is used again. The five-minute cron asks for the alarm of the earliest row
+  each time, and submits by itself what is more than two minutes late. A send
+  whose alarm was lost goes within about seven minutes, inside the 15.
+- A send that meets a transient failure is tried again after 5 seconds, then at
+  doubling pauses up to a minute, until it is held as `too_late`. When a whole
+  wake fails, for example because D1 cannot be read, the object sets its next
+  alarm itself with the same pauses: the runtime drops an alarm that has thrown
+  on six retries.
+- The alarm and the cron can meet on one row. The claim in D1 lets one of them
+  send it, as it did for two overlapping cron runs.
+
+### Consequences
+
+- A send goes at its time, usually within a second or two, and no longer waits
+  for the other stages of the cron. The cron keeps a repair, which reads one
+  index when nothing waits.
+- **Rollback:** Cloudflare cannot roll back past the release that added the
+  class
+  ([ADR 0002](0002-continuous-deployment.md#amendment-2026-12-23-one-full-deployment)).
+  To stop the alarm, release a version that keeps the class and its binding,
+  with an empty `alarm()`, and in which `repairScheduledSends` calls only
+  `dispatchScheduledSends` without a delay. The cron then sends everything as
+  before. The rows need no change in either direction. Single sends can always
+  be stopped with `cancel_scheduled_send`.
+- The push that tells of a held send still comes from the cron, within five
+  minutes.
+
+### Alternatives
+
+- A Durable Object or a Workflow (`sleepUntil`) for each send: more to cancel
+  and to keep in step with D1, for a mailbox with a few sends waiting.
+- A Queue message with a delay: a delay ends at 24 hours, and an approval
+  reaches 30 days ahead.
+- No cron at all: a lost call would then hold an approved send without anyone
+  knowing.

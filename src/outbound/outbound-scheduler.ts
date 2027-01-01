@@ -1,0 +1,66 @@
+/** Submits scheduled sends at their time (ADR 0025). D1 `outbound_schedules` alone says what
+ * is to be sent and when: the object keeps nothing but its alarm, which is set for the
+ * earliest of them. */
+import { DurableObject } from "cloudflare:workers";
+import { logStageError } from "../shared/error-summary.ts";
+import { dispatchScheduledSends, nextScheduledSend } from "./outbound-schedule.ts";
+import type { OutboundContext } from "./outbound-input.ts";
+import { armScheduledSends } from "./schedule-alarm.ts";
+
+/** The first pause after a wake that failed as a whole, such as when D1 cannot be read; it
+ * doubles with each further one. */
+const AGAIN_MS = 5_000;
+const AGAIN_MOST_MS = 60_000;
+/** The pause before a wake for work that a wake left behind when its time was up. */
+const REST_MS = 1_000;
+/** How late a send must be before the scheduled handler submits it itself. */
+const LATE_MS = 2 * 60_000;
+
+export class OutboundScheduler extends DurableObject<Env> {
+  /** Wakes that failed in a row. Lost with the object, which only shortens the next pause. */
+  private failures = 0;
+
+  /** Wakes the object at `at`, unless it wakes before that anyway. */
+  async arm(at: number): Promise<void> {
+    // Null also while alarm() runs, until something sets the next one.
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null || alarm > at) await this.ctx.storage.setAlarm(at);
+  }
+
+  /**
+   * The runtime gives up on an alarm that throws after six retries, so a failure sets the next
+   * one itself. One that stops halfway runs again; what it claimed is never sent twice.
+   */
+  override async alarm(): Promise<void> {
+    let next: number | null;
+    try {
+      const sends = await dispatchScheduledSends(this.env);
+      const line = JSON.stringify({ event: "scheduled_sends", by: "alarm", ...sends });
+      if (sends.deferred) console.error(line);
+      else console.log(line);
+      next = await nextScheduledSend(this.env);
+      if (next !== null && next <= Date.now()) next = Date.now() + REST_MS;
+      this.failures = 0;
+    } catch (error) {
+      logStageError("scheduled_sends", "deferred", error);
+      next = Date.now() + Math.min(AGAIN_MS * 2 ** this.failures, AGAIN_MOST_MS);
+      this.failures += 1;
+    }
+    // Not setAlarm: a send scheduled meanwhile may have asked for an earlier one.
+    if (next !== null) await this.arm(next);
+  }
+}
+
+/**
+ * The scheduled handler's part, for what the alarm missed: it asks for the wake again, which a
+ * lost call left out, and submits what is late all the same. Every five minutes, so a send
+ * that lost its alarm still goes within the 15 minutes that its approval holds.
+ */
+export async function repairScheduledSends(
+  env: OutboundContext & { MAIL_GRANTS: string },
+  clock: () => number = Date.now,
+) {
+  const next = await nextScheduledSend(env);
+  const armed = next === null ? null : await armScheduledSends(env, next);
+  return { ...(await dispatchScheduledSends(env, clock, LATE_MS)), armed };
+}
