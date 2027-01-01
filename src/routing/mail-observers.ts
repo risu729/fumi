@@ -127,7 +127,7 @@ export async function copyToObservers(
   loaded?: DispatchConfiguration,
 ): Promise<{ status: MailCopyStatus }> {
   const config = loaded ?? (await loadDispatchConfiguration(env));
-  if (!config?.artifact.enabled || !config.observers.length) return { status: "none" };
+  if (!config?.stored.enabled || !config.observers.length) return { status: "none" };
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const item = await liveMailSource(db, rawKey);
   const received = item?.receivedAt ? Date.parse(item.receivedAt) : Number.NaN;
@@ -339,7 +339,7 @@ async function send(
     copy.request_sha256,
     copy.payload_json,
     false,
-    { generation: config.artifact.generation, expiresAt },
+    { generation: config.stored.generation, expiresAt },
   );
   const received = (JSON.parse(copy.payload_json) as { source: { receivedAt: string } }).source
     .receivedAt;
@@ -426,7 +426,7 @@ export async function repairMailObservers(env: RoutingDispatchEnvironment, runti
   } catch {
     return { status: "invalid_config", ...counts };
   }
-  if (!config?.artifact.enabled) return { status: "disabled", ...counts };
+  if (!config?.stored.enabled) return { status: "disabled", ...counts };
   const observers = new Map(config.observers.map((observer) => [observer.pluginId, observer]));
   await end(
     "observer_removed",

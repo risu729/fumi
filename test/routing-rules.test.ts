@@ -7,6 +7,7 @@ import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
+import { compileRuleSet } from "../src/routing/routing-dispatch-config.ts";
 import { compileShadowRouter } from "../src/routing/routing.ts";
 import {
   explainRouting,
@@ -80,7 +81,6 @@ const ownedConfig = {
 
 function artifact(routing: unknown = config, revision = 3) {
   return {
-    schemaVersion: 1,
     revision,
     generation: 1,
     enabled: true,
@@ -93,18 +93,19 @@ function artifact(routing: unknown = config, revision = 3) {
 }
 /** Store `routing` as rule set `revision`; with `activate`, the control row accepts it. */
 async function configure(routing: unknown = config, revision = 3, activate = true) {
-  const value = artifact(routing, revision);
-  await storeRuleSet(value);
+  const { configurationSha256, destinationSha256 } = await compileRuleSet(
+    await storeRuleSet(artifact(routing, revision)),
+  );
   if (activate)
     await env.MAIL_CATALOG.prepare(
       `INSERT OR REPLACE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting,paused)
       VALUES (1,?,1,?,?,1,0)`,
     )
-      .bind(revision, await dispatchDigest(JSON.stringify(value)), await dispatchDigest("null"))
+      .bind(revision, configurationSha256, destinationSha256)
       .run();
 }
 const routerHash = async (routing: unknown) =>
-  (await compileShadowRouter(JSON.stringify(routing), [])).configurationSha256;
+  (await compileShadowRouter(routing, [])).configurationSha256;
 
 let serial = 0;
 async function source(
@@ -373,7 +374,11 @@ describe("list_routing_rules", () => {
 
   it("reports unreadable configuration without echoing it", async () => {
     await configure();
-    await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET fallback=?").bind(SECRET).run();
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_rule_sets SET fallback=?,created_at=created_at+1",
+    )
+      .bind(SECRET)
+      .run();
     for (const id of [undefined, 3]) {
       // oxlint-disable-next-line no-await-in-loop -- Each read is checked independently.
       const listed = await listRoutingRules(env, id);

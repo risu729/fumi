@@ -400,46 +400,42 @@ keeps that outcome.
   [own key](verification-codes.md), and does not look at what an owner did with
   another copy.
 
-## Private administrator artifact
+## Private configuration
 
 The configuration is the newest rule set in D1
-([rule sets in D1](#rule-sets-in-d1)). The reader rebuilds it from the rows into
-one strict v1 object, the shape that was once the private R2 object
-`config/routing-dispatch-v1.json`, and checks it with the same loader. Its
-fields are:
+([rule sets in D1](#rule-sets-in-d1)). `compileRuleSet` in
+[`src/routing/routing-dispatch-config.ts`](../src/routing/routing-dispatch-config.ts)
+checks it and compiles its rules, when it is read and before it is written. It
+holds:
 
-- `schemaVersion: 1`, positive integer `revision` and `generation`, and
-  `enabled`.
-- `routing: {configJson, manifests}`: the strict CEL configuration, whose
-  adoptions name each owner once as `{pluginId, ref, priority, enabled}`
-  ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)), and the
-  pinned owner manifests as `[{json}]`, the bytes exactly as each owner's
-  binding returned them. The binding authenticates the owner; a snapshot carries
-  no origin.
-- `destination: {id, adapter}` or explicit `null`: one configured webhook, or
-  owner-only dispatch without ordinary notifications. The field remains
-  required; omission is invalid.
+- `id`, the revision, and `generation`, positive integers, and `enabled`.
+- The rules and the `fallback`, and the owners, each named once as
+  `{pluginId, ref, priority, enabled}`
+  ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)) with its
+  pinned manifest: the bytes exactly as the owner's binding returned them. The
+  binding authenticates the owner; a manifest carries no origin.
+- `destination: {id, adapter}` or `null`: one configured webhook, or owner-only
+  dispatch without ordinary notifications.
 - There is no owner list. fumi derives each enabled owner's adapter from its
   adoption: `{kind: "rpc", serviceRef: ref, timeoutMs: 5000}`, offered the
   fields its pinned manifest requests (`offerInputFields`, else `inputFields`)
-  in the manifest's order. A disabled owner gets no adapter. An artifact that
-  still lists `owners` or attests an origin is invalid.
+  in the manifest's order. A disabled owner gets no adapter.
 - `notifyReceivedAfter`: a UTC instant in `toISOString` form, for example
   `"2026-11-29T00:00:00.000Z"`. It is required whenever `destination` is not
   `null` and optional with `destination: null`. See
   [notification cutoff](#notification-cutoff).
 
-Configuration is bounded to 256 KiB. A revision is immutable: a change is a new
-rule set with a larger revision. A destination change requires a larger
-generation as well. Lower/stale revisions, generation rollback and
-same-generation destination changes are rejected. The D1 statements that close
-acceptance before activation and then activate a revision repeat the revision,
-generation and destination check against the stored control row. Two Workers
-holding different artifacts cannot both activate one generation with different
-destinations, and a Worker that finds the row already at its revision or
-replaced by a competing activation leaves that row's acceptance open. Missing,
-disabled, invalid or uncredentialed configuration cannot send. Keep private rule
-sets, real endpoint details and credentials outside Git.
+The configuration is bounded to 256 KiB, its rules to 128 KiB. A revision is
+immutable: a change is a new rule set with a larger revision. A destination
+change requires a larger generation as well. Lower/stale revisions, generation
+rollback and same-generation destination changes are rejected. The D1 statements
+that close acceptance before activation and then activate a revision repeat the
+revision, generation and destination check against the stored control row. Two
+Workers holding different rule sets cannot both activate one generation with
+different destinations, and a Worker that finds the row already at its revision
+or replaced by a competing activation leaves that row's acceptance open.
+Missing, disabled, invalid or uncredentialed configuration cannot send. Keep
+private rule sets, real endpoint details and credentials outside Git.
 
 ### Rule sets in D1
 
@@ -481,14 +477,25 @@ removed with the R2 readers afterwards.
 - Dispatch, owner offers, rule labels and the manifest pass read only D1.
   Without any rule set, nothing is dispatched and the rule tools refuse with
   `configuration_absent`; there is no tool that creates the first set, so a new
-  deployment inserts it with SQL. The reader rebuilds the artifact shape above
-  from the rows, with rules ordered by `priority` then `rule_id` and owners by
-  `priority` then `plugin_id` (the order the router evaluates them in), and
-  checks it with the same loader, so the configuration SHA-256 is a hash of the
-  rows. The claim itself checks that the control row still has that hash and
-  accepts, and that no newer set exists. A notification that passes a gate is
-  checked the same way before the gate is asked again.
-  `list_routing_rules` shows any stored set by id
+  deployment inserts it with SQL. The reader takes rules ordered by `priority`
+  then `rule_id` and owners by `priority` then `plugin_id`, the order the router
+  evaluates them in.
+- **Compiled once.** Compiling 32 rules takes 35 to 50 ms, so each Worker
+  isolate keeps the configuration it compiled last
+  ([#771](https://github.com/risu729/fumi/issues/771)). Every use still asks D1
+  for the newest `id` and `created_at`, one indexed row, and reads and compiles
+  only a set it does not hold, so a rule change applies at once. This rests on a
+  stored set never changing: a hand-made change inserts a new set, never an
+  `UPDATE`. What is kept is frozen, as every caller shares it. The labels that
+  the screens show are one query of their own and compile nothing.
+- **The digests.** `digestInput` builds the text whose SHA-256 is the
+  configuration's in `routing_dispatch_control`. It keeps the shape of the R2
+  object of before 2026-12-12, because another digest for the set in force stops
+  dispatch as `stale` until the next rule change. A test holds known digests. A
+  new column adds to that text only when it is set. The claim itself checks that
+  the control row still has that hash and accepts, and that no newer set exists.
+  A notification that passes a gate is checked the same way before the gate is
+  asked again. `list_routing_rules` shows any stored set by id
   ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
 - A Worker version from before migration 0044's readers, deployed again, would
   read the R2 object, which was deleted on 2026-12-12 at 09:00 UTC once D1 was
@@ -720,7 +727,7 @@ names) under the five-second deadline, with the same checks as the
 | `unreadable` | No binding, an error, a timeout, or bytes that fail the manifest checks or their SHA-256; the pinned copy stays |
 | `refused_plugin_id`, `refused_mode` | Another `pluginId`, or another `mode` than the pinned copy |
 | `refused_version` | A `version` that is not above the pinned one: lower, or new bytes under the same version |
-| `refused_invalid` | The artifact with only this owner's snapshot replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it; or, for every confirmed owner, the artifact with all of them would |
+| `refused_invalid` | The rule set with only this owner's manifest replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it; or, for every confirmed owner, the rule set with all of them would |
 | `first_sighting` | New bytes, stored in D1 `routing_owner_manifest_sightings` (`plugin_id`, `sha256`, `seen_at`; migration 0036) |
 | `waiting` | The same new bytes as the previous read, held by a guard below |
 | `pinned` | Written in the next revision |
@@ -739,18 +746,17 @@ empty part is text, so `1..2` is above `1.99.0`), a missing part as `0`
 (`1.10.0` is above `1.9.0`, `1.0` equals `1.0.0`), and a prerelease after `-` is
 below its release (`1.0.0-rc.1` is below `1.0.0`).
 
-Confirmed bytes are written only while dispatch is active on the stored
-artifact: the control row has the stored revision and its configuration SHA-256,
+Confirmed bytes are written only while dispatch is active on the stored rule
+set: the control row has the stored revision and its configuration SHA-256,
 accepts, and is not paused, and no outbox row is `sending` or `uncertain`.
 Otherwise the pass reports `held` with `not_active` or `in_flight`, and a later
-pass writes without a new sighting. The write takes the stored artifact bytes,
-raises `revision` by one, replaces only the confirmed owners' snapshots, checks
-the result with the loader (same generation and destination), and writes it as a
-new rule set in D1 (operation `manifest`, by `fumi`); a lost race reports `held`
-with `conflict` and the next pass reads again. The pass never activates: the
-dispatch repair right after it takes up the new revision as for any revision,
-and a revision taken up during an operator's drain stays paused and sends
-nothing.
+pass writes without a new sighting. The write takes the stored rule set, raises
+its `id` by one, replaces only the confirmed owners' manifests, checks the
+result as any rule set, and inserts it in D1 (operation `manifest`, by `fumi`);
+a lost race reports `held` with `conflict` and the next pass reads again. The
+pass never activates: the dispatch repair right after it takes up the new
+revision as for any revision, and a revision taken up during an operator's drain
+stays paused and sends nothing.
 
 The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 `invalid_config`, `checked`, `held`, `pinned`), `hold` and each owner's
@@ -758,11 +764,12 @@ The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 `POST /api/admin/routing/repin` (`mail:routing`, no query or body) runs the same
 pass at once and returns the same object; it counts as one of the two reads.
 
-An administrator who changes the artifact by hand first drains
-(`POST /api/admin/routing/drain`, so the pass holds), reads the latest bytes,
-writes the next revision with the owners' snapshots kept, then activates. Two
-writes of one revision with different bytes make the dispatch repair report
-`stale` and send nothing until a larger revision is written. Going back to an
+An administrator who changes the configuration by hand inserts the next rule set
+with SQL, as a copy of the newest with the change, behind the same condition on
+the newest `id`; the next pass takes it up. Never change the rows of a
+stored set: an isolate that compiled it keeps the old rules, and one that reads
+the new rows reports `stale` and sends nothing until a larger revision is
+written. Going back to an
 owner's older manifest (after the owner rolls back) is such a hand-written
 revision with the older bytes; until then the pass reports `refused_version` for
 them.
@@ -941,7 +948,7 @@ agents.
   the `messageId` before acting.
 - **No fallback.** The relay never falls back to the inactive account.
 - **The relay URL** is the `destination.adapter.url` in fumi's private routing
-  artifact.
+  configuration.
 
 Amended (owner, 2026-12-24 14:44 UTC, "are fumi's notifications going to Muse
 now? If not, make them"): the active target for `fumi` is Muse since 2026-12-24
@@ -1017,14 +1024,14 @@ hours, with a classifier call for each unresolved one.
   gate `ignore` ends `dead` with `destination_changed` once a newer generation
   is active, like its `ready` and `retry` rows, since no later pass may claim
   it.
-- **Changing it.** The cutoff is part of the artifact, so changing it needs a
+- **Changing it.** The cutoff is part of the rule set, so changing it needs a
   new revision. A revision does not route decided jobs again
   ([decided mail under a new revision](#decided-mail-under-a-new-revision)), so
   moving the cutoff earlier notifies nothing that was already ignored as
   `received_before_cutoff`; only a targeted retry would. Until 2026-12-12 a
   revision re-evaluated every job, `ignored` ones included, and moving the
   cutoff earlier notified the mail it uncovered.
-- **Required with a destination.** An artifact with a destination and no cutoff
+- **Required with a destination.** A rule set with a destination and no cutoff
   is invalid and cannot send. Set it to the time the destination is configured,
   for example the moment fumi's destination is pointed at the relay, so only
   mail received from then on is notified.
@@ -1044,7 +1051,7 @@ chosen over "rules only" and "notify everything").
   unrequested codes to public addresses, security alerts, payment failures,
   schedule changes and booking cancellations are `review` with `urgent: true`.
   The fallback was `ignore` until revision 4. The rule text stays in the private
-  artifact.
+  configuration.
 - **Sample.** On the 15 days of live mail before activation (1,070 messages),
   the rules would have notified 52 (about 3.5 a day).
 - **First delivery.** A sign-on notice received 2026-12-10 05:34:03 UTC matched
@@ -1513,8 +1520,8 @@ Administrative functions are intended only for root wiring behind
 `mail:routing`: `activateRoutingDispatch`, `drainRoutingDispatch`,
 `routingDispatchStatus`, `reconcileRoutingDispatch` (status-only), and
 `recordRoutingDispatchReceipt`. Drain pauses new claims. Explicit activation
-requires a current enabled artifact and settled old attempts. Administrators
-must drain before changing an endpoint or revoking an adoption: artifact writes
+requires a current enabled rule set and settled old attempts. Administrators
+must drain before changing an endpoint or revoking an adoption: rule set writes
 are observed asynchronously and cannot recall an already authorized in-flight
 attempt. Status returns bounded counts and held operations/jobs, not payloads.
 Manual receipt recording requires independently verified receipt evidence

@@ -768,7 +768,6 @@ describe("web mail list", () => {
     };
     const artifact = (configJson: string) =>
       JSON.stringify({
-        schemaVersion: 1,
         revision: 1,
         generation: 1,
         enabled: true,
@@ -840,7 +839,7 @@ describe("web mail list", () => {
                 counted((inner as D1Database).withSession(constraint as never));
             if (key === "prepare")
               return (query: string) => {
-                if (query.includes("FROM routing_rule_sets WHERE id=")) reads += 1;
+                if (query.includes("label FROM routing_rules")) reads += 1;
                 return inner.prepare(query);
               };
             return typeof member === "function" ? member.bind(inner) : member;
@@ -867,20 +866,13 @@ describe("web mail list", () => {
       expect(await readMail(env, reader, "mail_synthetic-removed", "metadata")).toMatchObject({
         routing_outcome: { rule: "synthetic-removed", label: null },
       });
-      // Rules that cannot be read name nothing; the list still shows.
-      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-      await env.MAIL_CATALOG.prepare(
-        "UPDATE routing_rule_sets SET fallback='synthetic-invalid'",
-      ).run();
+      // A label the pattern refuses is not shown; the list still shows.
+      await env.MAIL_CATALOG.prepare("UPDATE routing_rules SET label='bad\u202elabel'").run();
       expect(ready(await mail().list(null)).rows.map((row) => row.outcome?.label ?? null)).toEqual([
         null,
         null,
         null,
       ]);
-      expect(logged).toHaveBeenCalledWith(
-        JSON.stringify({ event: "rule_labels_read_failed", error: "Error" }),
-      );
-      logged.mockRestore();
       // Mail the routing has not decided on yet has none.
       await insertMail(env.MAIL_CATALOG, "synthetic-undecided", {
         receivedAt: new Date(now).toISOString(),

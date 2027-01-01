@@ -1,13 +1,10 @@
-import { readRoutingConfig, type RoutingConfig } from "./routing.ts";
 import type { WebhookAdapter } from "./plugin-offer.ts";
 
 /**
  * The routing configuration and the classifier policy as D1 rows (ADR 0020, migration
  * 0044). Every write inserts a new rule set or policy and never changes an old one; the
- * newest is in force. The readers turn the newest rows back into the shape the R2
- * objects once had, so one validator (`parseDispatchArtifact`,
- * `routingPolicyConfigSchema`) checks them, and a configuration hash is a hash of that
- * shape.
+ * newest is in force. The tables check their structure only: `compileRuleSet` and
+ * `routingPolicyConfigSchema` check the values whenever they are read or written.
  */
 
 /** As stored; `review` is `notify` from before ADR 0017 (`outcomeName`). */
@@ -188,6 +185,14 @@ export async function readRuleSet(
   };
 }
 
+/** Which rule set is the newest: one indexed row. Null when none is stored. */
+export async function newestRuleSet(database: D1Database) {
+  return database
+    .withSession("first-primary")
+    .prepare("SELECT id,created_at AS createdAt FROM routing_rule_sets ORDER BY id DESC LIMIT 1")
+    .first<{ id: number; createdAt: number }>();
+}
+
 /** The newest `limit` rule sets as history entries, newest first. */
 export async function listRuleSets(database: D1Database, limit: number) {
   const rows = await database
@@ -212,104 +217,6 @@ export async function listRuleSets(database: D1Database, limit: number) {
     rule_id: row.rule_id,
     rolled_back_to: row.rolled_back_to,
   }));
-}
-
-/** The rule set in the R2 artifact's shape: the input of `parseDispatchArtifact`. */
-export function artifactJson(set: StoredRuleSet): string {
-  const configJson = JSON.stringify({
-    schemaVersion: 1,
-    adoptions: set.owners.map((owner) => ({
-      pluginId: owner.pluginId,
-      ref: owner.ref,
-      priority: owner.priority,
-      enabled: owner.enabled,
-    })),
-    rules: set.rules.map((rule) => ({
-      id: rule.id,
-      priority: rule.priority,
-      match: rule.match,
-      ...(rule.outcome !== undefined ? { outcome: rule.outcome } : {}),
-      ...(rule.category !== undefined ? { category: rule.category } : {}),
-      ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
-      ...(rule.label !== undefined ? { label: rule.label } : {}),
-      ...(rule.push !== undefined ? { push: rule.push } : {}),
-      ...(rule.spam !== undefined ? { spam: rule.spam } : {}),
-      ...(rule.expiresAt !== undefined
-        ? { expiresAt: new Date(rule.expiresAt).toISOString() }
-        : {}),
-    })),
-    fallback: set.fallback,
-  });
-  return JSON.stringify({
-    schemaVersion: 1,
-    revision: set.id,
-    generation: set.generation,
-    enabled: set.enabled,
-    routing: { configJson, manifests: set.owners.map((owner) => ({ json: owner.manifestJson })) },
-    destination: set.destination,
-    ...(set.notifyReceivedAfter !== null ? { notifyReceivedAfter: set.notifyReceivedAfter } : {}),
-  });
-}
-
-/** A parsed artifact as rows. `times` carries rule times forward by rule ID. */
-export function ruleSetFromArtifact(
-  artifact: {
-    revision: number;
-    generation: number;
-    enabled: boolean;
-    routing: { configJson: string; manifests: { json: string }[] };
-    destination: StoredDestination | null;
-    notifyReceivedAfter?: string | undefined;
-  },
-  meta: Pick<StoredRuleSet, "createdAt" | "createdBy" | "operation" | "ruleId" | "rolledBackTo">,
-  times: ReadonlyMap<string, { addedAt: number | null; changedAt: number | null }> = new Map(),
-): StoredRuleSet {
-  const config: RoutingConfig = readRoutingConfig(artifact.routing.configJson);
-  const manifests = new Map(
-    artifact.routing.manifests.map((entry) => [
-      (JSON.parse(entry.json) as { pluginId: string }).pluginId,
-      entry.json,
-    ]),
-  );
-  return {
-    id: artifact.revision,
-    ...meta,
-    enabled: artifact.enabled,
-    generation: artifact.generation,
-    fallback: config.fallback,
-    notifyReceivedAfter: artifact.notifyReceivedAfter ?? null,
-    destination: artifact.destination
-      ? { id: artifact.destination.id, adapter: artifact.destination.adapter }
-      : null,
-    // `readRoutingConfig` already orders rules by priority, then ID, as `readRuleSet` does.
-    rules: config.rules.map((rule) => ({
-      id: rule.id,
-      priority: rule.priority,
-      match: rule.match,
-      ...(rule.outcome !== undefined ? { outcome: rule.outcome } : {}),
-      ...(rule.category !== undefined ? { category: rule.category } : {}),
-      ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
-      ...(rule.label !== undefined ? { label: rule.label } : {}),
-      ...(rule.push !== undefined ? { push: rule.push } : {}),
-      ...(rule.spam !== undefined ? { spam: rule.spam } : {}),
-      ...(rule.expiresAt !== undefined ? { expiresAt: Date.parse(rule.expiresAt) } : {}),
-      addedAt: times.get(rule.id)?.addedAt ?? null,
-      changedAt: times.get(rule.id)?.changedAt ?? null,
-    })),
-    // In the order `readRuleSet` returns them, so the hash of this set is the hash of the
-    // stored rows. IDs are ASCII, where JavaScript and SQLite order strings alike.
-    owners: [...config.adoptions]
-      .sort(
-        (a, b) =>
-          a.priority - b.priority ||
-          (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0),
-      )
-      .map((adoption) => {
-        const manifestJson = manifests.get(adoption.pluginId);
-        if (manifestJson === undefined) throw new Error("Owner without a pinned manifest");
-        return { ...adoption, manifestJson };
-      }),
-  };
 }
 
 /**

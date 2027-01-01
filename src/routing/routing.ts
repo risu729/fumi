@@ -503,6 +503,8 @@ export interface ShadowDecision {
 
 export interface ShadowRouter {
   configurationSha256: string;
+  /** The checked configuration, with its rules in evaluation order. */
+  config: RoutingConfig;
   /** The adoptions in configuration order, as the router reads them. */
   adoptions: readonly RoutingAdoption[];
   /** Whether any rule names `authDomain` or `dmarc`, so a reader must read the
@@ -605,11 +607,11 @@ function adopt(
 
 /** Compile trusted administrator configuration; invalid adoption fails closed. */
 export async function compileShadowRouter(
-  configJson: string,
+  configuration: unknown,
   published: PublishedManifest[],
 ): Promise<ShadowRouter> {
   try {
-    const config = v.parse(configSchema, boundedJson(configJson, ROUTING_LIMITS.configBytes));
+    const config = v.parse(configSchema, configuration);
     if (published.length > ROUTING_LIMITS.plugins) throw new RoutingConfigError();
     unique(config.adoptions.map((adoption) => adoption.pluginId));
     // One binding serves one owner, so a reference never stands for two lanes.
@@ -676,6 +678,7 @@ export async function compileShadowRouter(
     );
     return Object.freeze({
       configurationSha256,
+      config: { ...config, rules: [...config.rules].sort(order) },
       adoptions: Object.freeze(adoptions.map((adoption) => Object.freeze(adoption))),
       readsSignals: ruleFields.has("authDomain") || ruleFields.has("dmarc"),
       evaluate(
@@ -773,17 +776,6 @@ export type RoutingRule = RoutingConfig["rules"][number];
 /** What the deciding rule (or fallback) does to matching push-only rules for mail. */
 export function suppressesPushOnlyRules(rule: Pick<RoutingRule, "outcome" | "push">) {
   return rule.outcome === "ignore" && rule.push !== true;
-}
-
-/** Parse administrator configuration for authorized reads. Rules are returned in
- * evaluation order. The caller compiles it first; this does not replace validation. */
-export function readRoutingConfig(configJson: string): RoutingConfig {
-  try {
-    const config = v.parse(configSchema, boundedJson(configJson, ROUTING_LIMITS.configBytes));
-    return { ...config, rules: [...config.rules].sort(order) };
-  } catch {
-    throw new RoutingConfigError();
-  }
 }
 
 /** Whether one ordinary rule expression is inside the supported CEL subset and its

@@ -1,69 +1,119 @@
 import { env } from "cloudflare:workers";
 import {
   policyStatements,
-  ruleSetFromArtifact,
   ruleSetStatements,
   type StoredPolicy,
+  type StoredRule,
   type StoredRuleSet,
 } from "../src/routing/routing-config-store.ts";
-import { parseDispatchArtifact } from "../src/routing/routing-dispatch-config.ts";
+import { compileRuleSet } from "../src/routing/routing-dispatch-config.ts";
+import type { RoutingConfig } from "../src/routing/routing.ts";
 
-/**
- * Test fixtures for the routing configuration in D1 (ADR 0020). `storeRuleSet` stands
- * in for what an R2 upload of the dispatch artifact used to be: it validates the
- * artifact with the dispatch loader and stores it as rule set `artifact.revision`,
- * replacing that id and any newer one, so a test can overwrite a revision as it once
- * overwrote the object.
- */
+/** A rule set as the tests write it: one object, with the rules, adoptions and fallback as
+ * JSON text and the manifests beside them. */
+interface RuleSetFixture {
+  revision: number;
+  generation: number;
+  enabled: boolean;
+  routing: { configJson: string; manifests: { json: string }[] };
+  destination: StoredRuleSet["destination"];
+  notifyReceivedAfter?: string | undefined;
+}
+
 const TABLES = ["routing_rules", "routing_owners", "routing_rule_sets"] as const;
 
-export async function storeRuleSet(
-  artifact: unknown,
+const byPriority = (a: { priority: number }, b: { priority: number }, idA: string, idB: string) =>
+  a.priority - b.priority || (idA < idB ? -1 : idA > idB ? 1 : 0);
+
+/** The fixture as the rows `readRuleSet` returns. */
+export function fixtureRuleSet(
+  fixture: RuleSetFixture,
   createdBy = "service:synthetic-operator",
-  database: D1Database = env.MAIL_CATALOG,
-): Promise<StoredRuleSet> {
-  const parsed = await parseDispatchArtifact(
-    typeof artifact === "string" ? artifact : JSON.stringify(artifact),
+): StoredRuleSet {
+  const config = JSON.parse(fixture.routing.configJson) as RoutingConfig;
+  const manifests = new Map(
+    fixture.routing.manifests.map(({ json }) => [
+      (JSON.parse(json) as { pluginId: string }).pluginId,
+      json,
+    ]),
   );
-  return insertRuleSet(parsed.artifact, createdBy, database);
+  return {
+    id: fixture.revision,
+    createdAt: nextTime(),
+    createdBy,
+    operation: "import",
+    ruleId: null,
+    rolledBackTo: null,
+    enabled: fixture.enabled,
+    generation: fixture.generation,
+    fallback: config.fallback,
+    notifyReceivedAfter: fixture.notifyReceivedAfter ?? null,
+    // A copy: the compiled configuration freezes what it is given.
+    destination: structuredClone(fixture.destination),
+    rules: config.rules
+      .map(({ expiresAt, ...rule }) => ({
+        ...(rule as Omit<StoredRule, "addedAt" | "changedAt">),
+        ...(expiresAt !== undefined ? { expiresAt: Date.parse(expiresAt) } : {}),
+        addedAt: null,
+        changedAt: null,
+      }))
+      .sort((a, b) => byPriority(a, b, a.id, b.id)),
+    owners: config.adoptions
+      .map((adoption) => {
+        const manifestJson = manifests.get(adoption.pluginId);
+        if (manifestJson === undefined) throw new Error("Owner without a pinned manifest");
+        return { ...adoption, manifestJson };
+      })
+      .sort((a, b) => byPriority(a, b, a.pluginId, b.pluginId)),
+  };
 }
 
-/** Store `artifact` without the dispatch loader's check, as rows the loader may refuse
+/** A later time on each call, so that a set written over another with its id is a new one
+ * to the isolate's compiled configuration, as it never happens in production. */
+let lastTime = 0;
+const nextTime = () => (lastTime = Math.max(Date.now(), lastTime + 1));
+
+/**
+ * Stores a rule set (ADR 0020) as id `revision`, replacing that id and any newer one, once
+ * the dispatch loader accepts it.
+ */
+export async function storeRuleSet(
+  fixture: unknown,
+  createdBy?: string,
+  database: D1Database = env.MAIL_CATALOG,
+): Promise<StoredRuleSet> {
+  const set = fixtureRuleSet(
+    (typeof fixture === "string" ? JSON.parse(fixture) : fixture) as RuleSetFixture,
+    createdBy,
+  );
+  await compileRuleSet(set);
+  return insertRuleSet(set, database);
+}
+
+/** Stores a rule set without the dispatch loader's check, as rows the loader may refuse
  * (the tables check only their structure): for tests of what a reader does with them. */
 export async function storeUncheckedRuleSet(
-  artifact: Parameters<typeof ruleSetFromArtifact>[0],
-  createdBy = "service:synthetic-operator",
+  fixture: RuleSetFixture,
+  createdBy?: string,
   database: D1Database = env.MAIL_CATALOG,
 ): Promise<StoredRuleSet> {
-  return insertRuleSet(artifact, createdBy, database);
+  return insertRuleSet(fixtureRuleSet(fixture, createdBy), database);
 }
 
-async function insertRuleSet(
-  artifact: Parameters<typeof ruleSetFromArtifact>[0],
-  createdBy: string,
-  database: D1Database,
-): Promise<StoredRuleSet> {
+async function insertRuleSet(set: StoredRuleSet, database: D1Database): Promise<StoredRuleSet> {
   const db = database.withSession("first-primary");
-  const id = artifact.revision;
   await db.batch(
     TABLES.map((table) =>
       db
         .prepare(
           `DELETE FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}>=?`,
         )
-        .bind(id),
+        .bind(set.id),
     ),
   );
   const newest = await db
     .prepare("SELECT max(id) AS id FROM routing_rule_sets")
     .first<{ id: number | null }>();
-  const set = ruleSetFromArtifact(artifact, {
-    createdAt: Date.now(),
-    createdBy,
-    operation: "import",
-    ruleId: null,
-    rolledBackTo: null,
-  });
   await db.batch(ruleSetStatements(db, set, newest?.id ?? null));
   return set;
 }

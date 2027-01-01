@@ -200,7 +200,6 @@ let owned = false;
 async function configure(revision: number, rule: Rule, generation = 1) {
   const classifier = rule === "classifier";
   await storeRuleSet({
-    schemaVersion: 1,
     revision,
     generation,
     enabled: true,

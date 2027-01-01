@@ -61,7 +61,7 @@ async function adopted(
   return {
     config,
     published,
-    router: () => compileShadowRouter(JSON.stringify(config), published),
+    router: () => compileShadowRouter(config, published),
   };
 }
 
@@ -103,10 +103,10 @@ describe("bounded shadow CEL routing in workerd", () => {
     // Ordinary rules may read `channel` too (ADR 0017 item 9).
     await expect(
       compileShadowRouter(
-        JSON.stringify({
+        {
           ...baseConfig,
           rules: [{ ...baseConfig.rules[0], match: 'channel == "sms"' }],
-        }),
+        },
         [],
       ),
     ).resolves.toBeDefined();
@@ -120,7 +120,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       channel: "sms",
     };
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [
           { id: "by-domain", priority: 1, match: 'authDomain == "example.com"', outcome: "ignore" },
@@ -132,7 +132,7 @@ describe("bounded shadow CEL routing in workerd", () => {
             outcome: "notify",
           },
         ],
-      }),
+      },
       [],
     );
     expect(router.readsSignals).toBe(true);
@@ -155,7 +155,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         null,
       ).status,
     ).toBe("invalid_metadata");
-    expect((await compileShadowRouter(JSON.stringify(baseConfig), [])).readsSignals).toBe(false);
+    expect((await compileShadowRouter(baseConfig, [])).readsSignals).toBe(false);
     expect(isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
     // An owner manifest still cannot read authDomain: owners are offered authenticatedDomain.
     await expect(
@@ -164,7 +164,7 @@ describe("bounded shadow CEL routing in workerd", () => {
   });
   it("lets rules read recipient and dmarc (ADR 0021 decision 2)", async () => {
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [
           {
@@ -174,7 +174,7 @@ describe("bounded shadow CEL routing in workerd", () => {
             outcome: "ignore",
           },
         ],
-      }),
+      },
       [],
     );
     expect(router.readsSignals).toBe(true);
@@ -189,10 +189,10 @@ describe("bounded shadow CEL routing in workerd", () => {
     expect(
       (
         await compileShadowRouter(
-          JSON.stringify({
+          {
             ...baseConfig,
             rules: [{ id: "r", priority: 1, match: 'recipient.startsWith("a")', outcome: "leave" }],
-          }),
+          },
           [],
         )
       ).readsSignals,
@@ -223,7 +223,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         { id: "kept", priority: 4, match: 'subject.contains("kept")', outcome: "leave" },
       ],
     };
-    const router = await compileShadowRouter(JSON.stringify(config), []);
+    const router = await compileShadowRouter(config, []);
     const plain = { ...mail, subject: "kept" };
     expect(router.evaluate({ ...plain, hasCode: true }, "live", null).fallback).toEqual({
       outcome: "leave",
@@ -262,7 +262,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     ).toBeUndefined();
     // An ignore fallback stops it too.
     const ignoring = await compileShadowRouter(
-      JSON.stringify({ ...config, rules: [config.rules[0]], fallback: "ignore" }),
+      { ...config, rules: [config.rules[0]], fallback: "ignore" },
       [],
     );
     expect(ignoring.evaluate({ ...mail, hasCode: true }, "live", null).fallback).toEqual({
@@ -279,9 +279,9 @@ describe("bounded shadow CEL routing in workerd", () => {
     ];
     await Promise.all(
       refused.map((rules) =>
-        expect(
-          compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []),
-        ).rejects.toBeInstanceOf(RoutingConfigError),
+        expect(compileShadowRouter({ ...baseConfig, rules }, [])).rejects.toBeInstanceOf(
+          RoutingConfigError,
+        ),
       ),
     );
     expect(isValidRoutingRuleMatch("hasCode")).toBe(false);
@@ -289,7 +289,7 @@ describe("bounded shadow CEL routing in workerd", () => {
   });
   it("marks spam only by an ignore rule (ADR 0021 decisions 2 and 4)", async () => {
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [
           {
@@ -301,7 +301,7 @@ describe("bounded shadow CEL routing in workerd", () => {
           },
           { id: "plain-ignore", priority: 2, match: 'subject == "noise"', outcome: "ignore" },
         ],
-      }),
+      },
       [],
     );
     expect(
@@ -319,9 +319,9 @@ describe("bounded shadow CEL routing in workerd", () => {
     ];
     await Promise.all(
       refused.map((rules) =>
-        expect(
-          compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []),
-        ).rejects.toBeInstanceOf(RoutingConfigError),
+        expect(compileShadowRouter({ ...baseConfig, rules }, [])).rejects.toBeInstanceOf(
+          RoutingConfigError,
+        ),
       ),
     );
   });
@@ -329,7 +329,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     const expiresAt = "2027-02-01T00:00:00.000Z";
     const deadline = Date.parse(expiresAt);
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [
           {
@@ -348,7 +348,7 @@ describe("bounded shadow CEL routing in workerd", () => {
           },
           { id: "campaign-notify", priority: 3, match: 'subject == "campaign"', outcome: "notify" },
         ],
-      }),
+      },
       [],
     );
     const campaign = { ...mail, subject: "campaign" };
@@ -367,7 +367,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     expect(router.evaluate(campaign, "live", null).fallback.ruleId).toBe("campaign-notify");
     // Before the deadline the push-only rule pushes what the notify rule decides.
     const noIgnore = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [
           {
@@ -379,7 +379,7 @@ describe("bounded shadow CEL routing in workerd", () => {
           },
           { id: "campaign-notify", priority: 3, match: 'subject == "campaign"', outcome: "notify" },
         ],
-      }),
+      },
       [],
     );
     expect(noIgnore.evaluate(campaign, "live", deadline - 1).fallback.push).toBe(true);
@@ -389,10 +389,10 @@ describe("bounded shadow CEL routing in workerd", () => {
       ["2027-02-01T00:00:00Z", "2027-02-01", "2027-02-30T00:00:00.000Z", "tomorrow"].map((value) =>
         expect(
           compileShadowRouter(
-            JSON.stringify({
+            {
               ...baseConfig,
               rules: [{ id: "x", priority: 1, match: "true", outcome: "ignore", expiresAt: value }],
-            }),
+            },
             [],
           ),
         ).rejects.toBeInstanceOf(RoutingConfigError),
@@ -402,10 +402,10 @@ describe("bounded shadow CEL routing in workerd", () => {
   it("lets rules read the time of day fumi received the mail", async () => {
     const compile = (match: string, more: Record<string, unknown> = {}) =>
       compileShadowRouter(
-        JSON.stringify({
+        {
           ...baseConfig,
           rules: [{ id: "timed", priority: 1, match, outcome: "ignore", ...more }],
-        }),
+        },
         [],
       );
     const decides = (router: Awaited<ReturnType<typeof compile>>, time: string | null) =>
@@ -506,16 +506,16 @@ describe("bounded shadow CEL routing in workerd", () => {
     ).rejects.toBeInstanceOf(RoutingConfigError);
   });
   it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
-    const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
+    const legacy = await compileShadowRouter(baseConfig, []);
     expect(legacy.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-review",
     });
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [{ ...baseConfig.rules[0], category: "security", urgent: true }],
-      }),
+      },
       [],
     );
     expect(router.evaluate(mail, "live", null).fallback).toEqual({
@@ -527,14 +527,14 @@ describe("bounded shadow CEL routing in workerd", () => {
   });
   it("decides leave and notify rules by their own names", async () => {
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [
           { id: "synthetic-leave", priority: 1, match: "hasAttachments", outcome: "leave" },
           { id: "synthetic-notify", priority: 2, match: "true", outcome: "notify" },
         ],
         fallback: "leave",
-      }),
+      },
       [],
     );
     expect(router.evaluate(mail, "live", null).fallback).toEqual({
@@ -553,10 +553,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     { outcome: "leave", category: "notice" },
   ])("rejects notification category/urgency on non-notify rules %#", async (overrides) => {
     await expect(
-      compileShadowRouter(
-        JSON.stringify({ ...baseConfig, rules: [{ ...baseConfig.rules[0], ...overrides }] }),
-        [],
-      ),
+      compileShadowRouter({ ...baseConfig, rules: [{ ...baseConfig.rules[0], ...overrides }] }, []),
     ).rejects.toThrow();
   });
   it.each([
@@ -568,7 +565,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     async (overrides) => {
       await expect(
         compileShadowRouter(
-          JSON.stringify({ ...baseConfig, rules: [{ ...baseConfig.rules[0], ...overrides }] }),
+          { ...baseConfig, rules: [{ ...baseConfig.rules[0], ...overrides }] },
           [],
         ),
       ).rejects.toThrow();
@@ -584,10 +581,10 @@ describe("bounded shadow CEL routing in workerd", () => {
     '"\\b\\f\\n\\r" == "\\u0008\\u000C\\u000a\\u000d"',
   ])("supports the declared boolean/string CEL subset %#", async (match) => {
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         ...baseConfig,
         rules: [{ id: "synthetic-subset", priority: 1, match, outcome: "review" }],
-      }),
+      },
       [],
     );
     expect(router.evaluate(mail, "live", null).fallback).toEqual({
@@ -621,14 +618,11 @@ describe("bounded shadow CEL routing in workerd", () => {
     }
   });
 
-  it("keeps fingerprints stable across config whitespace and captures config changes", async () => {
-    const first = await compileShadowRouter(JSON.stringify(baseConfig), []);
-    const second = await compileShadowRouter(JSON.stringify(baseConfig, null, 2), []);
+  it("keeps the fingerprint of one configuration and changes it with the configuration", async () => {
+    const first = await compileShadowRouter(baseConfig, []);
+    const second = await compileShadowRouter(structuredClone(baseConfig), []);
     expect(first.configurationSha256).toBe(second.configurationSha256);
-    const changed = await compileShadowRouter(
-      JSON.stringify({ ...baseConfig, fallback: "ignore" }),
-      [],
-    );
+    const changed = await compileShadowRouter({ ...baseConfig, fallback: "ignore" }, []);
     expect(changed.configurationSha256).not.toBe(first.configurationSha256);
   });
 
@@ -638,7 +632,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       { id: "b-second", priority: 1, match: "true", outcome: "unresolved" },
       { id: "a-first", priority: 1, match: "true", outcome: "review" },
     ];
-    const router = await compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []);
+    const router = await compileShadowRouter({ ...baseConfig, rules }, []);
     expect(router.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "a-first",
@@ -759,7 +753,7 @@ describe("bounded shadow CEL routing in workerd", () => {
   it("needs the adopted owner's manifest and fingerprints its exact bytes", async () => {
     const setup = await adopted();
     const before = await setup.router();
-    await expect(compileShadowRouter(JSON.stringify(setup.config), [])).rejects.toThrow(
+    await expect(compileShadowRouter(setup.config, [])).rejects.toThrow(
       "Invalid routing configuration",
     );
     setup.published[0]!.json += " ";
@@ -776,7 +770,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     const named = { pluginId: manifest.pluginId, ref: "owner", priority: 1, enabled: true };
     const config = { ...baseConfig, adoptions: [named] };
     // The binding authenticates a named owner, so its manifest carries no origin.
-    const router = await compileShadowRouter(JSON.stringify(config), [{ json }]);
+    const router = await compileShadowRouter(config, [{ json }]);
     expect(router.adoptions).toEqual([
       {
         pluginId: manifest.pluginId,
@@ -800,21 +794,16 @@ describe("bounded shadow CEL routing in workerd", () => {
     ]);
     // New manifest bytes change the fingerprint, though the configuration did not.
     const next = JSON.stringify({ ...JSON.parse(json), version: "1.0.1" });
-    const updated = await compileShadowRouter(JSON.stringify(config), [{ json: next }]);
+    const updated = await compileShadowRouter(config, [{ json: next }]);
     expect(updated.configurationSha256).not.toBe(router.configurationSha256);
     expect(updated.adoptions[0]?.version).toBe("1.0.1");
     // Without its manifest a named owner fails closed, even while it is disabled.
-    await expect(compileShadowRouter(JSON.stringify(config), [])).rejects.toThrow(
-      RoutingConfigError,
-    );
+    await expect(compileShadowRouter(config, [])).rejects.toThrow(RoutingConfigError);
     await expect(
-      compileShadowRouter(
-        JSON.stringify({ ...baseConfig, adoptions: [{ ...named, enabled: false }] }),
-        [],
-      ),
+      compileShadowRouter({ ...baseConfig, adoptions: [{ ...named, enabled: false }] }, []),
     ).rejects.toThrow(RoutingConfigError);
     const disabled = await compileShadowRouter(
-      JSON.stringify({ ...baseConfig, adoptions: [{ ...named, enabled: false }] }),
+      { ...baseConfig, adoptions: [{ ...named, enabled: false }] },
       [{ json }],
     );
     expect(disabled.evaluate(mail, "live", null).candidates).toEqual([]);
@@ -826,9 +815,9 @@ describe("bounded shadow CEL routing in workerd", () => {
       { ...manifest, inputFields: ["subject", "channel"], offerInputFields: ["subject"] },
     ])
       // oxlint-disable-next-line no-await-in-loop -- Each case compiles on its own.
-      await expect(
-        compileShadowRouter(JSON.stringify(config), [{ json: JSON.stringify(owner) }]),
-      ).rejects.toThrow(RoutingConfigError);
+      await expect(compileShadowRouter(config, [{ json: JSON.stringify(owner) }])).rejects.toThrow(
+        RoutingConfigError,
+      );
     // A reference names a binding: no other spelling, and no extra adoption keys.
     for (const adoption of [
       { ...named, ref: "Default" },
@@ -838,7 +827,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     ])
       // oxlint-disable-next-line no-await-in-loop -- Each case compiles on its own.
       await expect(
-        compileShadowRouter(JSON.stringify({ ...baseConfig, adoptions: [adoption] }), [{ json }]),
+        compileShadowRouter({ ...baseConfig, adoptions: [adoption] }, [{ json }]),
       ).rejects.toThrow(RoutingConfigError);
   });
 
@@ -878,10 +867,10 @@ describe("bounded shadow CEL routing in workerd", () => {
   ])("rejects unsupported or resource-intensive CEL before evaluation %#", async (match) => {
     await expect(
       compileShadowRouter(
-        JSON.stringify({
+        {
           ...baseConfig,
           rules: [{ id: "invalid", priority: 1, match, outcome: "review" }],
-        }),
+        },
         [],
       ),
     ).rejects.toThrow("Invalid routing configuration");
@@ -894,21 +883,16 @@ describe("bounded shadow CEL routing in workerd", () => {
   });
 
   it("bounds malformed config and aggregate work", async () => {
-    await expect(
-      compileShadowRouter("{".repeat(ROUTING_LIMITS.configBytes + 1), []),
-    ).rejects.toThrow();
-    await expect(compileShadowRouter("{}", [])).rejects.toThrow();
+    await expect(compileShadowRouter({}, [])).rejects.toThrow();
     const rules = Array.from({ length: ROUTING_LIMITS.rules + 1 }, (_, index) => ({
       id: `rule-${index}`,
       priority: 1,
       match: "true",
       outcome: "review",
     }));
-    await expect(
-      compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []),
-    ).rejects.toThrow();
+    await expect(compileShadowRouter({ ...baseConfig, rules }, [])).rejects.toThrow();
     const duplicate = { ...baseConfig, rules: [baseConfig.rules[0], baseConfig.rules[0]] };
-    await expect(compileShadowRouter(JSON.stringify(duplicate), [])).rejects.toThrow();
+    await expect(compileShadowRouter(duplicate, [])).rejects.toThrow();
   });
 
   it("repeated worst-sized allowed strings remain deterministic under the fixed operation budget", async () => {
@@ -918,7 +902,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       match: 'subject.contains("見つからない")',
       outcome: "review",
     }));
-    const router = await compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []);
+    const router = await compileShadowRouter({ ...baseConfig, rules }, []);
     const largeMail = { ...mail, subject: "a".repeat(ROUTING_LIMITS.fieldBytes) };
     for (let index = 0; index < 100; index++) {
       expect(router.evaluate(largeMail, "live", null)).toMatchObject({

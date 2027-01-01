@@ -298,7 +298,6 @@ describe("SMS reading", () => {
     // A private address in the deciding rule's expression, which mail:read never shows.
     const secret = "rule-secret-marker@example.invalid";
     await storeRuleSet({
-      schemaVersion: 1,
       revision: 1,
       generation: 1,
       enabled: true,

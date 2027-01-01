@@ -151,7 +151,7 @@ export default {
       const repin = await repinOwnerManifests(env);
       const refused = repin.owners.some((owner) => owner.outcome.startsWith("refused_"));
       // A refused publication stays refused until the owner fixes it: an error log, but not
-      // a failed pass every five minutes. The dispatch repair below reports a bad artifact.
+      // a failed pass every five minutes. The dispatch repair below reports a bad rule set.
       if (repin.status === "invalid_config" || refused) {
         console.error(JSON.stringify({ event: "owner_manifest_repin", ...repin }));
       } else {

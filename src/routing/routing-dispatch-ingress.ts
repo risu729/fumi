@@ -182,10 +182,9 @@ export async function offerOwnerAtIngress(
   runtime: RoutingDispatchRuntime = {},
 ): Promise<IngressOwnerResult> {
   runtime = snapshotRuntime(env, runtime);
-  const { config } = input;
-  const matches = ingressOwnerMatches(config, input.metadata);
+  const matches = ingressOwnerMatches(input.config, input.metadata);
   if (!matches.length) return { status: "no_owner" };
-  await bindDestinationIdentity(config, transportFor(env, runtime));
+  const config = await bindDestinationIdentity(input.config, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
   // Observing dispatch needs no source, so it does not wait for the catalog commit.
   const [state] = await Promise.all([observe(db, config), input.catalogued]);
@@ -301,19 +300,19 @@ export async function offerSmsOwners(
   runtime: RoutingDispatchRuntime = {},
 ): Promise<IngressOwnerResult> {
   runtime = snapshotRuntime(env, runtime);
-  let config: DispatchConfiguration | null;
+  let loaded: DispatchConfiguration | null;
   try {
-    config = await loadDispatchConfiguration(env);
+    loaded = await loadDispatchConfiguration(env);
   } catch {
     return { status: "inactive" };
   }
-  if (!config?.artifact.enabled) return { status: "inactive" };
+  if (!loaded?.stored.enabled) return { status: "inactive" };
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const item = await smsSource(db, rawKey);
   if (!item?.envelope || !item.receivedAt) return { status: "no_owner" };
-  const matches = ingressOwnerMatches(config, item.metadata);
+  const matches = ingressOwnerMatches(loaded, item.metadata);
   if (!matches.length) return { status: "no_owner" };
-  await bindDestinationIdentity(config, transportFor(env, runtime));
+  const config = await bindDestinationIdentity(loaded, transportFor(env, runtime));
   if ((await observe(db, config)) !== "active") return { status: "inactive" };
   return offerOwnersInOrder(
     env,

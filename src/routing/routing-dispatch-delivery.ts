@@ -189,8 +189,8 @@ export async function recordOwnerDead(
         operationId,
         item.rawKey,
         lane,
-        config.artifact.revision,
-        config.artifact.generation,
+        config.stored.id,
+        config.stored.generation,
         item.rawSha256,
         item.extractionUpdatedAt,
         item.manifestKey,
@@ -362,8 +362,8 @@ async function recordDecline(
         operationId,
         item.rawKey,
         offer.lane,
-        config.artifact.revision,
-        config.artifact.generation,
+        config.stored.id,
+        config.stored.generation,
         item.rawSha256,
         item.extractionUpdatedAt,
         item.manifestKey,
@@ -436,8 +436,8 @@ function claimStatement(
       attempt.token,
       Date.now() + 30_000,
       expiresAt,
-      config.artifact.revision,
-      config.artifact.generation,
+      config.stored.id,
+      config.stored.generation,
       offer.targetId,
       JSON.stringify(adapter),
       attempt.fingerprint,
@@ -449,7 +449,7 @@ function claimStatement(
       item.manifestKey,
       JSON.stringify(offer.fields),
       MAX_ATTEMPTS,
-      config.artifact.generation,
+      config.stored.generation,
       now - SIGN_IN_KEEP_MS,
       ...fence.binds(),
       config.stored.id,
@@ -512,8 +512,8 @@ async function buildRow(
         operationId,
         item.rawKey,
         lane,
-        config.artifact.revision,
-        config.artifact.generation,
+        config.stored.id,
+        config.stored.generation,
         item.rawSha256,
         item.extractionUpdatedAt,
         item.manifestKey,
@@ -616,7 +616,7 @@ async function sendToOwner(
     row.request_sha256,
     row.payload_json,
     false,
-    { generation: config.artifact.generation, expiresAt },
+    { generation: config.stored.generation, expiresAt },
   );
   await saveReceipt(
     db,
@@ -662,7 +662,7 @@ export async function attemptOffer(
   if (
     row &&
     row.attempts === 0 &&
-    (row.revision !== config.artifact.revision ||
+    (row.revision !== config.stored.id ||
       sourceChanged(row, offer) ||
       grantChanged(row, offer) ||
       classificationChanged(row, offer) ||
@@ -700,7 +700,7 @@ export async function attemptOffer(
   if (
     row &&
     row.credential_sha256 !== fingerprint &&
-    !credentialsReplaceable(row, config.artifact.generation)
+    !credentialsReplaceable(row, config.stored.generation)
   )
     return "held";
   if (row && (grantChanged(row, offer) || classificationChanged(row, offer))) return "held";

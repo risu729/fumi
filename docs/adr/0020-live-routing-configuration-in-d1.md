@@ -18,7 +18,10 @@ and `explain_routing` reading the D1 rule sets
 ([reading rules over MCP](../routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
 Dropping the two empty shadow tables (a later release) and step 4 are not yet.
 Amended on 2026-12-19: a rule set holds at most 128 rules instead of 32
-([amendment](#amendment-2026-12-19-at-most-128-rules)). The owner's decisions:
+([amendment](#amendment-2026-12-19-at-most-128-rules)). Amended on 2027-01-01:
+the rows are compiled directly, once per isolate
+([amendment](#amendment-2027-01-01-compile-the-rows-directly-and-once)). The
+owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live
   dispatch configuration as a new revision and activate it, instead of the
@@ -376,3 +379,27 @@ category of promotion): the cap was what blocked the owner, and merged rules
 lose the per-rule label and usage. Remove the count limit and keep only the byte
 bounds: the count is the clearer error for a caller and bounds the work per mail
 on its own.
+
+## Amendment 2027-01-01: compile the rows directly, and once
+
+Status: approved by the owner on 2027-01-01 at 16:42 UTC, as part of the plan
+that includes [#771](https://github.com/risu729/fumi/issues/771).
+
+**Context.** The reader of decision 1 turned the rows back into the JSON text of
+the former R2 object, parsed that text, and compiled every rule again, on each
+received mail, each dispatch pass and each push.
+
+**Decision.**
+
+- The rows are checked and compiled as they are. Only the text that the
+  configuration SHA-256 is taken over keeps the shape of the R2 object, so the
+  digests do not change and no rule set in force reads as `stale`.
+- Each isolate keeps the configuration it compiled last, and asks D1 for the
+  newest rule set's `id` and `created_at` before each use
+  ([rule sets in D1](../routing-dispatch.md#rule-sets-in-d1)). Append-only rows,
+  which decision 1 already requires, are what makes this safe.
+- Old rule sets are still not pruned. `explain_routing` reads the set that
+  decided a mail, a rollback may name any set, and 90 sets in the first three
+  weeks are a few thousand small rows. Storing changes instead of copies is
+  [#808](https://github.com/risu729/fumi/issues/808), which replaces any
+  pruning.
