@@ -98,6 +98,11 @@ for the top-level `web/` as for `src/web/`, and keeps heavy modules
 above both instead of weakening the test. The files that the test lists as not
 yet moved are still directly in `src/`, and their imports are not checked.
 
+[`.oxlintrc.json`](.oxlintrc.json) caps a file of `src/` and `web/` at 1,000
+lines and a function at 200. It lists the files that were over when this was
+set: lower their numbers as they shrink, and never raise one or add a file.
+Split the code instead.
+
 ## Configuration defaults
 
 - Do not set a configuration option to the value its tool already uses. Leave it
