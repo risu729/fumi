@@ -452,7 +452,7 @@ describe("bringing items up to date", () => {
         },
       },
     };
-    await repairMailListItems(racing);
+    await repairMailListItems(racing, 1);
     expect(raced).toBe(true);
     expect(await marked()).toEqual([rawKey]);
     await expectCurrent(1);
@@ -469,6 +469,8 @@ describe("bringing items up to date", () => {
       })),
     );
     await completeMail(NEXT);
+    // Computed once while its mail was still being read.
+    await db().exec("UPDATE mail_list_items SET extracting=1");
     await db()
       .prepare("UPDATE mail_extractions SET attachments_json='secret' WHERE instance_id=?")
       .bind(NEXT)
@@ -483,7 +485,22 @@ describe("bringing items up to date", () => {
     });
     expect(String(log.mock.calls[0]![0])).not.toContain("secret");
     log.mockRestore();
-    expect(await marked()).toHaveLength(1);
+    const [failed, ...others] = await marked();
+    expect(others).toEqual([]);
+    // It is shown with what it has rather than hidden as if it were still being read.
+    expect(await item(failed!)).toMatchObject({ extracting: 0, subject: null });
+  });
+
+  it("computes an item whose notification payload is no JSON, and those beside it", async () => {
+    const broken = await completeMail();
+    const other = await completeMail(NEXT);
+    await db()
+      .prepare("UPDATE routing_dispatch_outbox SET payload_json='{bad' WHERE raw_key=?")
+      .bind(broken)
+      .run();
+    expect(await repairMailListItems(env)).toEqual({ refreshed: 2, failed: 0 });
+    expect(await item(broken)).toMatchObject({ outcome: "notified", outcome_category: null });
+    expect(await item(other)).toMatchObject({ outcome_category: "security" });
   });
 
   it("writes very long headers in several statements", async () => {
@@ -553,7 +570,8 @@ describe("bringing items up to date", () => {
       } as unknown as D1Database,
     };
     expect(await repairMailListItems(counting)).toEqual({ refreshed: 1, failed: 0 });
-    expect(read).toHaveLength(2);
+    // The marked item, its write, and the look that finds no other.
+    expect(read).toHaveLength(3);
     for (const rows of read) expect(rows).toBeLessThan(30);
   });
 

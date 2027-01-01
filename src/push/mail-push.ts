@@ -22,7 +22,7 @@ import { AuthDomainUnavailableError } from "../routing/routing-auth.ts";
 import {
   signInLinkView,
   SIGN_IN_LINK_COLUMNS,
-  SIGN_IN_LINK_JOIN,
+  signInLinkJoin,
 } from "../extraction/sign-in-link-view.ts";
 import type { SignInLinkRow } from "../extraction/sign-in-link-view.ts";
 import type { ShadowRouter } from "../routing/routing.ts";
@@ -366,7 +366,7 @@ function readPush(db: D1DatabaseSession, rawKey: string): Promise<PushSource | n
       ${SIGN_IN_LINK_COLUMNS}
     FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
     LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
-    ${SIGN_IN_LINK_JOIN}
+    ${signInLinkJoin("s")}
     WHERE s.raw_key=? AND s.source_kind='email_routing' AND s.notify_events=1
       AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`)
     .bind(rawKey)

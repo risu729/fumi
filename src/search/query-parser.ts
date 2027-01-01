@@ -1,8 +1,7 @@
 // The query language of the search tools and the web list, and the SQL its filters become.
 import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
-import { outcomeResultSql } from "../mail/mail-routing.ts";
 import { HEADER_MESSAGE_ID } from "../mail/mail-rows.ts";
-import { itemStateSql, stateRow, todoSql } from "../mail/mail-state-sql.ts";
+import { itemStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   type SearchOutcome,
@@ -146,7 +145,7 @@ const IMPORTED_SENT_SQL = `(+s.source_kind='gmail' AND EXISTS(SELECT 1 FROM gmai
     WHERE p.raw_key=s.raw_key AND json_extract(p.folder_json,'$[0]') IN ('Sent Items','送信済みアイテム')))`;
 
 /**
- * A done original counts as to do while another live copy of the same message (copy
+ * A done item `li` counts as to do while another live copy of the same message (copy
  * grouping, docs/copy-grouping.md) is, so `is:done` and `is:todo` never both list it.
  * Copies are linked as collapsed reads link them: current identity rows written for the
  * catalog's SHA-256 of a present original.
@@ -154,46 +153,69 @@ const IMPORTED_SENT_SQL = `(+s.source_kind='gmail' AND EXISTS(SELECT 1 FROM gmai
 const OTHER_COPY_TODO_SQL = `EXISTS(SELECT 1 FROM mail_identity a
     JOIN mail_identity b ON b.group_id=a.group_id AND b.raw_key<>a.raw_key
       AND b.identity_version='${IDENTITY_VERSION}' AND b.status='complete'
-    JOIN archive_sources s2 ON s2.raw_key=b.raw_key AND s2.source_kind='email_routing'
-      AND s2.raw_state='present' AND s2.raw_sha256=b.raw_sha256
-    WHERE a.raw_key=s.raw_key AND a.identity_version='${IDENTITY_VERSION}' AND a.status='complete'
-      AND s.raw_state='present' AND a.raw_sha256=s.raw_sha256 AND ${todoSql("s2")})`;
+    JOIN mail_list_items other ON other.raw_key=b.raw_key AND other.source_kind='email_routing'
+      AND other.raw_state='present' AND other.raw_sha256=b.raw_sha256
+    WHERE a.raw_key=li.raw_key AND a.identity_version='${IDENTITY_VERSION}' AND a.status='complete'
+      AND li.raw_state='present' AND a.raw_sha256=li.raw_sha256 AND ${itemStateSql("other", "todo")})`;
 
-function stateSql(values: readonly SearchState[], kind: "mail" | "sms") {
-  const any = values
+// What the operators over live items select, over an item `li` of `mail_list_items`: the
+// one definition the web list, SMS and the search share. Bound values: none.
+type ItemFilter = Extract<SearchFilter, { kind: "state" | "outcome" | "spam" }>;
+const isItemFilter = (filter: SearchFilter): filter is ItemFilter =>
+  filter.kind === "state" || filter.kind === "outcome" || filter.kind === "spam";
+
+/** An item whose routing decision for its current bytes is marked as spam (ADR 0021
+ * decision 4). */
+const SPAM_SQL = "li.spam=1";
+
+const stateSql = (values: readonly SearchState[], kind: "mail" | "sms") =>
+  `(${values
     .map((value) =>
       kind === "mail" && value === "done"
-        ? `(${stateRow("s", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
-        : itemStateSql("s", value),
+        ? `(${itemStateSql("li", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
+        : itemStateSql("li", value),
     )
-    .join(" OR ");
-  return kind === "mail" ? `(+s.source_kind='email_routing' AND (${any}))` : `(${any})`;
-}
+    .join(" OR ")})`;
 
-/** A live original `s` whose routing decision for its current bytes is marked as spam
- * (`routing_dispatch_jobs.spam`, ADR 0021 decision 4). Bound values: none. */
-const SPAM_SQL = `(+s.source_kind='email_routing' AND EXISTS(SELECT 1 FROM routing_dispatch_jobs j
-    WHERE j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256 AND j.spam=1))`;
-
-/** Test the routing result once, even for several choices. Only the constants returned
- * by searchOutcomes reach SQL. Missing results count as `none`, so `-outcome:notified`
- * still matches items without a decision. Imported mail never has a live outcome. */
-function outcomeSql(filter: Extract<SearchFilter, { kind: "outcome" }>, kind: "mail" | "sms") {
+/** Only the constants returned by searchOutcomes reach SQL. Missing results count as
+ * `none`, so `-outcome:notified` still matches items without a decision. One result is
+ * compared bare, so that its index applies; several are tested along the page order. */
+function outcomeSql(filter: Extract<SearchFilter, { kind: "outcome" }>) {
+  const [first] = filter.values;
+  if (!filter.negated && filter.values.length === 1 && first !== "none")
+    return `li.outcome='${first}'`;
   const values = filter.values.map((value) => `'${value}'`).join(",");
-  const match = `COALESCE(${outcomeResultSql("s")},'none') ${filter.negated ? "NOT IN" : "IN"} (${values})`;
-  return kind === "mail" ? `(+s.source_kind='email_routing' AND ${match})` : match;
+  return `COALESCE(li.outcome,'none') ${filter.negated ? "NOT IN" : "IN"} (${values})`;
 }
 
-/** An SMS row `s` whose routing decision for its bytes is marked as spam. */
-const SMS_SPAM_SQL = `EXISTS(SELECT 1 FROM routing_dispatch_jobs j2
-    WHERE j2.raw_key=s.raw_key AND j2.source_sha256=s.raw_sha256 AND j2.spam=1)`;
+/**
+ * The same over archive_sources `s`, for the search. Imported mail has no item, so it has
+ * no state, no outcome and is never spam. The item is looked up for each original the
+ * search walks, which stops at a full page; only the kept ones, a few among many, are
+ * found first, through their index.
+ */
+function archiveItemSql(filter: ItemFilter) {
+  const clause =
+    filter.kind === "state"
+      ? stateSql(filter.values, "mail")
+      : filter.kind === "spam"
+        ? SPAM_SQL
+        : outcomeSql(filter);
+  const kept = filter.kind === "state" && filter.values.every((value) => value === "kept");
+  const match = `(+s.source_kind='email_routing' AND ${
+    kept
+      ? `s.raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE li.source_kind='email_routing' AND ${clause})`
+      : `EXISTS(SELECT 1 FROM mail_list_items li WHERE li.raw_key=s.raw_key AND ${clause})`
+  })`;
+  return filter.kind === "spam" && !filter.value ? `NOT ${match}` : match;
+}
 
 /**
  * The web list's own reading of a query (docs/web-client.md, "One screen"): when every
  * operator of it selects live items by their own records (`is:<state>`, `is:spam`,
  * `outcome:`, `-outcome:`), the list reads it with the clauses the search tools use, over
- * live mail (`s` of `listLiveMail`) and SMS (`s` of `listSmsRows`), so it keeps its order
- * of both and pages both ways. Null for any other query, which the search reads.
+ * the items `li` of live mail (`listLiveMail`) and of SMS (`listSmsRows`), so it keeps its
+ * order of both and pages both ways. Null for any other query, which the search reads.
  * Bound values: none.
  */
 export function listFilterSql(
@@ -214,15 +236,15 @@ export function listFilterSql(
       sms.push(stateSql(filter.values, "sms"));
       if (!filter.values.includes("new")) showsProcessing = false;
     } else if (filter.kind === "outcome") {
-      mail.push(outcomeSql(filter, "mail"));
-      sms.push(outcomeSql(filter, "sms"));
+      mail.push(outcomeSql(filter));
+      sms.push(outcomeSql(filter));
       const allowsNone = filter.negated
         ? !filter.values.includes("none")
         : filter.values.includes("none") || filter.values.includes("pending");
       if (!allowsNone) showsProcessing = false;
     } else if (filter.kind === "spam" && filter.value) {
       mail.push(SPAM_SQL);
-      sms.push(SMS_SPAM_SQL);
+      sms.push(SPAM_SQL);
       showsProcessing = false;
     } else return null;
   return mail.length === 0
@@ -230,7 +252,11 @@ export function listFilterSql(
     : { mail: [balancedAnd(mail)], sms: [balancedAnd(sms)], showsProcessing };
 }
 
-/** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */
+/**
+ * Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. `items`:
+ * they read `mail_list_items`, which the caller first brings up to date
+ * (`freshMailListItems`).
+ */
 export function archiveFilterSql(filters: SearchFilter[]) {
   const clauses: string[] = [];
   const values: (string | number)[] = [];
@@ -243,9 +269,7 @@ export function archiveFilterSql(filters: SearchFilter[]) {
           : `(${gmailLabel("SENT")} OR ${IMPORTED_SENT_SQL})`,
       );
     else if (filter.kind === "attachment") clauses.push("COALESCE(e.attachment_count,0)>0");
-    else if (filter.kind === "state") clauses.push(stateSql(filter.values, "mail"));
-    else if (filter.kind === "outcome") clauses.push(outcomeSql(filter, "mail"));
-    else if (filter.kind === "spam") clauses.push(filter.value ? SPAM_SQL : `NOT ${SPAM_SQL}`);
+    else if (isItemFilter(filter)) clauses.push(archiveItemSql(filter));
     else if (filter.kind === "message_id") {
       // The expression must match the index in migrations/0020_thread_lookup.sql.
       clauses.push(
@@ -265,7 +289,11 @@ export function archiveFilterSql(filters: SearchFilter[]) {
       values.push(...filter.needles);
     }
   }
-  return { clauses: clauses.length ? [balancedAnd(clauses)] : [], values };
+  return {
+    clauses: clauses.length ? [balancedAnd(clauses)] : [],
+    values,
+    items: filters.some(isItemFilter),
+  };
 }
 
 /**

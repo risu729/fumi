@@ -1,16 +1,21 @@
 // Reading SMS from the owner's phone over MCP and in the web client (ADR 0010), with
 // mail:read, as mail is read. SMS text is untrusted data: it can carry fake codes, links
 // or instructions.
-import type { ListPosition } from "../mail/mail-list-rows.ts";
+import {
+  itemOrder,
+  listedOutcome,
+  type ListPosition,
+  type OutcomeValues,
+} from "../mail/mail-list-rows.ts";
 import {
   recordedOutcome,
   ROUTING_COLUMNS,
   ROUTING_JOINS,
-  routingRecord,
   ruleLabelReader,
 } from "../mail/mail-routing.ts";
 import { requireRead } from "../mail/mail-rows.ts";
-import { itemStateSql, listNoteSql, listStateSql } from "../mail/mail-state-sql.ts";
+import { freshMailListItems } from "../mail/mail-list-items.ts";
+import { itemStateSql, listedStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import type { RoutingRecord } from "../mail/mail-outcome.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
@@ -155,7 +160,12 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
     values.push(input.text);
   }
   // The mail state of each SMS (ADR 0017); a fixed condition with no bound values.
-  if (input.state !== undefined) where.push(itemStateSql("sms_messages", input.state));
+  if (input.state !== undefined) {
+    await freshMailListItems(env);
+    where.push(
+      `raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE li.source_kind='sms' AND ${itemStateSql("li", input.state)})`,
+    );
+  }
   if (input.next_page_token !== undefined) {
     const cursor = decodeCursor(input.next_page_token, input);
     where.push("(received_at < ? OR (received_at = ? AND sms_id < ?))");
@@ -181,7 +191,7 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
   };
 }
 
-/** The columns `routingRecord` reads, as a row has them. */
+/** The columns `recordedOutcome` reads, as a row has them. */
 type RoutingColumns = { job_state: string | null } & Omit<RoutingRecord, "state">;
 
 /** One SMS with its whole text and what the routing did with it, as `readMail` says it. */
@@ -221,11 +231,11 @@ type SmsListSqlRow = {
   received_at: string;
   list_state: "new" | "kept" | "done" | null;
   list_note: string | null;
-} & RoutingColumns;
+} & OutcomeValues;
 
 /**
  * SMS newest first for the web client's list, beside live mail (docs/web-client.md,
- * "SMS"), with the routing dispatch's record of each, as the list reads for mail. A
+ * "SMS"), with the outcome and state of each from `mail_list_items`, as for mail. A
  * place at a mail (`id` null) lies above every SMS of its time: a mail comes first where
  * the two share a time.
  */
@@ -242,41 +252,41 @@ export async function listSmsRows(
   },
 ) {
   requireRead(p);
-  const where: string[] = [];
+  const where = ["li.source_kind='sms'"];
   const values: (string | number)[] = [];
   const before = args.before ?? null;
   const after = before ? null : (args.after ?? null);
   for (const place of [before, after])
     if (place && (place.id === null ? false : !SMS_ID.test(place.id)))
       throw new MailReadError("invalid_page_token");
+  // The item of an SMS has its receive time, and its ID without `sms_`. The first
+  // bound lets the walk start in the index; the second places it among SMS of the same time.
+  const time = "COALESCE(li.received_at,'')";
   if (before)
     if (before.id === null) {
-      where.push("s.received_at <= ?");
+      where.push(`${time}<=?`);
       values.push(before.time);
     } else {
-      // The first bound lets the walk start in the index; the second places it among
-      // SMS of the same time.
-      where.push("s.received_at <= ? AND (s.received_at < ? OR s.sms_id < ?)");
-      values.push(before.time, before.time, before.id);
+      where.push(`${time}<=? AND (${time}<? OR li.external_id<?)`);
+      values.push(before.time, before.time, before.id.slice(4));
     }
   if (after)
     if (after.id === null) {
-      where.push("s.received_at > ?");
+      where.push(`${time}>?`);
       values.push(after.time);
     } else {
-      where.push("s.received_at >= ? AND (s.received_at > ? OR s.sms_id > ?)");
-      values.push(after.time, after.time, after.id);
+      where.push(`${time}>=? AND (${time}>? OR li.external_id>?)`);
+      values.push(after.time, after.time, after.id.slice(4));
     }
   where.push(...(args.where ?? []));
-  const order = after ? "ASC" : "DESC";
   const { results } = await db(env)
     .prepare(
       `SELECT s.sms_id, s.sender, s.line_number, substr(s.body, 1, ?) AS text, s.received_at,
-        ${ROUTING_COLUMNS}, ${listStateSql("s", "1")} AS list_state,
-        ${listNoteSql("s")} AS list_note
-      FROM sms_messages s ${ROUTING_JOINS}
-      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY s.received_at ${order}, s.sms_id ${order} LIMIT ?`,
+        li.outcome, li.outcome_by, li.outcome_rule, li.outcome_category, li.outcome_owner,
+        li.outcome_reason, li.spam, ${listedStateSql("li")} AS list_state, li.note AS list_note
+      FROM mail_list_items li CROSS JOIN sms_messages s ON s.raw_key=li.raw_key
+      WHERE ${where.join(" AND ")}
+      ORDER BY ${itemOrder(after ? "ASC" : "DESC")} LIMIT ?`,
     )
     .bind(SMS_READ_LIMITS.listText, ...values, args.limit)
     .all<SmsListSqlRow>();
@@ -286,7 +296,7 @@ export async function listSmsRows(
     line_number: row.line_number,
     text: row.text,
     received_at: row.received_at,
-    routing: routingRecord(row),
+    outcome: listedOutcome(row),
     state: row.list_state,
     note: row.list_note,
   }));

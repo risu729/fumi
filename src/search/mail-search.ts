@@ -7,6 +7,7 @@ import {
   NEWEST_FIRST,
   requireRead,
 } from "../mail/mail-rows.ts";
+import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { archiveFilterSql, parseSearchFilters, sentFilterSql } from "./query-parser.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import {
@@ -310,6 +311,7 @@ export async function searchMail(
   const expand = args.expand_copies ?? false;
   const binding = JSON.stringify([query, args.archive_source ?? null, labels, expand]);
   if (cursor && cursor.query !== binding) throw new MailReadError("page_query_mismatch");
+  if (parsed.items) await freshMailListItems(env);
   const snapshots =
     cursor ??
     (await env.MAIL_CATALOG.prepare(

@@ -1,4 +1,5 @@
 import { NonRetryableError } from "cloudflare:workflows";
+import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { parseContentSearch } from "./query-parser.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
@@ -591,6 +592,7 @@ export async function searchMailContent(
   if (!next) {
     const remaining = limit - sent.length;
     const before = position.phase === "archive" ? position.before : FIRST;
+    if (parsed.archive.items) await freshMailListItems(env);
     // The FTS rowid is the chunk ID (content_rowid='id', set by the insert trigger). Ordering
     // and bounding on it lets FTS5 return matches in descending order and stop at LIMIT,
     // instead of sorting every match; results and cursors are those of the chunk ID.

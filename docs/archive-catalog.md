@@ -79,14 +79,27 @@ It is derived data and never a source of truth:
 
 - **One computation.** `src/mail/mail-list-items.ts` computes the values in
   TypeScript from the tables that own them, with the functions every other
-  reader uses, such as `mailOutcome`. Never repeat such a rule as an SQL `CASE`.
+  reader uses, such as `listedValues` and `mailOutcome`. Never repeat such a
+  rule as an SQL `CASE`.
 - **Triggers mark, TypeScript computes.** A trigger on each of those tables sets
   an item's `projection_version` to 0 and raises its `revision` when a column
   the list depends on changes, whoever wrote. No writer has to remember the
   list. Computed values are written only while the revision is still the one
   they were read with.
-- **Who computes.** The scheduled pass brings up to 1,000 marked items up to
-  date, the newest first (`mail_list_items` in the log).
+- **Who computes.** Every reader calls `freshMailListItems` once before it reads
+  the table: up to 200 marked items, the newest first, so a change shows at the
+  next read. With none marked that is one indexed lookup. The scheduled pass
+  does the same for up to 1,000 (`mail_list_items` in the log). A failed write
+  is logged and never fails the read.
+- **Who reads.** The inbox list (`listLiveMail`, `listSmsRows`), its count of
+  mail being read, `state` of `search_sms`, and the `is:`, `outcome:` and
+  `is:spam` operators everywhere (`src/search/query-parser.ts` defines each
+  once, over an item). Search results, the Sent list and conversations show
+  imported mail too, so they read the other tables, with the same functions
+  (`listedValues`).
+- **Plans.** `test/mail-list-read.test.ts` fails when a filter of the list
+  sorts, scans or reads a table beside the items, other than the sign-in links
+  and, for `is:done`, the copies of each mail.
 - **A change of the computation** raises `LIST_PROJECTION_VERSION`, and the
   scheduled pass computes every item again. So does
   `UPDATE mail_list_items SET projection_version=0`.
