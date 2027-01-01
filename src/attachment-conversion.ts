@@ -22,6 +22,7 @@ import {
 } from "./attachment-conversion-backends.ts";
 import { isEncryptedPdf } from "./attachment-conversion-pdf-encryption.ts";
 import { unlockPdf } from "./attachment-conversion-pdf.ts";
+import { convertRfc822 } from "./attachment-conversion-rfc822.ts";
 import { archiveCandidate } from "./archive-key.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
@@ -169,7 +170,7 @@ export async function listSearchableAttachmentDerivatives(
 ) {
   return (
     await env.MAIL_CATALOG.prepare(
-      `SELECT part_index,manifest_key,source_sha256,result_key,result_sha256,result_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND state='complete' AND representation IN ('managed_document_text','managed_ocr_indexed_text','local_zip_text') AND ${sourceFence} ORDER BY part_index LIMIT 32`,
+      `SELECT part_index,manifest_key,source_sha256,result_key,result_sha256,result_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND state='complete' AND representation IN ('managed_document_text','managed_ocr_indexed_text','local_zip_text','local_rfc822_text') AND ${sourceFence} ORDER BY part_index LIMIT 32`,
     )
       .bind(rawKey)
       .all<{
@@ -547,26 +548,31 @@ async function processRow(
     submissionExpired = row.state === "submitted" && now - row.updated_at > 86400000;
     if (row.source_size > CONVERSION_LIMITS.sourceBytes) throw new ConversionBlocked("source_size");
     const zip = mime === "application/zip";
+    const rfc822 = mime === "message/rfc822";
     const pdf = mime === "application/pdf";
     const ocr = Boolean(ocrFormat(mime));
-    if (!zip && !ocr && !documentFormat(mime))
+    if (!zip && !rfc822 && !ocr && !documentFormat(mime))
       throw new ConversionBlocked(
         isNativeSearchTextMime(mime) ? "native_text_indexed" : "unsupported_format",
       );
     if (
       !pdf &&
+      !rfc822 &&
       (zip ? !cfg.zip : ocr ? !cfg.ocr || !env.ATTACHMENT_OCR : !cfg.documents || !env.AI)
     )
       throw new ConversionBlocked("backend_disabled");
-    // What the path can take, checked before reading: a ZIP is expanded locally, a PDF
-    // (also an encrypted one, once decrypted) goes to OCR, other formats to their provider.
+    // What the path can take, checked before reading: a ZIP or message/rfc822 is handled
+    // locally, a PDF (also an encrypted one, once decrypted) goes to OCR, other formats to
+    // their provider.
     const cap = zip
       ? CONVERSION_LIMITS.sourceBytes
-      : ocr
-        ? pdf
-          ? CONVERSION_LIMITS.ocrPdfBytes
-          : CONVERSION_LIMITS.ocrImageBytes
-        : CONVERSION_LIMITS.documentBytes;
+      : rfc822
+        ? CONVERSION_LIMITS.rfc822Bytes
+        : ocr
+          ? pdf
+            ? CONVERSION_LIMITS.ocrPdfBytes
+            : CONVERSION_LIMITS.ocrImageBytes
+          : CONVERSION_LIMITS.documentBytes;
     if (row.state !== "submitted" && row.source_size > cap)
       throw new ConversionBlocked("source_size");
     let output;
@@ -633,6 +639,8 @@ async function processRow(
       if (!output) {
         if (zip) {
           output = await convertZip(env.MAIL_ARCHIVE, bytes, lookupPasswords);
+        } else if (rfc822) {
+          output = await convertRfc822(bytes);
         } else {
           if (bytes.length > cap) throw new ConversionBlocked("source_size");
           if (ocr) await boundedRpc(() => verifyOcr(env.ATTACHMENT_OCR!));

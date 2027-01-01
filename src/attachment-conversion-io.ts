@@ -4,6 +4,8 @@ export const CONVERSION_LIMITS = {
   sourceBytes: 25 * 1024 * 1024,
   /** Workers AI Markdown conversion. */
   documentBytes: 10 * 1024 * 1024,
+  /** Local depth-1 message/rfc822 (.eml) parsing. */
+  rfc822Bytes: 10 * 1024 * 1024,
   /** AI Search's documented upload limits: a PDF with OCR, and other formats. */
   ocrPdfBytes: 10 * 1024 * 1024,
   ocrImageBytes: 4 * 1024 * 1024,

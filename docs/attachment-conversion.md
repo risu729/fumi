@@ -47,12 +47,13 @@ downloaded files share one MIME resolution and exclusion module
 (`application/msword` + `.docx`, `application/vnd.ms-excel` +
 `.xlsx`/`.xlsm`/`.xlsb`, `application/vnd.ms-powerpoint` + `.pptx`) resolve to
 their OOXML types, and generic types (`application/octet-stream` and similar)
-fall back to the filename extension. Plain-text and Markdown files
-(`text/plain`, `text/markdown`, `.txt`, `.md`, `.markdown`) are indexed natively
-as UTF-8 by lexical search ([`src/content-search.ts`](../src/content-search.ts))
-and skipped by `attachment_conversions` discovery, alongside non-document
-transport parts (`application/pkcs7-signature`, `application/x-pkcs7-signature`,
-and `application/tlsrpt+gzip`). Password lookup treats a downloaded file like an
+fall back to the filename extension (including `.eml` → `message/rfc822`).
+Plain-text and Markdown files (`text/plain`, `text/markdown`, `.txt`, `.md`,
+`.markdown`) are indexed natively as UTF-8 by lexical search
+([`src/content-search.ts`](../src/content-search.ts)) and skipped by
+`attachment_conversions` discovery, alongside non-document transport parts
+(`application/pkcs7-signature`, `application/x-pkcs7-signature`, and
+`application/tlsrpt+gzip`). Password lookup treats a downloaded file like an
 attachment of its mail.
 
 ## Supported paths
@@ -62,6 +63,7 @@ attachment of its mail.
 | DOCX, XLSX/XLSM/XLSB/XLS, ODT/ODS, CSV, HTML | Workers AI `AI.toMarkdown(original Blob)` with embedded image conversion disabled | `managed_document_text` |
 | PDF, PNG, JPEG, WebP | Dedicated AI Search instance with OCR enabled: upload original Blob, poll item, retrieve indexed chunks | `managed_ocr_indexed_text` |
 | ZIP, including AES and ZipCrypto | Local `@zip.js/zip.js` custom core at the version locked in `bun.lock`; verify authentication/CRC before saving members | `local_zip_text` or `local_zip_manifest` |
+| `message/rfc822` (`.eml`) | Local depth-1 `postal-mime` parse (never recursive; HTML-only bodies converted via `src/html-text.ts`), bounded by `CONVERSION_LIMITS` | `local_rfc822_text` |
 | Password-protected PDF | Fresh isolated LibPDF child; verify authentication, unencrypted save and reopen before storing; optional OCR on the decrypted derivative | `local_decrypted_pdf`, optionally `managed_ocr_indexed_text` |
 | Other or oversized input | Explicit fixed coverage reason | Blocked, never claimed indexed |
 
@@ -164,14 +166,17 @@ does not provision or preserve them across deployment. Verify native
 configuration, binding persistence and a protected synthetic acceptance before
 enabling real mail.
 
-Local PDF decryption additionally requires `pdf:true` and `PDF_LOADER`. The
-exact locked native `cf/config` API supplies `bindings.workerLoader()`; the
-build flag `FUMI_PDF_PARSER_ENABLED=1` includes that binding, absent by default.
-It points to no external resource. This opt-in is separate from the conversion
-policy. The pinned parser is bundled by `mise run build:attachment-parser`
-before type checks, tests and application builds. Its generated JavaScript is
-imported as **text**, never executed inside the archive isolate. Console calls
-are dropped from this child bundle, including library diagnostics.
+Local `message/rfc822` (`.eml`) extraction runs locally whenever `enabled:true`
+with no separate config flag or binding (preserving existing
+`ATTACHMENT_CONVERSION_CONFIG` and `policy_hash`). Local PDF decryption
+additionally requires `pdf:true` and `PDF_LOADER`. The exact locked native
+`cf/config` API supplies `bindings.workerLoader()`; the build flag
+`FUMI_PDF_PARSER_ENABLED=1` includes that binding, absent by default. It points
+to no external resource. This opt-in is separate from the conversion policy. The
+pinned parser is bundled by `mise run build:attachment-parser` before type
+checks, tests and application builds. Its generated JavaScript is imported as
+**text**, never executed inside the archive isolate. Console calls are dropped
+from this child bundle, including library diagnostics.
 
 ## Durability and bounds
 
@@ -184,8 +189,10 @@ part `pending` for the next run. Every source is bounded to 25 MiB, MIME
 extraction's attachment limit, and checked against its MIME part SHA-256 and
 size before local processing or external upload. Provider limits then apply per
 path: Workers AI document conversion 10 MiB, AI Search OCR of a PDF 10 MiB and
-of an image 4 MiB; a larger part is blocked as `source_size` from its recorded
-size, before it is read. Outputs are bounded to 100,000 characters and 256 KiB.
+of an image 4 MiB, and local `message/rfc822` parsing 10 MiB (with 1 MiB
+single-line and decoded inline-text bounds before `postal-mime` string
+allocation); a larger part is blocked as `source_size` from its recorded size,
+before it is read. Outputs are bounded to 100,000 characters and 256 KiB.
 Provider methods have a 30-second parent deadline, enough for a 10 MiB upload;
 timeout does not cancel an already accepted provider request. Unknown submission
 outcomes are retained as `unknown` and are not automatically submitted again.
@@ -211,15 +218,16 @@ collection attempt fails. Fixed diagnostics omit provider exception text.
 The ledger distinguishes `pending`, `running`, `submitted`, `complete`,
 `blocked` and `unknown`. Each result records source manifest, original
 key/hash/size/MIME, policy hash, representation, derivative key/hash/size and
-provider provenance. Local provenance names the zip.js or LibPDF version that
-ran, read from the locked package metadata at build time. Discovery, claims and
-writes are fenced by the current extraction (complete, with its original present
-and unchanged since extraction), exact part identity and lease token, so an
-attachment of a replaced original is neither processed nor billed. A crash after
-a paid call cannot cause automatic duplicate submission. R2 artifacts are
-content-addressed; D1 exposes them only after durable verification/commit. MIME
-invalidation removes conversion and search projections, preserving originals.
-Conversion emits no mail events, sends or historical notifications.
+provider provenance. Local provenance names the `zip.js`, `LibPDF`, or
+`postal-mime` version that ran, read from the locked package metadata at build
+time. Discovery, claims and writes are fenced by the current extraction
+(complete, with its original present and unchanged since extraction), exact part
+identity and lease token, so an attachment of a replaced original is neither
+processed nor billed. A crash after a paid call cannot cause automatic duplicate
+submission. R2 artifacts are content-addressed; D1 exposes them only after
+durable verification/commit. MIME invalidation removes conversion and search
+projections, preserving originals. Conversion emits no mail events, sends or
+historical notifications.
 
 ## Passwords and ZIP members
 
