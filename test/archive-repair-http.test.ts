@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { handleArchiveRepair } from "../src/archive-repair-http.ts";
+import { handleArchiveRepair } from "../src/http/archive-repair-http.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const repair = vi.hoisted(() => ({

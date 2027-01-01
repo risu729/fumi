@@ -6,7 +6,7 @@ import Copy from "lucide-react/icons/copy";
 import ExternalLink from "lucide-react/icons/external-link";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import { useLayoutEffect, useRef } from "react";
-import type { MailListRow } from "../src/web-context.ts";
+import type { MailListRow } from "../src/web/web-context.ts";
 import { ago, phase, span, useNow } from "./expiry.ts";
 import { useCopy } from "./mail-parts.tsx";
 import { SenderLogo } from "./sender-logo.tsx";

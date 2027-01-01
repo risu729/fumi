@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DraftRevision, SaveDraftResult, Written } from "../src/web-context.ts";
+import type { DraftRevision, SaveDraftResult, Written } from "../src/web/web-context.ts";
 import { draftKeeper, type Keeping } from "../web/draft-keeper.ts";
 import { lastTyped, typedAddresses, withLast } from "../web/typed-addresses.ts";
 

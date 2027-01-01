@@ -1,7 +1,7 @@
-import type { MailPrincipal } from "./shared/principal.ts";
-import type { Reservation } from "./extraction/reservation.ts";
-import type { MailBimi, MailOutcome, MailSmime } from "./shared/mail-facts.ts";
-import type { WebPush } from "./push/push-types.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
+import type { Reservation } from "../extraction/reservation.ts";
+import type { MailBimi, MailOutcome, MailSmime } from "../shared/mail-facts.ts";
+import type { WebPush } from "../push/push-types.ts";
 
 /**
  * A verification code as the web client shows it (docs/verification-codes.md#expiry):
@@ -546,7 +546,7 @@ export type ConversationResult =
   | { status: "ready"; rows: ConversationRow[]; truncated: boolean; now: number; timeZone: string }
   | { status: "not_allowed" | "not_found" | "unavailable" };
 
-/** Mail for the signed-in principal (src/web-mail.ts). */
+/** Mail for the signed-in principal (src/web/web-mail.ts). */
 export interface WebMail {
   /**
    * `query` narrows the list with the search's operators that select live items by
@@ -720,7 +720,7 @@ export type WaitingListResult =
   | { status: "ready"; rows: WaitingRow[]; more: boolean; now: number; timeZone: string }
   | { status: "not_allowed" | "unavailable" };
 
-/** Writing and sending mail for the signed-in principal (src/web-write.ts). */
+/** Writing and sending mail for the signed-in principal (src/web/web-write.ts). */
 export interface WebWrite {
   open(source: WriteSource): Promise<WriteOpening>;
   /** Keeps what is written as the draft's next revision: of revision 0, whose ID the browser

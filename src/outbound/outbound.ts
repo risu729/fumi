@@ -710,7 +710,7 @@ async function uploadAttachmentImpl(
   return stageAttachment(ctx, principal, bytes, await sha256Hex(bytes), filename, contentType);
 }
 
-/** The same for bytes that the web client was given as a file (src/web-write.ts). */
+/** The same for bytes that the web client was given as a file (src/web/web-write.ts). */
 async function uploadFileImpl(
   ctx: OutboundContext,
   principal: MailPrincipal,

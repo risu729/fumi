@@ -15,7 +15,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { ConversationResult } from "../../src/web-context.ts";
+import type { ConversationResult } from "../../src/web/web-context.ts";
 import { type Answer, answerIn, useAnswer } from "../answering.tsx";
 import { FileStrip } from "../files.tsx";
 import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";

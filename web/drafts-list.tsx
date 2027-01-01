@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
-import type { DraftRow } from "../src/web-context.ts";
+import type { DraftRow } from "../src/web/web-context.ts";
 import { setReadingOrder } from "./reading-order.ts";
 import { useReturnToRow } from "./row-focus.ts";
 import { Bar, WriteButton } from "./shell.tsx";

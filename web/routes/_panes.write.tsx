@@ -1,6 +1,6 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
-import type { WriteSource } from "../../src/web-context.ts";
+import type { WriteSource } from "../../src/web/web-context.ts";
 import { Writing } from "../composer.tsx";
 
 /** What the address asks to write: nothing for a new mail. */

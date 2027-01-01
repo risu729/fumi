@@ -1,24 +1,24 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
-import { apiOrigin, authenticate, HttpError } from "./shared/auth.ts";
-import { handleMailResource, handleMcp } from "./mcp.ts";
-import { readAttachmentConversion } from "./mail/mail-read.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
+import { apiOrigin, authenticate, HttpError } from "../shared/auth.ts";
+import { handleMailResource, handleMcp } from "../mcp/mcp.ts";
+import { readAttachmentConversion } from "../mail/mail-read.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
-import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./mail/attachment-download.ts";
-import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./outbound/attachment-upload.ts";
-import { handleSmsIngest, SMS_INGEST_PATH } from "./sms/sms-ingest.ts";
-import { offerStoredSms } from "./sms/sms-owner.ts";
-import type { MailPrincipal } from "./shared/principal.ts";
+import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "../mail/attachment-download.ts";
+import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "../outbound/attachment-upload.ts";
+import { handleSmsIngest, SMS_INGEST_PATH } from "../sms/sms-ingest.ts";
+import { offerStoredSms } from "../sms/sms-owner.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
 import {
   MAIL_LIVE_PATH,
   notifyMailLive,
   notifyMailLiveLater,
   openMailLive,
-} from "./mail/mail-live.ts";
-import { safeErrorSummary } from "./shared/error-summary.ts";
+} from "../mail/mail-live.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
 
 type App = { Bindings: Env };
 // Only a route that lists accessJwt can read c.var.principal: without it the route does
@@ -204,7 +204,7 @@ app.all(
   sameOrigin,
   accessJwt,
   async (c) => {
-    const { handleWeb } = await import("./web-app.ts");
+    const { handleWeb } = await import("../web/web-app.ts");
     return handleWeb(c.req.raw, c.env, c.var.principal);
   },
 );
@@ -216,6 +216,6 @@ export async function handleHttp(
   ctx?: Parameters<typeof app.fetch>[2],
 ): Promise<Response> {
   const response = await app.fetch(request, env, ctx);
-  // The web client sets its own cache and security headers (src/web-app.ts).
+  // The web client sets its own cache and security headers (src/web/web-app.ts).
   return apiPath(new URL(request.url).pathname) ? secured(response) : response;
 }

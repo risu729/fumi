@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bimiForMcp, readMailBimi } from "../src/security/bimi-view.ts";
 import { readMail } from "../src/mail/mail-read.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { webMail } from "../src/web-mail.ts";
+import { webMail } from "../src/web/web-mail.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 // Synthetic domains, holders and hashes only.

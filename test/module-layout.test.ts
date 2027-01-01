@@ -27,24 +27,15 @@ const ENTRY = "src/index.ts";
 
 /** Files that wait for their folder (#762). Only ever remove names. */
 const NOT_YET_MOVED = new Set([
-  "archive-repair-http.ts",
   "gmail-archive-store.ts",
   "gmail-takeout-import.ts",
   "gmail-takeout-mbox.ts",
   "gmail-takeout-workflow.ts",
-  "http.ts",
-  "list-order.ts",
-  "mail-download.ts",
-  "mail-handling.ts",
   "mail-observers.ts",
-  "mcp-schemas.ts",
-  "mcp.ts",
   "owner-ingress.ts",
   "plugin-offer.ts",
-  "processing-retry-http.ts",
   "pst-import-workflow.ts",
   "pst-import.ts",
-  "routing-admin-http.ts",
   "routing-auth.ts",
   "routing-config-store.ts",
   "routing-dispatch-config.ts",
@@ -53,7 +44,6 @@ const NOT_YET_MOVED = new Set([
   "routing-owner-manifest.ts",
   "routing-owner-repin.ts",
   "routing-policy-changes.ts",
-  "routing-policy-http.ts",
   "routing-policy.ts",
   "routing-rpc-owners.ts",
   "routing-rule-changes.ts",
@@ -62,10 +52,6 @@ const NOT_YET_MOVED = new Set([
   "routing-runtime.ts",
   "routing.ts",
   "sign-in-offer.ts",
-  "web-app.ts",
-  "web-context.ts",
-  "web-mail.ts",
-  "web-write.ts",
   "webhook-signature.ts",
 ]);
 

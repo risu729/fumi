@@ -21,9 +21,9 @@ import {
 import { MailReadError } from "../src/shared/mail-read-error.ts";
 import { indexMailContent } from "../src/search/content-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
+import type { MailListResult, MailSearchResult } from "../src/web/web-context.ts";
 import { mailOutcome } from "../src/mail/mail-outcome.ts";
-import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
+import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
 import { listReads } from "../web/search-query.ts";
 import { listFilterSql } from "../src/mail/mail-read.ts";

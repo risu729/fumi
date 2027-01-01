@@ -3,7 +3,7 @@
  * frame or an image cannot send these three headers together. A call that changes state
  * also names its origin (ADR 0008). Returns why the request is refused, if it is.
  *
- * Two places ask: src/web-app.ts, by the path as sent, and web/start.ts, for whatever
+ * Two places ask: src/web/web-app.ts, by the path as sent, and web/start.ts, for whatever
  * Start itself treats as a server function. Start decodes the path first, so
  * /%61pi/web/fn/ is a page path to the first and a server function to the second.
  */

@@ -1,12 +1,12 @@
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { isEmptyBody } from "./shared/bounded-io.ts";
-import { repairProcessing } from "./processing/processing-jobs.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { isEmptyBody } from "../shared/bounded-io.ts";
+import { repairProcessing } from "../processing/processing-jobs.ts";
 import {
   repairAttachmentConversions,
   type AttachmentConversionEnvironment,
-} from "./extraction/attachment-conversion.ts";
-import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
-import { repairContentSearch } from "./search/content-search.ts";
+} from "../extraction/attachment-conversion.ts";
+import { resolveAttachmentPasswords } from "../extraction/attachment-passwords.ts";
+import { repairContentSearch } from "../search/content-search.ts";
 
 export interface ArchiveRepairEnvironment extends AttachmentConversionEnvironment {
   MAIL_PROCESSING: Parameters<typeof repairProcessing>[1];

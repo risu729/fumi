@@ -5,7 +5,7 @@ import { requestContext } from "./request-context.ts";
 import { routeTree } from "./routeTree.gen";
 import { parseSearch, stringifySearch } from "./search-params.ts";
 
-// The nonce of this response's Content Security Policy (src/web-app.ts). React puts it
+// The nonce of this response's Content Security Policy (src/web/web-app.ts). React puts it
 // on every script tag it writes; the browser has no use for it.
 const responseNonce = createIsomorphicFn()
   .server((): string | undefined => requestContext().nonce)

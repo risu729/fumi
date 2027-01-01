@@ -27,7 +27,7 @@ export default defineConfig({
     // Worker that declares no hostname here, unless this is false.
     workersDev: false,
     // The web client's files (ADR 0013). The Worker runs first for every path, so a file
-    // is served only after the Access JWT check in src/http.ts.
+    // is served only after the Access JWT check in src/http/http.ts.
     assets: { runWorkerFirst: true },
     exports: {
       // The open mail lists' WebSockets (ADR 0026). It stores nothing but its alarm.

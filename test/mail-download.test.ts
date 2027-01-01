@@ -6,7 +6,7 @@ import {
   downloadName,
   downloadRequestRefusal,
   MAIL_ATTACHMENT_ROUTE,
-} from "../src/mail-download.ts";
+} from "../src/web/mail-download.ts";
 
 // Invisible characters are written by code point: in the source they would hide.
 const RLO = String.fromCodePoint(0x202e);

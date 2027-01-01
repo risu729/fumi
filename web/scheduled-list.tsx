@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import Clock from "lucide-react/icons/clock";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import { useEffect } from "react";
-import type { WaitingRow } from "../src/web-context.ts";
+import type { WaitingRow } from "../src/web/web-context.ts";
 import { SentBar } from "./drafts-list.tsx";
 import { Glyph } from "./mail-parts.tsx";
 import { useOwnZone } from "./own-zone.ts";

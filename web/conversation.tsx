@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import Send from "lucide-react/icons/send";
 import { use, useDeferredValue, useId, useState } from "react";
-import type { ConversationResult, ConversationRow } from "../src/web-context.ts";
+import type { ConversationResult, ConversationRow } from "../src/web/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
 

@@ -6,7 +6,7 @@ import Check from "lucide-react/icons/check";
 import Paperclip from "lucide-react/icons/paperclip";
 import RotateCcw from "lucide-react/icons/rotate-ccw";
 import ShieldAlert from "lucide-react/icons/shield-alert";
-import type { ListStateChange, MailListRow, MailSearchRow } from "../src/web-context.ts";
+import type { ListStateChange, MailListRow, MailSearchRow } from "../src/web/web-context.ts";
 import type { MailOutcome } from "../src/shared/mail-facts.ts";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { changeMailState, problemOf } from "./mail-state.tsx";

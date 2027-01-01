@@ -267,7 +267,7 @@ export interface WaitingSend {
   mail: NormalizedMail | null;
 }
 
-/** The ID of a draft that was made of a send to send it again (src/web-write.ts): this, then
+/** The ID of a draft that was made of a send to send it again (src/web/web-write.ts): this, then
  * hexadecimal digits. */
 export const againDraft = (operation: string) => `draft_again_${operation}_`;
 

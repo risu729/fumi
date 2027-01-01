@@ -1,4 +1,4 @@
-import type { WriteRefusal } from "../src/web-context.ts";
+import type { WriteRefusal } from "../src/web/web-context.ts";
 
 /** What fumi's refusal means, and the field it is about. */
 export function refusalOf(why: WriteRefusal): { text: string; field?: "from" } {

@@ -11,7 +11,7 @@ import Ellipsis from "lucide-react/icons/ellipsis";
 import Reply from "lucide-react/icons/reply";
 import RotateCcw from "lucide-react/icons/rotate-ccw";
 import { type ComponentType, type ReactNode, useEffect, useState } from "react";
-import type { WebMailState } from "../src/web-context.ts";
+import type { WebMailState } from "../src/web/web-context.ts";
 import { changeMailState, problemOf } from "./mail-state.tsx";
 import { hush, say } from "./notice.tsx";
 import { isListed, nextTo, type Stop, useAround } from "./reading-order.ts";

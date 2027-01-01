@@ -17,7 +17,7 @@ import type {
   WriteSource,
   Written,
   WrittenFile,
-} from "../src/web-context.ts";
+} from "../src/web/web-context.ts";
 import { AddressField, Field, FIELD_TEXT } from "./address-field.tsx";
 import { draftKeeper, type Keeping, newDraft } from "./draft-keeper.ts";
 import { say } from "./notice.tsx";

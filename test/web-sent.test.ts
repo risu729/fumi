@@ -4,8 +4,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendMail, type MailInput, type OutboundContext } from "../src/outbound/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { indexSentBodies } from "../src/search/sent-body-search.ts";
-import type { SentListResult, SentPageResult } from "../src/web-context.ts";
-import { WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
+import type { SentListResult, SentPageResult } from "../src/web/web-context.ts";
+import { WEB_MAIL_LIMITS, webMail } from "../src/web/web-mail.ts";
 
 const now = Date.parse("2026-12-11T07:00:00.000Z");
 const sender: MailPrincipal = {

@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { MailListResult, MailListRow, MailStateAsk } from "../src/web-context.ts";
+import type { MailListResult, MailListRow, MailStateAsk } from "../src/web/web-context.ts";
 import { requestContext } from "./request-context.ts";
 
 type Ready = Extract<MailListResult, { status: "ready" }>;
@@ -15,7 +15,7 @@ export type ListAnswer =
  * SMS still to do (docs/mail-state.md).
  */
 export const getMailList = createServerFn({ method: "GET" })
-  // The Worker checks the position (src/web-mail.ts); this only keeps the types honest.
+  // The Worker checks the position (src/web/web-mail.ts); this only keeps the types honest.
   .validator(
     (input: {
       page: string | null;
@@ -49,7 +49,7 @@ export const getMailList = createServerFn({ method: "GET" })
  * at most one page of them.
  */
 export const getToDo = createServerFn({ method: "GET" })
-  // The Worker checks the position (src/web-mail.ts); this only keeps the types honest.
+  // The Worker checks the position (src/web/web-mail.ts); this only keeps the types honest.
   .validator((input: { page: string | null; newer?: boolean }) => ({
     page: typeof input?.page === "string" ? input.page : null,
     newer: input?.newer === true,
@@ -83,7 +83,7 @@ export const getMailFiles = createServerFn({ method: "GET" })
 
 /** One page of what `query` finds; `page` is the `older` value of the page before. */
 export const searchMail = createServerFn({ method: "GET" })
-  // The Worker checks both (src/web-mail.ts); this only keeps their types honest.
+  // The Worker checks both (src/web/web-mail.ts); this only keeps their types honest.
   .validator((input: { query: string; page: string | null }) => ({
     query: typeof input?.query === "string" ? input.query : "",
     page: typeof input?.page === "string" ? input.page : null,
@@ -100,13 +100,13 @@ export const getCorrespondents = createServerFn({ method: "GET" })
 
 /** The sender and handling details of one mail or SMS, read when a tap opens them. */
 export const getMailDetails = createServerFn({ method: "GET" })
-  // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
+  // The Worker checks the ID (src/web/web-mail.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.details(data.id));
 
 /** One page of sent mail, newest first; `page` is the `older` value of the page before. */
 export const getSentList = createServerFn({ method: "GET" })
-  // The Worker checks the position (src/web-mail.ts); this only keeps its type honest.
+  // The Worker checks the position (src/web/web-mail.ts); this only keeps its type honest.
   .validator((input: { page: string | null }) => ({
     page: typeof input?.page === "string" ? input.page : null,
   }))
@@ -114,13 +114,13 @@ export const getSentList = createServerFn({ method: "GET" })
 
 /** One mail sent through fumi; `id` is the `sent_<id>` of the page's address. */
 export const getSentMail = createServerFn({ method: "GET" })
-  // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
+  // The Worker checks the ID (src/web/web-mail.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.readSent(data.id));
 
 /** The conversation of a `mail_<id>` or a `sent_<id>`: what it answers and what answers it. */
 export const getConversation = createServerFn({ method: "GET" })
-  // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
+  // The Worker checks the ID (src/web/web-mail.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.conversation(data.id));
 

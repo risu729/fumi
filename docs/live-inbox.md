@@ -9,7 +9,7 @@ decision.
 ## How it works
 
 1. **A page connects.** While it is on screen and reaches the newest mail, the
-   list opens a WebSocket to `/api/web/live` (`web/live.ts`). `src/http.ts`
+   list opens a WebSocket to `/api/web/live` (`web/live.ts`). `src/http/http.ts`
    checks the origin and the Access JWT as for every request, and `openMailLive`
    (`src/mail/mail-live.ts`) also requires the `Origin` header and `mail:read`.
    It hands the connection to the Durable Object `MailLive`, one object for all
@@ -141,10 +141,10 @@ on Workers Paid. Cost does not decide between the options for one owner.
 #### Access and origin
 
 - A same-origin WebSocket or `EventSource` request carries the Access cookie, so
-  [`src/http.ts`](../src/http.ts) can check the JWT and the origin before it
-  hands the connection on, as for any request. A WebSocket route must also
-  require the `Origin` header: browsers do not apply the same-origin policy to
-  WebSockets, and today a request without the header passes. A same-origin
+  [`src/http/http.ts`](../src/http/http.ts) can check the JWT and the origin
+  before it hands the connection on, as for any request. A WebSocket route must
+  also require the `Origin` header: browsers do not apply the same-origin policy
+  to WebSockets, and today a request without the header passes. A same-origin
   `EventSource` request sends no `Origin`, so its route cannot require one.
 - Access is asked only when a connection opens. The server must therefore close
   it when the JWT expires. Otherwise a page keeps receiving notices after the

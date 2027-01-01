@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import RouteIcon from "lucide-react/icons/route";
-import type { SmsPage } from "../../src/web-context.ts";
+import type { SmsPage } from "../../src/web/web-context.ts";
 import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { StateBox } from "../mail-state.tsx";

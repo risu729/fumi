@@ -5,7 +5,7 @@ import { start } from "./vite.config.ts";
 
 export default defineConfig({
   plugins: [
-    // src/http.ts imports the web client, which needs Start's virtual modules.
+    // src/http/http.ts imports the web client, which needs Start's virtual modules.
     start(),
     react(),
     cloudflareTest({

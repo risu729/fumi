@@ -2,13 +2,13 @@
 // "Handling"): the evidence `explain_routing` reads, put in the page's terms. Read only
 // under `mail:routing`, because it shows the private rule expressions.
 import * as v from "valibot";
-import { MailReadError } from "./shared/mail-read-error.ts";
-import type { MailReadEnvironment } from "./shared/mail-record.ts";
-import { sha256Hex } from "./shared/model-request.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
-import { outcomeName } from "./routing.ts";
-import { routingEvidence } from "./routing-rules.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import type { MailReadEnvironment } from "../shared/mail-record.ts";
+import { sha256Hex } from "../shared/model-request.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { loadRoutingPolicy, routingPolicyConfigSchema } from "../routing-policy.ts";
+import { outcomeName } from "../routing.ts";
+import { routingEvidence } from "../routing-rules.ts";
 import type { MailHandling, MailHandlingLane } from "./web-context.ts";
 
 /** The classifier policy now in force: its SHA-256 and model, or null when unreadable. */

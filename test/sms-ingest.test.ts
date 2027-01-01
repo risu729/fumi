@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { handleHttp } from "../src/http.ts";
+import { handleHttp } from "../src/http/http.ts";
 import {
   handleSmsIngest,
   reconcileSms,

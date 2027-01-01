@@ -1,25 +1,25 @@
-// The web client (ADR 0013). src/http.ts has verified the request's origin and Access
+// The web client (ADR 0013). src/http/http.ts has verified the request's origin and Access
 // JWT before it imports this module, so the email, queue, cron and Workflow handlers
 // never load the UI code.
 import start from "@tanstack/react-start/server-entry";
-import { HttpError } from "./shared/auth.ts";
+import { HttpError } from "../shared/auth.ts";
 import {
   type RemoteImages,
   SHOWN_IMAGE,
   cleanMailHtml,
   mailDocumentHeaders,
   textDocument,
-} from "./mail/mail-html.ts";
-import { mayLoadRemoteImages } from "./mail/remote-image-gate.ts";
+} from "../mail/mail-html.ts";
+import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
 import {
   inlineImageResponse,
   MAIL_IMAGE_ROUTE,
   MAIL_INLINE_ROUTE,
   remoteImageResponse,
   storedImageResponse,
-} from "./mail/mail-image.ts";
-import { receiptImage, recordRefusal, refusedImages } from "./processing/mail-image-prefetch.ts";
-import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./security/bimi-view.ts";
+} from "../mail/mail-image.ts";
+import { receiptImage, recordRefusal, refusedImages } from "../processing/mail-image-prefetch.ts";
+import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "../security/bimi-view.ts";
 import {
   attachmentResponse,
   downloadName,
@@ -29,21 +29,21 @@ import {
   pdfRequestRefusal,
   pdfResponse,
 } from "./mail-download.ts";
-import { imageMap, imageMapKey, keepImageMap } from "./mail/mail-image-map.ts";
+import { imageMap, imageMapKey, keepImageMap } from "../mail/mail-image-map.ts";
 import {
   readMailDownload,
   readMailHtml,
   readMailHtmlKey,
   readMailInline,
   readMailPdf,
-} from "./mail/mail-read.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { scriptCallRefusal } from "../web/script-call.ts";
-import type { MailLiveEnvironment } from "./mail/mail-live.ts";
-import type { MailReadEnvironment } from "./shared/mail-record.ts";
+} from "../mail/mail-read.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { scriptCallRefusal } from "../../web/script-call.ts";
+import type { MailLiveEnvironment } from "../mail/mail-live.ts";
+import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";
-import { webPush, type WebPushEnvironment } from "./push/web-push.ts";
+import { webPush, type WebPushEnvironment } from "../push/web-push.ts";
 import { webWrite, type WebWriteEnvironment } from "./web-write.ts";
 
 export const SERVER_FUNCTION_PREFIX = "/api/web/fn/";

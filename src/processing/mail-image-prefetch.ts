@@ -2,7 +2,7 @@
 // 2-4), so opening the mail asks no sender. Two Workflow steps use this: `plan` cleans
 // the mail and lists the image keys still to fetch, and `fetch` fetches one batch of them.
 // Each image gets one D1 row in `mail_remote_images`, so a retried step skips what it did,
-// and the image route (src/web-app.ts) serves the stored bytes or, when the fetch at
+// and the image route (src/web/web-app.ts) serves the stored bytes or, when the fetch at
 // receipt failed, does not ask the sender at opening either. An image whose sender
 // refused fumi (403) may be loaded by the frame itself (`refusedImages`).
 //
