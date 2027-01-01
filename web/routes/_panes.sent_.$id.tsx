@@ -4,7 +4,7 @@ import Paperclip from "lucide-react/icons/paperclip";
 import ReplyAll from "lucide-react/icons/reply-all";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import { useState } from "react";
-import type { SentPage } from "../../src/web-context.ts";
+import type { SentPage } from "../../src/web/web-context.ts";
 import { type Answer, answerIn, useAnswer } from "../answering.tsx";
 import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";
 import { Glyph } from "../mail-parts.tsx";

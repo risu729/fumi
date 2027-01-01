@@ -16,7 +16,7 @@ import ShieldAlert from "lucide-react/icons/shield-alert";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import Signature from "lucide-react/icons/signature";
 import { useRef, useState } from "react";
-import type { MailAuth, MailDetailsResult, MailSender } from "../src/web-context.ts";
+import type { MailAuth, MailDetailsResult, MailSender } from "../src/web/web-context.ts";
 import type { MailBimi, MailSmime } from "../src/shared/mail-facts.ts";
 import { HandlingRows, ROWS, Row } from "./mail-handling.tsx";
 import { getMailDetails } from "./mail.ts";

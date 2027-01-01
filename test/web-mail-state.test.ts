@@ -3,8 +3,8 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setMailStates } from "../src/mail/mail-state.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import type { MailListResult, MailPageResult, SmsPageResult } from "../src/web-context.ts";
-import { splitSearch, webMail } from "../src/web-mail.ts";
+import type { MailListResult, MailPageResult, SmsPageResult } from "../src/web/web-context.ts";
+import { splitSearch, webMail } from "../src/web/web-mail.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
 
 // The web client's To do list, row marks and Done/Keep/Reopen buttons

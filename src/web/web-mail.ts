@@ -1,13 +1,13 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
-import { searchMailContent } from "./search/content-search.ts";
-import { readCorrespondents } from "./mail/mail-correspondents.ts";
-import { readRuleLabels } from "./routing-dispatch-config.ts";
-import { labelled, mailOutcome } from "./mail/mail-outcome.ts";
+import { searchMailContent } from "../search/content-search.ts";
+import { readCorrespondents } from "../mail/mail-correspondents.ts";
+import { readRuleLabels } from "../routing-dispatch-config.ts";
+import { labelled, mailOutcome } from "../mail/mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
-import { partsShownInFrame } from "./mail/mail-html.ts";
-import { mayLoadRemoteImages } from "./mail/remote-image-gate.ts";
+import { partsShownInFrame } from "../mail/mail-html.ts";
+import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
 import { readHandling, readMailHandling } from "./mail-handling.ts";
 import {
   countProcessingLiveMail,
@@ -19,24 +19,24 @@ import {
   readMailRows,
   readMailSender,
   searchMail,
-} from "./mail/mail-read.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
-import { type MailReadEnvironment, SENT_ID } from "./shared/mail-record.ts";
-import { htmlToText } from "./extraction/html-text.ts";
+} from "../mail/mail-read.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import { type MailReadEnvironment, SENT_ID } from "../shared/mail-record.ts";
+import { htmlToText } from "../extraction/html-text.ts";
 import {
   readMailConversation,
   readSentConversation,
   sentSummaries,
-} from "./mail/mail-conversation.ts";
-import { previewText } from "./processing/mail-preview.ts";
-import { type NormalizedMail, sentMessageId, sentRecord } from "./outbound/outbound.ts";
-import { OutboundError } from "./outbound/outbound-error.ts";
-import { newerSend, waitingSend } from "./outbound/outbound-schedule.ts";
-import { whyHeld } from "./push/send-push.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import type { Reservation } from "./extraction/reservation.ts";
+} from "../mail/mail-conversation.ts";
+import { previewText } from "../processing/mail-preview.ts";
+import { type NormalizedMail, sentMessageId, sentRecord } from "../outbound/outbound.ts";
+import { OutboundError } from "../outbound/outbound-error.ts";
+import { newerSend, waitingSend } from "../outbound/outbound-schedule.ts";
+import { whyHeld } from "../push/send-push.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import type { Reservation } from "../extraction/reservation.ts";
 import { newestFirst } from "./list-order.ts";
-import { listSmsRows, readSms } from "./sms/sms-read.ts";
+import { listSmsRows, readSms } from "../sms/sms-read.ts";
 import {
   MAIL_STATE_LIMITS,
   type MailState,
@@ -47,10 +47,10 @@ import {
   setMailStates,
   stateStart,
   type SetResult,
-} from "./mail/mail-state.ts";
-import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail/mail-live.ts";
-import { extractVerificationCode } from "./extraction/verification-code.ts";
-import { codeExpiresAt, codeView, type CodeView } from "./extraction/code-expiry.ts";
+} from "../mail/mail-state.ts";
+import { notifyMailLiveLater, type MailLiveEnvironment } from "../mail/mail-live.ts";
+import { extractVerificationCode } from "../extraction/verification-code.ts";
+import { codeExpiresAt, codeView, type CodeView } from "../extraction/code-expiry.ts";
 import type {
   MailStateAsk,
   SetMailStateResult,

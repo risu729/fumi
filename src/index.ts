@@ -3,7 +3,7 @@ import { MAX_RAW_BYTES, CAPTURE_TIMEOUT_MS } from "./catalog/limits.ts";
 import { BoundedReadError, readStreamBytes } from "./shared/bounded-io.ts";
 import { reconcileArchive } from "./catalog/reconcile.ts";
 import { repairProcessing, requestProcessing } from "./processing/processing-jobs.ts";
-import { handleHttp } from "./http.ts";
+import { handleHttp } from "./http/http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
 import { dispatchScheduledSends } from "./outbound/outbound-schedule.ts";
 import { pushFailedSends } from "./push/send-push.ts";

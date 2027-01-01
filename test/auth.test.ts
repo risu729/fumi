@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { authenticate, resolveGrant, type AuthEnvironment } from "../src/shared/auth.ts";
 import { MAIL_SCOPES } from "../src/shared/principal.ts";
-import { handleHttp } from "../src/http.ts";
+import { handleHttp } from "../src/http/http.ts";
 import { env } from "cloudflare:workers";
 
 const settings: AuthEnvironment = {

@@ -7,7 +7,7 @@ import ChevronRight from "lucide-react/icons/chevron-right";
 import Download from "lucide-react/icons/download";
 import X from "lucide-react/icons/x";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import type { MailPage } from "../src/web-context.ts";
+import type { MailPage } from "../src/web/web-context.ts";
 import { getMailFiles } from "./mail.ts";
 import { PDF_PAGES, PdfPage, usePdf } from "./pdf-view.tsx";
 import { useShortcuts } from "./shortcuts.ts";

@@ -3,14 +3,14 @@
 // says decides who gets an answer without the owner: its addresses only fill the fields.
 import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
-import { htmlToText } from "./extraction/html-text.ts";
-import { mailAddress } from "./shared/mail-address.ts";
-import { readMailSender, resolveMailRawKey } from "./mail/mail-read.ts";
-import { inboundMessageId, type MailReadEnvironment, SENT_ID } from "./shared/mail-record.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
-import type { MailLiveEnvironment } from "./mail/mail-live.ts";
-import { forwardSubject, replySubject } from "./outbound/outbound-compose.ts";
-import { controlFree, truncateBytes } from "./shared/plain-text.ts";
+import { htmlToText } from "../extraction/html-text.ts";
+import { mailAddress } from "../shared/mail-address.ts";
+import { readMailSender, resolveMailRawKey } from "../mail/mail-read.ts";
+import { inboundMessageId, type MailReadEnvironment, SENT_ID } from "../shared/mail-record.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import type { MailLiveEnvironment } from "../mail/mail-live.ts";
+import { forwardSubject, replySubject } from "../outbound/outbound-compose.ts";
+import { controlFree, truncateBytes } from "../shared/plain-text.ts";
 import {
   cancelScheduledSend,
   dispatchUndoable,
@@ -22,7 +22,7 @@ import {
   newerSend,
   waitingSend,
   waitingSends,
-} from "./outbound/outbound-schedule.ts";
+} from "../outbound/outbound-schedule.ts";
 import {
   createDraftAs,
   deleteDraft,
@@ -39,10 +39,10 @@ import {
   type OutboundContext,
   updateDraft,
   uploadFile,
-} from "./outbound/outbound.ts";
-import { OutboundError } from "./outbound/outbound-error.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { whyHeld } from "./push/send-push.ts";
+} from "../outbound/outbound.ts";
+import { OutboundError } from "../outbound/outbound-error.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { whyHeld } from "../push/send-push.ts";
 import type {
   DraftRevision,
   DraftRow,

@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleProcessingRetry } from "../src/processing-retry-http.ts";
-import { handleHttp } from "../src/http.ts";
+import { handleProcessingRetry } from "../src/http/processing-retry-http.ts";
+import { handleHttp } from "../src/http/http.ts";
 import {
   completeProcessing,
   processingInstanceId,

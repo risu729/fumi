@@ -10,8 +10,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { newestFirst } from "../src/list-order.ts";
-import type { MailListRow, MailSearchInvalid } from "../src/web-context.ts";
+import { newestFirst } from "../src/web/list-order.ts";
+import type { MailListRow, MailSearchInvalid } from "../src/web/web-context.ts";
 import type { Kind } from "./filters.tsx";
 import { here } from "./list-address.ts";
 import { type Live, followChanges } from "./live.ts";

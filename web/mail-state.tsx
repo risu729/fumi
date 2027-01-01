@@ -1,7 +1,7 @@
 import Bookmark from "lucide-react/icons/bookmark";
 import CircleCheck from "lucide-react/icons/circle-check";
 import ListTodo from "lucide-react/icons/list-todo";
-import type { WebMailState } from "../src/web-context.ts";
+import type { WebMailState } from "../src/web/web-context.ts";
 import { setMailState } from "./mail.ts";
 import { tellStates } from "./state-news.ts";
 import { receivedTime } from "./time.ts";

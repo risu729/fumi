@@ -3,7 +3,7 @@ import Check from "lucide-react/icons/check";
 import CircleQuestionMark from "lucide-react/icons/circle-question-mark";
 import Clock from "lucide-react/icons/clock";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
-import type { SentDelivery } from "../src/web-context.ts";
+import type { SentDelivery } from "../src/web/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 
 /** Where a send through fumi stands, as the icon that stands for its word. */

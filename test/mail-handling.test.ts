@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { readMailHandling } from "../src/mail-handling.ts";
+import { readMailHandling } from "../src/web/mail-handling.ts";
 import { sha256Hex } from "../src/shared/model-request.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { webMail } from "../src/web-mail.ts";
+import { webMail } from "../src/web/web-mail.ts";
 import {
   classifierAnswer,
   offerState,

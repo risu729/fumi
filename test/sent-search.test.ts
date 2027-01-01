@@ -10,7 +10,7 @@ import {
   type MailInput,
   type OutboundContext,
 } from "../src/outbound/outbound.ts";
-import { dispatchMailTool } from "../src/mcp.ts";
+import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const base = "https://mail.example.invalid";

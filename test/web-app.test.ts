@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { handleHttp } from "../src/http.ts";
+import { handleHttp } from "../src/http/http.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail/mail-image.ts";
 import { clearImageMaps } from "../src/mail/mail-image-map.ts";
@@ -19,7 +19,7 @@ import {
 } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
 import { suggestionsFor } from "../web/suggestions.ts";
-import { newestFirst } from "../src/list-order.ts";
+import { newestFirst } from "../src/web/list-order.ts";
 import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 // Whether a mail may load its remote images by itself; the spam boolean that decides it
@@ -1924,7 +1924,7 @@ describe("web client", () => {
 
   it("holds a server function to the same headers under an encoded path", async () => {
     // Start decodes the path before it looks for a server function, so these spellings
-    // are page paths to src/http.ts and src/web-app.ts and a server function to Start.
+    // are page paths to src/http/http.ts and src/web/web-app.ts and a server function to Start.
     const id = getSession.url.slice("/api/web/fn/".length);
     const spellings = [`/%61pi/web/fn/${id}`, `/a%70i/web/fn/${id}`, `/%61%70%69/web/fn/${id}`];
     const notScriptCalls: Record<string, string>[] = [

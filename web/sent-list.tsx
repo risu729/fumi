@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import { useEffect } from "react";
-import type { SentListRow } from "../src/web-context.ts";
+import type { SentListRow } from "../src/web/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import type { getSentList } from "./mail.ts";
 import { setOpenings } from "./opening.ts";

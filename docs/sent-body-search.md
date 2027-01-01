@@ -38,7 +38,7 @@ archive-only and was retired on 2026-12-31 at 21:08 UTC in
   `src/search/sent-body-search.ts` (indexing stage, sent statement, coverage),
   `searchMailContent` in `src/search/content-search.ts` (phases and tokens),
   chunking shared in `src/search/search-text.ts`, and the `/text` download in
-  `handleMailResource` (`src/mcp.ts`) and `getSentText`
+  `handleMailResource` (`src/mcp/mcp.ts`) and `getSentText`
   (`src/outbound/outbound.ts`).
 
 ## What existed before
@@ -87,7 +87,7 @@ design.
 - `/api/mail/sent_<id>/body` answers `{"input": …}` as JSON: the composed
   message, including Bcc, with attachment object keys removed and
   `reply_message_id` rewritten to a `mail_` ID (or `null`) by `publicResult` in
-  `src/mcp.ts` for an archived parent. A
+  `src/mcp/mcp.ts` for an archived parent. A
   [sent parent](agent-mail.md#following-up-on-sent-mail) retains its `sent_`
   ID. It has no state, draft or `forward_message_id`, its bytes are
   not `input.json`, and they can change with the catalog. Any other download of
@@ -539,8 +539,8 @@ Estimates, except where [measurements](#measurements) give a number.
   body is indexed as written.
 - **Downloads.** `/text` is served with `Content-Disposition: attachment`,
   `nosniff` and the sandbox CSP, as `/body` is. `/body` sets
-  `Cache-Control: private, no-store`, and `secured()` in `src/http.ts` replaces
-  it with `no-store` on every `/api/mail/` response.
+  `Cache-Control: private, no-store`, and `secured()` in `src/http/http.ts`
+  replaces it with `no-store` on every `/api/mail/` response.
 
 ## Deletion and retention
 

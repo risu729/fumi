@@ -1,16 +1,16 @@
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
-import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound/outbound.ts";
+import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "../outbound/outbound.ts";
 import {
   routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,
   senderNoteFields,
-} from "./routing-policy.ts";
-import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
-import { routingOutcomeInputSchema, routingRuleSchema } from "./routing.ts";
+} from "../routing-policy.ts";
+import { ROUTING_USAGE_LIMITS } from "../routing-rules.ts";
+import { routingOutcomeInputSchema, routingRuleSchema } from "../routing.ts";
 
-import { LINE_NUMBER } from "./sms/sms-ingest.ts";
-import { setMailStateSchema } from "./mail/mail-state.ts";
+import { LINE_NUMBER } from "../sms/sms-ingest.ts";
+import { setMailStateSchema } from "../mail/mail-state.ts";
 
 /** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names,
  * and its expiry as `expires_at`, as the tools name times. JSON Schema cannot say "a

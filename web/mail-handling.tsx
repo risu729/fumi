@@ -5,7 +5,7 @@ import Route from "lucide-react/icons/route";
 import Sparkles from "lucide-react/icons/sparkles";
 import UserCheck from "lucide-react/icons/user-check";
 import type { ReactNode } from "react";
-import type { MailHandling, MailHandlingLane } from "../src/web-context.ts";
+import type { MailHandling, MailHandlingLane } from "../src/web/web-context.ts";
 import {
   classifierAnswer,
   offerState,

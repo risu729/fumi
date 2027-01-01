@@ -4,7 +4,7 @@ import ExternalLink from "lucide-react/icons/external-link";
 import LinkIcon from "lucide-react/icons/link";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
-import type { MailPage } from "../src/web-context.ts";
+import type { MailPage } from "../src/web/web-context.ts";
 import { ago, phase, span, useNow } from "./expiry.ts";
 import { useCopy } from "./mail-parts.tsx";
 

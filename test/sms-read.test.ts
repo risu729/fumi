@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, describe, expect, it } from "vitest";
 import { resolveGrant } from "../src/shared/auth.ts";
-import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp.ts";
+import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp/mcp.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { insertOutcome, insertSms } from "./synthetic-live-mail.ts";

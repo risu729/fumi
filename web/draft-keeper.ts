@@ -1,4 +1,9 @@
-import type { DraftRevision, SaveDraftResult, WriteRefusal, Written } from "../src/web-context.ts";
+import type {
+  DraftRevision,
+  SaveDraftResult,
+  WriteRefusal,
+  Written,
+} from "../src/web/web-context.ts";
 
 /** How long after the last change a draft is saved. */
 const SETTLE_MS = 1500;

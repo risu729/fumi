@@ -7,11 +7,11 @@ import {
   readSentConversation,
 } from "../src/mail/mail-conversation.ts";
 import { buildMailReplyLinks } from "../src/mail/mail-reply-links.ts";
-import { dispatchMailTool } from "../src/mcp.ts";
+import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { sendMail, type OutboundContext } from "../src/outbound/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import type { ConversationResult } from "../src/web-context.ts";
-import { webMail } from "../src/web-mail.ts";
+import type { ConversationResult } from "../src/web/web-context.ts";
+import { webMail } from "../src/web/web-mail.ts";
 
 // Synthetic mail and Message-IDs only.
 const owner: MailPrincipal = {

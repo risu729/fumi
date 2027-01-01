@@ -1,5 +1,5 @@
 // Setting the state of the rows chosen on a list (docs/web-client.md, "Choosing several").
-import type { MailStateAsk, SetMailStateResult } from "../src/web-context.ts";
+import type { MailStateAsk, SetMailStateResult } from "../src/web/web-context.ts";
 import { setMailStates } from "./mail.ts";
 import { say } from "./notice.tsx";
 import { tellStates } from "./state-news.ts";

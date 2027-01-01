@@ -29,7 +29,7 @@ parts: its look, the two-line rows, To do as the home screen and the
 
 ## Requests
 
-`src/http.ts` decides by path. `/mcp`, `/mcp/…`, `/api`, `/api/…` except
+`src/http/http.ts` decides by path. `/mcp`, `/mcp/…`, `/api`, `/api/…` except
 `/api/web/…`, and `/.well-known/…` are the API's paths and behave as before.
 Every other path belongs to the web client:
 
@@ -39,12 +39,12 @@ Every other path belongs to the web client:
    (`401 authentication_required`, `403 grant_required`). These answers are
    JSON, as for the API: Access signs the owner in before a request reaches the
    Worker.
-3. `src/http.ts` then imports `src/web-app.ts`. The import is dynamic, so the
-   email, queue, cron and Workflow handlers never evaluate React or TanStack
-   Start; `test/artifact.mjs` checks that the built entry has only a dynamic
-   import of that chunk.
+3. `src/http/http.ts` then imports `src/web/web-app.ts`. The import is dynamic,
+   so the email, queue, cron and Workflow handlers never evaluate React or
+   TanStack Start; `test/artifact.mjs` checks that the built entry has only a
+   dynamic import of that chunk.
 
-`src/web-app.ts` answers in this order:
+`src/web/web-app.ts` answers in this order:
 
 | Request | Answer |
 | --- | --- |
@@ -97,9 +97,9 @@ Worker
 ## Server code and the principal
 
 The Worker passes `{ principal, nonce, mail, write, push }`
-(`src/web-context.ts`) to Start for each request. Server functions read it with
-`requestContext()` (`web/request-context.ts`); the principal never comes from
-the request's own content. `mail`, `write` and `push` are sets of functions
+(`src/web/web-context.ts`) to Start for each request. Server functions read it
+with `requestContext()` (`web/request-context.ts`); the principal never comes
+from the request's own content. `mail`, `write` and `push` are sets of functions
 already bound to that principal, not the Worker's bindings: the UI code cannot
 name another principal, and the browser's program needs no Workers types.
 `web/start.ts` lists Start's own same-origin check for server functions, the
@@ -280,8 +280,8 @@ it also has a `type`.
 ## Mail list
 
 `/mail`, "All mail", lists live mail (`email_routing` originals), newest first,
-50 rows a page (`src/web-mail.ts`, `web/all-mail.tsx`, `web/live-list.tsx`). One
-row per original, so two deliveries of one message to two addresses are two
+50 rows a page (`src/web/web-mail.ts`, `web/all-mail.tsx`, `web/live-list.tsx`).
+One row per original, so two deliveries of one message to two addresses are two
 rows, each with its own dispatch outcome. Imported mail is reached by
 [search](#search), on the same screen ([one screen](#one-screen)).
 
@@ -772,21 +772,21 @@ alone, and `/sms/<id>` says "This sign-in may not read SMS."
 
 - **Rows.** `listSmsRows` in `src/sms/sms-read.ts` reads them as `listLiveMail`
   reads mail, with the routing dispatch's record of each (an SMS is routed as
-  mail is, [routing dispatch](routing-dispatch.md#sms)), and `src/web-mail.ts`
-  merges the two. A row is a `MailListRow` with `sms: { line }` (the owner's
-  number of the line it came to, or null), the sender as the phone reported it
-  in `from`, its first 300 characters with runs of white space as one space in
-  `preview`, the code the [verification code](verification-codes.md) patterns
-  find in its first 7,000 characters (as many as they read, so the row shows the
-  code its page does), and its outcome; it has no subject, To, attachments or
-  sign-in link.
+  mail is, [routing dispatch](routing-dispatch.md#sms)), and
+  `src/web/web-mail.ts` merges the two. A row is a `MailListRow` with
+  `sms: { line }` (the owner's number of the line it came to, or null), the
+  sender as the phone reported it in `from`, its first 300 characters with runs
+  of white space as one space in `preview`, the code the
+  [verification code](verification-codes.md) patterns find in its first 7,000
+  characters (as many as they read, so the row shows the code its page does),
+  and its outcome; it has no subject, To, attachments or sign-in link.
 - **Look.** A row like a mail's, with "SMS" beside the time and its text in the
   subject's place. Its link starts with "SMS from", the sender, the state, the
   time and the result for a screen reader.
 - **Order and pages.** Newest first by fumi's receive time; where a mail and an
   SMS have the same time, the mail comes first, then by ID (`newestFirst` in
-  `src/list-order.ts`, which the browser uses too when it merges a fresh page
-  into the rows on screen). A position names a row of either kind
+  `src/web/list-order.ts`, which the browser uses too when it merges a fresh
+  page into the rows on screen). A position names a row of either kind
   (`["<time>", "sms_<uuid>"]`); read from an SMS, the mail query starts below
   every mail of that time, and read from a mail, the SMS query starts above
   every SMS of it. Each query reads 51 rows from the position and the merged
@@ -813,9 +813,9 @@ alone, and `/sms/<id>` says "This sign-in may not read SMS."
 
 ## Search
 
-`/mail?q=<text>` (`web/all-mail.tsx`, `search` in `src/web-mail.ts`), when the
-query is not one the list reads itself ([one screen](#one-screen)), finds live
-and imported mail. The owner chose it to be the MCP tools' search, words in
+`/mail?q=<text>` (`web/all-mail.tsx`, `search` in `src/web/web-mail.ts`), when
+the query is not one the list reads itself ([one screen](#one-screen)), finds
+live and imported mail. The owner chose it to be the MCP tools' search, words in
 bodies and the `from:`, `subject:` and other operators alike (2026-12-11 15:02
 UTC). The search box at the top sends its words to it, and the
 [conditions](#conditions) write its operators. The box is a `GET` form to
@@ -857,7 +857,7 @@ stay as typed.
   longer available.
 
 A result, as the server function returns it (`MailSearchResult` in
-`src/web-context.ts`; the rows have the list's fields and these two):
+`src/web/web-context.ts`; the rows have the list's fields and these two):
 
 ```json
 {
@@ -937,10 +937,10 @@ downloaded there yet.
   went, with Reply to all behind More when it had a Cc. It is offered when the
   provider gave the send a Message-ID that can be answered.
 - **It did not arrive.** When a recipient failed, a line names whom it did not
-  reach, over "Fix the address and send again". That makes a draft
-  (`revise` in `src/web-write.ts`) for those recipients alone, with the text as
-  it went, what it quoted or forwarded in it, and the same files; a file taken
-  from another mail is copied for it. It still answers what the mail answered.
+  reach, over "Fix the address and send again". That makes a draft (`revise` in
+  `src/web/web-write.ts`) for those recipients alone, with the text as it went,
+  what it quoted or forwarded in it, and the same files; a file taken from
+  another mail is copied for it. It still answers what the mail answered.
   Pressed again, it is the same draft, or the mail that was sent from it. When
   more recipients fail later, a draft of their own is for them alone.
 - **It has not gone.** The same address shows a mail that the provider refused
@@ -958,12 +958,12 @@ downloaded there yet.
 `/scheduled` is the second list of Sent, behind a tab under its name: at most 50
 sends of this principal that were held, with "Not sent", the last first, then at
 most 50 that wait for their time, the next first (`waiting` in
-`src/web-write.ts`), an agent's over MCP among them. A held one leaves the list
-when it is sent again or removed on its page, or when its message is gone. A row
-opens the page above. The time is on the clock of the device in hand, as it was
-chosen; the other lists use the zone that Cloudflare derives for the request.
-The message of a held send is kept for 30 days, so that it can be read and sent
-again.
+`src/web/web-write.ts`), an agent's over MCP among them. A held one leaves the
+list when it is sent again or removed on its page, or when its message is gone.
+A row opens the page above. The time is on the clock of the device in hand, as
+it was chosen; the other lists use the zone that Cloudflare derives for the
+request. The message of a held send is kept for 30 days, so that it can be read
+and sent again.
 
 A change to the draft of a mail that waits cancels the send, also when an agent
 makes it ([scheduled sends](agent-mail.md#scheduled-sends)): the mail is a draft
@@ -973,8 +973,8 @@ again, in Drafts, and no push says so.
 
 `/drafts` is the third list of Sent, behind a tab under its name: the drafts of
 this principal that were not sent, an agent's over MCP among them, the last
-changed first and at most 50 (`drafts` in `src/web-write.ts`). A row says whom
-it goes to, its subject and the start of its text, when it was changed, and
+changed first and at most 50 (`drafts` in `src/web/web-write.ts`). A row says
+whom it goes to, its subject and the start of its text, when it was changed, and
 whether it answers or forwards a mail. A draft is left out while a send of it
 waits and once it was sent; written on after that, it is a draft again. A row
 opens `/write?draft=<id>`.
@@ -983,7 +983,7 @@ opens `/write?draft=<id>`.
 
 `web/composer.tsx` writes a new mail, an answer, a forward or a kept draft
 ([ADR 0030](adr/0030-redesign-the-web-client.md)). It is the drafts and sends of
-the MCP tools (`src/web-write.ts` over
+the MCP tools (`src/web/web-write.ts` over
 [`src/outbound/outbound.ts`](../src/outbound/outbound.ts)), so an agent goes on
 with what the owner began and the other way round. It needs `mail:read`,
 `mail:draft` and `mail:send`.
@@ -1196,7 +1196,7 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   without a current extraction, or for an entry recorded without an index, a
   file has no download button. The links have no `download` attribute: the
   Worker's headers make the browser save the file and the page stays
-  (`src/mail-download.ts`).
+  (`src/web/mail-download.ts`).
 - **PDFs.** Drawn in the page by [PDF.js](https://mozilla.github.io/pdf.js/)
   (`pdfjs-dist`), as the owner chose on 2026-12-11 at 15:16 UTC over opening the
   browser's own PDF viewer (which would show the sender's PDF as a document at
@@ -1340,7 +1340,7 @@ sentence whether the sending domain is verified (DMARC's result in Cloudflare's
 record; nothing for mail Gmail forwarded or without a record), then "How fumi
 handled it", and folded below it "Authentication and delivery". They are read
 only when first opened, by the server function `getMailDetails` (`mailDetails`
-in `src/web-mail.ts`), not with the page: the page itself reads no routing
+in `src/web/web-mail.ts`), not with the page: the page itself reads no routing
 evidence and no original. The answer is
 `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
 `mail:read`, for an SMS no `sms:read`), `not_found` or `unavailable` (the log
@@ -2087,7 +2087,7 @@ from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 | --- | --- |
 | `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `notifications.tsx`, `push-device.ts`, `push-switch.ts` (this browser's [notifications](#notifications)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail/mail-conversation.ts`, `src/mail-handling.ts`, `src/push/web-push.ts` | The Worker's side. |
+| `src/web/web-app.ts`, `src/web/web-context.ts`, `src/web/web-mail.ts`, `src/web/web-write.ts`, `src/mail/mail-conversation.ts`, `src/web/mail-handling.ts`, `src/push/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with
 `title`, `body`, `path` and the optional `tag` and `copy`, with the

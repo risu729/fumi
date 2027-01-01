@@ -9,12 +9,12 @@ import {
   dispatchMailTool,
   handleMcp,
   type McpEnvironment,
-} from "../src/mcp.ts";
+} from "../src/mcp/mcp.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
-import { handleHttp } from "../src/http.ts";
+import { handleHttp } from "../src/http/http.ts";
 import { dispatchScheduledSends } from "../src/outbound/outbound-schedule.ts";
 import { createDraft } from "../src/outbound/outbound.ts";
-import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
+import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

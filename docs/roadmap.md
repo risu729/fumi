@@ -528,7 +528,7 @@ and verification codes arrive by Web Push.
 - [ ] Use the [maintained project evidence](web-client-options.md) as research
       input for components (editor, list and reader layout), not as a gate.
       Calendar, booking and drive features are out of scope.
-- [x] Hono: route `src/http.ts` through a Hono 5 app with the same paths,
+- [x] Hono: route `src/http/http.ts` through a Hono 5 app with the same paths,
       checks, status codes and error bodies. No client code. One difference: a
       HEAD answer no longer carries the JSON error as a body object (HTTP never
       sent it).

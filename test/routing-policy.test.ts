@@ -6,7 +6,7 @@ import {
   resolveRoutingPolicy as resolvePolicy,
   type PolicySource,
 } from "../src/routing-policy.ts";
-import { handleRoutingPolicy } from "../src/routing-policy-http.ts";
+import { handleRoutingPolicy } from "../src/http/routing-policy-http.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const now = Date.parse("2026-11-12T00:00:00Z");

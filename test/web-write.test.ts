@@ -8,10 +8,10 @@ import {
   scheduleSend,
 } from "../src/outbound/outbound-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import type { WriteOpening, WriteSource, Written } from "../src/web-context.ts";
+import type { WriteOpening, WriteSource, Written } from "../src/web/web-context.ts";
 import { newDraft } from "../web/draft-keeper.ts";
-import { webMail } from "../src/web-mail.ts";
-import { webWrite, type WebWriteEnvironment } from "../src/web-write.ts";
+import { webMail } from "../src/web/web-mail.ts";
+import { webWrite, type WebWriteEnvironment } from "../src/web/web-write.ts";
 
 const owner: MailPrincipal = {
   id: "user:synthetic",

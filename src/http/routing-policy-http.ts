@@ -1,4 +1,4 @@
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 /** The parent HTTP handler must first enforce the existing origin and JWT boundary. */
 export async function handleRoutingPolicy(

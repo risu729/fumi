@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { indexMailContent, searchMailContent } from "../src/search/content-search.ts";
 import { MailReadError } from "../src/shared/mail-read-error.ts";
-import { dispatchMailTool, handleMailResource } from "../src/mcp.ts";
+import { dispatchMailTool, handleMailResource } from "../src/mcp/mcp.ts";
 import { sendMail, type MailInput, type OutboundContext } from "../src/outbound/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { indexSentBodies } from "../src/search/sent-body-search.ts";

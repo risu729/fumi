@@ -42,7 +42,7 @@ the mail opens without a block.
 
 The block states the sender's words in fumi's own layout, so it appears only
 when all of these hold (`readMailReservations` in `src/mail/mail-read.ts`,
-`src/web-mail.ts`):
+`src/web/web-mail.ts`):
 
 - fumi received the mail itself. Imported mail has no verdict of Cloudflare's;
 - the From domain is [authenticated](dkim.md) by Cloudflare's verdict at

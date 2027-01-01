@@ -354,7 +354,7 @@ The [web client](web-client.md) reads and changes the same state:
   list is opened again.
 
 The page's buttons and the rows go through `setState` and `setStates` of the web
-mail object (`src/web-mail.ts`), which check the same scopes and values as
+mail object (`src/web/web-mail.ts`), which check the same scopes and values as
 `set_mail_state` and map its errors to `changed`, `mismatch`, `invalid`,
 `not_allowed` and `not_found`. Until `mail:state` is in the owner's grant, the
 page shows the state without buttons.

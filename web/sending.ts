@@ -1,4 +1,4 @@
-import type { SendOutcome } from "../src/web-context.ts";
+import type { SendOutcome } from "../src/web/web-context.ts";
 import { say } from "./notice.tsx";
 import { outboxChanged } from "./outbox-news.ts";
 import { timeWords } from "./send-times.ts";

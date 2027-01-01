@@ -1,5 +1,5 @@
 import { NOTE_IGNORE_PREFIX } from "../src/routing-outcome.ts";
-import type { MailHandling, MailHandlingLane } from "../src/web-context.ts";
+import type { MailHandling, MailHandlingLane } from "../src/web/web-context.ts";
 
 type Job = NonNullable<MailHandling["job"]>;
 type Answer = MailHandling["classifications"][number];

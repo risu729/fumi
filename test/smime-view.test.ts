@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readMail } from "../src/mail/mail-read.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { readMailSmime, smimeForMcp } from "../src/security/smime-view.ts";
-import { webMail } from "../src/web-mail.ts";
+import { webMail } from "../src/web/web-mail.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 // Synthetic signers, addresses and hashes only.

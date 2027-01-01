@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { gmailIngestId, storeGmailSource } from "../src/gmail-archive-store.ts";
 import { readMail, readMailThread, readMailResource, searchMail } from "../src/mail/mail-read.ts";
 import { processingInstanceId, requestProcessing } from "../src/processing/processing-jobs.ts";
-import { dispatchMailTool } from "../src/mcp.ts";
+import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { searchMailContent } from "../src/search/content-search.ts";
 
 const reader = {
