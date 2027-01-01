@@ -329,14 +329,13 @@ async function finalizeRaw(
         rawKey,
         sha256,
       );
-    // Selected from the SMS's own row, so a duplicate delivery gets no source. The upsert
-    // fills the size in when a trigger (migration 0078) made the row first.
+    // Selected from the SMS's own row, so a duplicate delivery gets no source.
     const source = db
       .prepare(
         `INSERT INTO archive_sources (source_kind, source_namespace, external_id, raw_key, receipt_key, received_at, raw_state, receipt_state, raw_size, raw_sha256, observed_pass, observed_revision)
         SELECT 'sms', 'sms-v1', substr(sms_id, 5), raw_key, ?, received_at, 'present', 'valid', ?, raw_sha256, 0, 0
         FROM sms_messages WHERE sms_id = ?
-        ON CONFLICT (source_kind, source_namespace, external_id) DO UPDATE SET raw_size = excluded.raw_size`,
+        ON CONFLICT (source_kind, source_namespace, external_id) DO NOTHING`,
       )
       .bind(`${prefix}/receipt.json`, bytes.byteLength, id);
     const [inserted] = await db.batch([message, source]);
