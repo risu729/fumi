@@ -122,24 +122,32 @@ describe("stored content search coverage", () => {
     expect((await stored())!.indexed).toBeGreaterThan(1);
   });
 
-  it("is corrected by a full repair pass, which otherwise leaves it alone", async () => {
+  it("is corrected by the operator repair and by one scheduled run a day", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      // Nothing is left to index, so that the pass is complete.
-      await db.exec(
-        "DELETE FROM mail_extractions WHERE raw_key NOT IN (SELECT raw_key FROM mail_search_documents WHERE status='ready' AND manifest_key=mail_extractions.manifest_key)",
-      );
-      const right = await counted();
-      await repairContentSearch(env, 100);
-      expect(warn).not.toHaveBeenCalled();
-      await db.exec(
+    const day = 24 * 60 * 60 * 1000;
+    const drift = () =>
+      db.exec(
         "UPDATE mail_search_coverage_totals SET extracted=7,indexed=0; DELETE FROM mail_search_coverage WHERE raw_key LIKE '%coverage-1/%';",
       );
-      expect(await stored()).not.toEqual(right);
+    try {
+      // Right counts are left alone.
       await repairContentSearch(env, 100);
+      await repairContentSearch(env, 100, true);
+      expect(warn).not.toHaveBeenCalled();
+
+      await drift();
+      await repairContentSearch(env, 200);
       expect(warn).toHaveBeenCalledExactlyOnceWith(
         '{"event":"content_search_coverage","status":"corrected"}',
       );
+      expect(await stored()).toEqual(await counted());
+
+      await drift();
+      await repairContentSearch(env, 99 + day, true);
+      expect(await stored()).not.toEqual(await counted());
+      await repairContentSearch(env, 100 + day, true);
+      expect(warn).toHaveBeenCalledTimes(2);
+      const right = await counted();
       expect(await stored()).toEqual(right);
       expect((await searchMailContent(env, reader, { query: "nothing" }, base)).coverage).toEqual(
         expect.objectContaining({
@@ -153,8 +161,8 @@ describe("stored content search coverage", () => {
   });
 });
 
-/** The query plan of every statement that `run` prepares. */
-async function plans(run: () => Promise<unknown>) {
+/** The rows that D1 read for each statement that `run` prepares. */
+async function rowsRead(run: () => Promise<unknown>) {
   const prepare = db.prepare.bind(db);
   const statements: { sql: string; values: unknown[] }[] = [];
   const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
@@ -173,58 +181,54 @@ async function plans(run: () => Promise<unknown>) {
   } finally {
     spy.mockRestore();
   }
-  return Promise.all(
-    statements.map(async ({ sql, values }) => ({
-      sql,
-      details: (
-        await db
-          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-          .bind(...values)
-          .all<{ detail: string }>()
-      ).results.map((row) => row.detail),
-    })),
-  );
+  const read: Record<string, number> = {};
+  for (const { sql, values } of statements) {
+    // oxlint-disable-next-line no-await-in-loop -- Measure one statement at a time.
+    const { meta } = await db
+      .prepare(sql)
+      .bind(...values)
+      .all();
+    read[sql] = meta.rows_read;
+  }
+  return read;
 }
 
-describe("search query plans", () => {
-  // A statement that reads a whole table gets slower with every stored mail. Reading the
-  // newest mail through the page order's index stops at the page's LIMIT, and so does the
-  // walk of the full-text matches.
-  const TABLES = /^SCAN (?:s|e|d|o|archive_sources|mail_\w+|outbound_operations)\b/;
-  const PAGE_ORDER =
-    /^SCAN mail_search_fts VIRTUAL TABLE INDEX 192:|^SCAN s USING INDEX archive_sources_search_(?:kind_)?order$|^SCAN o USING INDEX outbound_operations_\w+$/;
-  // The sent-mail counts leave with their tables (#802).
-  const SENT_COUNT = /(?:COUNT|SUM)\([^]*FROM outbound_operations/;
-
-  it.each([
-    ["search_mail_content", () => searchMailContent(env, reader, { query: "needle" }, base)],
-    [
-      "search_mail_content with filters",
-      () =>
-        searchMailContent(
-          env,
-          reader,
-          { query: "needle", filters: "subject:plan after:2026-11-01 in:inbox" },
-          base,
+describe("rows read by a search", () => {
+  // A statement that reads a whole table gets slower with every stored mail. A query plan
+  // does not show it: SQLite calls a read of every complete extraction a SEARCH.
+  it("does not grow with the archive", async () => {
+    const add = async (from: number) => {
+      const ids = Array.from({ length: 200 }, (_, index) => from + index);
+      await db.batch(ids.flatMap((id) => [source(id), extraction(id), document(id)]));
+      await db.batch(
+        ids.map((id) =>
+          db
+            .prepare(
+              "INSERT INTO mail_search_chunks(raw_key,part,ordinal,text,sha256) VALUES(?,'body',0,'common needle',?)",
+            )
+            .bind(rawKey(id), sha("b")),
         ),
-    ],
-    ["search_emails", () => searchMail(env, reader, {})],
-    [
-      "search_emails with filters",
-      () => searchMail(env, reader, { query: "subject:synthetic after:2026-11-01" }),
-    ],
-    ["search_emails of sent mail", () => searchMail(env, reader, { query: "in:sent" })],
-  ])("%s never reads a whole table", async (_name, run) => {
-    const found = await plans(run);
-    expect(found.length).toBeGreaterThan(1);
-    expect(
-      found
-        .filter(({ sql }) => !SENT_COUNT.test(sql))
-        .flatMap(({ sql, details }) =>
-          details
-            .filter((detail) => TABLES.test(detail) && !PAGE_ORDER.test(detail))
-            .map((detail) => `${detail}: ${sql}`),
-        ),
-    ).toEqual([]);
+      );
+    };
+    const page = { max_results: 2 };
+    const filters = "subject:synthetic after:2026-11-01";
+    const searches = {
+      content: () => searchMailContent(env, reader, { query: "needle", ...page }, base),
+      "content with filters": () =>
+        searchMailContent(env, reader, { query: "needle", filters, ...page }, base),
+      metadata: () => searchMail(env, reader, page),
+      "metadata with filters": () => searchMail(env, reader, { query: filters, ...page }),
+    };
+    const measure = async () => {
+      const read: Record<string, Record<string, number>> = {};
+      for (const [name, run] of Object.entries(searches))
+        // oxlint-disable-next-line no-await-in-loop -- One search at a time keeps the spy scoped.
+        read[name] = await rowsRead(run);
+      return read;
+    };
+    await add(10_000);
+    const before = await measure();
+    await add(20_000);
+    expect(await measure()).toEqual(before);
   });
 });

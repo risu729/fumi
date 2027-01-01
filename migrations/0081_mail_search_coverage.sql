@@ -2,8 +2,9 @@
 -- coverage that search_mail_content reports (docs/content-search.md#coverage-counts,
 -- issue #770). Every search counted three whole tables for it before.
 --
--- A later migration that rebuilds archive_sources or mail_extractions must drop
--- mail_search_current and the triggers below first, and create them again after it.
+-- A later migration that rebuilds archive_sources, mail_extractions or
+-- mail_search_documents must drop mail_search_current and the triggers below first, and
+-- create them again after it.
 
 -- Messages with a current extraction (CURRENT_EXTRACTION_SQL in src/shared/mail-record.ts),
 -- and whether the index holds that extraction. This is what the counts must say.

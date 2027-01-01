@@ -436,20 +436,29 @@ export async function repairContentSearch(
       LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
       WHERE e.raw_key=mail_search_pending.raw_key AND ${CURRENT_EXTRACTION_SQL}
       AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key))`).run();
+    if (window.full && missing < REPAIR_LIMIT)
+      await closeScan(db, "content_search", "", window, now);
   }
-  if (window.full && missing < REPAIR_LIMIT) {
-    if (scheduled) await closeScan(db, "content_search", "", window, now);
-    if (await reconcileSearchCoverage(db))
-      console.warn(JSON.stringify({ event: "content_search_coverage", status: "corrected" }));
-  }
+  await repairSearchCoverage(db, now, scheduled);
   return { indexed, deferred };
 }
 
+const COVERAGE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+
 /**
- * Sets the coverage counts to what the tables say, and returns whether they were wrong.
- * Triggers keep them right (migration 0081), so this should never write. It reads every
- * extraction, so it runs only with a full pass.
+ * Triggers keep the coverage counts right (migration 0081), so this check should never
+ * find them wrong. It reads every extraction, so a scheduled run makes it once a day.
  */
+async function repairSearchCoverage(db: D1Database, now: number, scheduled: boolean) {
+  const window = scheduled ? await openScan(db, "content_search_coverage", "", now) : FULL_SCAN;
+  if (!window.full) return;
+  if (await reconcileSearchCoverage(db))
+    console.warn(JSON.stringify({ event: "content_search_coverage", status: "corrected" }));
+  if (scheduled)
+    await closeScan(db, "content_search_coverage", "", window, now, COVERAGE_CHECK_INTERVAL);
+}
+
+/** Sets the counts to what the tables say, and returns whether they were wrong. */
 async function reconcileSearchCoverage(db: D1Database) {
   const results = await db.batch([
     db.prepare(`DELETE FROM mail_search_coverage WHERE indexed IS NOT

@@ -135,17 +135,19 @@ Migration `0081` adds:
 - `mail_search_coverage_totals`, one row that two triggers on
   `mail_search_coverage` add to and subtract from.
 
-A full repair pass (hourly, and every operator archive repair) compares the
-stored rows and totals with the view. If they differ, it corrects them and logs
-`content_search_coverage` with status `corrected`: a trigger was missed, and
-that needs a fix. A migration that rebuilds one of the three tables must drop
-the view and its triggers first, and create them again.
+The scheduled repair compares the stored rows and totals with the view once a
+day, and every operator archive repair does too. If they differ, it corrects
+them and logs `content_search_coverage` with status `corrected`: a trigger was
+missed, and that needs a fix. A migration that rebuilds one of the three tables
+must drop the view and its triggers first, and create them again.
 
 `test/search-coverage.test.ts` compares the counts with a full count after every
-pair of changes, and fails when a search statement reads a whole mail table. It
-leaves out the two counts of sent mail, which still read `outbound_operations`
-until [#802](https://github.com/risu729/fumi/issues/802) moves sent mail into
-this index.
+pair of changes, and checks that the rows a search reads stay the same when the
+archive doubles. It covers `search_mail_content` and `search_emails`, each alone
+and with filters that match. The counts of sent mail still read
+`outbound_operations` in full until
+[#802](https://github.com/risu729/fumi/issues/802) moves sent mail into this
+index.
 
 ## Consistency and recovery
 
