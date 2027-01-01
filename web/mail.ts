@@ -124,7 +124,7 @@ export const getConversation = createServerFn({ method: "GET" })
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.conversation(data.id));
 
-/** One SMS; `id` is the `sms_<uuid>` of the page's address. Needs `sms:read`. */
+/** One SMS; `id` is the `sms_<uuid>` of the page's address. */
 export const getSms = createServerFn({ method: "GET" })
   // The Worker checks the ID (src/sms/sms-read.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))

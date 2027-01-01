@@ -436,10 +436,11 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 - [x] Add `sms_messages`, the signed `POST /api/sms/ingest` path, raw R2 storage
       under `sms/` and a reconcile or health check for it, with synthetic tests
       (`src/sms/sms-ingest.ts`, `test/sms-ingest.test.ts`).
-- [x] Add the `sms:read` scope and the `search_sms` and `read_sms` MCP tools;
-      ship the release before adding the scope to any grant
-      (`src/sms/sms-read.ts`; granted to the owner 2026-12-10 12:47 UTC, see
-      [SMS](sms.md#reading)).
+- [x] Add the `sms:read` scope (retired since,
+      [#787](https://github.com/risu729/fumi/issues/787)) and the `search_sms`
+      and `read_sms` MCP tools; ship the release before adding the scope to any
+      grant (`src/sms/sms-read.ts`; granted to the owner 2026-12-10 12:47 UTC,
+      see [SMS](sms.md#reading)).
 - [x] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
       risu729/infra, and configure the keys and device privately (every line is
       kept, owner, 2026-12-10 13:20 UTC). Live through the Cloudflare API since

@@ -96,11 +96,7 @@ export async function stateStart(env: MailStateEnvironment): Promise<string | nu
 }
 
 /** A live original's or an SMS's raw key; imported mail has no state. */
-async function resolve(
-  env: MailStateEnvironment,
-  principal: MailPrincipal,
-  id: string,
-): Promise<Item> {
+async function resolve(env: MailStateEnvironment, id: string): Promise<Item> {
   if (MAIL_ID.test(id)) {
     const rows = (
       await db(env)
@@ -117,8 +113,6 @@ async function resolve(
     return { rawKey: row.raw_key, kind: "mail", receivedAt: row.received_at ?? "" };
   }
   if (SMS_ID.test(id)) {
-    // Mail scopes grant no SMS (ADR 0010).
-    if (!hasScope(principal, "sms:read")) throw new MailReadError("forbidden");
     const row = await db(env)
       .prepare("SELECT raw_key,received_at FROM sms_messages WHERE sms_id=?")
       .bind(id)
@@ -191,7 +185,7 @@ async function setOne(
   start: string | null,
   now: () => number,
 ): Promise<SetResult> {
-  const item = await resolve(env, principal, id);
+  const item = await resolve(env, id);
   const row = await db(env)
     .prepare("SELECT state,changed_at,actor,note FROM mail_states WHERE raw_key=?")
     .bind(item.rawKey)

@@ -7,6 +7,7 @@ export interface MailPrincipal {
 }
 
 export const MAIL_SCOPES = [
+  // Reads the SMS of the owner's phone too (ADR 0010, amendment 2026-12-31).
   "mail:read",
   "mail:draft",
   "mail:send",
@@ -14,11 +15,7 @@ export const MAIL_SCOPES = [
   "mail:routing",
   // Candidate rule changes over MCP. It adds to mail:routing and does not replace it.
   "mail:routing:write",
-  // SMS from the owner's phone (ADR 0010): search_sms, read_sms and the last SMS time in
-  // get_profile. Mail scopes grant no SMS, and sms:read grants no mail.
-  "sms:read",
-  // Setting a mail's or SMS's new/kept/done state (ADR 0017). It adds to mail:read; an SMS
-  // ID also needs sms:read.
+  // Setting a mail's or SMS's new/kept/done state (ADR 0017). It adds to mail:read.
   "mail:state",
 ] as const;
 

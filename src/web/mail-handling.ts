@@ -127,9 +127,8 @@ export function mailHandling(
 }
 
 /**
- * How fumi handled the mail or SMS `id`, or null without `mail:routing` (for an SMS,
- * without `sms:read` too) and for one no routing looked at. Rejects when there is none
- * (`MailReadError`) or the evidence cannot be read.
+ * How fumi handled the mail or SMS `id`, or null without `mail:routing` and for one
+ * no routing looked at. Rejects when there is none (`MailReadError`) or the evidence cannot be read.
  */
 export async function readHandling(
   env: MailReadEnvironment,
@@ -137,7 +136,6 @@ export async function readHandling(
   id: string,
 ): Promise<MailHandling | null> {
   if (!hasScope(principal, "mail:routing")) return null;
-  if (id.startsWith("sms_") && !hasScope(principal, "sms:read")) return null;
   // The policy is read beside the evidence; it is used only when there is an answer.
   const [evidence, current] = await Promise.all([routingEvidence(env, id), currentPolicy(env)]);
   const policy = evidence.explanation.classifications.length ? current : null;

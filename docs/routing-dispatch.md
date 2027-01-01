@@ -544,7 +544,7 @@ each change is a new rule set whose principal and time are kept.
   client in place of the ID ([web client: outcome](web-client.md#outcome);
   owner, 2026-12-11 16:15 UTC): 1 to 80 UTF-16 code units, no control, direction
   or invisible characters, no space at either end. It is shown to `mail:read`
-  and `sms:read` principals, so it never holds an address or a match term.
+  principals, so it never holds an address or a match term.
 - **Push.** A rule's optional `push: true` sends new mail the rule decides to
   the owner's devices by Web Push, with any outcome, `ignore` and `unresolved`
   included (ADR 0017 item 16; owner, 2026-12-11 17:18 UTC, for example one
@@ -1205,15 +1205,14 @@ destination as live mail.
 - **Notification.** Only a generic webhook destination notifies an SMS: the body
   is the ordinary notification with `messageId` = `sms_<uuid>`, the `read_sms`
   ID, and no granted fields; the receiver reads it with `read_sms` (scope
-  `sms:read`). Any other adapter carries no message ID, so an SMS is held there
+  `mail:read`). Any other adapter carries no message ID, so an SMS is held there
   with `sms_destination_unsupported`. Every check before the send claims that
   the `sms_messages` row still holds the same original bytes. tayori accepts
   `sms_` IDs since
   [risu729/tayori#57](https://github.com/risu729/tayori/pull/57).
 - **Explanation.** `explain_routing` and the web client's
   [handling](web-client.md#handling) read an SMS's job, lanes and
-  `sms_routing_classifications` as they read a mail's. For an SMS both need
-  `sms:read` beside `mail:routing`.
+  `sms_routing_classifications` as they read a mail's. Both need `mail:routing`.
 - **Not yet covered.** Rule usage and the policy status route read only mail's
   jobs and classifications.
 - **Triggers.** There is no Workflow hook: every scheduled pass (every 5

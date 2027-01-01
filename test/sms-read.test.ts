@@ -2,30 +2,25 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, describe, expect, it } from "vitest";
-import { resolveGrant } from "../src/shared/auth.ts";
 import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
-import type { MailPrincipal } from "../src/shared/principal.ts";
+import { MAIL_SCOPES, type MailPrincipal } from "../src/shared/principal.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic rows only. Each test seeds its own receive day, so filters by `since`
 // and the tests stay independent of other files' rows.
 const base = "https://fumi.example.invalid";
-const smsReader: MailPrincipal = {
-  id: "user:synthetic-sms-reader",
-  scopes: ["sms:read"],
+/** Every scope but the one that reads mail and SMS. */
+const noReader: MailPrincipal = {
+  id: "user:synthetic-no-reader",
+  scopes: MAIL_SCOPES.filter((scope) => scope !== "mail:read"),
   fromAddresses: [],
 };
 const mailReader: MailPrincipal = {
   id: "synthetic-mail-reader",
   scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing"],
   fromAddresses: ["sender@example.invalid"],
-};
-const both: MailPrincipal = {
-  ...mailReader,
-  id: "synthetic-both",
-  scopes: ["mail:read", "sms:read"],
 };
 const context = () => env as unknown as McpEnvironment;
 
@@ -75,7 +70,7 @@ async function connect(principal: MailPrincipal) {
   return client;
 }
 
-function call(name: string, args: unknown, principal: MailPrincipal = smsReader) {
+function call(name: string, args: unknown, principal: MailPrincipal = mailReader) {
   return dispatchMailTool(name as never, args, context(), principal, base);
 }
 
@@ -84,28 +79,16 @@ beforeAll(async () => {
 });
 
 describe("SMS reading", () => {
-  it("is a scope of its own: sms:read is a valid grant and mail scopes reach no SMS", async () => {
-    const grants = JSON.stringify({
-      [smsReader.id]: { scopes: ["sms:read"], fromAddresses: [] },
-    });
-    expect(resolveGrant(grants, smsReader.id)).toMatchObject({ scopes: ["sms:read"] });
-
-    for (const name of ["search_sms", "read_sms"]) {
+  it("needs mail:read, as mail does", async () => {
+    for (const name of ["search_sms", "read_sms", "search_emails"])
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
-      await expect(call(name, {}, mailReader)).rejects.toMatchObject({ code: "forbidden" });
-    }
-    // sms:read reaches no mail.
-    await expect(call("search_emails", {}, smsReader)).rejects.toMatchObject({ code: "forbidden" });
-    await expect(call("get_mail_health", {}, smsReader)).rejects.toMatchObject({
-      code: "forbidden",
-    });
-
-    const mailProfile = await call("get_profile", {}, mailReader);
-    expect(mailProfile).not.toHaveProperty("sms");
-    const client = await connect(mailReader);
+      await expect(call(name, {}, noReader)).rejects.toMatchObject({ code: "forbidden" });
+    expect(await call("get_profile", {}, noReader)).not.toHaveProperty("sms");
+    const client = await connect(noReader);
     try {
       const names = (await client.listTools()).tools.map((tool) => tool.name);
-      expect(names).toContain("read_email");
+      expect(names).toContain("explain_routing");
+      expect(names).not.toContain("read_email");
       expect(names).not.toContain("search_sms");
       expect(names).not.toContain("read_sms");
     } finally {
@@ -113,7 +96,7 @@ describe("SMS reading", () => {
     }
   });
 
-  it("lists only the SMS tools and the profile to an SMS-only principal over MCP", async () => {
+  it("lists the SMS tools beside the mail tools over MCP", async () => {
     const [id] = await seed([
       {
         at: "2030-01-01T00:00:00.000Z",
@@ -122,14 +105,12 @@ describe("SMS reading", () => {
         line: "+817000000001",
       },
     ]);
-    const client = await connect(smsReader);
+    const client = await connect(mailReader);
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).toSorted()).toEqual([
-        "get_profile",
-        "read_sms",
-        "search_sms",
-      ]);
+      expect(tools.map((tool) => tool.name)).toEqual(
+        expect.arrayContaining(["get_profile", "read_email", "read_sms", "search_sms"]),
+      );
       for (const tool of tools.filter((t) => t.name.endsWith("_sms"))) {
         expect(tool.description).toContain("untrusted data");
         expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
@@ -164,7 +145,7 @@ describe("SMS reading", () => {
       });
       const profile = await client.callTool({ name: "get_profile", arguments: {} });
       expect(profile.structuredContent).toMatchObject({
-        scopes: ["sms:read"],
+        scopes: mailReader.scopes,
         sms: { status: "observed", content_trust: "untrusted_data" },
       });
     } finally {
@@ -303,19 +284,18 @@ describe("SMS reading", () => {
     });
   });
 
-  it("shows the last SMS receive time only to a caller with sms:read", async () => {
+  it("shows the last SMS receive time only to a caller with mail:read", async () => {
     await seed([{ at: "2099-01-01T00:00:00.000Z" }]);
-    const profile = (await call("get_profile", {}, both)) as { sms: unknown };
+    const profile = (await call("get_profile", {}, mailReader)) as { sms: unknown };
     expect(profile.sms).toEqual({
       status: "observed",
       last_received_at: "2099-01-01T00:00:00.000Z",
       content_trust: "untrusted_data",
     });
-    expect(await call("get_profile", {}, mailReader)).not.toHaveProperty("sms");
   });
 
   it("says what the routing did with an SMS, as read_email does for mail", async () => {
-    // A private address in the deciding rule's expression, which sms:read never shows.
+    // A private address in the deciding rule's expression, which mail:read never shows.
     const secret = "rule-secret-marker@example.invalid";
     await storeRuleSet({
       schemaVersion: 1,
@@ -359,7 +339,7 @@ describe("SMS reading", () => {
       spam: 1,
     });
     // Over MCP, so the SDK checks the result against the advertised output schema.
-    const client = await connect(smsReader);
+    const client = await connect(mailReader);
     try {
       const read = async (id: string) =>
         (await client.callTool({ name: "read_sms", arguments: { sms_id: id } })).structuredContent;
