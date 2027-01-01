@@ -101,7 +101,7 @@ async function configuration(enabled = true, extra: object[] = []) {
     match: 'subject.contains("確認")',
   });
   const router = await compileShadowRouter(
-    JSON.stringify({
+    {
       schemaVersion: 1,
       adoptions: [{ pluginId: "synthetic-owner", ref: "owner", priority: 1, enabled: true }],
       rules: [
@@ -132,10 +132,10 @@ async function configuration(enabled = true, extra: object[] = []) {
         ...extra,
       ],
       fallback: "unresolved",
-    }),
+    },
     [{ json: manifest }],
   );
-  return async () => ({ artifact: { enabled }, owners: [{ pluginId: "synthetic-owner" }], router });
+  return async () => ({ stored: { enabled }, owners: [{ pluginId: "synthetic-owner" }], router });
 }
 
 /** The push service, answering every request with `status`. */
@@ -332,7 +332,7 @@ describe("mail push (ADR 0017 item 15)", () => {
   it("reads authDomain as routing does for a rule that names it (ADR 0017 item 9)", async () => {
     const fetched = pushService();
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         schemaVersion: 1,
         adoptions: [],
         rules: [
@@ -345,10 +345,10 @@ describe("mail push (ADR 0017 item 15)", () => {
           },
         ],
         fallback: "unresolved",
-      }),
+      },
       [],
     );
-    const load = async () => ({ artifact: { enabled: true }, owners: [], router });
+    const load = async () => ({ stored: { enabled: true }, owners: [], router });
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
     const known = await mail("known-domain", { code });
     // As routing stored it for these bytes.
@@ -374,7 +374,7 @@ describe("mail push (ADR 0017 item 15)", () => {
   it("tags with the domain the rules read, without reading it again", async () => {
     const fetched = pushService();
     const router = await compileShadowRouter(
-      JSON.stringify({
+      {
         schemaVersion: 1,
         adoptions: [],
         rules: [
@@ -388,7 +388,7 @@ describe("mail push (ADR 0017 item 15)", () => {
           },
         ],
         fallback: "unresolved",
-      }),
+      },
       [],
     );
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
@@ -422,7 +422,7 @@ describe("mail push (ADR 0017 item 15)", () => {
       const result = await pushMail({ ...configured, MAIL_CATALOG: database }, rawKey, {
         final: true,
         now: NOW,
-        configuration: async () => ({ artifact: { enabled: true }, owners: [], router }),
+        configuration: async () => ({ stored: { enabled: true }, owners: [], router }),
         rulePushStored: async () => true,
       });
       expect(result.status).toBe("pushed");
@@ -568,7 +568,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     const rawKey = await mail("rules-changed", { code });
     // Read ahead from a rule set that is not the newest: none is stored here.
     const read = await configuration();
-    const outdated = async () => ({ ...(await read()), stored: { id: 1 } });
+    const outdated = async () => ({ ...(await read()), stored: { enabled: true, id: 1 } });
     const pushing = (after?: Promise<void>) =>
       pushMail(configured, rawKey, {
         final: false,

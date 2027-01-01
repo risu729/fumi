@@ -45,12 +45,12 @@ const MAX_RECONCILIATIONS = 5;
 /** Lower revisions, generation rollback, changed bytes under one revision and a
  * destination change without a generation advance cannot replace `row`. */
 function staleAgainst(config: DispatchConfiguration, row: Control): boolean {
-  const a = config.artifact;
+  const set = config.stored;
   return (
-    a.revision < row.revision ||
-    a.generation < row.generation ||
-    (a.revision === row.revision && config.configurationSha256 !== row.configuration_sha256) ||
-    (a.generation === row.generation && config.destinationSha256 !== row.destination_sha256)
+    set.id < row.revision ||
+    set.generation < row.generation ||
+    (set.id === row.revision && config.configurationSha256 !== row.configuration_sha256) ||
+    (set.generation === row.generation && config.destinationSha256 !== row.destination_sha256)
   );
 }
 
@@ -62,37 +62,37 @@ export async function observe(
   db: D1DatabaseSession,
   config: DispatchConfiguration,
 ): Promise<"active" | "draining" | "paused" | "stale"> {
-  const a = config.artifact;
+  const set = config.stored;
   const [, seeded] = await db.batch<Control>([
     db
       .prepare(`INSERT OR IGNORE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting)
     VALUES(1,?,?,?,?,?)`)
       .bind(
-        a.revision,
-        a.generation,
+        set.id,
+        set.generation,
         config.configurationSha256,
         config.destinationSha256,
-        a.enabled ? 1 : 0,
+        set.enabled ? 1 : 0,
       ),
     db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
   ]);
   const current = seeded?.results[0];
   if (!current) throw new Error("Dispatch control unavailable");
-  if (!a.enabled) {
+  if (!set.enabled) {
     // Fenced on the revision: a pass that loaded an older disabled set must not close a
     // newer one that is enabled.
     await db
       .prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<=?")
-      .bind(a.revision)
+      .bind(set.id)
       .run();
     return "paused";
   }
   if (staleAgainst(config, current)) return "stale";
-  if (a.revision > current.revision) {
+  if (set.id > current.revision) {
     // Both control statements carry the same fence: a Worker that lost a race to
     // another activation must not close acceptance on the revision now active.
     const replaceable = "revision<? AND (generation<? OR (generation=? AND destination_sha256=?))";
-    const fence = [a.revision, a.generation, a.generation, config.destinationSha256];
+    const fence = [set.id, set.generation, set.generation, config.destinationSha256];
     await db.batch([
       db
         .prepare(`UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND ${replaceable}`)
@@ -103,22 +103,22 @@ export async function observe(
       db
         .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='configuration_revoked',updated_at=?
         WHERE state IN ('ready','retry') AND revision<? AND NOT (${ATTEMPTED_WEBHOOK})`)
-        .bind(Date.now(), a.revision),
+        .bind(Date.now(), set.id),
     ]);
     // The generation fence is part of the statement: another Worker may have
-    // activated a different artifact since `current` was read.
+    // activated a different rule set since `current` was read.
     await db
       .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,destination_sha256=?,accepting=?
       WHERE id=1 AND ${replaceable} AND (generation=? OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
         WHERE state IN ('sending','uncertain')))`)
       .bind(
-        a.revision,
-        a.generation,
+        set.id,
+        set.generation,
         config.configurationSha256,
         config.destinationSha256,
-        a.enabled ? 1 : 0,
+        set.enabled ? 1 : 0,
         ...fence,
-        a.generation,
+        set.generation,
       )
       .run();
   }
@@ -139,7 +139,7 @@ export async function observe(
   if (active?.paused) return "paused";
   return active?.configuration_sha256 === config.configurationSha256 &&
     active.accepting &&
-    a.enabled
+    set.enabled
     ? "active"
     : "draining";
 }
@@ -154,12 +154,15 @@ export async function observeRoutingDispatch(
   env: RoutingDispatchEnvironment,
   runtime: RoutingDispatchRuntime = {},
 ): Promise<"active" | "draining" | "paused" | "stale" | "disabled"> {
-  const config = await loadDispatchConfiguration(env);
-  if (!config) return "disabled";
-  await bindDestinationIdentity(config, transportFor(env, snapshotRuntime(env, runtime)));
+  const loaded = await loadDispatchConfiguration(env);
+  if (!loaded) return "disabled";
+  const config = await bindDestinationIdentity(
+    loaded,
+    transportFor(env, snapshotRuntime(env, runtime)),
+  );
   const state = await observe(env.MAIL_CATALOG.withSession("first-primary"), config);
   // A disabled set closes acceptance; that is not an operator's pause.
-  return config.artifact.enabled ? state : "disabled";
+  return config.stored.enabled ? state : "disabled";
 }
 
 export async function drainRoutingDispatch(database: D1Database): Promise<void> {
@@ -173,9 +176,9 @@ export async function activateRoutingDispatch(
   env: RoutingDispatchEnvironment,
   runtime: RoutingDispatchRuntime = {},
 ): Promise<string> {
-  const config = await loadDispatchConfiguration(env);
-  if (!config?.artifact.enabled) return "disabled";
-  await bindDestinationIdentity(config, transportFor(env, runtime));
+  const loaded = await loadDispatchConfiguration(env);
+  if (!loaded?.stored.enabled) return "disabled";
+  const config = await bindDestinationIdentity(loaded, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const state = await observe(db, config);
   if (state === "draining" || state === "stale") return state;

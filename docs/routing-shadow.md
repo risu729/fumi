@@ -8,10 +8,11 @@ production configuration or private rules are included.
 
 ## Administrator and owner boundary
 
-`compileShadowRouter(configJson, published)` validates administrator-owned JSON
-and owner manifest snapshots. Configuration and manifests must never come from
-mail, retrieved documents, or model output. A snapshot is `{json}`: the manifest
-bytes exactly as the owner's deploy-time binding returned them
+`compileShadowRouter(configuration, published)` validates administrator-owned
+rules, adoptions and fallback and owner manifest snapshots. Configuration and
+manifests must never come from mail, retrieved documents, or model output. A
+snapshot is `{json}`: the manifest bytes exactly as the owner's deploy-time
+binding returned them
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)). The
 binding, not the bytes, authenticates the owner. This module performs no network
 request.
@@ -30,7 +31,7 @@ maintain these exact bytes.
 An adoption names its owner once: `{pluginId, ref, priority, enabled}` and
 nothing else. `ref` names the deploy-time RPC binding (`default` or a named RPC
 owner, see
-[routing dispatch](routing-dispatch.md#private-administrator-artifact)); a
+[routing dispatch](routing-dispatch.md#private-configuration)); a
 manifest or a message never selects it, and no two adoptions share one. The
 manifest is the only grant: the version, SHA-256, `inputFields` and offer fields
 come from the pinned snapshot, and no second list repeats them. The

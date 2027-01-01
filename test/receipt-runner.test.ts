@@ -185,7 +185,6 @@ beforeAll(async () => {
     match: `subject == ${JSON.stringify(OWNER_SUBJECT)}`,
   };
   await storeRuleSet({
-    schemaVersion: 1,
     revision: 1,
     generation: 1,
     enabled: true,

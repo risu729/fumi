@@ -7,7 +7,7 @@ import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { readRuleSet } from "../src/routing/routing-config-store.ts";
-import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
+import { digestInput, loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
@@ -63,7 +63,6 @@ type WriteTool = (typeof WRITE_TOOLS)[number];
 /** A live configuration in D1 at rule set 3, with dispatch active on it. */
 async function seed(config: unknown = baseConfig) {
   await storeRuleSet({
-    schemaVersion: 1,
     revision: 3,
     generation: 1,
     enabled: true,
@@ -436,7 +435,7 @@ describe("live rule set changes", () => {
     await seed();
     await call("update_routing_settings", { expected_rule_set_id: 3, enabled: false });
     const disabled = (await loadDispatchConfiguration(env))!;
-    expect(disabled.artifact.enabled).toBe(false);
+    expect(disabled.stored.enabled).toBe(false);
     await call("update_routing_settings", { expected_rule_set_id: 4, enabled: true });
     expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
     // A pass that loaded rule set 4 observes late: the fenced disable leaves set 5 open.
@@ -468,7 +467,7 @@ describe("live rule set changes", () => {
     expect(moved.configuration_sha256).toBe(
       (
         await compileShadowRouter(
-          JSON.stringify({
+          {
             schemaVersion: 1,
             adoptions: [],
             rules: (await listRoutingRules(env)).rule_set.rules.map((rule) => ({
@@ -480,7 +479,7 @@ describe("live rule set changes", () => {
               ...(rule.urgent === null ? {} : { urgent: rule.urgent }),
             })),
             fallback: "unresolved",
-          }),
+          },
           [],
         )
       ).configurationSha256,
@@ -864,7 +863,7 @@ describe("live rule set change validation", () => {
         null,
       ).fallback,
     ).toEqual({ outcome: "ignore", ruleId: "synthetic-secret", push: true });
-    expect(config?.artifact.routing.configJson).toContain('"push":true');
+    expect(config?.router.config.rules.at(-1)).toMatchObject({ push: true });
     // Rules without it keep the hash they had: an unset push is not written as false.
     expect(
       await env.MAIL_CATALOG.prepare(
@@ -891,7 +890,7 @@ describe("live rule set change validation", () => {
         }),
       ),
     ).toMatchObject({ code: "rule_unchanged" });
-    expect((await loadDispatchConfiguration(env))?.artifact.routing.configJson).not.toContain(
+    expect(digestInput((await loadDispatchConfiguration(env))!.stored).configJson).not.toContain(
       "push",
     );
   });

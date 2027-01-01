@@ -1,6 +1,10 @@
-import { loadDispatchConfiguration, parseDispatchArtifact } from "./routing-dispatch-config.ts";
+import {
+  compileRuleSet,
+  type DispatchConfiguration,
+  loadDispatchConfiguration,
+} from "./routing-dispatch-config.ts";
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
-import { ruleSetFromArtifact, ruleSetStatements } from "./routing-config-store.ts";
+import { ruleSetStatements, type StoredRuleSet } from "./routing-config-store.ts";
 import type { RoutingAdoption } from "./routing.ts";
 
 /**
@@ -11,9 +15,9 @@ import type { RoutingAdoption } from "./routing.ts";
  * minutes apart, return the same SHA-256; never unless their `version` is above the pinned
  * one, never with another `pluginId` or another mode than the pinned one, never when the
  * loader would refuse them; and only while dispatch is active on the stored revision, not paused,
- * with no outbox row `sending` or `uncertain`. The next revision of the dispatch artifact
- * keeps its generation and destination, passes the loader's full check before it is
- * written, and is stored as the next D1 rule set behind the newest-id fence (ADR 0020).
+ * with no outbox row `sending` or `uncertain`. The next rule set is the
+ * newest with only these manifests replaced, passes the loader's full check before it is
+ * written, and is stored behind the newest-id fence (ADR 0020).
  * It is never activated here: the
  * next repair moves to it as for any revision. An unreadable owner keeps its pinned copy.
  */
@@ -110,12 +114,7 @@ export async function repinOwnerManifests(
   }
   if (!config) return { status: "disabled", owners: [] };
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const pinned = new Map(
-    config.artifact.routing.manifests.map((entry) => [
-      (JSON.parse(entry.json) as { pluginId: string }).pluginId,
-      entry.json,
-    ]),
-  );
+  const pinned = new Map(config.stored.owners.map((owner) => [owner.pluginId, owner.manifestJson]));
   const owners: { pluginId: string; outcome: OwnerRepinOutcome }[] = [];
   const enabled = config.adoptions.filter((adoption) => adoption.enabled);
   // A sighting belongs to an enabled adopted owner; any other is stale.
@@ -147,7 +146,7 @@ export async function repinOwnerManifests(
       continue;
     }
     // oxlint-disable-next-line no-await-in-loop -- Checked alone, so one owner's bad bytes never hold another's.
-    const outcome = await refusal(config, publication.json, adoption);
+    const outcome = await refusal(config, publication.json, adoption, now);
     if (outcome) {
       // A refused read breaks the run of identical reads.
       // oxlint-disable-next-line no-await-in-loop -- One small statement per owner.
@@ -189,7 +188,7 @@ export async function repinOwnerManifests(
 
   const hold = await holdReason(db, config);
   if (hold) return { status: "held", hold, owners };
-  const next = await nextArtifact(config, confirmed);
+  const next = await nextRuleSet(config, confirmed, now);
   if (!next) {
     // Each owner's bytes passed alone; together they do not (the size bound, say). As for
     // any refusal, the sightings go, so the next reads start the count again.
@@ -200,8 +199,7 @@ export async function repinOwnerManifests(
       await forget(pluginId);
     return { status: "checked", owners };
   }
-  if (!(await writeNext(db, config, next, now)))
-    return { status: "held", hold: "conflict", owners };
+  if (!(await writeNext(db, config, next))) return { status: "held", hold: "conflict", owners };
   for (const owner of owners) if (confirmed.has(owner.pluginId)) owner.outcome = "pinned";
   await db.batch(
     [...confirmed.keys()].map((pluginId) =>
@@ -211,72 +209,54 @@ export async function repinOwnerManifests(
   return { status: "pinned", owners };
 }
 
-type LoadedDispatch = NonNullable<Awaited<ReturnType<typeof loadDispatchConfiguration>>>;
-
-/** Store the next revision as a new D1 rule set (ADR 0020). False when another writer
- * came first. */
+/** Store the next rule set (ADR 0020). False when another writer came first. */
 async function writeNext(
   db: D1DatabaseSession,
-  config: LoadedDispatch,
-  next: string,
-  now: number,
+  config: DispatchConfiguration,
+  next: StoredRuleSet,
 ): Promise<boolean> {
-  const parsed = await parseDispatchArtifact(next);
-  const times = new Map(config.stored.rules.map((rule) => [rule.id, rule]));
-  const set = ruleSetFromArtifact(
-    parsed.artifact,
-    {
-      createdAt: now,
-      createdBy: "fumi",
-      operation: "manifest",
-      ruleId: null,
-      rolledBackTo: null,
-    },
-    times,
-  );
   try {
-    await db.batch(ruleSetStatements(db, set, config.stored.id));
+    await db.batch(ruleSetStatements(db, next, config.stored.id));
     return true;
   } catch {
     return false;
   }
 }
 
-/** The stored artifact with these snapshots replaced and the next revision, or null when
- * the loader refuses it or it would change the generation or the destination. */
-async function nextArtifact(
-  config: LoadedDispatch,
+/** The stored rule set with these manifests replaced, as the next one, or null when the
+ * loader refuses it. */
+async function nextRuleSet(
+  config: DispatchConfiguration,
   replacements: Map<string, string>,
-): Promise<string | null> {
-  const stored = JSON.parse(config.json) as {
-    revision: number;
-    routing: { manifests: { json: string }[] };
+  now: number,
+): Promise<StoredRuleSet | null> {
+  const next: StoredRuleSet = {
+    ...config.stored,
+    id: config.stored.id + 1,
+    createdAt: now,
+    createdBy: "fumi",
+    operation: "manifest",
+    ruleId: null,
+    rolledBackTo: null,
+    owners: config.stored.owners.map((owner) => ({
+      ...owner,
+      manifestJson: replacements.get(owner.pluginId) ?? owner.manifestJson,
+    })),
   };
-  stored.revision += 1;
-  stored.routing.manifests = stored.routing.manifests.map((entry) => {
-    const pluginId = (JSON.parse(entry.json) as { pluginId: string }).pluginId;
-    return { json: replacements.get(pluginId) ?? entry.json };
-  });
-  const next = JSON.stringify(stored);
   try {
-    const parsed = await parseDispatchArtifact(next);
-    // Only the pinned manifests may change: never the generation or the destination.
-    if (
-      parsed.artifact.generation !== config.artifact.generation ||
-      parsed.destinationSha256 !== config.destinationSha256
-    )
-      return null;
+    await compileRuleSet(next);
+    return next;
   } catch {
     return null;
   }
-  return next;
 }
 
 /** Bytes fumi never pins, whatever the owner publishes. */
 async function refusal(
-  config: LoadedDispatch,
+  config: DispatchConfiguration,
   json: string,
   adoption: Pick<RoutingAdoption, "pluginId" | "version" | "mode">,
+  now: number,
 ): Promise<OwnerRepinOutcome | null> {
   // The owner's binding already checked the manifest contract and its SHA-256.
   const manifest = JSON.parse(json) as { pluginId: string; mode: string; version: string };
@@ -288,21 +268,22 @@ async function refusal(
   // bytes need a new version, so two deployments cannot take turns being pinned.
   if (compareManifestVersions(manifest.version, adoption.version) <= 0) return "refused_version";
   // Everything else the loader checks for an adopted owner, with only this one changed.
-  if (!(await nextArtifact(config, new Map([[adoption.pluginId, json]])))) return "refused_invalid";
+  if (!(await nextRuleSet(config, new Map([[adoption.pluginId, json]]), now)))
+    return "refused_invalid";
   return null;
 }
 
 /** Writing now could cut an attempt short or clear a deliberate pause. */
-async function holdReason(db: D1DatabaseSession, config: LoadedDispatch): Promise<Hold> {
+async function holdReason(db: D1DatabaseSession, config: DispatchConfiguration): Promise<Hold> {
   const control = await db
     .prepare(
       "SELECT revision,configuration_sha256,accepting,paused FROM routing_dispatch_control WHERE id=1",
     )
     .first<Control>();
   if (
-    !config.artifact.enabled ||
+    !config.stored.enabled ||
     !control ||
-    control.revision !== config.artifact.revision ||
+    control.revision !== config.stored.id ||
     control.configuration_sha256 !== config.configurationSha256 ||
     control.accepting !== 1 ||
     control.paused !== 0

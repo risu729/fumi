@@ -65,18 +65,18 @@ export async function repairRoutingDispatch(
       /* Retried by the next scheduled pass. */
     }
   };
-  let config: DispatchConfiguration | null;
+  let loaded: DispatchConfiguration | null;
   try {
-    config = await loadDispatchConfiguration(env);
+    loaded = await loadDispatchConfiguration(env);
   } catch {
     await expire();
     return { status: "invalid_config", processed: 0 };
   }
-  if (!config) {
+  if (!loaded) {
     await expire();
     return { status: "disabled", processed: 0 };
   }
-  await bindDestinationIdentity(config, transportFor(env, runtime));
+  const config = await bindDestinationIdentity(loaded, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
   // Sources that arrive while dispatch is paused, draining, stale or disabled get no job
   // row, from the Workflow hook or from Cron; the first scheduled run after it becomes
@@ -87,7 +87,7 @@ export async function repairRoutingDispatch(
     return result;
   };
   const state = await observe(db, config);
-  if (!config.artifact.enabled) {
+  if (!config.stored.enabled) {
     await expire();
     return inactive({ status: "disabled", processed: 0 });
   }
@@ -97,9 +97,9 @@ export async function repairRoutingDispatch(
   const now = runtime.now?.() ?? Date.now();
   let processed = 0;
   const budget = { remaining: PASS_LIMIT };
-  const fingerprint = String(config.artifact.revision);
+  const fingerprint = String(config.stored.id);
   const window = sweep ? await openScan(db, "routing_dispatch", fingerprint, now) : FULL_SCAN;
-  const selection: Selection = { db, revision: config.artifact.revision, now };
+  const selection: Selection = { db, revision: config.stored.id, now };
   const { rows, uncovered } = sweep
     ? await sweepSources(selection, window.full)
     : {

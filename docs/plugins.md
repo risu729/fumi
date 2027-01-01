@@ -22,13 +22,13 @@ Credentials and private configuration are not part of the public repository. A
 new version is pinned by fumi's scheduled pass, never fetched per message: the
 owner's binding must return the same bytes on two passes, with the same
 `pluginId`, the same `mode` and a higher `version`, and the result is a new
-revision of the dispatch artifact
+rule set
 ([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
 The manifest can contain declarative CEL expressions for cheap static matching,
 its input schema, requested capabilities, supported protocol version and handler
 contract. Rules are authored and released upstream. fumi may keep a validated
-immutable runtime cache for availability; it is a derived artifact, not an
+immutable runtime cache for availability; it is derived, not an
 edited fork of the plugin's rules. A digest pins bytes but does not authenticate
 the publisher: fumi takes the bytes only from the owner's own binding.
 

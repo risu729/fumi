@@ -53,7 +53,7 @@ export const leaseStatements = (
   db
     .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
       VALUES(?,?,?,?,'waiting',?)`)
-    .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now),
+    .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.stored.id, now),
   db
     .prepare(
       `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
@@ -97,7 +97,7 @@ export function jobStatements(
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
-      config.artifact.revision,
+      config.stored.id,
       state,
       reason,
       ruleId,

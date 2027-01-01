@@ -57,7 +57,6 @@ const policy = (model: string) =>
 /** The active dispatch configuration at `revision`. */
 async function activate(revision: number, config: unknown = rules) {
   await storeRuleSet({
-    schemaVersion: 1,
     revision,
     generation: 1,
     enabled: true,
@@ -228,7 +227,7 @@ describe("mail handling", () => {
     });
     // Rules that cannot be read are not said to be gone.
     await env.MAIL_CATALOG.prepare(
-      "UPDATE routing_rule_sets SET fallback='synthetic-invalid'",
+      "UPDATE routing_rule_sets SET fallback='synthetic-invalid',created_at=created_at+1",
     ).run();
     const unreadable = await readMailHandling(env, owner, "mail_synthetic-handled");
     expect(unreadable?.rule).toMatchObject({

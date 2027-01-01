@@ -92,11 +92,11 @@ interface PushSource extends SignInLinkRow {
 
 /** What the gate reads of the dispatch configuration (src/routing/routing-dispatch-config.ts). */
 export interface GateConfiguration {
-  artifact: { enabled: boolean };
+  /** The stored rule set; its `id` tells whether a configuration read ahead is still the
+   * newest. */
+  stored: { enabled: boolean; id?: number };
   owners: readonly { pluginId: string }[];
   router: Pick<ShadowRouter, "evaluate" | "readsSignals">;
-  /** The stored rule set, for a configuration that was read ahead. */
-  stored?: { id: number };
 }
 
 /** Owner lane states that settle the mail as `routeSource` reads them. */
@@ -209,7 +209,7 @@ async function routingGate(
     return { status: "owner_handled", rulePush: false };
   let inputs = await reading;
   // Rules that changed since they were read ahead, or could not be read then, are read again.
-  const used = inputs?.config.stored?.id;
+  const used = inputs?.config.stored.id;
   if (ahead && (!inputs || (used !== undefined && used !== newest!.results[0]?.id)))
     inputs = await read();
   if (!inputs) return { status: "push", rulePush: false };
@@ -234,7 +234,7 @@ function decideGate(
   const rulePush = decision.fallback.push === true;
   // Dispatch switched off routes nothing, so no owner holds the mail; the rules still say
   // what pushes.
-  if (!config.artifact.enabled)
+  if (!config.stored.enabled)
     return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
   for (const candidate of decision.candidates) {
     if (candidate.mode !== "exclusive") continue;

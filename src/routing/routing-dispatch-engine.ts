@@ -270,9 +270,9 @@ async function blockingClaim({ db, item, now, received }: Round): Promise<JobDec
  * call. A pending notification of such mail is revoked either way. An unknown
  * receipt time cannot be shown to be after the cutoff. */
 function isBeforeCutoff({ config, item }: Round): boolean {
-  const cutoff = config.artifact.notifyReceivedAfter;
+  const cutoff = config.stored.notifyReceivedAfter;
   return (
-    cutoff !== undefined &&
+    cutoff !== null &&
     !(item.receivedAt !== null && Date.parse(item.receivedAt) >= Date.parse(cutoff))
   );
 }
@@ -422,7 +422,7 @@ async function copyDecision(
 async function notify(
   round: Round,
   send: RoutingDispatchSource,
-  destination: NonNullable<DispatchConfiguration["artifact"]["destination"]>,
+  destination: NonNullable<DispatchConfiguration["stored"]["destination"]>,
   resolution: RoutingFallback,
   ruleId: string | null,
   gated: boolean,
@@ -490,7 +490,7 @@ async function decide(round: Round): Promise<JobDecision> {
   const claimed = (await offerToOwners(round, candidates)) ?? (await blockingClaim(round));
   if (claimed) return claimed;
   const beforeCutoff = isBeforeCutoff(round);
-  const destination = config.artifact.destination;
+  const destination = config.stored.destination;
   // Owners remain independent of ordinary delivery. Without a destination,
   // unmatched mail is held before classification, gating, or notification IO.
   if (!destination) return { state: "held", reason: "notification_not_configured" };

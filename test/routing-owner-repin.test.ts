@@ -44,7 +44,6 @@ const rules = (ref: string, enabled = true) =>
   });
 function artifact(ref = "owner", enabled = true) {
   return {
-    schemaVersion: 1,
     revision: 4,
     generation: 2,
     enabled: true,
@@ -162,7 +161,7 @@ describe("owner manifest re-pin", () => {
       status: "checked",
       owners: [{ pluginId: PLUGIN, outcome: "first_sighting" }],
     });
-    expect((await stored()).artifact.revision).toBe(4);
+    expect((await stored()).stored.id).toBe(4);
     expect(await sightings()).toEqual([{ plugin_id: PLUGIN, sha256: await dispatchDigest(NEXT) }]);
 
     expect(await repinOwnerManifests(run)).toEqual({
@@ -170,11 +169,11 @@ describe("owner manifest re-pin", () => {
       owners: [{ pluginId: PLUGIN, outcome: "pinned" }],
     });
     const after = await stored();
-    expect(after.artifact.revision).toBe(5);
-    expect(after.artifact.generation).toBe(before.artifact.generation);
+    expect(after.stored.id).toBe(5);
+    expect(after.stored.generation).toBe(before.stored.generation);
     expect(after.destinationSha256).toBe(before.destinationSha256);
-    expect(after.artifact.routing.configJson).toBe(before.artifact.routing.configJson);
-    expect(after.artifact.routing.manifests).toEqual([{ json: NEXT }]);
+    expect(after.stored.rules).toEqual(before.stored.rules);
+    expect(after.stored.owners).toEqual([{ ...before.stored.owners[0], manifestJson: NEXT }]);
     expect(after.adoptions[0]).toMatchObject({
       pluginId: PLUGIN,
       version: "1.1.0",
@@ -207,7 +206,7 @@ describe("owner manifest re-pin", () => {
       { pluginId: PLUGIN, ref: "owner", priority: 1, enabled: true, manifestJson: NEXT },
     ]);
     const after = await stored();
-    expect(after.artifact.routing.configJson).toBe(before.artifact.routing.configJson);
+    expect(after.stored.rules).toEqual(before.stored.rules);
     expect(after.destinationSha256).toBe(before.destinationSha256);
     await repairRoutingDispatch(env, {}, undefined, true);
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(5);
@@ -229,10 +228,10 @@ describe("owner manifest re-pin", () => {
               if (key !== "batch")
                 return typeof member === "function" ? member.bind(inner) : member;
               return async (statements: D1PreparedStatement[]) => {
-                const results = await inner.batch(statements);
-                // Another writer stores a newer rule set just after the second pass read
-                // the configuration (its first batch). It takes id 6, so only the newest-id
-                // condition, not the primary key, stops the pass's write of id 5.
+                // Another writer stores a newer rule set just before the second pass writes its
+                // own (its first batch, as it compiled the set it read on the first pass). It
+                // takes id 6, so only the newest-id condition, not the primary key, stops the
+                // pass's write of id 5.
                 if (armed) {
                   armed = false;
                   // A settings change that keeps set 4's content, owners included.
@@ -248,7 +247,7 @@ describe("owner manifest re-pin", () => {
                     ),
                   ]);
                 }
-                return results;
+                return inner.batch(statements);
               };
             },
           });
@@ -298,7 +297,7 @@ describe("owner manifest re-pin", () => {
       { pluginId: PLUGIN, outcome: "first_sighting" },
     ]);
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
-    expect((await stored()).artifact.routing.manifests).toEqual([{ json: other }]);
+    expect((await stored()).stored.owners.map((entry) => entry.manifestJson)).toEqual([other]);
   });
 
   it("forgets a sighting once the owner publishes the pinned bytes again", async () => {
@@ -375,7 +374,7 @@ describe("owner manifest re-pin", () => {
       hold: "not_active",
       owners: [{ pluginId: PLUGIN, outcome: "waiting" }],
     });
-    expect((await stored()).artifact.revision).toBe(4);
+    expect((await stored()).stored.id).toBe(4);
     // Activated later, the next pass writes without a third sighting.
     expect(await activateRoutingDispatch(env, {})).toBe("active");
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
@@ -388,7 +387,7 @@ describe("owner manifest re-pin", () => {
     const run = environment(owner(NEXT));
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("not_active");
-    expect((await stored()).artifact.revision).toBe(4);
+    expect((await stored()).stored.id).toBe(4);
   });
 
   it("does not count a sighting older than fifteen minutes", async () => {
@@ -456,9 +455,9 @@ describe("owner manifest re-pin", () => {
         { pluginId: second, outcome: "refused_invalid" },
       ],
     });
-    expect((await stored()).artifact.routing.manifests).toEqual([
-      { json: NEXT },
-      { json: manifest({ pluginId: second }) },
+    expect((await stored()).stored.owners.map((entry) => entry.manifestJson)).toEqual([
+      NEXT,
+      manifest({ pluginId: second }),
     ]);
   });
 
@@ -476,7 +475,7 @@ describe("owner manifest re-pin", () => {
     const run = environment(owner(NEXT));
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("not_active");
-    expect((await stored()).artifact.revision).toBe(4);
+    expect((await stored()).stored.id).toBe(4);
   });
 
   it.each(["sending", "uncertain"])("holds while an outbox row is %s", async (state) => {
@@ -498,6 +497,6 @@ describe("owner manifest re-pin", () => {
     const run = environment(owner(NEXT));
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("in_flight");
-    expect((await stored()).artifact.revision).toBe(4);
+    expect((await stored()).stored.id).toBe(4);
   });
 });

@@ -218,7 +218,6 @@ describe("authenticated routing controls", () => {
   });
   it("exposes explicit owner-only mode in activation and status without a placeholder receiver", async () => {
     await storeRuleSet({
-      schemaVersion: 1,
       revision: 1,
       generation: 1,
       enabled: true,

@@ -3,7 +3,7 @@ import {
   type RoutingAdoption,
   type RoutingConfig,
   outcomeName,
-  readRoutingConfig,
+  type ShadowRouter,
   routingReceivedAt,
   routingRuleSchema,
   suppressesPushOnlyRules,
@@ -12,20 +12,15 @@ import { classifierOutcome, jobOutcome, type RoutingOutcome } from "./routing-ou
 import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
 import {
   DispatchConfigurationUnavailableError,
+  compileRuleSet,
   loadDispatchConfiguration,
-  parseDispatchArtifact,
 } from "./routing-dispatch-config.ts";
 import { routingMetadata, routingRecipient } from "./routing-dispatch-source.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
-import {
-  artifactJson,
-  listRuleSets,
-  readRuleSet,
-  type StoredRuleSet,
-} from "./routing-config-store.ts";
+import { listRuleSets, readRuleSet, type StoredRuleSet } from "./routing-config-store.ts";
 
 /**
  * Authorized read layer for private routing rules and their recorded decisions.
@@ -59,7 +54,6 @@ export const ROUTING_USAGE_LIMITS = {
 
 /** A rule outcome by its ADR 0017 name: a stored `review` reads as `notify`. */
 type Outcome = Exclude<RoutingConfig["fallback"], "review">;
-type Router = Awaited<ReturnType<typeof parseDispatchArtifact>>["router"];
 /** A stored rule set (ADR 0020) as the rule tools read it. */
 export interface RuleSet {
   /** `unavailable`: storage could not be read, so a retry may succeed. `unreadable`: the
@@ -71,7 +65,7 @@ export interface RuleSet {
   /** The adoptions as the router reads them, version and fields from the pinned manifest
    * for an owner named once (ADR 0015). */
   adoptions: readonly RoutingAdoption[];
-  router: Router | null;
+  router: ShadowRouter | null;
   /** Whether dispatch runs this set now: it is the newest, enabled, and the control row
    * accepts its revision and digest. null when it could not be read. */
   activated: boolean | null;
@@ -101,7 +95,7 @@ export async function loadRuleSet(env: RoutingRulesEnvironment, id?: number): Pr
       }
       if (!stored) return empty("not_found");
       // Invalid rows read as unreadable, without any of their fields, as for the newest.
-      loaded = { ...(await parseDispatchArtifact(artifactJson(stored))), stored };
+      loaded = await compileRuleSet(stored);
     }
   } catch (error) {
     return empty(
@@ -130,20 +124,20 @@ export async function loadRuleSet(env: RoutingRulesEnvironment, id?: number): Pr
   } catch {
     control = undefined;
   }
-  const artifact = loaded.artifact;
+  const { stored, router } = loaded;
   return {
     status: "configured",
-    stored: loaded.stored,
-    configurationSha256: loaded.router.configurationSha256,
-    config: readRoutingConfig(artifact.routing.configJson),
-    adoptions: loaded.router.adoptions,
-    router: loaded.router,
+    stored,
+    configurationSha256: router.configurationSha256,
+    config: router.config,
+    adoptions: router.adoptions,
+    router,
     activated:
       control === undefined
         ? null
-        : newest === loaded.stored.id &&
-          artifact.enabled &&
-          control?.revision === artifact.revision &&
+        : newest === stored.id &&
+          stored.enabled &&
+          control?.revision === stored.id &&
           control.configuration_sha256 === loaded.configurationSha256 &&
           control.accepting === 1 &&
           control.paused === 0,

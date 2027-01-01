@@ -52,7 +52,6 @@ let clock: number;
 /** Stores a rule set whose rules leave every mail in the inbox, and turns dispatch on. */
 async function adopt(plugins: Plugin[], revision = 1, active = true) {
   await storeRuleSet({
-    schemaVersion: 1,
     revision,
     generation: 1,
     enabled: true,
@@ -789,6 +788,7 @@ describe("turning an observer off", () => {
     const { rawKey } = await mail();
     await copyToObservers(env, rawKey, runtime({ [OBSERVER.pluginId]: plugin("lost") }));
     await env.MAIL_CATALOG.exec("UPDATE routing_owners SET manifest_json='{}'");
+    await env.MAIL_CATALOG.exec("UPDATE routing_rule_sets SET created_at=created_at+1");
     clock += MAIL_OBSERVERS.keepMs;
     expect(await repairMailObservers(env, runtime({}))).toEqual({
       status: "invalid_config",

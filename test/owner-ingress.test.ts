@@ -75,7 +75,6 @@ async function configure() {
   };
   const json = JSON.stringify(manifest);
   await storeRuleSet({
-    schemaVersion: 1,
     revision: 1,
     generation: 1,
     enabled: true,

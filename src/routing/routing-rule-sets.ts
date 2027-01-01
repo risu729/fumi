@@ -1,14 +1,18 @@
 import type { MailPrincipal } from "../shared/principal.ts";
 import { type RoutingRule, ROUTING_LIMITS, suppressesPushOnlyRules } from "./routing.ts";
 import {
-  artifactJson,
   readRuleSet,
   ruleSetStatements,
   type StoredRule,
   type StoredRuleSet,
 } from "./routing-config-store.ts";
 import * as v from "valibot";
-import { instant, parseDispatchArtifact } from "./routing-dispatch-config.ts";
+import {
+  compileRuleSet,
+  digestInput,
+  instant,
+  RuleSetTooLargeError,
+} from "./routing-dispatch-config.ts";
 import { observeRoutingDispatch } from "./routing-dispatch-control.ts";
 import type {
   RoutingDispatchEnvironment,
@@ -216,7 +220,7 @@ async function failedInsert(
     written.operation === next.operation &&
     written.ruleId === next.ruleId &&
     written.rolledBackTo === next.rolledBackTo &&
-    artifactJson(written) === artifactJson(next)
+    digestInput(written).configuration === digestInput(next).configuration
   )
     return;
   if (written || newest?.id !== current.id)
@@ -262,21 +266,12 @@ export async function changeRuleSet(
     if (error instanceof RuleChangeError) throw error;
     throw new RuleChangeError("configuration_unavailable");
   }
-  const json = artifactJson(next);
-  // Both byte bounds of the loader: the whole artifact, and the routing configuration
-  // inside it (`ROUTING_LIMITS.configBytes`), so a set of long rules gets the size error
-  // rather than configuration_invalid.
-  const encoder = new TextEncoder();
-  const { configJson } = (JSON.parse(json) as { routing: { configJson: string } }).routing;
-  if (
-    encoder.encode(json).byteLength > 256 * 1024 ||
-    encoder.encode(configJson).byteLength > ROUTING_LIMITS.configBytes
-  )
-    throw new RuleChangeError("configuration_too_large", "rule");
-  let parsed;
+  let compiled;
   try {
-    parsed = await parseDispatchArtifact(json);
-  } catch {
+    compiled = await compileRuleSet(next);
+  } catch (error) {
+    if (error instanceof RuleSetTooLargeError)
+      throw new RuleChangeError("configuration_too_large", "rule");
     throw new RuleChangeError("configuration_invalid");
   }
   // The same condition holds at the insert: a row that turned uncertain since the check
@@ -320,7 +315,7 @@ export async function changeRuleSet(
     previous_rule_set_id: current.id,
     rolled_back_to: next.rolledBackTo,
     // The router's hash, as list_routing_rules shows it.
-    configuration_sha256: parsed.router.configurationSha256,
+    configuration_sha256: compiled.router.configurationSha256,
     changed_by: principal.id,
     changed_at: new Date(now).toISOString(),
     rule_count: next.rules.length,

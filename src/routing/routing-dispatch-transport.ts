@@ -154,18 +154,22 @@ export async function credentialIdentity(
   return secret ? dispatchDigest(JSON.stringify(["fumi-routing-credential-v1", secret])) : null;
 }
 
+/** The configuration with the credential of its destination in `destinationSha256`. */
 export async function bindDestinationIdentity(
   config: DispatchConfiguration,
   transport: OfferTransport,
-) {
-  const destination = config.artifact.destination;
-  if (destination)
-    config.destinationSha256 = await dispatchDigest(
+): Promise<DispatchConfiguration> {
+  const { destination } = config.stored;
+  if (!destination) return config;
+  return {
+    ...config,
+    destinationSha256: await dispatchDigest(
       JSON.stringify([
         config.destinationSha256,
         await credentialIdentity(destination.adapter, transport),
       ]),
-    );
+    ),
+  };
 }
 
 /** The codes that callbacks give as evidence. */
