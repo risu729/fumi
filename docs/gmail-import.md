@@ -17,10 +17,10 @@ Gmail internal date, Gmail message and thread IDs, label IDs (for older
 `gmail-import-v1` originals) or localized Takeout labels (for `gmail-takeout-v1`
 originals), and the first import timestamp are preserved in private R2
 provenance and `gmail_messages` (`src/catalog/gmail-provenance.ts`,
-`src/gmail-archive-store.ts`). Header dates, Message-ID, thread headers, bodies
-and original attachment encodings remain in exact raw MIME. The normal `mime-v1`
-Workflow produces attachment hashes, versioned derivatives and lexical search
-coverage.
+`src/importers/gmail-archive-store.ts`). Header dates, Message-ID, thread
+headers, bodies and original attachment encodings remain in exact raw MIME. The
+normal `mime-v1` Workflow produces attachment hashes, versioned derivatives and
+lexical search coverage.
 
 Imported mail has no common size limit: Email Routing's 25 MiB applies only to
 live capture (owner, 2026-11-23 17:55 UTC). The MIME input limit is 25 MiB (4
@@ -94,11 +94,11 @@ objects, accounts or behaviour:
   run does not restart every five minutes. Only the instance the run last
   started can stop it; a step that timed out may still hold the lease, so every
   entry write is also fenced on the run still `running`.
-- [`src/gmail-takeout-mbox.ts`](../src/gmail-takeout-mbox.ts) splits entries.
-  The stored raw bytes are the entry with the `From_` line, `X-GM-THRID`,
-  `X-Gmail-Labels` and Takeout's separator removed, and with one `>` removed
-  from each line of one or more `>` followed by `From` and a space (mboxrd
-  escaping; the splitter returns the escaped bytes and the import calls
+- [`src/importers/gmail-takeout-mbox.ts`](../src/importers/gmail-takeout-mbox.ts)
+  splits entries. The stored raw bytes are the entry with the `From_` line,
+  `X-GM-THRID`, `X-Gmail-Labels` and Takeout's separator removed, and with one
+  `>` removed from each line of one or more `>` followed by `From` and a space
+  (mboxrd escaping; the splitter returns the escaped bytes and the import calls
   `unescapeMboxrd` per entry). A malformed or cut-off stream stops the run with
   the splitter's fixed code and stream offset, once every entry split before the
   error is processed. An `X-GM-THRID` or `X-Gmail-Labels` header may have at

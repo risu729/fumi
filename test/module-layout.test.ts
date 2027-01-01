@@ -27,15 +27,9 @@ const ENTRY = "src/index.ts";
 
 /** Files that wait for their folder (#762). Only ever remove names. */
 const NOT_YET_MOVED = new Set([
-  "gmail-archive-store.ts",
-  "gmail-takeout-import.ts",
-  "gmail-takeout-mbox.ts",
-  "gmail-takeout-workflow.ts",
   "mail-observers.ts",
   "owner-ingress.ts",
   "plugin-offer.ts",
-  "pst-import-workflow.ts",
-  "pst-import.ts",
   "routing-auth.ts",
   "routing-config-store.ts",
   "routing-dispatch-config.ts",

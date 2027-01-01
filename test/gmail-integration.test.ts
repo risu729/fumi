@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { gmailIngestId, storeGmailSource } from "../src/gmail-archive-store.ts";
+import { gmailIngestId, storeGmailSource } from "../src/importers/gmail-archive-store.ts";
 import { readMail, readMailThread, readMailResource, searchMail } from "../src/mail/mail-read.ts";
 import { processingInstanceId, requestProcessing } from "../src/processing/processing-jobs.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";

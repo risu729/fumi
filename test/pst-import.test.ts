@@ -11,9 +11,9 @@ import {
   startPstRun,
   stopPstRun,
   type PstConfig,
-} from "../src/pst-import.ts";
+} from "../src/importers/pst-import.ts";
 import { parsePstProvenance, pstIngestId } from "../src/catalog/pst-provenance.ts";
-import { pstStepError } from "../src/pst-import-workflow.ts";
+import { pstStepError } from "../src/importers/pst-import-workflow.ts";
 import { reconcileArchive } from "../src/catalog/reconcile.ts";
 
 const workflow = {

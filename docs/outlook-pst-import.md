@@ -135,9 +135,9 @@ It prints no mail content, only counts and the export's SHA-256.
 
 ## Worker transport
 
-[`src/pst-import.ts`](../src/pst-import.ts) reads one converted export and
-stores every manifest line's object as its own original of source kind
-`mailbox_export`, with the same durability rules as the
+[`src/importers/pst-import.ts`](../src/importers/pst-import.ts) reads one
+converted export and stores every manifest line's object as its own original of
+source kind `mailbox_export`, with the same durability rules as the
 [Takeout transport](gmail-import.md#google-takeout-transport): a lease, a
 checkpoint that advances only in the batch that records the line's outcome, one
 Workflow instance at a time and a `mime-v1` processing job per imported item.

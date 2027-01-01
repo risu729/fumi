@@ -11,8 +11,8 @@ import {
   dispatchProcessingJobs,
   processingJobStatement,
   type ProcessingParams,
-} from "./processing/processing-jobs.ts";
-import type { ScanCheckpoint } from "./catalog/catalog.ts";
+} from "../processing/processing-jobs.ts";
+import type { ScanCheckpoint } from "../catalog/catalog.ts";
 import {
   GmailImportError,
   gmailIngestId,
@@ -24,8 +24,8 @@ import {
   parseGmailProvenance,
   takeoutLabelsFit,
   takeoutObjectKey,
-} from "./catalog/gmail-provenance.ts";
-import { MAX_RECEIPT_BYTES } from "./catalog/reconcile.ts";
+} from "../catalog/gmail-provenance.ts";
+import { MAX_RECEIPT_BYTES } from "../catalog/reconcile.ts";
 import {
   MboxrdUnescaper,
   TAKEOUT_READ_BYTES,

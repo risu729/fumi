@@ -8,7 +8,7 @@ import {
   type TakeoutEntry,
   type TakeoutItem,
   unescapeMboxrd,
-} from "../src/gmail-takeout-mbox.ts";
+} from "../src/importers/gmail-takeout-mbox.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
