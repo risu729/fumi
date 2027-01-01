@@ -8,7 +8,8 @@ import {
   handleAttachmentDownload,
 } from "../src/mail/attachment-download.ts";
 import { handleHttp } from "../src/http/http.ts";
-import { handleMcp, type McpEnvironment } from "../src/mcp/mcp.ts";
+import { handleMcp } from "../src/mcp/mcp.ts";
+import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const origin = "https://mail.example.invalid";

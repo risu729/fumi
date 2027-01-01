@@ -84,7 +84,7 @@ export interface MailListRow {
 
 /**
  * The state of one mail or SMS on its page (docs/mail-state.md), with its last changes,
- * newest first. `canChange`: the sign-in holds `mail:state` (and `sms:read` for an SMS).
+ * newest first. `canChange`: the sign-in holds `mail:state`.
  * The actor and note are an agent's own words, shown as text.
  */
 export interface WebMailState {
@@ -512,7 +512,7 @@ export interface SmsPage {
   state: WebMailState | null;
 }
 
-/** `not_allowed`: the sign-in lacks `sms:read`. */
+/** `not_allowed`: the sign-in lacks `mail:read`. */
 export type SmsPageResult =
   | { status: "ready"; sms: SmsPage; now: number; timeZone: string }
   | { status: "not_allowed" | "not_found" | "unavailable" };
@@ -553,7 +553,7 @@ export interface WebMail {
    * their own records (`is:<state>`, `is:spam`, `outcome:`, `-outcome:`), as the search
    * tools read them, for mail and SMS alike; any other operator or a word is `invalid`
    * (the search reads it). `page` is an `older` value, or a `newer` one with `direction:
-   * "newer"`. `kind` keeps mail or SMS alone; SMS show only to a sign-in with `sms:read`.
+   * "newer"`. `kind` keeps mail or SMS alone.
    */
   list(
     page: string | null,
@@ -565,7 +565,7 @@ export interface WebMail {
   read(id: string): Promise<MailPageResult>;
   /**
    * The sender and handling details of one mail, or the handling of one SMS (its
-   * `sms_<uuid>`; needs `sms:read`), read when a tap opens them.
+   * `sms_<uuid>`), read when a tap opens them.
    */
   details(id: string): Promise<MailDetailsResult>;
   /** Live and imported mail that `query` finds (docs/web-client.md, "Search"). */
@@ -574,7 +574,7 @@ export interface WebMail {
   sent(page: string | null): Promise<SentListResult>;
   /** One mail sent through fumi by its `sent_<id>`. */
   readSent(id: string): Promise<SentPageResult>;
-  /** One SMS by its `sms_<uuid>`; needs `sms:read`. */
+  /** One SMS by its `sms_<uuid>`. */
   readSms(id: string): Promise<SmsPageResult>;
   /** The conversation of a `mail_<id>` or a `sent_<id>`, oldest first. */
   conversation(id: string): Promise<ConversationResult>;

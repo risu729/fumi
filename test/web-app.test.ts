@@ -44,7 +44,6 @@ const settings = {
   ACCESS_AUDIENCE: "synthetic-app",
   MAIL_GRANTS: JSON.stringify({
     "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
-    "user:texts": { scopes: ["mail:read", "sms:read"], fromAddresses: [] },
     "user:events": { scopes: ["mail:events"], fromAddresses: [] },
     [`user:${hostile}`]: { scopes: ["mail:read"], fromAddresses: [] },
   }),
@@ -72,7 +71,7 @@ beforeAll(async () => {
     return Response.json({ keys: [jwk] });
   });
   await Promise.all(
-    ["reader", "texts", "events", hostile].map(async (sub) => {
+    ["reader", "events", hostile].map(async (sub) => {
       tokens[sub] = await new SignJWT({ type: "app", sub })
         .setProtectedHeader({ alg: "RS256", kid: "synthetic-key" })
         .setIssuer(issuer)
@@ -223,12 +222,13 @@ describe("web client", () => {
     expect(again.text).toContain("user:reader");
   });
 
-  it("shows SMS in the list and on their page to a sign-in that may read them, as text", async () => {
+  it("shows SMS in the list and on their page as text", async () => {
     await clearMail(env.MAIL_CATALOG);
     const markup = '"><img/src=x/onerror=alert(1)><script>alert(2)</script>';
     await insertMail(env.MAIL_CATALOG, "synthetic-beside", {
       receivedAt: "2026-12-11T05:00:00.000Z",
     });
+    expect((await send("/mail?type=sms", { as: "reader" })).text).toContain("No SMS.");
     const [sms] = await insertSms(env.MAIL_CATALOG, [
       {
         // A minute ago: a code with no stated lifetime is shown for 30 minutes.
@@ -242,7 +242,7 @@ describe("web client", () => {
       state: "ignored",
       failureCode: "model_policy_exclusion",
     });
-    const { response, text } = await send("/mail", { as: "texts" });
+    const { response, text } = await send("/mail", { as: "reader" });
     expect(response.status).toBe(200);
     const row = new RegExp(`<li data-mail="${sms!.id}".*?</li>`, "s").exec(text)![0];
     // The row opens the SMS's page; its sender opens no sheet, and the link says it.
@@ -259,27 +259,25 @@ describe("web client", () => {
     expect(text).not.toContain("<script>alert");
     // Mail around it stays a mail's row.
     expect(text).toContain('href="/m/mail_synthetic-beside"');
-    // A sign-in that may not read SMS sees mail alone, and no SMS page.
-    const mailOnly = await send("/mail", { as: "reader" });
-    expect(mailOnly.text).not.toContain(sms!.id);
-    expect((await send(`/sms/${sms!.id}`, { as: "reader" })).text).toContain(
+    // A sign-in that may not read mail may read no SMS.
+    expect((await send(`/sms/${sms!.id}`, { as: "events" })).text).toContain(
       "This sign-in may not read SMS.",
     );
     // Each kind alone, with a cross that takes it off; any other value shows both.
-    const smsOnly = await send("/mail?type=sms", { as: "texts" });
+    const smsOnly = await send("/mail?type=sms", { as: "reader" });
     expect(smsOnly.text).toContain(sms!.id);
     expect(smsOnly.text).not.toContain("mail_synthetic-beside");
     expect(smsOnly.text).toContain('aria-label="Take off SMS"');
-    const mailAlone = await send("/mail?type=mail", { as: "texts" });
+    const mailAlone = await send("/mail?type=mail", { as: "reader" });
     expect(mailAlone.text).not.toContain(sms!.id);
     expect(mailAlone.text).toContain("mail_synthetic-beside");
     expect(mailAlone.text).toContain('aria-label="Take off Mail"');
-    const both = await send("/mail?type=synthetic", { as: "texts" });
+    const both = await send("/mail?type=synthetic", { as: "reader" });
     expect(both.text).toContain(sms!.id);
     expect(both.text).not.toContain('aria-label="Take off ');
     // With "Not notified" too, both are in force, and nothing else stands there.
     const twice = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}&type=sms`, {
-      as: "texts",
+      as: "reader",
     });
     expect(twice.text).toContain(sms!.id);
     const inForce = /<ul aria-label="Conditions"[^]*?<\/ul>/.exec(twice.text)![0];
@@ -291,17 +289,15 @@ describe("web client", () => {
       "Take off Not notified",
     ]);
     // The list's address from before it and the search became one screen leads there.
-    const legacy = await send("/?show=not-notified&type=sms", { as: "texts" });
+    const legacy = await send("/?show=not-notified&type=sms", { as: "reader" });
     expect(legacy.response.status).toBe(307);
     expect(legacy.response.headers.get("location")).toBe("/mail?type=sms&q=-outcome%3Anotified");
     // Words with SMS alone: the search finds mail alone.
-    expect((await send("/mail?q=needle&type=sms", { as: "texts" })).text).toContain(
+    expect((await send("/mail?q=needle&type=sms", { as: "reader" })).text).toContain(
       "SMS are found by State and Handling alone.",
     );
-    // SMS alone to a sign-in that may not read them is an empty list.
-    expect((await send("/mail?type=sms", { as: "reader" })).text).toContain("No SMS.");
     // The page: the sender, the line, the outcome, the code and the whole text, as text.
-    const page = await send(`/sms/${sms!.id}`, { as: "texts" });
+    const page = await send(`/sms/${sms!.id}`, { as: "reader" });
     expect(page.response.status).toBe(200);
     expect(page.text).toContain('<span class="sr-only">SMS from </span>Bank&quot;&gt;&lt;img');
     expect(page.text).toContain('<span class="text-faint">To </span>+817000000000');
@@ -311,7 +307,7 @@ describe("web client", () => {
     expect(page.text).toContain('aria-label="More"');
     expect(page.text).not.toContain("<img/src=x");
     expect(page.text).not.toContain("<script>alert");
-    expect((await send(`/sms/sms_${crypto.randomUUID()}`, { as: "texts" })).text).toContain(
+    expect((await send(`/sms/sms_${crypto.randomUUID()}`, { as: "reader" })).text).toContain(
       "There is no such SMS.",
     );
   });

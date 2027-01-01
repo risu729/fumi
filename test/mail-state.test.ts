@@ -3,7 +3,8 @@ import { applyD1Migrations } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import * as v from "valibot";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp/mcp.ts";
+import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
+import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import { readMailState, setMailStates } from "../src/mail/mail-state.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -17,7 +18,6 @@ const marker: MailPrincipal = {
   scopes: ["mail:read", "mail:state"],
   fromAddresses: [],
 };
-const smsMarker: MailPrincipal = { ...marker, scopes: ["mail:read", "mail:state", "sms:read"] };
 const reader: MailPrincipal = { ...marker, id: "user:synthetic-reader", scopes: ["mail:read"] };
 const LIVE = "mail_00000000-0000-4000-8000-00000000a001";
 const OTHER = "mail_00000000-0000-4000-8000-00000000a002";
@@ -328,24 +328,18 @@ describe("mail state", () => {
     ).rejects.toMatchObject({ code: "invalid_note" });
   });
 
-  it("needs mail:state, and sms:read for an SMS", async () => {
+  it("needs mail:state, for a mail and for an SMS", async () => {
     await expect(
       set({ ids: [LIVE], state: "done", actor: "claude" }, reader),
     ).rejects.toMatchObject({ code: "forbidden" });
     const [sms] = await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-12T05:00:00.000Z" }]);
+    await expect(
+      set({ ids: [sms!.id], state: "done", actor: "claude" }, reader),
+    ).rejects.toMatchObject({ code: "forbidden" });
     expect(await set({ ids: [sms!.id], state: "done", actor: "claude" })).toEqual({
-      results: [{ id: sms!.id, state: null, changed: false, error: "forbidden" }],
-    });
-    expect(await set({ ids: [sms!.id], state: "done", actor: "claude" }, smsMarker)).toEqual({
       results: [{ id: sms!.id, state: "done", changed: true }],
     });
-    const read = await dispatchMailTool(
-      "read_sms",
-      { sms_id: sms!.id },
-      context(),
-      smsMarker,
-      base,
-    );
+    const read = await dispatchMailTool("read_sms", { sms_id: sms!.id }, context(), marker, base);
     expect((read["mail_state"] as { value: string }).value).toBe("done");
   });
 

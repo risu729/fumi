@@ -102,8 +102,8 @@ approval of the rules page at 03:38 UTC and later rows):
 
 ## Changing it
 
-`set_mail_state` needs `mail:read` and `mail:state`; an `sms_` ID also needs
-`sms:read`, checked per ID (mail scopes grant no SMS). Deploy before adding
+`set_mail_state` needs `mail:read` and `mail:state`, for mail and SMS
+alike. Deploy before adding
 `mail:state` to `MAIL_GRANTS`
 ([agent mail](agent-mail.md#authentication-and-sender-policy)).
 
@@ -325,7 +325,7 @@ The [web client](web-client.md) reads and changes the same state:
 - **Page.** A mail or SMS page with a state that somebody decided shows a
   "Status" region under its header: the `kept` note, the value ("To do" for
   `new`), who decided it and when, and the earlier changes behind "History".
-  With `mail:state` (and `sms:read` for an SMS) its
+  With `mail:state` its
   [bar](web-client.md#the-bar-of-an-opened-mail) has buttons for the other
   states, one tap each: **Done**, **Keep** (no note: owner, 2026-12-12 17:30
   UTC) and **Back to To do** (`new`, only for an item received at or after the

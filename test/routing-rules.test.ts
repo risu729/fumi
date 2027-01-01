@@ -1182,7 +1182,7 @@ describe("explain_routing", () => {
     });
   });
 
-  it("explains an SMS from its own classifier table, only with sms:read as well", async () => {
+  it("explains an SMS from its own classifier table", async () => {
     await configure();
     const [classified, waiting] = await insertSms(env.MAIL_CATALOG, [
       { at: `${day(0)}T09:00:00.000Z`, body: SECRET, sender: SECRET },
@@ -1213,10 +1213,9 @@ describe("explain_routing", () => {
         NOW,
       ),
     ]);
-    const explain = (id: string, principal: MailPrincipal) =>
+    const explain = (id: string, principal: MailPrincipal = routingPrincipal) =>
       dispatchMailTool("explain_routing", { message_id: id }, env as never, principal, BASE);
-    const smsOperator = { ...routingPrincipal, scopes: ["mail:routing", "sms:read"] };
-    const explained = await explain(classified!.id, smsOperator);
+    const explained = await explain(classified!.id);
     expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
     expect(explained).toMatchObject({
       message_id: classified!.id,
@@ -1230,19 +1229,19 @@ describe("explain_routing", () => {
       classifications: [{ state: "complete", outcome: "leave", evidence_code: "model_spam" }],
     });
     expect(JSON.stringify(explained)).not.toContain(SECRET);
-    expect(await explain(waiting!.id, smsOperator)).toMatchObject({
+    expect(await explain(waiting!.id)).toMatchObject({
       decided_by: { kind: "not_evaluated" },
       dispatch: { job: null },
       classifications: [],
     });
-    // mail:routing alone learns nothing of an SMS, not even whether it exists.
-    for (const id of [classified!.id, `sms_${crypto.randomUUID()}`])
-      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
-      await expect(explain(id, routingPrincipal)).rejects.toMatchObject({ code: "forbidden" });
-    await expect(explain(`sms_${crypto.randomUUID()}`, smsOperator)).rejects.toMatchObject({
+    // As for a mail, mail:read alone does not see the evidence.
+    await expect(
+      explain(classified!.id, { ...routingPrincipal, scopes: ["mail:read"] }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(explain(`sms_${crypto.randomUUID()}`)).rejects.toMatchObject({
       code: "message_not_found",
     });
-    await expect(explain("sms_x", smsOperator)).rejects.toMatchObject({
+    await expect(explain("sms_x")).rejects.toMatchObject({
       code: "invalid_arguments",
     });
   });

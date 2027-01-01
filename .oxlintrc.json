@@ -12,14 +12,13 @@
       }
     },
     // Over a ceiling when it was set. Only ever lower a number, and remove a file that fits:
-    // #764 splits routing-dispatch.ts, and #765 outbound.ts and mcp.ts.
+    // #764 splits routing-dispatch.ts.
     { "files": ["web/composer.tsx"], "rules": { "max-lines": ["error", { "max": 1050 }] } },
     {
       "files": ["src/extraction/attachment-conversion.ts"],
       "rules": { "max-lines": ["error", { "max": 1100 }] }
     },
     { "files": ["src/web/web-mail.ts"], "rules": { "max-lines": ["error", { "max": 1400 }] } },
-    { "files": ["src/outbound/outbound.ts"], "rules": { "max-lines": ["error", { "max": 1950 }] } },
     {
       "files": ["src/routing/routing-dispatch.ts"],
       "rules": { "max-lines": ["error", { "max": 3500 }] }
@@ -38,20 +37,11 @@
       "rules": { "max-lines-per-function": ["error", { "max": 250 }] }
     },
     {
-      "files": ["web/mail-bar.tsx"],
+      "files": ["src/processing/mail-processing.ts", "web/mail-bar.tsx"],
       "rules": { "max-lines-per-function": ["error", { "max": 300 }] }
     },
     {
-      "files": ["src/processing/mail-processing.ts"],
-      "rules": { "max-lines-per-function": ["error", { "max": 350 }] }
-    },
-    {
-      "files": [
-        "src/mail/mail-health.ts",
-        "src/mcp/mcp.ts",
-        "web/mail-list.tsx",
-        "web/search-top.tsx"
-      ],
+      "files": ["src/mail/mail-health.ts", "web/mail-list.tsx", "web/search-top.tsx"],
       "rules": { "max-lines-per-function": ["error", { "max": 400 }] }
     },
     {

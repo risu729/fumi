@@ -84,24 +84,31 @@ const imports = new Map(
 const folderOf = (path: string) =>
   path.startsWith("web/") ? "web" : (/^src\/([^/]+)\//.exec(path)?.[1] ?? null);
 
-/** The shortest chain of loaded imports from a file to a heavy module, or null. */
-function heavyChain(from: string) {
+const isHeavy = (target: string) =>
+  HEAVY.some(
+    (name) => target === name || target.endsWith(`/${name}`) || target.startsWith(`${name}/`),
+  );
+
+/** The shortest chain of loaded imports from a file to a module that matches, or null. */
+function chainTo(from: string, matches: (target: string) => boolean) {
   const chains = [[from]];
   const seen = new Set([from]);
   for (const chain of chains)
     for (const { target, loaded } of imports.get(chain.at(-1)!) ?? []) {
       if (!loaded || seen.has(target)) continue;
       seen.add(target);
-      if (
-        HEAVY.some(
-          (name) => target === name || target.endsWith(`/${name}`) || target.startsWith(`${name}/`),
-        )
-      )
-        return [...chain, target].join(" -> ");
+      if (matches(target)) return [...chain, target].join(" -> ");
       chains.push([...chain, target]);
     }
   return null;
 }
+
+const heavyChain = (from: string) => chainTo(from, isHeavy);
+
+/** The stages that only a mail that has just arrived goes through (#793). Reading mail
+ * loads other routing files, so those are named one by one. */
+const LIVE_ONLY =
+  /^src\/(?:push\/.+|(?:.+\/)?(?:routing-dispatch|mail-observers|owner-ingress|mail-preview|mail-sign-in-link|mail-image-prefetch|mail-link-downloads|bimi)\.ts)$/;
 
 describe("source layout (#762)", () => {
   it("reads the imports it checks", () => {
@@ -180,6 +187,12 @@ const k = () => import("./k.ts");
         targets.some(({ target }) => folderOf(target) === "importers"),
     );
     expect(users.map(([path]) => path)).toEqual([ENTRY]);
+  });
+
+  it("keeps the stages of live mail out of the indexing of imported mail (#793)", () => {
+    const live = (target: string) => LIVE_ONLY.test(target);
+    expect(chainTo("src/processing/archive-indexing.ts", live)).toBeNull();
+    expect(chainTo("src/processing/mail-processing.ts", live)).not.toBeNull();
   });
 
   it("keeps heavy modules out of the web client, MCP, ingress and views", () => {

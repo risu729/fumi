@@ -1,6 +1,6 @@
-import { reconcileOutboundReceipts } from "./outbound.ts";
+import { reconcileOutboundReceipts } from "./outbound-submission.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
-import type { OutboundContext } from "./outbound.ts";
+import type { OutboundContext } from "./outbound-input.ts";
 
 interface DeliveryEvent {
   event_id: string;

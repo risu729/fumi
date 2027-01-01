@@ -94,11 +94,11 @@ describe("Access authorization boundary", () => {
         "user:synthetic",
       ),
     ).toBeNull();
-    // Deprecated `mail:events` stays tolerated in existing grants (even alongside every
-    // active scope or on sibling principals) and is stripped (#790).
+    // The retired `mail:events` (#790) and `sms:read` (#787) stay tolerated in existing
+    // grants (even alongside every active scope or on sibling principals) and are stripped.
     const withDeprecated = JSON.stringify({
-      "user:synthetic": { scopes: [...MAIL_SCOPES, "mail:events"], fromAddresses: [] },
-      "service:other": { scopes: ["mail:events"], fromAddresses: [] },
+      "user:synthetic": { scopes: [...MAIL_SCOPES, "mail:events", "sms:read"], fromAddresses: [] },
+      "service:other": { scopes: ["mail:events", "sms:read"], fromAddresses: [] },
     });
     expect(resolveGrant(withDeprecated, "user:synthetic")).toEqual({
       id: "user:synthetic",

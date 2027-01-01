@@ -38,8 +38,7 @@ const HEADING = "px-4 pt-4 pb-1 text-[13px] leading-4 font-semibold text-muted";
 
 /** The scopes of a sign-in (src/shared/principal.ts) in words, in this order. */
 const WORDS: [scope: string, words: string][] = [
-  ["mail:read", "read mail"],
-  ["sms:read", "read SMS"],
+  ["mail:read", "read mail and SMS"],
   ["mail:state", "mark mail as done or kept"],
   ["mail:draft", "write drafts"],
   ["mail:send", "send mail"],

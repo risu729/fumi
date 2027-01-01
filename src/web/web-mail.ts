@@ -29,7 +29,8 @@ import {
   sentSummaries,
 } from "../mail/mail-conversation.ts";
 import { previewText } from "../processing/mail-preview.ts";
-import { type NormalizedMail, sentMessageId, sentRecord } from "../outbound/outbound.ts";
+import type { NormalizedMail } from "../outbound/outbound-input.ts";
+import { sentMessageId, sentRecord } from "../outbound/outbound-sent.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
 import { newerSend, waitingSend } from "../outbound/outbound-schedule.ts";
 import { whyHeld } from "../push/send-push.ts";
@@ -308,9 +309,9 @@ async function list(
   const mailAt = at && { time: at.time, id: at.id.startsWith("mail_") ? at.id : null };
   const smsAt = at && { time: at.time, id: at.id.startsWith("sms_") ? at.id : null };
   // One more than a page shows, to know whether the list goes on that way. SMS are read
-  // beside mail where the sign-in may read them (`sms:read`), and the two merged.
+  // beside mail, and the two merged.
   // The rules' labels are read beside the rows; without them rules show by ID. `kind`
-  // leaves one of the two out: SMS alone is an empty list to a sign-in without the scope.
+  // leaves one of the two out.
   const [mailRows, smsRows, labels, start, processingCount] = await Promise.all([
     kind === "sms"
       ? []
@@ -320,14 +321,14 @@ async function list(
           after: upwards ? mailAt : null,
           where: where.mail,
         }),
-    kind !== "mail" && hasScope(principal, "sms:read")
-      ? listSmsRows(env, principal, {
+    kind === "mail"
+      ? []
+      : listSmsRows(env, principal, {
           limit: WEB_MAIL_LIMITS.rows + 1,
           before: upwards ? null : smsAt,
           after: upwards ? smsAt : null,
           where: where.sms,
-        })
-      : [],
+        }),
     readRuleLabels(env),
     canSetState(principal) ? safeStateStart(env) : null,
     page === null && kind !== "sms" && where.showsProcessing
@@ -412,8 +413,8 @@ async function mailDetails(
   timeZone: string,
   now: () => number,
 ): Promise<MailDetailsResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   if (id.startsWith("sms_")) {
-    if (!hasScope(principal, "sms:read")) return { status: "not_allowed" };
     // The handling is all there is, so a failed read is not `ready`: the sheet offers
     // to try again.
     try {
@@ -424,7 +425,6 @@ async function mailDetails(
       throw error;
     }
   }
-  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let sender: Awaited<ReturnType<typeof readMailSender>>;
   let handling: MailHandling | null;
   try {
@@ -989,7 +989,7 @@ async function smsPage(
   timeZone: string,
   now: () => number,
 ): Promise<SmsPageResult> {
-  if (!hasScope(principal, "sms:read")) return { status: "not_allowed" };
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let sms: Awaited<ReturnType<typeof readSms>>;
   let state: MailState | null;
   let start: string | null;

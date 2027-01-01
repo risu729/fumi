@@ -5,7 +5,7 @@ import { handleHttp } from "./http/http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
 import { dispatchScheduledSends } from "./outbound/outbound-schedule.ts";
 import { pushFailedSends } from "./push/send-push.ts";
-import { projectSentReplyParents, projectSentSearch } from "./outbound/outbound.ts";
+import { projectSentReplyParents, projectSentSearch } from "./outbound/outbound-sent.ts";
 import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
 import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
 import { repairMailBimi } from "./security/bimi.ts";

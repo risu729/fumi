@@ -4,17 +4,17 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import * as v from "valibot";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  MAX_MCP_REQUEST_BYTES,
-  dispatchMailTool,
-  handleMcp,
-  type McpEnvironment,
-} from "../src/mcp/mcp.ts";
+import { MAX_MCP_REQUEST_BYTES, dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
+import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http/http.ts";
 import { dispatchScheduledSends } from "../src/outbound/outbound-schedule.ts";
-import { createDraft } from "../src/outbound/outbound.ts";
+import { createDraft } from "../src/outbound/outbound-drafts.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.ts";
+import { mailTools } from "../src/mcp/tools-mail.ts";
+import { outboundTools } from "../src/mcp/tools-outbound.ts";
+import { routingTools } from "../src/mcp/tools-routing.ts";
+import { smsTools } from "../src/mcp/tools-sms.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
@@ -55,6 +55,11 @@ async function clientFor(principal = reader, contextOverride?: McpEnvironment) {
 }
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+it("defines every tool in one file only", () => {
+  // A second definition would silently replace the first, its scopes included.
+  const names = [mailTools, outboundTools, routingTools, smsTools].flatMap(Object.keys);
+  expect(names.toSorted()).toEqual(Object.keys(toolSchemas).toSorted());
 });
 describe("official MCP HTTP transport", () => {
   it("negotiates the SDK protocol and executes a tool through its real client", async () => {
@@ -185,8 +190,8 @@ describe("official MCP HTTP transport", () => {
         .run();
     }
   });
-  it("executes all three SMS searches with the SMS grant and reports only known input paths", async () => {
-    const p = { ...reader, scopes: ["sms:read", "mail:read", "mail:state"] };
+  it("executes all three SMS searches and reports only known input paths", async () => {
+    const p = { ...reader, scopes: ["mail:read", "mail:state"] };
     const { client } = await clientFor(p);
     try {
       await client.listTools();
@@ -230,16 +235,17 @@ describe("official MCP HTTP transport", () => {
     const { client } = await clientFor();
     try {
       const tools = await client.listTools();
-      expect(tools.tools.map((t) => t.name)).not.toContain("search_sms");
+      expect(tools.tools.map((t) => t.name)).not.toContain("set_mail_state");
       const call = (name: string, args: Record<string, unknown> = {}) =>
         client.callTool({ name, arguments: args });
       const rejected = {
         code: -32602,
         data: { code: "tool_unavailable", diagnostic_id: expect.any(String) },
       };
-      await expect(call("search_sms")).rejects.toMatchObject(rejected);
-      await expect(call("search_sms", { state: "new" })).rejects.toMatchObject(rejected);
-      await expect(call("search_sms", { state: "kept" })).rejects.toMatchObject(rejected);
+      await expect(call("set_mail_state")).rejects.toMatchObject(rejected);
+      await expect(call("explain_routing", { message_id: "mail_x" })).rejects.toMatchObject(
+        rejected,
+      );
       await expect(call("set_mail_state", { note: "private-text" })).rejects.toMatchObject(
         rejected,
       );
@@ -255,13 +261,13 @@ describe("official MCP HTTP transport", () => {
             accept: "application/json, text/event-stream",
             "mcp-protocol-version": "2026-07-28",
             "mcp-method": "tools/call",
-            "mcp-name": "search_sms",
+            "mcp-name": "set_mail_state",
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: "private-id",
             method: "tools/call",
-            params: { name: "search_sms", arguments: {}, _meta: requestMeta },
+            params: { name: "set_mail_state", arguments: {}, _meta: requestMeta },
           }),
         }),
         context(),
@@ -271,11 +277,11 @@ describe("official MCP HTTP transport", () => {
       const body = await response.text();
       expect(body).toContain("tool_unavailable");
       expect(body).toContain("tools/list");
-      expect(body).not.toContain("search_sms");
+      expect(body).not.toContain("set_mail_state");
       expect(JSON.stringify(log.mock.calls)).not.toContain("private-");
       expect(
         log.mock.calls.filter(([line]) => String(line).includes("tool_unavailable")),
-      ).toHaveLength(6);
+      ).toHaveLength(5);
     } finally {
       log.mockRestore();
       await client.close();
@@ -301,7 +307,7 @@ describe("official MCP HTTP transport", () => {
     }
   });
   it("distinguishes an unavailable SMS search from a state batch that may have committed", async () => {
-    const p = { ...reader, scopes: ["sms:read", "mail:read", "mail:state"] };
+    const p = { ...reader, scopes: ["mail:read", "mail:state"] };
     const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const broken = vi.fn(() => {
       throw new Error("private-query");

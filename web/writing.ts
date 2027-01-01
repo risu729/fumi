@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { DraftRevision, WriteSource, Written } from "../src/web/web-context.ts";
 import { requestContext } from "./request-context.ts";
 
-// The Worker checks every value (src/web/web-write.ts, src/outbound/outbound.ts); the validators here only
+// The Worker checks every value (src/web/web-write.ts, src/outbound/); the validators here only
 // state their types.
 
 /** What the screen for writing starts with: empty, an answer to a mail, or a kept draft. */
