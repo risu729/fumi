@@ -1088,9 +1088,17 @@ describe("durable outbound submission in workerd", () => {
       expect(messages.map((message) => message.retry.mock.calls)).toEqual(
         [30, 60, 120, 240, 480, 900, 900].map((delaySeconds) => [[{ delaySeconds }]]),
       );
-      expect(errors.mock.calls).toEqual(
-        messages.map(() => [JSON.stringify({ event: "delivery_event", status: "deferred" })]),
-      );
+      expect(errors.mock.calls).toHaveLength(messages.length);
+      for (const call of errors.mock.calls) {
+        expect(JSON.parse(String(call[0]))).toMatchObject({
+          event: "delivery_event",
+          status: "deferred",
+          errorName: "OutboundError",
+          errorCode: "storage_unavailable",
+          stack: expect.any(Array),
+        });
+      }
+      expect(JSON.stringify(errors.mock.calls)).not.toContain("recipient@example.invalid");
     } finally {
       outage.mockRestore();
       errors.mockRestore();
