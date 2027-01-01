@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { apiOrigin } from "../shared/auth.ts";
 import { archiveCandidate } from "../catalog/archive-key.ts";
+import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { readDispatchBytes } from "../routing/plugin-offer.ts";
 import { reextractProcessing, retryFailedProcessing } from "../processing/processing-jobs.ts";
@@ -60,7 +61,10 @@ export async function handleProcessingRetry(
     // External IDs are scoped by source kind/namespace in the catalog. Do not
     // select an arbitrary source if corrupt or conflicting identities exist.
     const sources = await env.MAIL_CATALOG.withSession("first-primary")
-      .prepare("SELECT raw_key,raw_state FROM archive_sources WHERE external_id=? LIMIT 2")
+      .prepare(
+        `SELECT s.raw_key,s.raw_state FROM archive_sources s
+        WHERE s.external_id=? AND ${MAIL_SOURCE_SQL} LIMIT 2`,
+      )
       .bind(match[2]!)
       .all<{ raw_key: string; raw_state: string }>();
     if (!sources.results.length) return error("not_found", 404);
