@@ -33,7 +33,7 @@ import { joined, typedAddresses } from "./typed-addresses.ts";
 import { NotLoaded, WaitingText } from "./waiting.tsx";
 import { attachFile, discardDraft, openWriting, saveDraft, sendWritten } from "./writing.ts";
 
-/** What one mail can carry (src/outbound.ts). */
+/** What one mail can carry (src/outbound/outbound.ts). */
 const FILE_BYTES = 10 * 1024 * 1024;
 
 type Ready = Extract<WriteOpening, { status: "ready" }>;

@@ -1,8 +1,8 @@
-import { readVerified } from "./extraction/attachment-conversion-io.ts";
-import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { MIME_LIMITS } from "./extraction/mime-extraction.ts";
-import { controlFree, truncateBytes } from "./shared/plain-text.ts";
-import { truncateCodeUnits } from "./shared/utf16.ts";
+import { readVerified } from "../extraction/attachment-conversion-io.ts";
+import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { MIME_LIMITS } from "../extraction/mime-extraction.ts";
+import { controlFree, truncateBytes } from "../shared/plain-text.ts";
+import { truncateCodeUnits } from "../shared/utf16.ts";
 
 /**
  * Gmail-style reply quoting and forward blocks, composed from the archived parent.

@@ -8,7 +8,7 @@ import {
   SMS_INGEST_PATH,
   SMS_LIMITS,
   type SmsIngestEnvironment,
-} from "../src/sms-ingest.ts";
+} from "../src/sms/sms-ingest.ts";
 
 // Synthetic values only: no real number, device, key or message.
 const origin = "https://mail.example.invalid";

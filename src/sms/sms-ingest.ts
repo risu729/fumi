@@ -4,7 +4,7 @@
 // first. A verified body is kept byte for byte in R2 before its shape is trusted, and a
 // row in sms_messages makes it readable. SMS never becomes mail.
 
-import { BoundedReadError, readStreamBytes } from "./shared/bounded-io.ts";
+import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
 
 declare global {
   namespace Cloudflare {

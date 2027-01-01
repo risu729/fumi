@@ -1,5 +1,5 @@
 // Recognize a reply at the end of a message, without reading another message.
-// Both replies and forwards from src/outbound-compose.ts use gmail_quote.
+// Both replies and forwards from src/outbound/outbound-compose.ts use gmail_quote.
 
 export function attribution(line: string) {
   if (line.length > 512 || /[\r\n]/.test(line.trim())) return false;

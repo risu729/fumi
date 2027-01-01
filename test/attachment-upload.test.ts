@@ -7,10 +7,10 @@ import {
   createAttachmentUpload,
   handleAttachmentUpload,
   UPLOAD_LIMITS,
-} from "../src/attachment-upload.ts";
+} from "../src/outbound/attachment-upload.ts";
 import { handleHttp } from "../src/http.ts";
 import { handleMcp } from "../src/mcp.ts";
-import { previewMail, type OutboundContext } from "../src/outbound.ts";
+import { previewMail, type OutboundContext } from "../src/outbound/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const origin = "https://mail.example.invalid";

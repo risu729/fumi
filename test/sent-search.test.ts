@@ -9,7 +9,7 @@ import {
   uploadAttachment,
   type MailInput,
   type OutboundContext,
-} from "../src/outbound.ts";
+} from "../src/outbound/outbound.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

@@ -1,7 +1,7 @@
 /** Send at or after the approved time (ADR 0025). No session or provider
  * credential is stored. The scheduled handler resolves the current grant. */
-import { resolveGrant } from "./shared/auth.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
+import { resolveGrant } from "../shared/auth.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   authorizedSender,
   claimOperation,
@@ -22,9 +22,9 @@ import {
   type OutboundContext,
   type ScheduledStatus,
 } from "./outbound.ts";
-import { sha256Hex } from "./shared/sha256.ts";
+import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
-import type { MailPrincipal } from "./shared/principal.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
 import { scheduledReply } from "./scheduled-reply.ts";
 
 const HORIZON = 30 * 24 * 60 * 60 * 1000;

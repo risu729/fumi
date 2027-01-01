@@ -11,9 +11,9 @@ import {
   sendDraft,
   sendMail,
   updateDraft,
-} from "../src/outbound.ts";
-import { dispatchUndoable, sendWithUndo } from "../src/outbound-schedule.ts";
-import type { MailInput, OutboundContext } from "../src/outbound.ts";
+} from "../src/outbound/outbound.ts";
+import { dispatchUndoable, sendWithUndo } from "../src/outbound/outbound-schedule.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound.ts";
 import {
   FORWARD_SEPARATOR,
   QUOTE_TRUNCATED,
@@ -21,7 +21,7 @@ import {
   formatMailDate,
   htmlToText,
   quoteLines,
-} from "../src/outbound-compose.ts";
+} from "../src/outbound/outbound-compose.ts";
 import { MIME_LIMITS } from "../src/extraction/mime-extraction.ts";
 
 const principal = {

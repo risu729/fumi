@@ -214,7 +214,7 @@ const FAILED_SOURCE_SQL = `p.pipeline_version='mime-v1' AND p.state='failed' AND
 const STALE_FAILED_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=s.raw_sha256 OR j.extraction_updated_at!=-p.updated_at OR (j.revision<? AND j.state IN ('waiting','held'))`;
 /** The `manifest_key` of an SMS's rows: an SMS has no MIME manifest. */
 const SMS_MANIFEST = "sms-v1";
-/** Every R2 key of an SMS original starts with this (`src/sms-ingest.ts`). */
+/** Every R2 key of an SMS original starts with this (`src/sms/sms-ingest.ts`). */
 const SMS_PREFIX = "sms/";
 /** An SMS without a current job: none, one for other bytes, or an undecided job of an older
  * configuration. */

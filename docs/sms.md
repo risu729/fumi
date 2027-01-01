@@ -3,11 +3,11 @@
 Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31
 UTC). Implemented: the ingest path, storage and the reconcile below
-(`src/sms-ingest.ts`, migrations `0030_sms_messages.sql` and
+(`src/sms/sms-ingest.ts`, migrations `0030_sms_messages.sql` and
 `0031_sms_line_number.sql`), and the `sms:read` scope with `search_sms` and
-`read_sms` (`src/sms-read.ts`). The production setup and its checks are under
-[Production](#production). Still open: adopting the Access bypass into Terraform
-once HCP Terraform is back. The work items are in
+`read_sms` (`src/sms/sms-read.ts`). The production setup and its checks are
+under [Production](#production). Still open: adopting the Access bypass into
+Terraform once HCP Terraform is back. The work items are in
 [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives every SMS that reaches the owner's phone, on any of its lines,

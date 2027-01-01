@@ -12,8 +12,8 @@ import {
 } from "../src/mcp.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http.ts";
-import { dispatchScheduledSends } from "../src/outbound-schedule.ts";
-import { createDraft } from "../src/outbound.ts";
+import { dispatchScheduledSends } from "../src/outbound/outbound-schedule.ts";
+import { createDraft } from "../src/outbound/outbound.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";

@@ -16,9 +16,9 @@ import {
   sendMail,
   updateDraft,
   uploadAttachment,
-} from "../src/outbound.ts";
-import type { MailInput, OutboundContext } from "../src/outbound.ts";
-import { applyProviderEvent, reconcileProviderEvents } from "../src/outbound-events.ts";
+} from "../src/outbound/outbound.ts";
+import type { MailInput, OutboundContext } from "../src/outbound/outbound.ts";
+import { applyProviderEvent, reconcileProviderEvents } from "../src/outbound/outbound-events.ts";
 import worker from "../src/index.ts";
 
 const principal = {

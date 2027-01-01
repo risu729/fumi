@@ -16,7 +16,7 @@ export const SEND_PUSH = {
   passMs: 60 * 1000,
 } as const;
 
-/** Why a scheduled send was held (src/outbound-schedule.ts). */
+/** Why a scheduled send was held (src/outbound/outbound-schedule.ts). */
 const HELD: Record<string, string> = {
   too_late: "Its time passed before fumi could send it.",
   permission_changed: "The permission to send changed.",
@@ -39,7 +39,7 @@ interface Failure {
   address: string | null;
   subject: string | null;
   failure_code: string | null;
-  /** 1 for a held one that was to go at once (src/outbound-schedule.ts). */
+  /** 1 for a held one that was to go at once (src/outbound/outbound-schedule.ts). */
   undo: number;
 }
 

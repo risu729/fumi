@@ -29,14 +29,14 @@ import {
   sentSummaries,
 } from "./mail/mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
-import { type NormalizedMail, sentMessageId, sentRecord } from "./outbound.ts";
-import { OutboundError } from "./outbound-error.ts";
-import { newerSend, waitingSend } from "./outbound-schedule.ts";
+import { type NormalizedMail, sentMessageId, sentRecord } from "./outbound/outbound.ts";
+import { OutboundError } from "./outbound/outbound-error.ts";
+import { newerSend, waitingSend } from "./outbound/outbound-schedule.ts";
 import { whyHeld } from "./send-push.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import type { Reservation } from "./extraction/reservation.ts";
 import { newestFirst } from "./list-order.ts";
-import { listSmsRows, readSms } from "./sms-read.ts";
+import { listSmsRows, readSms } from "./sms/sms-read.ts";
 import {
   MAIL_STATE_LIMITS,
   type MailState,

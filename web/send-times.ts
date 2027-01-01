@@ -7,7 +7,7 @@ const two = (value: number) => String(value).padStart(2, "0");
 const clock = (at: Date) => `${two(at.getHours())}:${two(at.getMinutes())}`;
 /** When a morning is. */
 const MORNING = 8;
-/** How far ahead a mail can wait (src/outbound-schedule.ts). */
+/** How far ahead a mail can wait (src/outbound/outbound-schedule.ts). */
 const DAYS_AHEAD = 30;
 
 /** `Mon 08:00` */
