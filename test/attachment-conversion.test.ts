@@ -572,7 +572,6 @@ describe("private bounded attachment conversion", () => {
         citation.sha256,
       ),
     ).rejects.toThrow();
-    expect(await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events").first("n")).toBe(0);
   });
   it("submits original scanned PDF to managed OCR, then materializes complete bounded indexed chunks", async () => {
     const original = await source(

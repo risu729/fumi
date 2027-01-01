@@ -94,7 +94,6 @@ beforeEach(async () => {
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_issues"),
-    env.MAIL_CATALOG.prepare("DELETE FROM mail_events"),
     env.MAIL_CATALOG.prepare(
       "UPDATE archive_scan SET cursor = NULL, revision = 0, pass = 0 WHERE id = 1",
     ),

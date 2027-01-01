@@ -56,9 +56,7 @@ const job = () => readProcessingJob(env.MAIL_CATALOG.withSession("first-primary"
 beforeAll(() => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   vi.useRealTimers();
-  await env.MAIL_CATALOG.exec(
-    "DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM mail_events;",
-  );
+  await env.MAIL_CATALOG.exec("DELETE FROM processing_jobs; DELETE FROM archive_sources;");
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -269,9 +267,6 @@ it("accepts one concurrent retry, preserves historical provenance and never repl
   expect(await env.MAIL_CATALOG.prepare("SELECT * FROM archive_sources").first()).toEqual(
     originalSource,
   );
-  expect(
-    await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-  ).toEqual({ count: 0 });
 });
 
 it("keeps an accepted unavailable start durable for bounded scheduled repair", async () => {

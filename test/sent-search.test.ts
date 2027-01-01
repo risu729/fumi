@@ -123,7 +123,6 @@ beforeEach(async () => {
       "outbound_operations",
       "outbound_drafts",
       "outbound_attachments",
-      "mail_events",
       "gmail_messages",
       "gmail_takeout_labels",
       "pst_messages",

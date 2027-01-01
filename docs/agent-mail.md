@@ -964,7 +964,9 @@ nothing to do for it.
 Status: removed on 2026-12-31
 ([#790](https://github.com/risu729/fumi/issues/790)). The runtime no longer
 exposes `events/*` protocol methods, reads `WEBHOOK_ORIGINS`, runs scheduled
-event delivery, or writes `mail_events` rows. Deprecated `mail:events` entries
+event delivery, or writes `mail_events` rows; `event_subscriptions`,
+`event_callback_verifications`, and `mail_events` were dropped in migration
+`0074`. Deprecated `mail:events` entries
 in `MAIL_GRANTS` are tolerated and stripped during authentication until removed
 from production grants.
 

@@ -46,7 +46,6 @@ beforeEach(async () => {
       "outbound_operations",
       "outbound_schedules",
       "web_push_subscriptions",
-      "mail_events",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
   );
   phone = await subscribe(OWNER, "synthetic-phone");

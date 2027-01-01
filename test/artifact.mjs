@@ -352,9 +352,6 @@ try {
     2,
   );
   assert.equal((await catalog.prepare("SELECT pass FROM archive_scan").first()).pass, 1);
-  const eventsBeforeScan = await catalog
-    .prepare("SELECT COUNT(*) AS count FROM mail_events")
-    .first();
   const searchScan = await runtime.dispatchFetch(
     "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*&format=json",
   );
@@ -373,10 +370,6 @@ try {
     .bind('"Synthetic body"')
     .first();
   assert.equal(contentMatches.count, 2);
-  assert.deepEqual(
-    await catalog.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-    eventsBeforeScan,
-  );
   // A disabled private artifact still records its control generation. This proves
   // the post-MIME Workflow hook runs before Cron without creating any external call.
   // Stored as the D1 rule set dispatch reads (ADR 0020).
@@ -416,7 +409,6 @@ try {
     (await catalog.prepare("SELECT COUNT(*) count FROM routing_dispatch_outbox").first()).count,
     0,
   );
-  const pdfEvents = await catalog.prepare("SELECT COUNT(*) count FROM mail_events").first();
   const pdfScan = await runtime.dispatchFetch(
     "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*&format=json",
   );
@@ -444,10 +436,6 @@ try {
   assert.equal(
     (await catalog.prepare("SELECT COUNT(*) count FROM attachment_conversion_calls").first()).count,
     0,
-  );
-  assert.deepEqual(
-    await catalog.prepare("SELECT COUNT(*) count FROM mail_events").first(),
-    pdfEvents,
   );
   console.log(
     "Native Email/Cron/Workflow events, MIME, search, isolated encrypted PDF, R2/D1 and built artifact: passed",
