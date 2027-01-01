@@ -4,6 +4,7 @@ import {
   MAIL_SOURCE_SQL,
 } from "../shared/mail-record.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { compareMailListItems, LIST_PROJECTION_VERSION } from "./mail-list-items.ts";
 import { createDeadline } from "../shared/bounded-io.ts";
 import { CURRENT_IDENTITY_SQL } from "../catalog/mail-identity.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
@@ -15,6 +16,8 @@ export interface MailHealthEnvironment {
 const CATALOG_LIMIT = 1000;
 /** The failed forward list is a short worklist; counts still cover the whole window. */
 const FAILED_FORWARD_LIMIT = 20;
+/** The newest items of the list table whose values are computed again and compared. */
+const LIST_COMPARE_LIMIT = 50;
 const EXTERNAL_ID = /^[a-zA-Z0-9-]{1,128}$/;
 const RECEIVED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // A retained snapshot whose version, forwarding outcome and identity agree with its row.
@@ -39,6 +42,7 @@ const TABLES = [
   "mail_states",
   "mail_state_start",
   "sms_messages",
+  "mail_list_items",
 ] as const;
 type HealthSection =
   | {
@@ -47,7 +51,7 @@ type HealthSection =
         records: number;
         limit: number;
         truncated: boolean;
-        selection: "latest_inserted_rows" | "state_rows";
+        selection: "latest_inserted_rows" | "state_rows" | "newest_items";
       };
       counts: Record<string, number>;
     }
@@ -279,10 +283,46 @@ export async function getMailHealth(
         failed_forwards_truncated: totals.failures > FAILED_FORWARD_LIMIT,
       };
     };
-    const [catalog, mime, processing, scan, failures, copies, relay, state] = await Promise.all([
-      section(
-        ["archive_sources"],
-        `${catalogWindow}, evidence AS (SELECT *,${KNOWN_RECEIPT_SQL} AS known_receipt FROM sample)
+    // The list's own table (docs/archive-catalog.md, "The list table"): marked items wait
+    // for a reader or the scheduled pass; a missing or different one is a defect.
+    const listItems = async (): Promise<HealthSection> => {
+      const counted = await section(
+        ["archive_sources", "mail_list_items"],
+        `SELECT 0 AS records,0 AS truncated,COUNT(i.raw_key) AS items,
+        COALESCE(SUM(i.projection_version<?),0) AS marked,
+        COALESCE(SUM(i.raw_key IS NULL),0) AS missing
+        FROM archive_sources s LEFT JOIN mail_list_items i ON i.raw_key=s.raw_key
+        WHERE s.source_kind IN ('email_routing','sms')`,
+        ["items", "marked", "missing"],
+        LIST_COMPARE_LIMIT,
+        [LIST_PROJECTION_VERSION],
+      );
+      if (counted.status === "unknown") return counted;
+      try {
+        const { compared, different } = await compareMailListItems(
+          env,
+          LIST_COMPARE_LIMIT,
+          bounded,
+        );
+        return {
+          ...counted,
+          window: {
+            records: compared,
+            limit: LIST_COMPARE_LIMIT,
+            truncated: counted.counts["items"]! - counted.counts["marked"]! > LIST_COMPARE_LIMIT,
+            selection: "newest_items",
+          },
+          counts: { ...counted.counts, different: different.length },
+        };
+      } catch {
+        return { status: "unknown", reason: "query_unavailable" };
+      }
+    };
+    const [catalog, mime, processing, scan, failures, copies, relay, state, list] =
+      await Promise.all([
+        section(
+          ["archive_sources"],
+          `${catalogWindow}, evidence AS (SELECT *,${KNOWN_RECEIPT_SQL} AS known_receipt FROM sample)
         SELECT ${windowCount},COALESCE(SUM(raw_state='present'),0) AS stored,
         COALESCE(SUM(raw_state='missing'),0) AS missing,COALESCE(SUM(raw_state NOT IN ('present','missing')),0) AS unknown,
         COALESCE(SUM(known_receipt),0) AS known_ingress_snapshots,
@@ -298,27 +338,27 @@ export async function getMailHealth(
         COALESCE(SUM(source_kind='gmail'),0) AS gmail_sources,
         COALESCE(SUM(source_kind='mailbox_export'),0) AS mailbox_export_sources,
         COALESCE(SUM(source_kind='sms'),0) AS sms_sources FROM evidence`,
-        [
-          "stored",
-          "missing",
-          "unknown",
-          "known_ingress_snapshots",
-          "receipt_archive_failures",
-          "receipt_forward_failures",
-          "receipt_forward_skipped",
-          "receipt_forward_not_recorded",
-          "receipt_gmail_relay",
-          "ingress_snapshot_unknown",
-          "current_receipt_missing",
-          "current_receipt_invalid",
-          "gmail_sources",
-          "mailbox_export_sources",
-          "sms_sources",
-        ],
-      ),
-      section(
-        ["archive_sources", "mail_extractions"],
-        `${mailWindow}, coverage AS (
+          [
+            "stored",
+            "missing",
+            "unknown",
+            "known_ingress_snapshots",
+            "receipt_archive_failures",
+            "receipt_forward_failures",
+            "receipt_forward_skipped",
+            "receipt_forward_not_recorded",
+            "receipt_gmail_relay",
+            "ingress_snapshot_unknown",
+            "current_receipt_missing",
+            "current_receipt_invalid",
+            "gmail_sources",
+            "mailbox_export_sources",
+            "sms_sources",
+          ],
+        ),
+        section(
+          ["archive_sources", "mail_extractions"],
+          `${mailWindow}, coverage AS (
         SELECT s.raw_state,s.raw_sha256,e.raw_sha256 AS extracted_sha,e.status FROM sample s LEFT JOIN mail_extractions e
         ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1')
         SELECT ${windowCount},COALESCE(SUM(status='complete' AND raw_state='present' AND extracted_sha=raw_sha256),0) AS current_complete,
@@ -326,31 +366,31 @@ export async function getMailHealth(
         COALESCE(SUM(status IS NULL AND raw_state='present'),0) AS pending,
         COUNT(*)-COALESCE(SUM(CASE WHEN status='blocked' OR (status IS NULL AND raw_state='present')
           OR (status='complete' AND raw_state='present' AND extracted_sha=raw_sha256) THEN 1 ELSE 0 END),0) AS unknown FROM coverage`,
-        ["current_complete", "blocked", "pending", "unknown"],
-      ),
-      section(
-        ["processing_jobs"],
-        `WITH observed AS (SELECT rowid AS health_row,state FROM processing_jobs ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
+          ["current_complete", "blocked", "pending", "unknown"],
+        ),
+        section(
+          ["processing_jobs"],
+          `WITH observed AS (SELECT rowid AS health_row,state FROM processing_jobs ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
         sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT}) SELECT ${windowCount},
         COALESCE(SUM(state='pending'),0) AS pending,COALESCE(SUM(state='running'),0) AS running,
         COALESCE(SUM(state='complete'),0) AS complete,COALESCE(SUM(state='failed'),0) AS failed FROM sample`,
-        ["pending", "running", "complete", "failed"],
-      ),
-      section(
-        ["archive_scan"],
-        `SELECT COUNT(*) AS records,0 AS truncated,COALESCE(MAX(pass),0) AS completed_listing_passes,
+          ["pending", "running", "complete", "failed"],
+        ),
+        section(
+          ["archive_scan"],
+          `SELECT COUNT(*) AS records,0 AS truncated,COALESCE(MAX(pass),0) AS completed_listing_passes,
         COALESCE(MAX(revision),0) AS revision,COALESCE(MAX(cursor IS NOT NULL),0) AS listing_in_progress FROM archive_scan WHERE id=1 HAVING COUNT(*)=1`,
-        ["completed_listing_passes", "revision", "listing_in_progress"],
-        1,
-      ),
-      forwardFailures(),
-      // Counts follow collapsed reads: only a current-version row whose SHA-256 is the
-      // catalog's, on a present original, groups (docs/copy-grouping.md#reads). A group
-      // is shared when a second such original exists; each group in the window is
-      // searched once, and the search stops at that second original.
-      section(
-        ["archive_sources", "mail_identity"],
-        `${mailWindow}, identity AS (SELECT s.raw_key,s.raw_state,i.status,i.group_id,i.message_id_conflict,
+          ["completed_listing_passes", "revision", "listing_in_progress"],
+          1,
+        ),
+        forwardFailures(),
+        // Counts follow collapsed reads: only a current-version row whose SHA-256 is the
+        // catalog's, on a present original, groups (docs/copy-grouping.md#reads). A group
+        // is shared when a second such original exists; each group in the window is
+        // searched once, and the search stops at that second original.
+        section(
+          ["archive_sources", "mail_identity"],
+          `${mailWindow}, identity AS (SELECT s.raw_key,s.raw_state,i.status,i.group_id,i.message_id_conflict,
         s.raw_state='present' AND i.raw_sha256=s.raw_sha256 AS for_original,
         i.raw_key IS NULL AND s.raw_state='present' AND s.raw_sha256 IS NOT NULL AS queued FROM sample s
         LEFT JOIN mail_identity i ON i.raw_key=s.raw_key AND ${CURRENT_IDENTITY_SQL}),
@@ -363,31 +403,31 @@ export async function getMailHealth(
         COALESCE(SUM(for_original AND message_id_conflict=1),0) AS message_id_conflicts,
         COALESCE(SUM(for_original AND status='complete' AND group_id IN (SELECT group_id FROM shared)),0) AS in_multi_copy_groups
         FROM identity`,
-        [
-          "indexed",
-          "blocked",
-          "pending",
-          "unknown",
-          "message_id_conflicts",
-          "in_multi_copy_groups",
-        ],
-      ),
-      // Deliveries Gmail forwarded back (#161). Rows are best-effort observations; a
-      // dropped copy always has one, because a copy is archived when its row fails.
-      section(
-        ["gmail_relay_deliveries"],
-        `WITH observed AS (SELECT rowid AS health_row,outcome FROM gmail_relay_deliveries ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
+          [
+            "indexed",
+            "blocked",
+            "pending",
+            "unknown",
+            "message_id_conflicts",
+            "in_multi_copy_groups",
+          ],
+        ),
+        // Deliveries Gmail forwarded back (#161). Rows are best-effort observations; a
+        // dropped copy always has one, because a copy is archived when its row fails.
+        section(
+          ["gmail_relay_deliveries"],
+          `WITH observed AS (SELECT rowid AS health_row,outcome FROM gmail_relay_deliveries ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
         sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT}) SELECT ${windowCount},
         COUNT(*) AS received,COALESCE(SUM(outcome='archived'),0) AS archived,
         COALESCE(SUM(outcome='archive_failed'),0) AS archive_failed,
         COALESCE(SUM(outcome='duplicate_of_live'),0) AS duplicate_of_live FROM sample`,
-        ["received", "archived", "archive_failed", "duplicate_of_live"],
-      ),
-      // Mail state (ADR 0017): live mail and SMS nobody has decided since the start time
-      // (none while it is unset), and kept items, each counted up to the catalog limit.
-      section(
-        ["archive_sources", "mail_states", "mail_state_start", "sms_messages"],
-        `WITH start AS (SELECT start_at FROM mail_state_start WHERE id=1),
+          ["received", "archived", "archive_failed", "duplicate_of_live"],
+        ),
+        // Mail state (ADR 0017): live mail and SMS nobody has decided since the start time
+        // (none while it is unset), and kept items, each counted up to the catalog limit.
+        section(
+          ["archive_sources", "mail_states", "mail_state_start", "sms_messages"],
+          `WITH start AS (SELECT start_at FROM mail_state_start WHERE id=1),
         undecided AS (SELECT received_at FROM (
           SELECT s.received_at FROM archive_sources s WHERE s.source_kind='email_routing'
             AND COALESCE(s.received_at,'')>=(SELECT start_at FROM start)
@@ -404,12 +444,13 @@ export async function getMailHealth(
         MIN(kept,${CATALOG_LIMIT}) AS kept,
         (SELECT COUNT(*) FROM (SELECT 1 FROM kept WHERE changed_at<? LIMIT ${CATALOG_LIMIT})) AS kept_over_7_days
         FROM sizes`,
-        ["start_set", "new", "new_over_1_day", "kept", "kept_over_7_days"],
-        2 * CATALOG_LIMIT,
-        [new Date(now - 86_400_000).toISOString(), now - 7 * 86_400_000],
-        "state_rows",
-      ),
-    ]);
+          ["start_set", "new", "new_over_1_day", "kept", "kept_over_7_days"],
+          2 * CATALOG_LIMIT,
+          [new Date(now - 86_400_000).toISOString(), now - 7 * 86_400_000],
+          "state_rows",
+        ),
+        listItems(),
+      ]);
     const sections = {
       catalog,
       mime,
@@ -419,6 +460,7 @@ export async function getMailHealth(
       copy_grouping: copies,
       gmail_relay: relay,
       mail_state: state,
+      mail_list: list,
     };
     const partial = Object.values(sections).some(
       (value) => value.status === "unknown" || value.window.truncated,
@@ -435,7 +477,7 @@ export async function getMailHealth(
         mailbox_total: null,
         zero_failures_proves_complete: false,
         sections_are_transactionally_consistent: false,
-        max_queries: 9,
+        max_queries: 12,
         deadline_ms: 5000,
         caveat:
           "Uncataloged objects and events without surviving catalog/receipt evidence are not counted. Counts describe bounded catalog windows, not a complete archive or a live R2 audit.",

@@ -68,7 +68,15 @@ up to 1,000 undecided items and 1,000 kept rows, not an insertion-order window
 cover the oldest of them, so the over-a-day and over-seven-days counts are still
 lower bounds.
 
-There are at most nine fixed read queries and a shared five-second deadline.
+`mail_list` describes the [list table](archive-catalog.md#the-list-table):
+`items` (live mail and SMS with a row), `marked` (rows waiting to be computed
+again, normally none or a few just changed), `missing` (live mail or SMS without
+a row) and `different` (among the newest up-to-date rows, at most 50, counted in
+`window.records`: rows whose values are not what a fresh computation gives).
+`missing` and `different` are defects whenever they are not zero. The first
+three cover the whole table.
+
+There are at most 12 fixed read queries and a shared five-second deadline.
 An expired query cannot start further queries; a database operation already in
 flight may finish later. Sections are not a single transactional snapshot.
 Counts and truncation apply only to their stated window, even when every
