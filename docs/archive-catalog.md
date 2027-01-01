@@ -1,16 +1,17 @@
 # Archive catalog and reconciliation
 
 This implementation adds a D1 catalog and a bounded scheduled reconciler for the
-existing R2 archive, including v1 forwarding, v2 standalone, v3 classified
+existing R2 archive, including v1 forwarding, v3 classified
 forwarding-failure receipts
 ([forward failure reasons](ingress.md#forward-failure-reasons)), v4
 [Gmail relay](gmail-relay.md#archived-relays) and v5
-[receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5).
-It preserves `ingest/YYYY-MM-DD/<UUID>/raw.eml` and `receipt.json` without
-rewriting or moving them. Production D1 provisioning, migration and schedule
-activation are separate rollout steps; local synthetic tests do not establish
-production recovery. See [standalone ingress](standalone-ingress.md) for
-migration ordering, skipped-forwarding evidence and rollback compatibility.
+[receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5)
+(v2 standalone receipts were retired on 2026-12-31 in
+[#804](https://github.com/risu729/fumi/issues/804)). It preserves
+`ingest/YYYY-MM-DD/<UUID>/raw.eml` and `receipt.json` without rewriting or
+moving them. Production D1 provisioning, migration and schedule activation are
+separate rollout steps; local synthetic tests do not establish production
+recovery.
 
 ## Identity and evidence
 

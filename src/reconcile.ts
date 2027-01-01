@@ -117,7 +117,6 @@ async function readReceipt(bucket: R2Bucket, candidate: Candidate): Promise<Rece
     value !== null &&
     "schemaVersion" in value &&
     value.schemaVersion !== 1 &&
-    value.schemaVersion !== 2 &&
     value.schemaVersion !== 3 &&
     value.schemaVersion !== 4 &&
     value.schemaVersion !== 5
@@ -289,18 +288,7 @@ async function observe(
   if (evidenceMismatch) {
     issues.push({ key: receiptKey, code: "evidence_mismatch" });
   }
-  const standalone = raw?.customMetadata?.["ingressMode"] === "archive-only";
-  // Standalone originals may become visible before their write returns or even
-  // after SMTP rejection. Only matching confirmed capture evidence releases
-  // lifecycle events and owner/generic actions. Orphans remain readable but held.
-  // A Gmail relay (v4) is new live mail in either mode (#161).
-  const notifyEvents =
-    evidence !== null &&
-    (standalone
-      ? (receipt?.schemaVersion === 2 || receipt?.schemaVersion === 4) &&
-        receipt.archive.status === "stored" &&
-        !evidenceMismatch
-      : receipt?.schemaVersion !== 2 && raw?.customMetadata?.["eventNotifications"] === "1");
+  const notifyEvents = evidence !== null && raw?.customMetadata?.["eventNotifications"] === "1";
   return {
     observation: {
       ingestId: candidate.ingestId,

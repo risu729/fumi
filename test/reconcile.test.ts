@@ -18,11 +18,7 @@ function prefix(number: number): string {
   return `ingest/${day}/${id(number)}`;
 }
 
-async function putRaw(
-  number: number,
-  standalone = false,
-  extra: Record<string, string> = {},
-): Promise<string> {
+async function putRaw(number: number, extra: Record<string, string> = {}): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const sha256 = Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -36,7 +32,6 @@ async function putRaw(
       envelopeFrom: "sender@example.invalid",
       envelopeTo: "recipient@example.invalid",
       sha256,
-      ...(standalone ? { ingressMode: "archive-only", eventNotifications: "0" } : {}),
       ...extra,
     },
   });
@@ -106,105 +101,31 @@ beforeEach(async () => {
   ]);
 });
 
-describe("standalone archive evidence", () => {
-  it("reconciles v1 and v2 together and preserves canonical skipped forwarding", async () => {
+describe("receipt schema versions and event release", () => {
+  it("rejects retired v2 archive_only receipts as unsupported", async () => {
     await putPair(1);
-    const original = receipt(2, await putRaw(2, true));
-    const standalone: ArchiveReceipt = {
+    const original = receipt(2, await putRaw(2, { eventNotifications: "1" }));
+    const retired = {
       ...original,
       schemaVersion: 2,
       forward: { status: "skipped", reason: "archive_only" },
     };
-    await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, JSON.stringify(standalone));
+    await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, JSON.stringify(retired));
     await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
     const rows = await sources();
-    expect(rows.map((row) => row.forward_status)).toEqual(["forwarded", "skipped"]);
+    expect(rows[0]).toMatchObject({
+      raw_state: "present",
+      receipt_state: "valid",
+      forward_status: "forwarded",
+    });
     expect(rows[1]).toMatchObject({
       raw_state: "present",
-      receipt_state: "valid",
-      receipt_snapshot: canonicalReceipt(standalone),
-      notify_events: 1,
+      receipt_state: "invalid",
+      forward_status: null,
+      receipt_snapshot: null,
     });
-    expect(await issueCodes()).toEqual([]);
-    expect(parseReceipt({ ...standalone, schemaVersion: 1 })).toBeNull();
-    expect(parseReceipt({ ...original, schemaVersion: 2 })).toBeNull();
-    expect(
-      parseReceipt({ ...standalone, forward: { status: "skipped", reason: "user_header" } }),
-    ).toBeNull();
-  });
-
-  it("keeps a rejected standalone capture as missing rather than recovered or forwarded", async () => {
-    const snapshot: ArchiveReceipt = {
-      ...receipt(1, "a".repeat(64)),
-      schemaVersion: 2,
-      archive: { status: "failed", code: "raw_write_failed" },
-      forward: { status: "skipped", reason: "archive_only" },
-    };
-    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]).toMatchObject({
-      raw_state: "missing",
-      receipt_state: "valid",
-      forward_status: "skipped",
-    });
-    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(1);
-    // A timed-out write may commit after rejection. Keep both facts instead of
-    // silently turning the retained failure into confirmed capture or forwarding.
-    await putRaw(1, true);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]).toMatchObject({
-      raw_state: "present",
-      forward_status: "skipped",
-      receipt_snapshot: canonicalReceipt(snapshot),
-      notify_events: 0,
-    });
-    expect(await issueCodes()).toContain("evidence_mismatch");
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM mail_events WHERE name='email.received'",
-      ).first("n"),
-    ).toBe(0);
-  });
-
-  it("holds standalone actions while raw is visible before its matching receipt", async () => {
-    const sha256 = await putRaw(1, true);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]).toMatchObject({
-      raw_state: "present",
-      receipt_state: "missing",
-      notify_events: 0,
-    });
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM mail_events WHERE name='email.received'",
-      ).first("n"),
-    ).toBe(0);
-    const snapshot: ArchiveReceipt = {
-      ...receipt(1, sha256),
-      schemaVersion: 2,
-      forward: { status: "skipped", reason: "archive_only" },
-    };
-    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]).toMatchObject({ notify_events: 1, forward_status: "skipped" });
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM mail_events WHERE name='email.received'",
-      ).first("n"),
-    ).toBe(0);
-  });
-
-  it("does not release standalone actions when receipt and raw provenance disagree", async () => {
-    const snapshot: ArchiveReceipt = {
-      ...receipt(1, await putRaw(1, true)),
-      schemaVersion: 2,
-      forward: { status: "skipped", reason: "archive_only" },
-    };
-    snapshot.envelope.to = "mismatch@example.invalid";
-    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]).toMatchObject({ notify_events: 0, forward_status: "skipped" });
-    expect(await issueCodes()).toContain("evidence_mismatch");
+    expect(await issueCodes()).toContain("unsupported_receipt");
+    expect(parseReceipt(retired)).toBeNull();
   });
 
   it("keeps forwarding-mode release when a later scan sees the raw object without its receipt", async () => {
@@ -212,7 +133,7 @@ describe("standalone archive evidence", () => {
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
     await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
     expect((await sources())[0]).toMatchObject({ raw_state: "missing", notify_events: 0 });
-    await putRaw(1, false, { eventNotifications: "1" });
+    await putRaw(1, { eventNotifications: "1" });
     await env.MAIL_ARCHIVE.delete(`${prefix(1)}/receipt.json`);
     await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
     expect((await sources())[0]).toMatchObject({
@@ -222,43 +143,17 @@ describe("standalone archive evidence", () => {
       notify_events: 1,
     });
   });
-
-  it("does not override a retained standalone failure when a conflicting success receipt appears", async () => {
-    const success: ArchiveReceipt = {
-      ...receipt(1, await putRaw(1, true)),
-      schemaVersion: 2,
-      forward: { status: "skipped", reason: "archive_only" },
-    };
-    const failure: ArchiveReceipt = {
-      ...success,
-      archive: { status: "failed", code: "raw_write_failed" },
-    };
-    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(failure));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(success));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]).toMatchObject({
-      notify_events: 0,
-      receipt_snapshot: canonicalReceipt(failure),
-    });
-    expect(await issueCodes()).toContain("receipt_conflict");
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM mail_events WHERE name='email.received'",
-      ).first("n"),
-    ).toBe(0);
-  });
 });
 
 describe("forward failure reasons", () => {
   it("reconciles a v3 reason into the canonical snapshot beside v1 failures", async () => {
     const legacy: ArchiveReceipt = {
-      ...receipt(1, await putRaw(1, false, { eventNotifications: "1" })),
+      ...receipt(1, await putRaw(1, { eventNotifications: "1" })),
       schemaVersion: 1,
       forward: { status: "failed", code: "forward_failed" },
     };
     const classified: ArchiveReceipt = {
-      ...receipt(2, await putRaw(2, false, { eventNotifications: "1" })),
+      ...receipt(2, await putRaw(2, { eventNotifications: "1" })),
       schemaVersion: 3,
       forward: { status: "failed", code: "rejected_permanent", smtpStatus: "5.7.1" },
     };
@@ -286,7 +181,7 @@ describe("forward failure reasons", () => {
 
   it("catalogs a v5 receipt written before the forward settled", async () => {
     const snapshot: ArchiveReceipt = {
-      ...receipt(1, await putRaw(1, false, { eventNotifications: "1" })),
+      ...receipt(1, await putRaw(1, { eventNotifications: "1" })),
       schemaVersion: 5,
       forward: { status: "skipped", reason: "not_awaited" },
     };

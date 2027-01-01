@@ -410,35 +410,22 @@ not captured after the historical cutoff
 
 Gmail forwarding stays on as a backup and is not retired
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md), owner, 2026-11-29
-15:49 UTC). Turning it off would be the archive-only cutover below, which is
-optional.
+15:49 UTC). The unactivated `archive-only` runtime mode was removed on
+2026-12-31 ([#804](https://github.com/risu729/fumi/issues/804);
+[standalone ingress](standalone-ingress.md)).
 
 - [ ] Verify historical import completeness and fumi's independent
       receive/store, retrieval/MCP, routing/notification and send/reply paths.
 - [ ] Once the web client can send (phase 4), the owner removes the Gmail "Send
       mail as" identities and revokes their SMTP token, so every hand-written
       mail goes through fumi. Agent proposal, not yet confirmed by the owner.
-- Optional, only if the owner later drops the Gmail backup copy:
-  - [x] Implement and synthetically test optional standalone capture, explicit
-        rejection when raw storage is unconfirmed, bounded writes, v2 receipts
-        and catalog/processing recovery. See
-        [standalone ingress](standalone-ingress.md). R2/D1 reconciliation cannot
-        recreate an original that was never stored; permanent SMTP rejection
-        does not request automatic retries.
-  - [ ] Get owner confirmation of the standalone failure policy (permanent SMTP
-        rejection, archive-only write deadline); see
-        [standalone ingress](standalone-ingress.md#capture-and-failure-behavior).
-  - [ ] Verify standalone failure handling and alert response in production
-        before retiring the Gmail copy; synthetic tests do not establish SMTP
-        behavior.
-  - [ ] Disable Gmail forwarding in fumi and adopted specialist routes through a
-        separately authorized cutover; remove forwarding-only configuration when
-        no longer needed and verify mail handling without Gmail delivery. Relay
-        recognition reads `FORWARD_TO`, so it needs its own setting for the
-        Gmail account first ([limits](gmail-relay.md#limits)).
+- [ ] Only if the owner later decides to drop the Gmail backup copy (blocked on
+      prerequisites rather than keeping unactivated build-time ingress modes):
+      confirm the failure policy, decouple relay recognition from `FORWARD_TO`
+      ([limits](gmail-relay.md#limits)), and cut over cleanly.
 
-The optional runtime is implemented; production cutover remains separate and
-optional. Current forwarding remains enabled.
+Current forwarding remains enabled as a passive backup
+([Gmail forwarding failure invariant](ingress.md#gmail-forwarding-failure-invariant)).
 
 ## Phase 2E: SMS from the owner's phone
 

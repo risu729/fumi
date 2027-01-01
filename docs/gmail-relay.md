@@ -27,9 +27,9 @@ Gmail forwards with the SMTP envelope sender
 `owner+caf_=relay=example.com@gmail.com`. A delivery is a relay when its
 envelope sender has that form, on `gmail.com` or `googlemail.com`, and `<user>`
 is the Gmail account of `FORWARD_TO`. Case, dots and a `+tag` in either local
-part are ignored, as Gmail ignores them. Without `FORWARD_TO` (archive-only
-mode) nothing is a relay. The envelope is not authenticated: a forged one only
-makes fumi archive that sender's message without forwarding it to Gmail.
+part are ignored, as Gmail ignores them. The envelope is not authenticated: a
+forged one only makes fumi archive that sender's message without forwarding it
+to Gmail.
 
 A relayed delivery is never forwarded back to Gmail, so Gmail keeps exactly one
 copy.
@@ -78,9 +78,8 @@ Everything else is stored as live mail:
   source with `forward_status = 'skipped'`. A Worker version without v4 support
   reports the receipt as `unsupported_receipt` and leaves the row without its
   snapshot until a v4-capable version rescans it.
-- Notifications and routing apply as for any live mail (`notify_events = 1` in
-  forwarding mode; in archive-only mode a stored v4 receipt releases them as a
-  v2 one does). Routing reads `to` from the extracted `To` header, so rules keep
+- Notifications and routing apply as for any live mail (`notify_events = 1`).
+  Routing reads `to` from the extracted `To` header, so rules keep
   working. The `envelope` input of a granted plugin is Gmail's forwarding
   envelope, not the original sender's.
 - `read_email`, `search_emails` and thread reads show
@@ -90,13 +89,11 @@ Everything else is stored as live mail:
 - A reply has no default sender, because the envelope recipient is fumi's
   forwarding address: `from_address` is required (`reply_sender_unavailable`
   otherwise).
-- When the original cannot be captured or stored, forwarding mode throws after
+- When the original cannot be captured or stored, the handler throws after
   the receipt is written, as for a failed forward whose original was not stored
   (except `invalid_size` and `oversize`, which fail the same way on every
   retry), so Email Routing reports a failure to Gmail; whether Gmail retries is
-  not established. Archive-only mode rejects it permanently, and repeated
-  bounces may make Gmail warn about or turn off forwarding. Gmail keeps its copy
-  either way.
+  not established. Gmail keeps its copy either way.
 - The `ingest` log line adds `"relay": "gmail"`. A dropped copy logs
   `"archive": "duplicate_of_live"`.
 
@@ -115,8 +112,8 @@ health, not archive evidence, and are not rebuilt from R2.
 
 ## Operator steps
 
-1. Pick an address whose Email Routing rule points to fumi, in forwarding mode
-   with `FORWARD_TO` set to the Gmail account.
+1. Pick an address whose Email Routing rule points to fumi, with `FORWARD_TO`
+   set to the Gmail account.
 2. In Gmail Settings, Forwarding and POP/IMAP, add the address. Gmail sends a
    confirmation message there from `forwarding-noreply@google.com`. It is not a
    relay, so fumi archives it and forwards it to Gmail as usual, where the
@@ -140,9 +137,9 @@ health, not archive evidence, and are not rebuilt from R2.
 - Every Email Routing message passes through the Worker twice (the second pass
   is dropped).
 - Gmail forwarding stays on as a backup
-  ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). The optional
-  archive-only cutover removes `FORWARD_TO`; relay recognition then needs its
-  own setting for the Gmail account.
+  ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). If Gmail
+  forwarding is ever retired and `FORWARD_TO` removed, relay recognition will
+  need its own setting for the Gmail account first.
 - Recognizing the envelope sender is the only thing that keeps a relay from
   being forwarded back. A Worker version without it forwards every relay to
   Gmail, which forwards it to fumi again with one more `X-Fumi-Ingest-ID`, until

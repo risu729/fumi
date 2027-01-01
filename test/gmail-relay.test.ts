@@ -257,27 +257,6 @@ describe("Gmail relay ingress in workerd", () => {
     });
   });
 
-  it("releases events for a stored relay in archive-only mode too", async () => {
-    const incoming = message(mime("standalone@example.invalid"));
-    await run(incoming, { ...bindings, INGRESS_MODE: "archive-only" });
-    expect(incoming.setReject).not.toHaveBeenCalled();
-    const [receipt] = await receipts();
-    expect(receipt).toMatchObject({ schemaVersion: 4, archive: { status: "stored" } });
-    if (receipt?.archive.status !== "stored") throw new Error("Missing synthetic raw");
-    const rawKey = receipt.archive.key;
-    expect((await env.MAIL_ARCHIVE.head(rawKey))?.customMetadata).toMatchObject({
-      ingressMode: "archive-only",
-      eventNotifications: "0",
-      via: "gmail_forwarding",
-    });
-    await vi.waitFor(() => indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, rawKey));
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT notify_events FROM archive_sources WHERE raw_key=?")
-        .bind(rawKey)
-        .first(),
-    ).toEqual({ notify_events: 1 });
-  });
-
   it("drops the relayed copy of mail fumi forwarded to Gmail: a full round trip", async () => {
     const original = mime("round-trip@example.invalid");
     const live = message(original, "sender@example.invalid", "owner@example.invalid");

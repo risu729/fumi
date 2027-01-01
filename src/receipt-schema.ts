@@ -63,26 +63,21 @@ export const receiptSchema = v.variant("schemaVersion", [
       }),
     ]),
   }),
-  v.strictObject({
-    schemaVersion: v.literal(2),
-    ...common,
-    forward: v.strictObject({ status: v.literal("skipped"), reason: v.literal("archive_only") }),
-  }),
   // A delivery Gmail forwarded back to fumi is never forwarded to Gmail again (#161).
   v.strictObject({
     schemaVersion: v.literal(4),
     ...common,
     forward: v.strictObject({ status: v.literal("skipped"), reason: v.literal("gmail_relay") }),
   }),
-  // Forwarding mode writes v5 when the receipt is written before the forward settles; the
-  // forward's outcome is then only in the log (owner, 2026-12-11 16:35 UTC).
+  // Writes v5 when the receipt is written before the forward settles; the forward's
+  // outcome is then only in the log (owner, 2026-12-11 16:35 UTC).
   v.strictObject({
     schemaVersion: v.literal(5),
     ...common,
     forward: v.strictObject({ status: v.literal("skipped"), reason: v.literal("not_awaited") }),
   }),
-  // Forwarding mode writes v3 only for a thrown forward() whose reason v1 cannot hold.
-  // Other outcomes keep v1, so a v1-only reader still reads every other receipt.
+  // Writes v3 only for a thrown forward() whose reason v1 cannot hold. Other outcomes
+  // keep v1, so a v1-only reader still reads every other receipt.
   v.strictObject({
     schemaVersion: v.literal(3),
     ...common,
