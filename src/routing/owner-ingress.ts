@@ -1,7 +1,6 @@
 // Exclusive owner offers at receipt (ADR 0012), made by src/ingress/receipt-runner.ts. Mail content stays untrusted
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
-import PostalMime from "postal-mime";
-import { readEscapePairs } from "../extraction/iso-2022-jp.ts";
+import type { ParsedOnce } from "../extraction/mime-extraction.ts";
 import { ingressOwnerMatches, offerOwnerAtIngress } from "./routing-dispatch-ingress.ts";
 import { GRANTED_HTML_BYTES, grantedHtmlText } from "./routing-dispatch-input.ts";
 import { addressList, boundedAddress, boundedRecipients } from "./routing-dispatch-source.ts";
@@ -15,10 +14,6 @@ export const INGRESS_OWNER_LIMITS = {
   rawBytes: 256 * 1024,
   /** The text an owner offer may carry, as for a text grant from the extraction. */
   textBytes: 16 * 1024,
-  /** Headers parsed before giving up, as in MIME extraction. */
-  headersBytes: 64 * 1024,
-  partCount: 64,
-  nestingDepth: 16,
   /** No offer starts later than this after receipt: the Workflow has caught up by then. */
   windowMs: 20_000,
   /** Catalog commits that lose a revision race are tried again this many times. */
@@ -53,37 +48,19 @@ const encoder = new TextEncoder();
  */
 export async function prepareOwnerOffer(
   configuration: Promise<DispatchConfiguration | null>,
-  bytes: Uint8Array,
+  original: ParsedOnce,
 ): Promise<PreparedOwnerOffer> {
   // Checked before any parsing, so a large message costs nothing here.
-  if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
+  if (original.bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
     return { status: "skipped", reason: "oversize" };
   const config = await configuration;
   if (!config?.stored.enabled || config.owners.length === 0)
     return { status: "skipped", reason: "no_owner" };
-  // postal-mime tolerates broken mail. Like MIME extraction, refuse input that does not
-  // start with a header line, so the owner is not offered mail the Workflow will fail.
-  const start = new TextDecoder("latin1").decode(
-    bytes.subarray(0, INGRESS_OWNER_LIMITS.headersBytes + 4),
-  );
-  if (!/^[!-9;-~]+:[^\r\n]*(?:\r?\n|$)/.test(start) || !/\r?\n\r?\n/.test(start))
-    return { status: "skipped", reason: "invalid_mime" };
-  let mail: Awaited<ReturnType<typeof PostalMime.parse>>;
+  let mail: Awaited<ReturnType<ParsedOnce["parsed"]>>["mail"];
   try {
-    // Decoded as the extraction decodes it, so the offer holds the same text.
-    const parser = readEscapePairs(
-      new PostalMime({
-        attachmentEncoding: "arraybuffer",
-        forceRfc822Attachments: true,
-        rfc822Attachments: true,
-        maxRfc822NestingDepth: 0,
-        maxForwardedAddresses: 64,
-        maxNestingDepth: INGRESS_OWNER_LIMITS.nestingDepth,
-        maxHeadersSize: INGRESS_OWNER_LIMITS.headersBytes,
-        maxPartCount: INGRESS_OWNER_LIMITS.partCount,
-      }),
-    );
-    mail = await parser.parse(bytes);
+    // Parsed as the extraction parses it, and only once for both: the offer holds the same
+    // text, and no owner is offered mail whose extraction is blocked as unreadable.
+    ({ mail } = await original.parsed());
   } catch {
     return { status: "skipped", reason: "invalid_mime" };
   }
@@ -118,7 +95,7 @@ export async function prepareOwnerOffer(
     config,
     metadata,
     text,
-    mail: { text: mail.text ?? null, html: mail.html ?? null, raw: bytes },
+    mail: { text: mail.text ?? null, html: mail.html ?? null, raw: original.bytes },
   };
 }
 

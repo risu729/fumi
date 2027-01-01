@@ -45,6 +45,8 @@ type BlockCode =
 export interface ExtractionResult {
   status: "complete" | "blocked";
   attachmentCount: number;
+  /** Whether this call wrote the extraction: false when it stood already, or was not recorded. */
+  changed: boolean;
   code?: BlockCode | "invalid_key" | "attempt_inactive";
 }
 
@@ -273,6 +275,7 @@ async function persistBlocked(
   return {
     status: "blocked",
     attachmentCount: 0,
+    changed: result.meta.changes > 0,
     code: result.meta.changes ? code : "attempt_inactive",
   };
 }
@@ -437,6 +440,20 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<ParsedMail> {
   return await parseWithin(bytes, 0, budget);
 }
 
+/** A mail's original in memory, parsed at most once however many steps read it. */
+export interface ParsedOnce {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** The parsed message, shared: do not change it. Rejects for mail the extraction blocks. */
+  parsed: () => Promise<ParsedMail>;
+}
+
+export function parseOnce(original: Uint8Array): ParsedOnce {
+  // A whole buffer of its own, as the parser reads it in place.
+  const bytes = new Uint8Array(original);
+  let parsing: Promise<ParsedMail> | undefined;
+  return { bytes, parsed: () => (parsing ??= parse(bytes)) };
+}
+
 async function parseWithin(
   bytes: Uint8Array<ArrayBuffer>,
   budget: number,
@@ -496,22 +513,24 @@ async function extract(
   rawKey: string,
   instanceId: string,
   snapshot: SourceSnapshot,
-  original: { bytes: Uint8Array; sha256: string } | undefined,
+  original: (ParsedOnce & { sha256: string }) | undefined,
 ): Promise<ExtractionResult> {
   const attempt = await attemptState(db, rawKey, instanceId);
-  if (!attempt) return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
-  if (attempt.extracted !== null) return { status: "complete", attachmentCount: attempt.extracted };
+  if (!attempt)
+    return { status: "blocked", attachmentCount: 0, changed: false, code: "attempt_inactive" };
+  if (attempt.extracted !== null)
+    return { status: "complete", attachmentCount: attempt.extracted, changed: false };
   const source = original ? null : await readOriginal(bucket, rawKey);
   const digest = original?.sha256 ?? source!.digest;
-  // A whole buffer of its own, as the parser reads it in place.
-  const bytes = source?.bytes ?? new Uint8Array(original!.bytes);
+  // The digest is taken of the very bytes that are parsed.
+  const bytes = source?.bytes ?? original!.bytes;
   if ((await sha256(bytes)) !== digest) throw new ExtractionBlocked("source_changed");
   snapshot.digest = digest;
   snapshot.size = bytes.byteLength;
   const { previous } = attempt;
   if (previous?.raw_sha256 && previous.raw_sha256 !== digest)
     throw new ExtractionBlocked("source_changed");
-  const { mail, textParts } = await parse(bytes);
+  const { mail, textParts } = await (original?.parsed() ?? parse(bytes));
   if (mail.attachments.length > MIME_LIMITS.attachmentCount)
     throw new ExtractionBlocked("decoded_limit");
   if (!bodyJsonFits(mail)) throw new ExtractionBlocked("decoded_limit");
@@ -667,17 +686,17 @@ async function extract(
   const [, result] = await db.batch([keepRouting, write]);
   if (!result?.meta.changes) {
     if (!(await active(db, rawKey, instanceId)))
-      return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
+      return { status: "blocked", attachmentCount: 0, changed: false, code: "attempt_inactive" };
     const first = await db
       .prepare(`SELECT attachment_count FROM mail_extractions WHERE raw_key = ?
         AND extractor_version = 'mime-v1' AND status = 'complete' AND instance_id = ?
         AND raw_sha256 = ?`)
       .bind(rawKey, instanceId, digest)
       .first<number>("attachment_count");
-    if (first !== null) return { status: "complete", attachmentCount: first };
+    if (first !== null) return { status: "complete", attachmentCount: first, changed: false };
     throw new ExtractionBlocked("source_changed");
   }
-  return { status: "complete", attachmentCount: attachments.length };
+  return { status: "complete", attachmentCount: attachments.length, changed: true };
 }
 
 /** No mail content, addresses, object keys or parser diagnostics escape this API. */
@@ -689,14 +708,14 @@ export async function extractArchiveMail(
   options: {
     /** `false` returns a blocked extraction without recording it. */
     recordBlocked?: boolean;
-    /** The stored original's bytes and SHA-256, for a caller that has them in memory. The
+    /** The stored original and its SHA-256, for a caller that has it in memory. The
      * stored object is still checked before anything is recorded. */
-    original?: { bytes: Uint8Array; sha256: string };
+    original?: ParsedOnce & { sha256: string };
   } = {},
 ): Promise<ExtractionResult> {
   const candidate = archiveCandidate(rawKey);
   if (!candidate || rawKey !== `${candidate.prefix}/raw.eml`)
-    return { status: "blocked", attachmentCount: 0, code: "invalid_key" };
+    return { status: "blocked", attachmentCount: 0, changed: false, code: "invalid_key" };
   let db: D1DatabaseSession | undefined;
   const snapshot: SourceSnapshot = { digest: null, size: null };
   try {
@@ -705,7 +724,7 @@ export async function extractArchiveMail(
   } catch (error) {
     if (db && error instanceof ExtractionBlocked) {
       if (options.recordBlocked === false)
-        return { status: "blocked", attachmentCount: 0, code: error.code };
+        return { status: "blocked", attachmentCount: 0, changed: false, code: error.code };
       try {
         return await persistBlocked(db, rawKey, expectedInstanceId, error.code, snapshot);
       } catch {

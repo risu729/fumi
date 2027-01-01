@@ -130,20 +130,26 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
   return text === null ? "missing" : "built";
 }
 
-/** The Workflow step beside routing: builds the row of one live mail. */
-export async function buildMailPreview(env: PreviewEnvironment, rawKey: string, now = Date.now()) {
+/** The Workflow step beside routing, also run at receipt: builds the row of one live mail.
+ * `changed` is false when this call wrote nothing, as when the row was current. */
+export async function buildMailPreview(
+  env: PreviewEnvironment,
+  rawKey: string,
+  now = Date.now(),
+): Promise<{ status: string; changed: boolean }> {
   const source = await env.MAIL_CATALOG.prepare(`SELECT ${SOURCE_COLUMNS},
       p.manifest_key AS preview_manifest,p.extractor_version AS preview_version
     ${SOURCE_JOIN} WHERE s.raw_key=? AND ${LIVE_SQL}`)
     .bind(rawKey)
     .first<PreviewSource & { preview_manifest: string | null; preview_version: number | null }>();
-  if (!source) return { status: "skipped" };
+  if (!source) return { status: "skipped", changed: false };
   if (
     source.preview_manifest === source.manifest_key &&
     (source.preview_version ?? 0) >= VERIFICATION_CODE_VERSION
   )
-    return { status: "current" };
-  return { status: await build(env, source, now) };
+    return { status: "current", changed: false };
+  const status = await build(env, source, now);
+  return { status, changed: status !== "unchanged" };
 }
 
 /**

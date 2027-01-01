@@ -7,6 +7,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import PostalMime from "postal-mime";
 import worker from "../src/index.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/routing/plugin-offer.ts";
 import {
@@ -265,6 +266,88 @@ describe("head start at receipt (ADR 0029)", () => {
       extraction_updated_at: before!["updated_at"],
     });
     expect(fetched).toHaveBeenCalledOnce();
+  });
+
+  it("parses the message once for the owner's offer and the extraction (#773)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const parse = vi.spyOn(PostalMime.prototype, "parse");
+    const declining = owner(async () => "not_applicable");
+    const mail = await stored(OWNER_SUBJECT);
+    await headStart(bindings(declining).whole, mail);
+    expect(declining.offers).toHaveLength(1);
+    expect(await row("mail_extractions", mail.rawKey)).toMatchObject({ status: "complete" });
+    expect(parse).toHaveBeenCalledOnce();
+  });
+
+  it("is not repeated by the Workflow: no second reading, no notice of a stage it did (#773)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const mail = await stored(OWNER_SUBJECT);
+    // An offer writes the identity too, so every stage but routing is done.
+    await headStart(bindings(owner(async () => "not_applicable")).whole, mail);
+    const parse = vi.spyOn(PostalMime.prototype, "parse");
+    const get = vi.spyOn(env.MAIL_ARCHIVE, "get");
+    const notices = vi.spyOn(env.MAIL_LIVE, "getByName");
+    await using instance = await introspectWorkflowInstance(
+      env.MAIL_PROCESSING,
+      processingInstanceId(mail.rawKey),
+    );
+    await env.MAIL_PROCESSING.create({
+      id: processingInstanceId(mail.rawKey),
+      params: { rawKey: mail.rawKey, pipelineVersion: "mime-v1", attempt: 0 },
+    });
+    for (const name of [
+      "index-mime-v1",
+      "extract-mime-v1",
+      "extract-preview-v1",
+      "sign-in-link-v1",
+      "index-identity-v2",
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- Steps of one Workflow.
+      expect(await instance.waitForStepResult({ name }), name).toMatchObject({ changed: false });
+    await instance.waitForStatus("complete");
+    expect(parse).not.toHaveBeenCalled();
+    expect(get.mock.calls.filter(([key]) => key.endsWith("/receipt.json"))).toEqual([]);
+    // Routing, and the sender's logo.
+    expect(notices).toHaveBeenCalledTimes(2);
+  });
+
+  it("is finished by the Workflow when it stopped after the extraction (#773)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mail = await stored();
+    const get = env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE);
+    const failing = vi.spyOn(env.MAIL_ARCHIVE, "get").mockImplementation((async (
+      key: string,
+      options?: R2GetOptions,
+    ) => {
+      if (key.startsWith("derived/")) throw new Error("Synthetic outage");
+      return options ? get(key, options) : get(key);
+    }) as typeof env.MAIL_ARCHIVE.get);
+    await headStart(bindings().whole, mail);
+    failing.mockRestore();
+    expect(await row("mail_extractions", mail.rawKey)).toMatchObject({ status: "complete" });
+    expect(await row("mail_previews", mail.rawKey)).toBeNull();
+    await using instance = await introspectWorkflowInstance(
+      env.MAIL_PROCESSING,
+      processingInstanceId(mail.rawKey),
+    );
+    await env.MAIL_PROCESSING.create({
+      id: processingInstanceId(mail.rawKey),
+      params: { rawKey: mail.rawKey, pipelineVersion: "mime-v1", attempt: 0 },
+    });
+    expect(await instance.waitForStepResult({ name: "extract-mime-v1" })).toMatchObject({
+      status: "complete",
+      changed: false,
+    });
+    expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
+      status: "built",
+      changed: true,
+    });
+    expect(await instance.waitForStepResult({ name: "push-mail-v1-0" })).toMatchObject({
+      status: "pushed",
+    });
+    await instance.waitForStatus("complete");
+    expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" });
   });
 
   it("does not push a mail its owner handled, or one whose owner has not answered", async () => {

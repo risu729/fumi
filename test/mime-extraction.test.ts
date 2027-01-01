@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { extractArchiveMail, MIME_LIMITS } from "../src/extraction/mime-extraction.ts";
+import { extractArchiveMail, MIME_LIMITS, parseOnce } from "../src/extraction/mime-extraction.ts";
 
 const encoder = new TextEncoder();
 const day = "2026-11-11";
@@ -117,13 +117,21 @@ describe("bounded MIME extraction in workerd", () => {
     // The other run (the head start or the Workflow, ADR 0029) finishes while this one
     // checks the original for the last time.
     vi.spyOn(env.MAIL_ARCHIVE, "head").mockImplementationOnce(async (key) => {
-      expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+      expect(await process(input)).toEqual({
+        status: "complete",
+        attachmentCount: 0,
+        changed: true,
+      });
       first = await row(input.key);
       // A later write would have a later time.
       await new Promise((resolve) => setTimeout(resolve, 5));
       return head(key);
     });
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({
+      status: "complete",
+      attachmentCount: 0,
+      changed: false,
+    });
     expect(first).not.toBeNull();
     expect(await row(input.key)).toEqual(first);
   });
@@ -174,7 +182,7 @@ describe("bounded MIME extraction in workerd", () => {
     );
     const rawBefore = await env.MAIL_ARCHIVE.head(input.key);
     const fetch = vi.spyOn(globalThis, "fetch");
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 2, changed: true });
     expect(fetch).not.toHaveBeenCalled();
     const stored = await row(input.key);
     expect(stored).toMatchObject({
@@ -241,7 +249,7 @@ describe("bounded MIME extraction in workerd", () => {
         `Content-Type: message/rfc822\r\nContent-Disposition: inline\r\n\r\n${nested}`,
       ]),
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     const stored = await row(input.key);
     const body = await (await env.MAIL_ARCHIVE.get(stored!.body_json_key!))!.text();
     expect(body).toContain("PARENT SYNTHETIC BODY");
@@ -257,7 +265,7 @@ describe("bounded MIME extraction in workerd", () => {
     const input = await source(
       "Subject: Synthetic legacy charset\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nSynthetic =63=61=66=E9\r\n",
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0, changed: true });
     const stored = await row(input.key);
     expect(await (await env.MAIL_ARCHIVE.get(stored!.body_text_key!))!.text()).toContain(
       "Synthetic café",
@@ -291,7 +299,7 @@ describe("bounded MIME extraction in workerd", () => {
         "",
       ].join("\r\n"),
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0, changed: true });
     const stored = await row(input.key);
     expect(JSON.parse(stored!.metadata_json!)).toMatchObject({
       subject: "合成の件名です",
@@ -329,7 +337,7 @@ describe("bounded MIME extraction in workerd", () => {
         "",
       ].join("\r\n"),
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0, changed: true });
     const stored = await row(input.key);
     const text = await (await env.MAIL_ARCHIVE.get(stored!.body_text_key!))!.text();
     const html = await (await env.MAIL_ARCHIVE.get(stored!.body_html_key!))!.text();
@@ -341,7 +349,7 @@ describe("bounded MIME extraction in workerd", () => {
     const large = await source(
       `Subject: Synthetic large escapes\r\nContent-Type: text/plain; charset=iso-2022-jp\r\n\r\n${line.repeat(MIME_LIMITS.decodedBodyBytes / line.length + 1)}`,
     );
-    expect(await process(large)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(large)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     const [part] = await textParts(large.key);
     const kept = new TextDecoder("latin1").decode(await storedBytes(part!.key));
     expect(kept.startsWith(line.repeat(2))).toBe(true);
@@ -349,7 +357,7 @@ describe("bounded MIME extraction in workerd", () => {
 
   it("keeps a body larger than the D1 row limit exclusively in R2", async () => {
     const input = await source(`Subject: Synthetic large body\r\n\r\n${"a".repeat(1_100_000)}`);
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0, changed: true });
     const stored = await row(input.key);
     expect(stored!.metadata_json!.length + stored!.attachments_json!.length).toBeLessThan(2000);
     expect((await env.MAIL_ARCHIVE.head(stored!.body_text_key!))?.size).toBeGreaterThan(1_000_000);
@@ -357,12 +365,16 @@ describe("bounded MIME extraction in workerd", () => {
 
   it("replays a completed extraction without changing derivative versions", async () => {
     const input = await source();
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0, changed: true });
     const before = (await env.MAIL_ARCHIVE.list()).objects.map(({ key, version }) => ({
       key,
       version,
     }));
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({
+      status: "complete",
+      attachmentCount: 0,
+      changed: false,
+    });
     expect(
       (await env.MAIL_ARCHIVE.list()).objects.map(({ key, version }) => ({ key, version })),
     ).toEqual(before);
@@ -374,6 +386,7 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(missing)).toEqual({
       status: "blocked",
       attachmentCount: 0,
+      changed: true,
       code: "source_missing",
     });
     expect(await row(missing.key)).toMatchObject({
@@ -386,6 +399,7 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(malformed)).toEqual({
       status: "blocked",
       attachmentCount: 0,
+      changed: true,
       code: "invalid_mime",
     });
     expect(await row(malformed.key)).toMatchObject({
@@ -402,7 +416,7 @@ describe("bounded MIME extraction in workerd", () => {
     const extract = (bytes: Uint8Array, sha256: string) =>
       extractArchiveMail(env.MAIL_ARCHIVE, env.MAIL_CATALOG, input.key, input.instanceId, {
         recordBlocked: false,
-        original: { bytes, sha256 },
+        original: { ...parseOnce(bytes), sha256 },
       });
     // Bytes other than their digest says, and bytes other than the stored ones.
     const other = encoder.encode("Subject: Another\r\n\r\nAnother body\r\n");
@@ -415,12 +429,14 @@ describe("bounded MIME extraction in workerd", () => {
       expect(await extract(other, digest)).toEqual({
         status: "blocked",
         attachmentCount: 0,
+        changed: false,
         code: "source_changed",
       });
     expect(await row(input.key)).toBeNull();
     expect(await extract(input.bytes, input.sha256)).toEqual({
       status: "complete",
       attachmentCount: 0,
+      changed: true,
     });
     expect(get).not.toHaveBeenCalled();
     const inMemory = await row(input.key);
@@ -439,7 +455,12 @@ describe("bounded MIME extraction in workerd", () => {
       "../../synthetic.eml",
       "anything",
     );
-    expect(result).toEqual({ status: "blocked", attachmentCount: 0, code: "invalid_key" });
+    expect(result).toEqual({
+      status: "blocked",
+      attachmentCount: 0,
+      changed: false,
+      code: "invalid_key",
+    });
     expect(put).not.toHaveBeenCalled();
     expect(get).not.toHaveBeenCalled();
     expect(
@@ -544,7 +565,7 @@ describe("bounded MIME extraction in workerd", () => {
       writes.push(key);
       return put(key, value, options);
     });
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     expect(writes.at(-1)).toContain("/manifest/");
   });
 
@@ -566,7 +587,7 @@ describe("bounded MIME extraction in workerd", () => {
       (await env.MAIL_ARCHIVE.list()).objects.some((object) => object.key.includes("/manifest/")),
     ).toBe(true);
     failure.mockRestore();
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0, changed: true });
   });
 
   it.each([
@@ -596,6 +617,7 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(input)).toEqual({
       status: "blocked",
       attachmentCount: 0,
+      changed: true,
       code: "parser_limit",
     });
     expect(await row(input.key)).toMatchObject({ failure_code: "parser_limit" });
@@ -619,7 +641,11 @@ describe("bounded MIME extraction in workerd", () => {
     bytes.set(header);
     // Beyond the text budget the part keeps its decoded bytes instead of expanding.
     const expansion = await source(bytes);
-    expect(await process(expansion)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(expansion)).toEqual({
+      status: "complete",
+      attachmentCount: 1,
+      changed: true,
+    });
     const [part] = await textParts(expansion.key);
     // postal-mime ends a part whose last line has no line break with one.
     const decoded = new Uint8Array(bytes.byteLength - header.byteLength + 1);
@@ -648,7 +674,7 @@ describe("bounded MIME extraction in workerd", () => {
       ]),
     );
     expect(input.bytes.byteLength).toBeGreaterThan(8 * 1024 * 1024);
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     const stored = await row(input.key);
     const [record] = JSON.parse(stored!.attachments_json!) as AttachmentRecord[];
     expect(record).toMatchObject({ size: attachment.byteLength });
@@ -657,7 +683,7 @@ describe("bounded MIME extraction in workerd", () => {
     const body = await source(
       `Subject: Synthetic large body\r\n\r\n${`${"a".repeat(998)}\r\n`.repeat(MIME_LIMITS.decodedBodyBytes / 1000 + 1)}`,
     );
-    expect(await process(body)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(body)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     expect(await textParts(body.key)).toEqual([
       expect.objectContaining({ mimeType: "text/plain", charset: null }),
     ]);
@@ -668,13 +694,21 @@ describe("bounded MIME extraction in workerd", () => {
     const text = `Content-Type: text/plain\r\n\r\n${"a\r\n".repeat(MIME_LIMITS.largeInputTextBytes / 3 + 1)}`;
     const largeText = await source(mixed([text, padding]));
     expect(largeText.bytes.byteLength).toBeGreaterThan(MIME_LIMITS.largeInputBytes);
-    expect(await process(largeText)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await process(largeText)).toEqual({
+      status: "complete",
+      attachmentCount: 2,
+      changed: true,
+    });
     expect(await textParts(largeText.key)).toEqual([
       expect.objectContaining({ index: 0, mimeType: "text/plain" }),
     ]);
     // The same text is body text in a smaller original.
     const smallOriginal = await source(mixed([text]));
-    expect(await process(smallOriginal)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(await process(smallOriginal)).toEqual({
+      status: "complete",
+      attachmentCount: 0,
+      changed: true,
+    });
     const smallText = await source(
       mixed(["Content-Type: text/plain\r\n\r\nSynthetic body", padding]),
     );
@@ -695,7 +729,11 @@ describe("bounded MIME extraction in workerd", () => {
     // Each body alone is within every body bound; only the parser hook sees both.
     const alternative = `Content-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${half}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${half}\r\n--alt--`;
     const twoBodies = await source(mixed([alternative, padding]));
-    expect(await process(twoBodies)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await process(twoBodies)).toEqual({
+      status: "complete",
+      attachmentCount: 2,
+      changed: true,
+    });
     expect(await textParts(twoBodies.key)).toEqual([
       expect.objectContaining({ index: 0, mimeType: "text/html" }),
     ]);
@@ -731,7 +769,11 @@ describe("bounded MIME extraction in workerd", () => {
     bytes.set(trailer, header.length + quotes.length);
     // Within the text budget, but the plain part becomes about 9 MB of escaped HTML.
     const escaped = await source(bytes);
-    expect(await process(escaped)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(escaped)).toEqual({
+      status: "complete",
+      attachmentCount: 1,
+      changed: true,
+    });
     const [part] = await textParts(escaped.key);
     expect(part).toMatchObject({ index: 0, charset: "windows-1252", size: quotes.length });
     const stored = await row(escaped.key);
@@ -748,7 +790,7 @@ describe("bounded MIME extraction in workerd", () => {
     const input = await source(
       `Subject: Synthetic calendar retry\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain\r\n\r\n${quotes}\r\n--s\r\nContent-Type: text/html\r\n\r\n<p>Synthetic</p>\r\n--s\r\nContent-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${calendar}\r\n--s--\r\n`,
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 2, changed: true });
     expect(await textParts(input.key)).toEqual([expect.objectContaining({ index: 0 })]);
   });
 
@@ -760,7 +802,7 @@ describe("bounded MIME extraction in workerd", () => {
     const input = await source(
       `Subject: Synthetic cumulative\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain\r\n\r\n${first}\r\n--s\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n${second}\r\n--s\r\nContent-Type: text/plain\r\n\r\nSynthetic tail\r\n--s--\r\n`,
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     expect(await textParts(input.key)).toEqual([
       expect.objectContaining({ index: 0, charset: "iso-8859-1" }),
     ]);
@@ -775,7 +817,7 @@ describe("bounded MIME extraction in workerd", () => {
     const input = await source(
       `Subject: Synthetic JSON expansion\r\n\r\n${"\u0001".repeat(1_500_000)}`,
     );
-    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1, changed: true });
     expect(await textParts(input.key)).toEqual([expect.objectContaining({ size: 1_500_001 })]);
     const stored = await row(input.key);
     expect(await (await env.MAIL_ARCHIVE.get(stored!.body_json_key!))!.json()).toEqual({
@@ -806,6 +848,7 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(input)).toEqual({
       status: "blocked",
       attachmentCount: 0,
+      changed: true,
       code: "metadata_limit",
     });
     expect((await env.MAIL_ARCHIVE.list()).objects.map((object) => object.key)).toEqual([
@@ -820,6 +863,7 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(input)).toEqual({
       status: "blocked",
       attachmentCount: 0,
+      changed: true,
       code: "invalid_mime",
     });
   });

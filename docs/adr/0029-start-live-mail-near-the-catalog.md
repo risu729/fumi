@@ -157,3 +157,22 @@ of the wait was fumi's own sequential D1 round trips, which
 - Several owners are still asked one after the other (owner's question, 13:48
   UTC). No code mail since 2026-12-14 needed two, and asking both would let two
   owners take one mail.
+
+## Amendment 2027-01-01: one parse, and no repeated stages
+
+Status: accepted by the owner at 2027-01-01 17:53 UTC
+([#773](https://github.com/risu729/fumi/issues/773)). How a stage tells that it
+is done was chosen by agents.
+
+- The object parsed each message twice, for the owner's offer and for the
+  extraction. Now both read one parse, started in `prepare` or later. It stays
+  in memory, and the SHA-256 is taken of the very bytes that were parsed. An
+  offer and its extraction therefore always hold the same text.
+- The Workflow's steps skip what the object finished: each stage checks the
+  table it writes (`archive_sources`, `mail_extractions`, `mail_previews`,
+  `mail_sign_in_links`, `mail_identity`, `mail_pushes`) and answers whether it
+  changed anything. There is no separate column for the stage a mail has
+  reached, because the object and the Workflow could both write it.
+- A notice to the open lists follows only a stage that changed something. When
+  the object stops between a write and its notice, the next stage's notice,
+  routing's at the latest, brings the list up to date.

@@ -334,6 +334,20 @@ export async function reconcileArchive(bucket: R2Bucket, db: D1Database): Promis
   };
 }
 
+/** Whether a source is in the catalog with both of its objects, as the head start at
+ * receipt (ADR 0029) leaves it. Both are written once, so observing them again tells
+ * nothing new. */
+export async function catalogued(db: D1Database, rawKey: string): Promise<boolean> {
+  return (
+    (await db
+      .withSession("first-primary")
+      .prepare(`SELECT 1 AS present FROM archive_sources WHERE raw_key = ?
+        AND source_kind = 'email_routing' AND raw_state = 'present' AND receipt_state = 'valid'`)
+      .bind(rawKey)
+      .first<number>("present")) === 1
+  );
+}
+
 /** Index one source without moving the sweep cursor or claiming a completed pass. */
 export async function indexArchiveSource(
   bucket: R2Bucket,

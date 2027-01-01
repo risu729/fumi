@@ -11,7 +11,8 @@ import { notifyMailLive } from "../mail/mail-live.ts";
 import { buildMailPreview } from "../processing/mail-preview.ts";
 import { pushMail } from "../push/mail-push.ts";
 import { buildMailSignInLink } from "../processing/mail-sign-in-link.ts";
-import { extractArchiveMail } from "../extraction/mime-extraction.ts";
+import { extractArchiveMail, parseOnce } from "../extraction/mime-extraction.ts";
+import type { ParsedOnce } from "../extraction/mime-extraction.ts";
 import {
   INGRESS_OWNER_LIMITS,
   offerPreparedOwner,
@@ -46,16 +47,19 @@ export interface StoredMail {
 
 /** What a mail's bytes allow before it is stored: only reads, and nothing leaves fumi. */
 interface EarlyReceipt {
+  /** The message, which the owner's offer and the extraction parse once between them. */
+  original: ParsedOnce;
   configuration: Promise<DispatchConfiguration | null>;
   offer: Promise<PreparedOwnerOffer>;
 }
 
 function prepareReceipt(env: Env, bytes: Uint8Array): EarlyReceipt {
   const configuration = loadDispatchConfiguration(env);
-  const offer = prepareOwnerOffer(configuration, bytes);
+  const original = parseOnce(bytes);
+  const offer = prepareOwnerOffer(configuration, original);
   // Awaited later, or never for a mail that is not handed over.
   for (const promise of [configuration, offer]) promise.catch(() => undefined);
-  return { configuration, offer };
+  return { original, configuration, offer };
 }
 
 /** Stores nothing itself: the job row it writes first is what outlives it. */
@@ -247,16 +251,19 @@ export async function runReceipt(
       env.MAIL_CATALOG,
       rawKey,
       instanceId,
-      { recordBlocked: false, original: { bytes: mail.bytes, sha256: rawSha256 } },
+      { recordBlocked: false, original: { ...early.original, sha256: rawSha256 } },
     );
     if (extraction.status !== "complete") return "not_extracted";
     mark("extractedMs");
     if (!(await catalogued)) return "not_catalogued";
-    shown();
+    if (extraction.changed) shown();
     // Both must have ended well: a push without the code would spend the mail's only one.
-    await Promise.all([buildMailPreview(env, rawKey), buildMailSignInLink(env, rawKey)]);
+    const readings = await Promise.all([
+      buildMailPreview(env, rawKey),
+      buildMailSignInLink(env, rawKey),
+    ]);
     mark("readMs");
-    shown();
+    if (readings.some(({ changed }) => changed)) shown();
     // An owner that has not answered holds the push; the Workflow then waits for it.
     const { status } = await pushMail(env, rawKey, {
       final: false,

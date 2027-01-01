@@ -27,10 +27,13 @@ decision.
    comes during a read leads to another after it.
 
 - **A new writer** of anything the list shows calls `notifyMailLive` after its
-  write; in a Workflow, inside the step. It never throws and gives up after 2
-  seconds, logging `{"event":"mail_live","status":"not_notified"}`. The
-  scheduled repairs send nothing, nor does a `set_mail_state` call that fails
-  after some of its changes.
+  write; in a Workflow, inside the step. A stage that wrote nothing answers
+  `changed: false` and sends none, most often a Workflow step whose work the
+  head start had done ([#773](https://github.com/risu729/fumi/issues/773)). It
+  never throws and gives up after 2 seconds, logging
+  `{"event":"mail_live","status":"not_notified"}`. The scheduled repairs send
+  nothing, nor does a `set_mail_state` call that fails after some of its
+  changes.
 - **Without a notice** the list still reads every 60 seconds. While it has no
   connection, it reads every 5 seconds as long as its newest row is less than a
   minute old, as before ADR 0026.
