@@ -34,10 +34,11 @@ The work is split into four reviewable parts:
 
 ## Implemented: candidate extraction
 
-`extractLinkCandidates({ text, html })` in `src/link-extraction.ts` takes the
-parsed body derivative that [MIME extraction](mime-extraction.md) stores as
-`body-json` and that `readMail` already reads. It is a pure function: it parses
-strings, and never renders HTML, runs scripts, resolves names or fetches.
+`extractLinkCandidates({ text, html })` in `src/extraction/link-extraction.ts`
+takes the parsed body derivative that [MIME extraction](mime-extraction.md)
+stores as `body-json` and that `readMail` already reads. It is a pure function:
+it parses strings, and never renders HTML, runs scripts, resolves names or
+fetches.
 
 - Text bodies: each run that starts with `http://` or `https://` (any case, not
   preceded by a letter, digit, `+`, `.` or `-`) and continues with RFC 3986 URL
@@ -74,9 +75,9 @@ order:
 
 ## Implemented: URL policy
 
-`checkLinkUrl(url)` in `src/link-policy.ts` runs on every URL that would be
-requested, including each redirect `Location`. It returns the URL to request or
-one outcome code. A model choice cannot change it.
+`checkLinkUrl(url)` in `src/extraction/link-policy.ts` runs on every URL that
+would be requested, including each redirect `Location`. It returns the URL to
+request or one outcome code. A model choice cannot change it.
 
 Destination rule, giving `blocked_destination`:
 
@@ -140,11 +141,11 @@ requested, because a GET can consume a one-time login token.
 
 ## Implemented: safe fetcher
 
-`fetchLinkFile(url, options)` in `src/link-fetch.ts` checks the URL, then sends
-`GET` with an empty `Headers` object, no body and `redirect: "manual"` (workerd
-rejects `redirect: "error"`). It sets no cookie or authorization header; Workers
-fetch has no cookie jar. One `AbortSignal.timeout` covers the whole redirect
-chain and the body read.
+`fetchLinkFile(url, options)` in `src/extraction/link-fetch.ts` checks the URL,
+then sends `GET` with an empty `Headers` object, no body and
+`redirect: "manual"` (workerd rejects `redirect: "error"`). It sets no cookie or
+authorization header; Workers fetch has no cookie jar. One `AbortSignal.timeout`
+covers the whole redirect chain and the body read.
 
 - A 301, 302, 303, 307 or 308 with `Location` is resolved against the current
   URL and checked again before it is requested, so a refused hop is never

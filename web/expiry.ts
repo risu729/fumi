@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { type ExpiryPhase, expiryPhase } from "../src/expiry.ts";
+import { type ExpiryPhase, expiryPhase } from "../src/extraction/expiry.ts";
 
 /**
  * The clock of codes and sign-in links that expire

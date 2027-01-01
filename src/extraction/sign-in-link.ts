@@ -1,6 +1,6 @@
 /**
  * The sign-in links of a mail, such as a magic link that "Sign in" points at, for an
- * owner granted `signIn` (ADR 0014, [sign-in links](../docs/sign-in-links.md)).
+ * owner granted `signIn` (ADR 0014, [sign-in links](../../docs/sign-in-links.md)).
  *
  * Fixed rules only, no model, and nothing is fetched: a GET can consume a one-time
  * token. The danger is offering the wrong link, such as a "This wasn't me" reset link, an

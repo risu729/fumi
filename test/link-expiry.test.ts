@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../src/link-expiry.ts";
+import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../src/extraction/link-expiry.ts";
 
 describe("sign-in link lifetime", () => {
   it.each([

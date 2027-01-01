@@ -1,5 +1,5 @@
 import type { MailPrincipal } from "./shared/principal.ts";
-import type { Reservation } from "./reservation.ts";
+import type { Reservation } from "./extraction/reservation.ts";
 import type { MailBimi, MailOutcome, MailSmime } from "./shared/mail-facts.ts";
 import type { WebPush } from "./push-types.ts";
 

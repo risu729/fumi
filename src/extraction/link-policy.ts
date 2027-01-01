@@ -3,7 +3,7 @@
  * would be fetched, including each redirect `Location`, whatever a model chose.
  * No function here resolves names, contacts a host or logs anything.
  */
-import { workerZone } from "../worker-domain.ts";
+import { workerZone } from "../../worker-domain.ts";
 import { normalizeLinkUrl } from "./link-extraction.ts";
 
 export type LinkPolicyRefusal = "blocked_action_url" | "blocked_destination" | "pending_login";
@@ -248,7 +248,7 @@ export function checkLinkUrl(value: string | URL): LinkPolicyResult {
 }
 
 /**
- * The BIMI fetch policy ([ADR 0018](../docs/adr/0018-show-bimi-logos-verified-by-fumi.md)):
+ * The BIMI fetch policy ([ADR 0018](../../docs/adr/0018-show-bimi-logos-verified-by-fumi.md)):
  * the destination rules of {@link checkLinkUrl} without its action-word rule, which
  * refuses certificate authorities' paths such as `…VerifiedMark…crl`. A BIMI address
  * comes from the sender's DNS, not from a link a person follows, and is fetched once
@@ -278,7 +278,7 @@ export function checkBimiUrl(
 }
 
 /**
- * The policy of a mail's remote images ([ADR 0016](../docs/adr/0016-remote-mail-images-through-fumi.md),
+ * The policy of a mail's remote images ([ADR 0016](../../docs/adr/0016-remote-mail-images-through-fumi.md),
  * amendment of 2026-12-24): the destination rules, over `http` too, without the
  * action-word rule. That rule keeps a link a model chose from acting for the owner. An
  * image's address is written by the sender, who can request it without fumi, and fumi

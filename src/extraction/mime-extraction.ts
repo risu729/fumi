@@ -1,7 +1,7 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
-import { archiveCandidate, validArchiveTime } from "./catalog/archive-key.ts";
-import { BoundedReadError, cancelStream, readStreamBytes } from "./shared/bounded-io.ts";
+import { archiveCandidate, validArchiveTime } from "../catalog/archive-key.ts";
+import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { readEscapePairs } from "./iso-2022-jp.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
@@ -334,7 +334,7 @@ interface ParsedMail {
  * A text part that would exceed the budget is collected as an attachment instead, which
  * keeps its decoded bytes without a string. Calendar parts are always decoded, so they
  * have a budget of their own and still block beyond it. An ISO-2022-JP part that stays
- * body text loses its empty escape pairs first, see src/iso-2022-jp.ts.
+ * body text loses its empty escape pairs first, see src/extraction/iso-2022-jp.ts.
  */
 function boundedTextParser(
   options: ConstructorParameters<typeof PostalMime>[0],

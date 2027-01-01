@@ -1,16 +1,20 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { convertRfc822 } from "../src/attachment-conversion-rfc822.ts";
+import { convertRfc822 } from "../src/extraction/attachment-conversion-rfc822.ts";
 import {
   convertMailAttachments,
   listSearchableAttachmentDerivatives,
   type AttachmentConversionEnvironment,
-} from "../src/attachment-conversion.ts";
-import { CONVERSION_LIMITS, ConversionBlocked, digest } from "../src/attachment-conversion-io.ts";
+} from "../src/extraction/attachment-conversion.ts";
+import {
+  CONVERSION_LIMITS,
+  ConversionBlocked,
+  digest,
+} from "../src/extraction/attachment-conversion-io.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
 import { readAttachmentConversion, readMailAttachment } from "../src/mail-read.ts";
-import { MIME_LIMITS } from "../src/mime-extraction.ts";
+import { MIME_LIMITS } from "../src/extraction/mime-extraction.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);

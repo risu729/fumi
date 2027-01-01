@@ -83,11 +83,11 @@ mail, also when the domain's result is cached, so a domain that drops to
   `@resvg/resvg-wasm` into a PNG whose longer side is 256 px (a square logo
   gives 256 × 256), stored in `bimi_logos` by its SHA-256. No font is loaded, so
   `text` is not drawn.
-- **Fetching.** `fetchLinkFile` with `checkBimiUrl` (`src/link-policy.ts`): the
-  link policy's destination rules without its action-word rule, `https` only
-  (`http` for CRLs), no user name; at most 5 redirects each checked, 10 seconds,
-  64 KiB of PEM, 32 KiB of SVG, 1 MiB of CRL, and all of one domain's fetches
-  within 40 seconds;
+- **Fetching.** `fetchLinkFile` with `checkBimiUrl`
+  (`src/extraction/link-policy.ts`): the link policy's destination rules without
+  its action-word rule, `https` only (`http` for CRLs), no user name; at most 5
+  redirects each checked, 10 seconds, 64 KiB of PEM, 32 KiB of SVG, 1 MiB of
+  CRL, and all of one domain's fetches within 40 seconds;
   `User-Agent: fumi-bimi/1 (+https://github.com/risu729/fumi)`. DNS through the
   DNS over HTTPS resolver of `src/dkim.ts`.
 - **Caches.** One From domain's DNS and fetch results are kept in `bimi_domains`

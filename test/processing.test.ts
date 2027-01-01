@@ -27,7 +27,7 @@ import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
 import worker from "../src/index.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
 import { readMail } from "../src/mail-read.ts";
-import { extractArchiveMail } from "../src/mime-extraction.ts";
+import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
 
 const receivedAt = "2026-11-10T00:00:00.000Z";
 const bytes = new TextEncoder().encode("Subject: Synthetic workflow\r\n\r\nBody\r\n");

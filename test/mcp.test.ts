@@ -10,7 +10,7 @@ import {
   handleMcp,
   type McpEnvironment,
 } from "../src/mcp.ts";
-import { digest } from "../src/attachment-conversion-io.ts";
+import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http.ts";
 import { dispatchScheduledSends } from "../src/outbound-schedule.ts";
 import { createDraft } from "../src/outbound.ts";

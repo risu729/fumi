@@ -3,7 +3,7 @@ import {
   decodeAttributeValue,
   extractLinkCandidates,
   LINK_EXTRACTION_LIMITS,
-} from "../src/link-extraction.ts";
+} from "../src/extraction/link-extraction.ts";
 
 const urls = (text: string | null, html: string | null = null) =>
   extractLinkCandidates({ text, html }).candidates.map((candidate) => candidate.url);

@@ -1,7 +1,7 @@
 /**
  * How long the web client shows a verification code or a sign-in link
- * ([verification codes](../docs/verification-codes.md#expiry),
- * [sign-in links](../docs/sign-in-links.md#in-the-web-client)): until the lifetime its
+ * ([verification codes](../../docs/verification-codes.md#expiry),
+ * [sign-in links](../../docs/sign-in-links.md#in-the-web-client)): until the lifetime its
  * mail states, or 30 minutes after receipt when it states none; then for 12 hours as
  * expired, without Copy or Open; then not at all (owner, 2026-12-11 16:20 UTC and
  * 2026-12-12 05:34 UTC). Plain constants, so the Worker and the page share them.

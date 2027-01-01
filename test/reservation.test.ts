@@ -4,8 +4,8 @@ import {
   RESERVATION_LIMITS,
   type Reservation,
   reservationTime,
-} from "../src/reservation.ts";
-import { airportTimeZone } from "../src/airport-time-zones.ts";
+} from "../src/extraction/reservation.ts";
+import { airportTimeZone } from "../src/extraction/airport-time-zones.ts";
 import { reservationSpan, reservationWhen } from "../web/reservation-time.ts";
 
 // Synthetic mail in the shapes senders use, found by reading the property names of real

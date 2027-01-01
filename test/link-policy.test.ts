@@ -7,7 +7,7 @@ import {
   LINK_REQUEST_URL_LENGTH,
   isBlockedIpv4,
   isBlockedIpv6,
-} from "../src/link-policy.ts";
+} from "../src/extraction/link-policy.ts";
 import { workerZone } from "../worker-domain.ts";
 
 const outcome = (url: string) => {

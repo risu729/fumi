@@ -6,7 +6,7 @@ import { INGRESS_OWNER_LIMITS } from "../src/owner-ingress.ts";
 import { canonicalOfferJson, dispatchDigest } from "../src/plugin-offer.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
 import { routingOperationId } from "../src/routing-dispatch.ts";
-import { htmlToText } from "../src/html-text.ts";
+import { htmlToText } from "../src/extraction/html-text.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
 import { storeRuleSet } from "./routing-store.ts";
 

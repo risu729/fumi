@@ -15,7 +15,7 @@ import {
 import { MailReadError } from "./shared/mail-read-error.ts";
 import type { RoutingRecord } from "./mail-outcome.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { VERIFICATION_CODE_BODY_CHARACTERS } from "./verification-code.ts";
+import { VERIFICATION_CODE_BODY_CHARACTERS } from "./extraction/verification-code.ts";
 
 export interface SmsReadEnvironment {
   MAIL_CATALOG: D1Database;

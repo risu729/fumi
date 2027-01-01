@@ -1,4 +1,4 @@
-import code from "../.cloudflare/attachment-parser.js?raw";
+import code from "../../.cloudflare/attachment-parser.js?raw";
 import { CONVERSION_LIMITS, ConversionBlocked } from "./attachment-conversion-io.ts";
 import { record } from "./attachment-conversion-backends.ts";
 

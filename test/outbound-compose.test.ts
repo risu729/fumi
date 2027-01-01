@@ -22,7 +22,7 @@ import {
   htmlToText,
   quoteLines,
 } from "../src/outbound-compose.ts";
-import { MIME_LIMITS } from "../src/mime-extraction.ts";
+import { MIME_LIMITS } from "../src/extraction/mime-extraction.ts";
 
 const principal = {
   id: "synthetic-owner",
@@ -49,7 +49,7 @@ async function stored(kind: string, bytes: Uint8Array) {
   return { key, sha256: digest, size: bytes.byteLength };
 }
 
-/** A completed extraction shaped like src/mime-extraction.ts output, of a present original. */
+/** A completed extraction shaped like src/extraction/mime-extraction.ts output, of a present original. */
 async function seedParent(
   body: { text: string | null; html: string | null } = { text: parentText, html: null },
   attachments: { filename: string | null; mimeType: string; content: Uint8Array }[] = [],

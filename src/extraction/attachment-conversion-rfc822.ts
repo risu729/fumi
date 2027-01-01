@@ -2,7 +2,7 @@
 // Uses the bundled `postal-mime` parser with `maxRfc822NestingDepth: 0` so nested
 // `message/rfc822` parts and embedded attachments are never parsed recursively, and
 // caps decoded inline-text bytes before string allocation (same 128 MiB Worker guard
-// as `src/mime-extraction.ts`).
+// as `src/extraction/mime-extraction.ts`).
 import PostalMime, { type Address, type Email } from "postal-mime";
 import postalMimePackage from "postal-mime/package.json" with { type: "json" };
 import {
@@ -124,7 +124,7 @@ function formatEmbeddedEmail(mail: Email): {
 /**
  * Create a depth-1 `PostalMime` parser with pre-decode inline-text byte bounds,
  * zero-copy attachment counting (skipping `text/calendar` string decoding), and
- * ISO-2022-JP empty-escape-pair normalization (`src/iso-2022-jp.ts`).
+ * ISO-2022-JP empty-escape-pair normalization (`src/extraction/iso-2022-jp.ts`).
  */
 function boundedRfc822Parser(): { parser: PostalMime; attachmentCount: () => number } {
   const parser = new PostalMime({
@@ -159,7 +159,7 @@ function boundedRfc822Parser(): { parser: PostalMime; attachmentCount: () => num
   sorting.collectAttachment = () => {
     nestedAttachments++;
   };
-  // After the inline-text budget hook, matching `src/mime-extraction.ts`.
+  // After the inline-text budget hook, matching `src/extraction/mime-extraction.ts`.
   readEscapePairs(parser);
   return { parser, attachmentCount: () => nestedAttachments };
 }

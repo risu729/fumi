@@ -13,14 +13,18 @@
  * logs.
  */
 import { resolveGrant } from "./shared/auth.ts";
-import { codeView } from "./code-expiry.ts";
+import { codeView } from "./extraction/code-expiry.ts";
 import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
 import { hasScope, type MailPrincipal } from "./shared/principal.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { liveRoutingMetadata } from "./routing-dispatch.ts";
 import { AuthDomainUnavailableError } from "./routing-auth.ts";
-import { signInLinkView, SIGN_IN_LINK_COLUMNS, SIGN_IN_LINK_JOIN } from "./sign-in-link-view.ts";
-import type { SignInLinkRow } from "./sign-in-link-view.ts";
+import {
+  signInLinkView,
+  SIGN_IN_LINK_COLUMNS,
+  SIGN_IN_LINK_JOIN,
+} from "./extraction/sign-in-link-view.ts";
+import type { SignInLinkRow } from "./extraction/sign-in-link-view.ts";
 import type { ShadowRouter } from "./routing.ts";
 import {
   pushDevices,

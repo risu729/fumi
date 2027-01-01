@@ -10,7 +10,7 @@ import type {
   ReservationAirport,
   ReservationFlight,
   ReservationStatus,
-} from "../src/reservation.ts";
+} from "../src/extraction/reservation.ts";
 import { useCopy } from "./mail-parts.tsx";
 import { reservationSpan, reservationWhen } from "./reservation-time.ts";
 

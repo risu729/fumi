@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
-import { digest } from "../src/attachment-conversion-io.ts";
+import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
 import { clearImageMaps } from "../src/mail-image-map.ts";
 import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";

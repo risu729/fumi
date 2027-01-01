@@ -15,14 +15,18 @@
  * candidate.
  */
 import * as v from "valibot";
-import { htmlAnchors, normalizeLinkUrl, type LinkExtraction } from "./link-extraction.ts";
+import {
+  htmlAnchors,
+  normalizeLinkUrl,
+  type LinkExtraction,
+} from "./extraction/link-extraction.ts";
 import {
   claudeFetch,
   ClaudeRefusedError,
   type ClaudeEnvironment,
   type ClaudeRefusal,
 } from "./shared/claude-credential.ts";
-import { checkLinkUrl, type LinkPolicyRefusal } from "./link-policy.ts";
+import { checkLinkUrl, type LinkPolicyRefusal } from "./extraction/link-policy.ts";
 import {
   abortable,
   BoundedObjectReadError,

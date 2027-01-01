@@ -13,8 +13,8 @@ reservations.
 
 ## What is read
 
-`extractReservations` in `src/reservation.ts` reads the stored HTML part, its
-first 1 MiB (`RESERVATION_LIMITS`), in both forms senders use:
+`extractReservations` in `src/extraction/reservation.ts` reads the stored HTML
+part, its first 1 MiB (`RESERVATION_LIMITS`), in both forms senders use:
 
 - JSON-LD: `<script type="application/ld+json">`, as an object, an array or an
   `@graph`;
@@ -70,9 +70,9 @@ time. `reservationTime` follows this order:
 
 One airline writes both ends of a flight in UTC, in ISO 8601's basic form
 (`20270115T130500Z`), so without the airport's zone the block would show a wrong
-clock. `src/airport-time-zones.ts` lists Japan's airports, the larger ones of
-Australia and New Zealand and the large ones elsewhere. An airport that is
-missing falls to the rows below it, never to a wrong time without a label.
+clock. `src/extraction/airport-time-zones.ts` lists Japan's airports, the larger
+ones of Australia and New Zealand and the large ones elsewhere. An airport that
+is missing falls to the rows below it, never to a wrong time without a label.
 
 ## Why it is read at opening
 

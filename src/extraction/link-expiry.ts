@@ -2,9 +2,9 @@
  * How long a sign-in link stays valid, as its mail says it in words: "This link
  * expires in 10 minutes", "The link is valid for 1 hour", `このリンクの有効期限は30分`,
  * `URLは60分以内に開いてください`. The web client shows a sign-in link until then, then
- * 12 hours as expired ([sign-in links](../docs/sign-in-links.md#in-the-web-client);
+ * 12 hours as expired ([sign-in links](../../docs/sign-in-links.md#in-the-web-client);
  * owner, 2026-12-11 16:20 UTC). Fixed patterns, no model. A verification code's lifetime
- * (src/code-expiry.ts) is read with the same clause patterns.
+ * (src/extraction/code-expiry.ts) is read with the same clause patterns.
  *
  * Only a sentence that names the link (`link`, `URL`, `button`, `リンク`, `URL`) is read,
  * so "Offer valid for 24 hours" or `クーポンは24時間有効です` say nothing about it.

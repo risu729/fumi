@@ -38,7 +38,7 @@ import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./shared/scan-s
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
 import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { SignInSource } from "./sign-in-offer.ts";
-import { htmlToText } from "./html-text.ts";
+import { htmlToText } from "./extraction/html-text.ts";
 
 export interface RoutingDispatchSource {
   /** What the source is routed on. `mime`: a complete current extraction. `failed`: its

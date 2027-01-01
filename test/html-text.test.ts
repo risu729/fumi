@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { htmlToText } from "../src/html-text.ts";
+import { htmlToText } from "../src/extraction/html-text.ts";
 
 describe("htmlToText", () => {
   it("keeps visible text with one line per block and drops markup", () => {

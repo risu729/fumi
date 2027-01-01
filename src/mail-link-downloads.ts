@@ -8,12 +8,12 @@
 // retry, repair or re-extraction of an older mail, or an import, never fetches its links,
 // which may have expired or been used. Spam is never sent to the model or fetched
 // (src/remote-image-gate.ts). URLs never enter Workflow step state or logs.
-import { extractLinkCandidates } from "./link-extraction.ts";
-import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "./link-fetch.ts";
+import { extractLinkCandidates } from "./extraction/link-extraction.ts";
+import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "./extraction/link-fetch.ts";
 import { isClaudeRefusal, type ClaudeEnvironment } from "./shared/claude-credential.ts";
 import { htmlLabels, LINK_SELECTION_MODEL, selectLinkDownloads } from "./link-selection.ts";
-import { CONVERSION_LIMITS } from "./attachment-conversion-io.ts";
-import { isNativeSearchTextMime, resolveAttachmentMime } from "./attachment-mime.ts";
+import { CONVERSION_LIMITS } from "./extraction/attachment-conversion-io.ts";
+import { isNativeSearchTextMime, resolveAttachmentMime } from "./extraction/attachment-mime.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./shared/mail-record.ts";
 import { objectPrefix } from "./shared/object-prefix.ts";
 import { mayFetchAtReceipt } from "./remote-image-gate.ts";

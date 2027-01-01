@@ -9,12 +9,12 @@ import {
   readProcessingJob,
 } from "./processing-jobs.ts";
 import { indexArchiveSourceAgain } from "./catalog/reconcile.ts";
-import { extractArchiveMail } from "./mime-extraction.ts";
+import { extractArchiveMail } from "./extraction/mime-extraction.ts";
 import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
-import { convertMailAttachments } from "./attachment-conversion.ts";
-import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
+import { convertMailAttachments } from "./extraction/attachment-conversion.ts";
+import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";

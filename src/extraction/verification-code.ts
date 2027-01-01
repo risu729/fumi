@@ -1,7 +1,7 @@
 /**
  * The verification code a mail or SMS asks the reader to type, such as `482913` in
  * "Your verification code is 482913." The owner's web client shows it with a copy
- * button ([verification codes](../docs/verification-codes.md)).
+ * button ([verification codes](../../docs/verification-codes.md)).
  *
  * Fixed patterns only, no model: the text must name a code (`認証コード`,
  * `verification code`, ...), and a token next to that word is the code. When the best
@@ -18,7 +18,7 @@ export interface VerificationCode {
 
 /**
  * Bump when the patterns change, so stored results can be rebuilt. The lifetime
- * patterns of src/code-expiry.ts count too: 2 added the code's expiry,
+ * patterns of src/extraction/code-expiry.ts count too: 2 added the code's expiry,
  * 3 added Japanese transaction password fields, 4 groups with a digit in the first half
  * (`7AB-C2D`).
  */

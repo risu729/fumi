@@ -19,11 +19,11 @@
  */
 import { senderAuthentication } from "./dkim.ts";
 import type { SenderAuthentication } from "./dkim.ts";
-import { htmlToText } from "./html-text.ts";
-import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "./sign-in-link.ts";
-import type { SignInLink } from "./sign-in-link.ts";
-import { extractVerificationCode, subjectNamesCode } from "./verification-code.ts";
-import type { VerificationCode } from "./verification-code.ts";
+import { htmlToText } from "./extraction/html-text.ts";
+import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "./extraction/sign-in-link.ts";
+import type { SignInLink } from "./extraction/sign-in-link.ts";
+import { extractVerificationCode, subjectNamesCode } from "./extraction/verification-code.ts";
+import type { VerificationCode } from "./extraction/verification-code.ts";
 
 export interface SignInOffer {
   /** At most one, in the extractor's `{value, display}` shape. */

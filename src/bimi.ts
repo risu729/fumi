@@ -22,8 +22,8 @@ import type { BimiRoot } from "./bimi-roots.ts";
 import { type DmarcFacts, dmarcFacts, discoverBimi } from "./bimi-dns.ts";
 import { type LogoFailure, checkTinyPs, renderLogo } from "./bimi-logo.ts";
 import { type ResolveTxt, createDohResolver, singleFromDomain } from "./dkim.ts";
-import { type LinkFetchResult, fetchLinkFile } from "./link-fetch.ts";
-import { checkBimiUrl } from "./link-policy.ts";
+import { type LinkFetchResult, fetchLinkFile } from "./extraction/link-fetch.ts";
+import { checkBimiUrl } from "./extraction/link-policy.ts";
 import { MAIL_AUTH_HEADER_BYTES, cloudflareAuth } from "./mail-auth.ts";
 
 export interface BimiEnvironment {

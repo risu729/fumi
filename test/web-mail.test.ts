@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { digest } from "../src/attachment-conversion-io.ts";
+import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import {
   listLiveMail,

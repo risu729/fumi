@@ -301,9 +301,9 @@ that was cut, `fumiChecks.bodyTruncated` is `true` and one sentence of the
 system prompt says what that means; the request of any other mail is unchanged.
 The text comes from the mail's HTML part when it has one
 ([why](#which-part-is-read)): fumi reads at most 512 KiB of HTML, verifies its
-SHA-256 and converts it with `htmlToText` (`src/html-text.ts`). The converter
-keeps the text a reader sees, image `alt` text and line breaks at block
-elements, and shows the content of `noscript`, `textarea`, `xmp` and
+SHA-256 and converts it with `htmlToText` (`src/extraction/html-text.ts`). The
+converter keeps the text a reader sees, image `alt` text and line breaks at
+block elements, and shows the content of `noscript`, `textarea`, `xmp` and
 `plaintext`. It drops `head`, `title`, `script`, `style`, `iframe`, `noembed`,
 `noframes`, `template`, `svg`, `math` and link targets, decodes character
 references and removes format characters such as zero-width spaces. CSS is not
@@ -313,14 +313,14 @@ there is no HTML part, and when the HTML is over 512 KiB, cannot be converted or
 gives no text. HTML that is missing, altered or not readable this time holds the
 mail even when it has a text part, so that one failed read does not decide it on
 a pointer. Without a text part, HTML over 512 KiB is not converted and holds as
-`html_exceeds_bound`. A failed or timed-out read is
-reported with the same code, or as `body_exceeds_bound` for a text part, a
-missing object as `body_unavailable` and a digest mismatch as `body_changed`; a
-conversion error holds as `html_conversion_failed`. The private policy is at
-most 64 KiB; responses are at most 64 KiB (thinking blocks come first), with a
-twenty-second request/body deadline. Redirects are not followed. Provider
-failures and invalid outputs use fixed error codes; neither prompts nor provider
-responses appear in logs or durable result records.
+`html_exceeds_bound`. A failed or timed-out read is reported with the same code,
+or as `body_exceeds_bound` for a text part, a missing object as
+`body_unavailable` and a digest mismatch as `body_changed`; a conversion error
+holds as `html_conversion_failed`. The private policy is at most 64 KiB;
+responses are at most 64 KiB (thinking blocks come first), with a twenty-second
+request/body deadline. Redirects are not followed. Provider failures and invalid
+outputs use fixed error codes; neither prompts nor provider responses appear in
+logs or durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,
 attempt counts and a shared UTC-day budget. A sixty-second lease excludes
