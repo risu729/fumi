@@ -8,7 +8,7 @@
 // (`routing_dispatch_jobs.spam`, migration 0054): no for spam, and no while routing has
 // not decided, since the decision may be spam; yes once a decision is stored without the
 // flag (0, or NULL on a decision made before the flag). It is one indexed read.
-import type { MailReadEnvironment } from "./shared/mail-record.ts";
+import type { MailReadEnvironment } from "../shared/mail-record.ts";
 
 /** A job for the current bytes of the archive source `alias` that decided without the
  * spam flag. Bound values: none. */

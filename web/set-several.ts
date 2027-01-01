@@ -14,7 +14,7 @@ export interface Chosen {
   imported: boolean;
 }
 
-/** The most that one request may set (`MAIL_STATE_LIMITS.ids`, src/mail-state.ts). */
+/** The most that one request may set (`MAIL_STATE_LIMITS.ids`, src/mail/mail-state.ts). */
 const AT_ONCE = 50;
 const WORDS = { done: "Done", kept: "Kept" } as const;
 

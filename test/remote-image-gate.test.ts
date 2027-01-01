@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/remote-image-gate.ts";
+import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/mail/remote-image-gate.ts";
 
 const sha = "a".repeat(64);
 /** One catalogued original, and its routing job when `job` is given. */

@@ -6,7 +6,7 @@ import {
   CORRESPONDENT_TO_LIMIT,
   readCorrespondents,
   repairMailCorrespondents,
-} from "../src/mail-correspondents.ts";
+} from "../src/mail/mail-correspondents.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 
 // Synthetic addresses only.

@@ -5,10 +5,10 @@ import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
 import { htmlToText } from "./extraction/html-text.ts";
 import { mailAddress } from "./shared/mail-address.ts";
-import { readMailSender, resolveMailRawKey } from "./mail-read.ts";
+import { readMailSender, resolveMailRawKey } from "./mail/mail-read.ts";
 import { inboundMessageId, type MailReadEnvironment, SENT_ID } from "./shared/mail-record.ts";
 import { MailReadError } from "./shared/mail-read-error.ts";
-import type { MailLiveEnvironment } from "./mail-live.ts";
+import type { MailLiveEnvironment } from "./mail/mail-live.ts";
 import { forwardSubject, replySubject } from "./outbound-compose.ts";
 import { controlFree, truncateBytes } from "./shared/plain-text.ts";
 import {

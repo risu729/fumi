@@ -1,55 +1,55 @@
 import * as v from "valibot";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import {
   readMailSignInCandidates,
   SIGN_IN_LINK_COLUMNS,
   SIGN_IN_LINK_JOIN,
   signInLinkView,
-} from "./extraction/sign-in-link-view.ts";
-import type { SignInLinkRow } from "./extraction/sign-in-link-view.ts";
+} from "../extraction/sign-in-link-view.ts";
+import type { SignInLinkRow } from "../extraction/sign-in-link-view.ts";
 import {
   CONVERSION_LIMITS,
   ConversionBlocked,
   readVerified,
-} from "./extraction/attachment-conversion-io.ts";
-import { htmlToText } from "./extraction/html-text.ts";
-import { senderAuthentication } from "./security/dkim.ts";
+} from "../extraction/attachment-conversion-io.ts";
+import { htmlToText } from "../extraction/html-text.ts";
+import { senderAuthentication } from "../security/dkim.ts";
 import {
   extractReservations,
   mayStateReservations,
   RESERVATION_LIMITS,
   type Reservation,
-} from "./extraction/reservation.ts";
+} from "../extraction/reservation.ts";
 import { imageType } from "./mail-image.ts";
-import { type MailAuth, readMailAuth } from "./security/mail-auth.ts";
-import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./security/bimi-view.ts";
+import { type MailAuth, readMailAuth } from "../security/mail-auth.ts";
+import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "../security/bimi-view.ts";
 import {
   isSmimeSignature,
   readMailSmime,
   smimeForMcp,
   smimeSignatureSql,
-} from "./security/smime-view.ts";
+} from "../security/smime-view.ts";
 import { labelled, mailOutcome, type RoutingRecord } from "./mail-outcome.ts";
 import {
   searchStates,
   searchOutcomes,
   type SearchState,
   type SearchOutcome,
-} from "./shared/search-values.ts";
-import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
-import { objectPrefix } from "./shared/object-prefix.ts";
-import { truncateCodeUnits } from "./shared/utf16.ts";
-import { conversionPartId, DOWNLOAD_PART_BASE } from "./extraction/conversion-part.ts";
+} from "../shared/search-values.ts";
+import { readRuleLabels, type DispatchConfigurationSource } from "../routing-dispatch-config.ts";
+import { objectPrefix } from "../shared/object-prefix.ts";
+import { truncateCodeUnits } from "../shared/utf16.ts";
+import { conversionPartId, DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
 import { decodeWords } from "postal-mime";
-import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./catalog/mail-identity.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
+import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "../catalog/mail-identity.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   type MailReadEnvironment,
   CURRENT_EXTRACTION_SQL,
   inboundMessageId,
   SENT_STATES,
   SENT_STATES_SQL,
-} from "./shared/mail-record.ts";
+} from "../shared/mail-record.ts";
 
 interface MailRow {
   source_kind: "email_routing" | "gmail" | "mailbox_export";
@@ -1399,7 +1399,7 @@ export const ROUTING_COLUMNS = `j.state AS job_state,
        (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner`;
 /**
- * The routing result of the live original `alias` as `mailOutcome` (src/mail-outcome.ts)
+ * The routing result of the live original `alias` as `mailOutcome` (src/mail/mail-outcome.ts)
  * reads it from `ROUTING_COLUMNS`, so `outcome:` and the list's outcome line agree: a
  * delivered notification, then an owner that handled it, then the job's outcome
  * (`jobOutcome`: the stored column, else its state and code), then its state. NULL with
@@ -2326,7 +2326,7 @@ export async function readMailThread(
 }
 
 /**
- * What a conversation starts from (src/mail-conversation.ts): the mail's archive key, its
+ * What a conversation starts from (src/mail/mail-conversation.ts): the mail's archive key, its
  * Gmail thread, and the Message-ID headers of its current extraction as stored.
  */
 export async function conversationAnchor(

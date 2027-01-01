@@ -3,9 +3,9 @@
 // no mail content, and each page then reads its newest page itself, under its own checks.
 import { DurableObject, waitUntil } from "cloudflare:workers";
 import { decodeJwt } from "jose";
-import { HttpError } from "./shared/auth.ts";
-import { withTimeout } from "./shared/bounded-io.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
+import { HttpError } from "../shared/auth.ts";
+import { withTimeout } from "../shared/bounded-io.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 export const MAIL_LIVE_PATH = "/api/web/live";
 /** The only message the object sends besides the answer to a ping. */

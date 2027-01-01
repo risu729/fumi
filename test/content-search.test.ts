@@ -6,9 +6,9 @@ import {
   searchMailContent,
   indexMailContent,
   indexContentSearchSource,
-} from "../src/content-search.ts";
+} from "../src/search/content-search.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
-import { MAX_SEARCH_FILTERS, readMailResource } from "../src/mail-read.ts";
+import { MAX_SEARCH_FILTERS, readMailResource } from "../src/mail/mail-read.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 

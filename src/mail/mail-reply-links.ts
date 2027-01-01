@@ -1,14 +1,14 @@
 /**
  * Reply links for the conversation on the web client's mail page
- * ([web client: conversation](../docs/web-client.md#conversation)): one
+ * ([web client: conversation](../../docs/web-client.md#conversation)): one
  * `mail_reply_links` row per Message-ID a mail names in its In-Reply-To or References
  * header, and the Message-ID each fumi-sent reply answers.
  *
  * Header values are untrusted claims by the sender. A link only says which mail claims
  * to answer which; it never grants access or proves identity.
  */
-import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
+import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 
 interface LinkEnvironment {
   MAIL_CATALOG: D1Database;

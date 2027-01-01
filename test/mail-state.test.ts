@@ -4,7 +4,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import * as v from "valibot";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp.ts";
-import { readMailState, setMailStates } from "../src/mail-state.ts";
+import { readMailState, setMailStates } from "../src/mail/mail-state.ts";
 import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";

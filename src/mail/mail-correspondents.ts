@@ -1,14 +1,14 @@
 /**
  * The senders and To addresses that the web client suggests while a From or To filter is
- * typed ([web client: conditions](../docs/web-client.md#conditions)): one `mail_correspondents`
+ * typed ([web client: conditions](../../docs/web-client.md#conditions)): one `mail_correspondents`
  * row per address a mail names in its From or To header, read from its extraction's
  * header metadata, and the counts the suggestions are ordered by.
  *
  * Header values are untrusted claims by the sender. A row only says what a mail named; it
  * never grants access or proves who sent it. The browser shows them as text.
  */
-import { CURRENT_EXTRACTION_SQL } from "./shared/mail-record.ts";
-import { closeScan, FULL_SCAN, openScan } from "./shared/scan-schedule.ts";
+import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 
 interface CorrespondentEnvironment {
   MAIL_CATALOG: D1Database;

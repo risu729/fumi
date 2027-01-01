@@ -1,9 +1,9 @@
-import { CURRENT_EXTRACTION_SQL, inboundMessageId } from "./shared/mail-record.ts";
-import { MailReadError } from "./shared/mail-read-error.ts";
-import { createDeadline } from "./shared/bounded-io.ts";
-import { CURRENT_IDENTITY_SQL } from "./catalog/mail-identity.ts";
-import { hasScope, type MailPrincipal } from "./shared/principal.ts";
-import { FORWARD_FAILURE_CODES, SMTP_ENHANCED_STATUS } from "./catalog/receipt-schema.ts";
+import { CURRENT_EXTRACTION_SQL, inboundMessageId } from "../shared/mail-record.ts";
+import { MailReadError } from "../shared/mail-read-error.ts";
+import { createDeadline } from "../shared/bounded-io.ts";
+import { CURRENT_IDENTITY_SQL } from "../catalog/mail-identity.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { FORWARD_FAILURE_CODES, SMTP_ENHANCED_STATUS } from "../catalog/receipt-schema.ts";
 
 export interface MailHealthEnvironment {
   MAIL_CATALOG: Pick<D1Database, "prepare">;

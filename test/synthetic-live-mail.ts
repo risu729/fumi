@@ -1,6 +1,6 @@
 // Synthetic catalog rows of mail for tests of the web client's list: an original, its
 // current MIME extraction and, when a preview is given, its preview row.
-import { clearImageMaps } from "../src/mail-image-map.ts";
+import { clearImageMaps } from "../src/mail/mail-image-map.ts";
 
 export interface SyntheticMail {
   receivedAt?: string | null;

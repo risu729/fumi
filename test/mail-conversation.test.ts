@@ -5,8 +5,8 @@ import {
   CONVERSATION_LIMITS,
   readMailConversation,
   readSentConversation,
-} from "../src/mail-conversation.ts";
-import { buildMailReplyLinks } from "../src/mail-reply-links.ts";
+} from "../src/mail/mail-conversation.ts";
+import { buildMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import { dispatchMailTool } from "../src/mcp.ts";
 import { sendMail, type OutboundContext } from "../src/outbound.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";

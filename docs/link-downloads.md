@@ -421,17 +421,17 @@ remote-image step and before attachment conversion:
 1. `select-links-v1` handles a mail only when it is a current `mime-v1`
    extraction of an Email Routing message received at most 30 minutes ago, and
    routing has decided it is not spam (the same gate as remote images,
-   `src/remote-image-gate.ts`). Otherwise it returns `skipped`, `late` or `held`
-   and records nothing. It extracts candidates from the first 1 MiB of each body
-   part, reads HTML labels, and calls the model once. A failure that may pass
-   (`model_http_error`, `model_timeout`, `model_invalid_or_unavailable`, which
-   includes a network failure, a refused credential, `config_unavailable`,
-   `config_changed`) throws,
-   so the step retries it up to twice, and is not recorded. Any other answer is
-   recorded in `mail_link_selections`, with one `pending` row per selected link
-   in `mail_link_downloads`, and the model is never asked again for that mail.
-   The links are inserted only when this run's selection row is the one stored,
-   so two concurrent runs never merge their answers. The row's `model` and
+   `src/mail/remote-image-gate.ts`). Otherwise it returns `skipped`, `late` or
+   `held` and records nothing. It extracts candidates from the first 1 MiB of
+   each body part, reads HTML labels, and calls the model once. A failure that
+   may pass (`model_http_error`, `model_timeout`,
+   `model_invalid_or_unavailable`, which includes a network failure, a refused
+   credential, `config_unavailable`, `config_changed`) throws, so the step
+   retries it up to twice, and is not recorded. Any other answer is recorded in
+   `mail_link_selections`, with one `pending` row per selected link in
+   `mail_link_downloads`, and the model is never asked again for that mail. The
+   links are inserted only when this run's selection row is the one stored, so
+   two concurrent runs never merge their answers. The row's `model` and
    `elapsed_ms` are null for a failure that ended before the call
    (`invalid_config`, `model_not_configured`, `invalid_input`). `no_candidates`,
    `selection_disabled` and `selection_not_configured` call no model and are not

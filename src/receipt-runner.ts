@@ -6,7 +6,7 @@
 // whatever this did not finish.
 import { DurableObject } from "cloudflare:workers";
 import { withTimeout } from "./shared/bounded-io.ts";
-import { notifyMailLive } from "./mail-live.ts";
+import { notifyMailLive } from "./mail/mail-live.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { pushMail } from "./mail-push.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";

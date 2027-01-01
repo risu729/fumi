@@ -10,7 +10,7 @@ import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingOutcomeInputSchema, routingRuleSchema } from "./routing.ts";
 
 import { LINE_NUMBER } from "./sms-ingest.ts";
-import { setMailStateSchema } from "./mail-state.ts";
+import { setMailStateSchema } from "./mail/mail-state.ts";
 
 /** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names,
  * and its expiry as `expires_at`, as the tools name times. JSON Schema cannot say "a

@@ -8,14 +8,14 @@
 //
 // Only a live mail received moments ago is fetched: a retry, repair or re-extraction of
 // an older mail, or an import, never "opens" it again. A mail that may not load remote
-// images by itself (spam, src/remote-image-gate.ts) is never fetched.
+// images by itself (spam, src/mail/remote-image-gate.ts) is never fetched.
 import { apiOrigin, type AuthEnvironment } from "./shared/auth.ts";
-import { cleanMailHtml } from "./mail-html.ts";
-import { directImage, fetchRemoteImage, type MailImageOptions } from "./mail-image.ts";
-import { MAIL_PAGE_LIMITS } from "./mail-read.ts";
+import { cleanMailHtml } from "./mail/mail-html.ts";
+import { directImage, fetchRemoteImage, type MailImageOptions } from "./mail/mail-image.ts";
+import { MAIL_PAGE_LIMITS } from "./mail/mail-read.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./shared/mail-record.ts";
 import { objectPrefix } from "./shared/object-prefix.ts";
-import { mayFetchAtReceipt } from "./remote-image-gate.ts";
+import { mayFetchAtReceipt } from "./mail/remote-image-gate.ts";
 
 export const IMAGE_PREFETCH = {
   /** Fetched only this soon after receipt; later runs of the Workflow fetch nothing. */
