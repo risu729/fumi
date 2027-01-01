@@ -5,6 +5,7 @@
 // in archive_sources makes it a source of the catalog, and the one in sms_messages holds
 // what only an SMS has. SMS never becomes mail.
 
+import * as v from "valibot";
 import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
 
 declare global {
@@ -64,18 +65,30 @@ export class SmsConfigError extends Error {
 
 const encoder = new TextEncoder();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+const boundedString = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
 
-function boundedString(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= max;
-}
-
-function stringList(value: unknown, min: number, max: number, each: number): string[] | null {
-  if (!Array.isArray(value) || value.length < min || value.length > max) return null;
-  return value.every((item) => boundedString(item, each)) ? (value as string[]) : null;
-}
+const signingKey = v.pipe(v.string(), v.minLength(32), v.maxLength(256));
+const signingKeysSchema = v.object({
+  SMS_SIGNING_KEY: signingKey,
+  // An empty one counts as absent.
+  SMS_SIGNING_KEY_PREVIOUS: v.optional(v.union([v.literal(""), signingKey])),
+});
+const ingestConfigSchema = v.object({
+  deviceIds: v.pipe(v.array(boundedString(128)), v.minLength(1), v.maxLength(8)),
+  lines: v.optional(
+    v.pipe(
+      v.array(
+        v.strictObject({
+          deviceId: v.string(),
+          simNumber: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(8)),
+          number: v.pipe(v.string(), v.regex(LINE_NUMBER)),
+        }),
+      ),
+      v.maxLength(16),
+    ),
+    [],
+  ),
+});
 
 /**
  * Three private Worker secrets, never in the repository:
@@ -89,24 +102,18 @@ function stringList(value: unknown, min: number, max: number, each: number): str
  *   report its own number; numbers never live in the repository.
  */
 export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsIngestConfig> {
-  let value: unknown;
+  let config: v.InferOutput<typeof ingestConfigSchema>;
+  let signing: v.InferOutput<typeof signingKeysSchema>;
   try {
-    value = JSON.parse(secrets.SMS_INGEST_CONFIG ?? "");
+    config = v.parse(ingestConfigSchema, JSON.parse(secrets.SMS_INGEST_CONFIG ?? ""));
+    signing = v.parse(signingKeysSchema, secrets);
   } catch {
+    // A validation issue carries its input, here a key or a phone number: never pass it on.
     throw new SmsConfigError();
   }
-  if (!isRecord(value)) throw new SmsConfigError();
-  const keys = [secrets.SMS_SIGNING_KEY, secrets.SMS_SIGNING_KEY_PREVIOUS].filter(
-    (key): key is string => key !== undefined && key !== "",
-  );
-  const devices = stringList(value["deviceIds"], 1, 8, 128);
-  if (
-    !secrets.SMS_SIGNING_KEY ||
-    keys.some((key) => key.length < 32 || key.length > 256) ||
-    !devices
-  )
-    throw new SmsConfigError();
-  const lines = parseLines(value["lines"], new Set(devices));
+  const keys = [signing.SMS_SIGNING_KEY, signing.SMS_SIGNING_KEY_PREVIOUS].filter((key) => !!key);
+  const devices = new Set(config.deviceIds);
+  const lines = lineNumbers(config.lines, devices);
   return {
     keys: await Promise.all(
       keys.map((key) =>
@@ -119,7 +126,7 @@ export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsInge
         ),
       ),
     ),
-    devices: new Set(devices),
+    devices,
     lineFor: (deviceId, simNumber) =>
       simNumber === null ? null : (lines.get(lineKey(deviceId, simNumber)) ?? null),
   };
@@ -129,33 +136,19 @@ function lineKey(deviceId: string, simNumber: number) {
   return JSON.stringify([deviceId, simNumber]);
 }
 
-/** `lines`: absent, or at most 16 distinct (device, SIM index) entries of listed phones. */
-function parseLines(value: unknown, devices: ReadonlySet<string>): Map<string, string> {
+/** The distinct (device, SIM index) entries of `lines`, each of a listed phone. */
+function lineNumbers(
+  entries: v.InferOutput<typeof ingestConfigSchema>["lines"],
+  devices: ReadonlySet<string>,
+) {
   const lines = new Map<string, string>();
-  if (value === undefined) return lines;
-  if (!Array.isArray(value) || value.length > 16) throw new SmsConfigError();
-  for (const entry of value) {
-    if (!isRecord(entry) || Object.keys(entry).some((key) => !LINE_KEYS.has(key)))
-      throw new SmsConfigError();
-    const { deviceId, simNumber, number } = entry;
-    if (
-      typeof deviceId !== "string" ||
-      !devices.has(deviceId) ||
-      typeof simNumber !== "number" ||
-      !Number.isInteger(simNumber) ||
-      simNumber < 1 ||
-      simNumber > 8 ||
-      typeof number !== "string" ||
-      !LINE_NUMBER.test(number)
-    )
-      throw new SmsConfigError();
+  for (const { deviceId, simNumber, number } of entries) {
     const key = lineKey(deviceId, simNumber);
-    if (lines.has(key)) throw new SmsConfigError();
+    if (!devices.has(deviceId) || lines.has(key)) throw new SmsConfigError();
     lines.set(key, number);
   }
   return lines;
 }
-const LINE_KEYS = new Set(["deviceId", "simNumber", "number"]);
 
 /** One `sms:received` webhook body in the shape the gateway documents. */
 export interface SmsWebhook {
@@ -172,6 +165,25 @@ export interface SmsWebhook {
 
 export type ParsedSms = { ok: true; sms: SmsWebhook } | { ok: false; reason: string };
 
+// A field that is not listed is ignored: the signed body stays in R2 as it came.
+const envelopeSchema = v.object({
+  deviceId: boundedString(128),
+  event: boundedString(64),
+  id: boundedString(128),
+  payload: v.optional(v.unknown()),
+});
+const payloadSchema = v.object({
+  messageId: boundedString(256),
+  message: v.string(),
+  sender: boundedString(128),
+  recipient: v.nullish(boundedString(32), null),
+  simNumber: v.nullish(v.pipe(v.number(), v.safeInteger()), null),
+  receivedAt: v.pipe(
+    boundedString(64),
+    v.check((value) => !Number.isNaN(Date.parse(value))),
+  ),
+});
+
 /** Shape only: no configuration, so the reconcile can parse a stored body the same way. */
 export function parseSmsWebhook(bytes: Uint8Array): ParsedSms {
   let value: unknown;
@@ -180,35 +192,15 @@ export function parseSmsWebhook(bytes: Uint8Array): ParsedSms {
   } catch {
     return { ok: false, reason: "invalid_json" };
   }
-  if (!isRecord(value)) return { ok: false, reason: "invalid_envelope" };
-  const { deviceId, event, id, payload } = value;
-  if (!boundedString(deviceId, 128) || !boundedString(event, 64) || !boundedString(id, 128))
-    return { ok: false, reason: "invalid_envelope" };
-  if (!isRecord(payload)) return { ok: false, reason: "invalid_payload" };
-  const { messageId, message, sender, recipient, simNumber, receivedAt } = payload;
-  if (
-    !boundedString(messageId, 256) ||
-    typeof message !== "string" ||
-    !boundedString(sender, 128) ||
-    !(recipient === undefined || recipient === null || boundedString(recipient, 32)) ||
-    !(simNumber === undefined || simNumber === null || Number.isSafeInteger(simNumber)) ||
-    !boundedString(receivedAt, 64) ||
-    Number.isNaN(Date.parse(receivedAt))
-  )
-    return { ok: false, reason: "invalid_payload" };
+  const envelope = v.safeParse(envelopeSchema, value);
+  if (!envelope.success) return { ok: false, reason: "invalid_envelope" };
+  const parsed = v.safeParse(payloadSchema, envelope.output.payload);
+  if (!parsed.success) return { ok: false, reason: "invalid_payload" };
+  const { deviceId, event, id } = envelope.output;
+  const { receivedAt, ...payload } = parsed.output;
   return {
     ok: true,
-    sms: {
-      deviceId,
-      event,
-      envelopeId: id,
-      messageId,
-      sender,
-      recipient: (recipient as string | null | undefined) ?? null,
-      simNumber: (simNumber as number | null | undefined) ?? null,
-      message,
-      deviceReceivedAt: receivedAt,
-    },
+    sms: { deviceId, event, envelopeId: id, ...payload, deviceReceivedAt: receivedAt },
   };
 }
 

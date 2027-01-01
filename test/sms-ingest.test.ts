@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http/http.ts";
 import {
   handleSmsIngest,
+  parseSmsWebhook,
   reconcileSms,
   SMS_INGEST_PATH,
   SMS_LIMITS,
@@ -133,6 +134,81 @@ beforeAll(async () => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("parseSmsWebhook", () => {
+  const parse = (body: string | Uint8Array) =>
+    parseSmsWebhook(typeof body === "string" ? encoder.encode(body) : body);
+  const change = (options: Parameters<typeof webhook>[0]) => parse(webhook(options));
+
+  it("accepts each field up to its limit and reads an absent one as null", () => {
+    const longest = {
+      messageId: "m".repeat(256),
+      message: "",
+      sender: "s".repeat(128),
+      recipient: "r".repeat(32),
+      simNumber: -1,
+      receivedAt: "2026-12-10T20:15:00.000+09:00",
+    };
+    const envelope = { deviceId: "d".repeat(128), event: "e".repeat(64), id: "i".repeat(128) };
+    expect(
+      change({ envelope: { ...envelope, other: 1 }, payload: { ...longest, other: 1 } }),
+    ).toEqual({
+      ok: true,
+      sms: {
+        deviceId: envelope.deviceId,
+        event: envelope.event,
+        envelopeId: envelope.id,
+        messageId: longest.messageId,
+        sender: longest.sender,
+        recipient: longest.recipient,
+        simNumber: -1,
+        message: "",
+        deviceReceivedAt: longest.receivedAt,
+      },
+    });
+    for (const absent of [undefined, null])
+      expect(change({ payload: { recipient: absent, simNumber: absent } })).toMatchObject({
+        ok: true,
+        sms: { recipient: null, simNumber: null },
+      });
+  });
+
+  it("names which part of a body it does not understand", () => {
+    const reason = (parsed: ReturnType<typeof parse>) => (parsed.ok ? null : parsed.reason);
+    for (const body of ["", "{", new Uint8Array([0x22, 0xff, 0x22])])
+      expect(reason(parse(body))).toBe("invalid_json");
+    for (const body of ["null", "1", '"text"', "[]", "{}"])
+      expect(reason(parse(body))).toBe("invalid_envelope");
+    for (const envelope of [
+      { deviceId: "" },
+      { deviceId: "d".repeat(129) },
+      { event: "e".repeat(65) },
+      { id: "i".repeat(129) },
+      { id: 1 },
+    ])
+      expect(reason(change({ envelope }))).toBe("invalid_envelope");
+    for (const payload of [undefined, null, [], "text"])
+      expect(reason(parse(JSON.stringify({ deviceId: "d", event: "e", id: "i", payload })))).toBe(
+        "invalid_payload",
+      );
+    for (const payload of [
+      { messageId: "" },
+      { messageId: "m".repeat(257) },
+      { message: undefined },
+      { message: null },
+      { sender: "" },
+      { sender: "s".repeat(129) },
+      { recipient: "" },
+      { recipient: "r".repeat(33) },
+      { simNumber: 1.5 },
+      { simNumber: 2 ** 53 },
+      { simNumber: "1" },
+      { receivedAt: "yesterday" },
+      { receivedAt: `2026-12-10T20:15:00.000+09:00${" ".repeat(64)}` },
+    ])
+      expect(reason(change({ payload }))).toBe("invalid_payload");
+  });
 });
 
 describe("SMS ingest", () => {
@@ -483,15 +559,20 @@ describe("SMS ingest", () => {
       [["not", "an", "object"], signingKeys],
       [{ ...config, lines: {} }, signingKeys],
       [{ ...config, lines: null }, signingKeys],
+      [{ deviceIds: Array.from({ length: 9 }, (_, index) => `device-${index}`) }, signingKeys],
       [
         {
-          ...config,
+          deviceIds: ["device-0", "device-1", "device-2"],
           lines: Array.from({ length: 17 }, (_, index) => ({
-            deviceId: device,
+            deviceId: `device-${Math.floor(index / 8)}`,
             simNumber: (index % 8) + 1,
             number: `+8170000000${String(index).padStart(2, "0")}`,
           })),
         },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 9, number: "+817000000001" }] },
         signingKeys,
       ],
       [
