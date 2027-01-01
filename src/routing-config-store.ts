@@ -81,8 +81,6 @@ interface RuleSetRow {
   destination_id: string | null;
   destination_kind: NotificationAdapter["kind"] | null;
   destination_url: string | null;
-  destination_offer_url: string | null;
-  destination_status_url: string | null;
   destination_auth_ref: string | null;
   destination_service_ref: string | null;
   destination_timeout_ms: number | null;
@@ -125,16 +123,6 @@ function adapterFromRow(row: RuleSetRow): NotificationAdapter {
       };
     case "rpc":
       return { kind: "rpc", serviceRef: row.destination_service_ref ?? "", timeoutMs };
-    case "https":
-    case "service":
-      return {
-        kind: row.destination_kind,
-        offerUrl: row.destination_offer_url ?? "",
-        statusUrl: row.destination_status_url ?? "",
-        authRef: row.destination_auth_ref ?? "",
-        serviceRef: row.destination_service_ref,
-        timeoutMs,
-      };
     default:
       // A kind fumi does not know is refused, never read as another kind.
       throw new Error("Invalid destination kind");
@@ -151,7 +139,14 @@ export async function readRuleSet(
   const which = id === undefined ? "(SELECT max(id) FROM routing_rule_sets)" : "?";
   const bind = id === undefined ? [] : [id];
   const [sets, fields, rules, owners] = await db.batch([
-    db.prepare(`SELECT * FROM routing_rule_sets WHERE id=${which}`).bind(...bind),
+    db
+      .prepare(
+        `SELECT id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,
+        fallback,notify_received_after,destination_id,destination_kind,destination_url,
+        destination_auth_ref,destination_service_ref,destination_timeout_ms
+        FROM routing_rule_sets WHERE id=${which}`,
+      )
+      .bind(...bind),
     db
       .prepare(
         `SELECT field FROM routing_destination_fields WHERE rule_set_id=${which} ORDER BY position`,
@@ -363,8 +358,8 @@ export function ruleSetStatements(
     database
       .prepare(`INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,
       enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,
-      destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms)
-      VALUES(?,CASE WHEN ${condition} THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      destination_auth_ref,destination_service_ref,destination_timeout_ms)
+      VALUES(?,CASE WHEN ${condition} THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         set.id,
         after,
@@ -381,8 +376,6 @@ export function ruleSetStatements(
         destination?.id ?? null,
         adapter?.kind ?? null,
         field("url"),
-        field("offerUrl"),
-        field("statusUrl"),
         field("authRef"),
         field("serviceRef"),
         field("timeoutMs"),

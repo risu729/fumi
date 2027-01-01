@@ -33,11 +33,12 @@ edited fork of the plugin's rules. A digest pins bytes but does not authenticate
 the publisher: fumi takes the bytes only from the owner's own binding.
 
 No arbitrary JavaScript is evaluated in the fumi isolate. Domain-specific code
-runs in the owner's Worker through a Service Binding (when available) or an
-authenticated HTTPS adapter. A manifest cannot grant itself capabilities, select
-new destinations, fetch arbitrary URLs or read the whole archive. The fields an
-owner named once is offered are the ones its own manifest requests, inside the
-fixed list fumi allows any owner.
+runs in the owner's Worker through a Service Binding RPC entrypoint (the unused
+HTTPS offer adapter was retired in
+[#799](https://github.com/risu729/fumi/issues/799)). A manifest cannot grant
+itself capabilities, select new destinations, fetch arbitrary URLs or read the
+whole archive. The fields an owner named once is offered are the ones its own
+manifest requests, inside the fixed list fumi allows any owner.
 
 ## Offer and claim protocol
 
