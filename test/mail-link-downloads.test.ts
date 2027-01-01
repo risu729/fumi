@@ -7,6 +7,9 @@ import {
   LINK_DOWNLOADS,
   selectMailLinks,
 } from "../src/mail-link-downloads.ts";
+import { indexContentSearchSource, searchMailContent } from "../src/content-search.ts";
+import { digest } from "../src/attachment-conversion-io.ts";
+import type { MailPrincipal } from "../src/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
@@ -272,5 +275,69 @@ describe("links downloaded at receipt (ADR 0023)", () => {
       ["blocked", "blocked_destination"],
       ["failed", "late"],
     ]);
+  });
+
+  it("atomically invalidates existing content-search rows when fetching a native-text download", async () => {
+    await mail();
+    const bodyBytes = new TextEncoder().encode(text);
+    const bodySha256 = await digest(bodyBytes);
+    const bodyTextKey = `synthetic/links/${bodySha256}`;
+    await env.MAIL_ARCHIVE.put(bodyTextKey, bodyBytes, { sha256: bodySha256 });
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET body_text_key=? WHERE raw_key=?").bind(
+        bodyTextKey,
+        rawKey,
+      ),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO processing_jobs(raw_key,pipeline_version,instance_id,state,attempt,next_check_at,created_at,updated_at,completed_at) VALUES(?,'mime-v1','synthetic-links','complete',1,0,0,0,0)",
+      ).bind(rawKey),
+    ]);
+    const reader: MailPrincipal = {
+      id: "synthetic-reader",
+      scopes: ["mail:read"],
+      fromAddresses: [],
+    };
+    const base = "https://mail.example.invalid";
+    // Index the mail BEFORE the link is fetched.
+    expect(await indexContentSearchSource(env, rawKey, "synthetic-links")).toEqual({
+      status: "ready",
+    });
+    expect(
+      (await searchMailContent(env, reader, { query: "native markdown token 448822" }, base))
+        .matches,
+    ).toHaveLength(0);
+
+    // Fetch a generic octet-stream link whose filename resolves to `.md`.
+    const { fetch } = network([0], {
+      "https://files.example.com/r.pdf": () =>
+        new Response("# Release Notes\nContains native markdown token 448822.", {
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": 'attachment; filename="notes.md"',
+          },
+        }),
+    });
+    await selectMailLinks(settings(fetch), rawKey, { now: received });
+    expect(await downloadMailLink(settings(), rawKey, 0, { now: () => received, fetch })).toEqual({
+      state: "fetched",
+    });
+
+    // Search document & chunks were invalidated atomically by downloadMailLink().
+    const docAfterFetch = await env.MAIL_CATALOG.prepare(
+      "SELECT status FROM mail_search_documents WHERE raw_key=?",
+    )
+      .bind(rawKey)
+      .first<{ status: string }>();
+    expect(docAfterFetch).toBeNull();
+
+    // Re-indexing immediately indexes the downloaded Markdown text.
+    expect(await indexContentSearchSource(env, rawKey, "synthetic-links")).toEqual({
+      status: "ready",
+    });
+    const matches = (
+      await searchMailContent(env, reader, { query: "native markdown token 448822" }, base)
+    ).matches;
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.citation).toMatchObject({ part: "link_0" });
   });
 });

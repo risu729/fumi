@@ -4,8 +4,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConversionBusy,
   convertMailAttachments,
-  downloadMime,
   repairAttachmentConversions,
+  resolveAttachmentMime,
   type AttachmentConversionEnvironment,
 } from "../src/attachment-conversion.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
@@ -47,6 +47,7 @@ async function source(
   bytes = encode("synthetic document bytes"),
   id = "conversion",
   raw = `synthetic/raw/${id}`,
+  filename = "untrusted.docx",
 ) {
   const sha256 = await digest(bytes);
   const key = `synthetic/conversion/${sha256}`;
@@ -64,9 +65,7 @@ async function source(
       raw,
       "a".repeat(64),
       id,
-      JSON.stringify([
-        { index: 0, filename: "untrusted.docx", mimeType: mime, key, sha256, size: bytes.length },
-      ]),
+      JSON.stringify([{ index: 0, filename, mimeType: mime, key, sha256, size: bytes.length }]),
       manifest,
     )
     .run();
@@ -235,13 +234,13 @@ describe("private bounded attachment conversion", () => {
     });
     expect(await convertMailAttachments(liveAll, live.raw, now)).toEqual({
       enabled: true,
-      processed: 3,
+      processed: 2,
       submitted: 0,
     });
     expect(
       (
         await env.MAIL_CATALOG.prepare(
-          "SELECT part_index,source_key,source_mime,state FROM attachment_conversions WHERE part_index!=1005 ORDER BY part_index",
+          "SELECT part_index,source_key,source_mime,state FROM attachment_conversions ORDER BY part_index",
         ).all()
       ).results,
     ).toEqual([
@@ -293,7 +292,11 @@ describe("private bounded attachment conversion", () => {
         file_uri: `${base}/api/mail/${id}/attachments/link_3`,
         conversion: { attachment_id: "link_3", state: "complete" },
       },
-      { download_id: "link_5", state: "fetched", conversion: { state: "blocked" } },
+      {
+        download_id: "link_5",
+        state: "fetched",
+        conversion: { state: "not_enabled_or_pending" },
+      },
       { download_id: "link_7", state: "pending_login", url: "https://files.example.com/p" },
     ]);
     expect(read.downloads[2]).not.toHaveProperty("file_uri");
@@ -361,17 +364,209 @@ describe("private bounded attachment conversion", () => {
     expect(await convertMailAttachments(liveAll, live.raw, now)).toMatchObject({ processed: 0 });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
   });
-  it("converts a download as the type its file name names when its declared type is generic", () => {
-    expect(downloadMime("application/pdf", "x.zip")).toBe("application/pdf");
-    expect(downloadMime("Application/Octet-Stream", "Invoice.PDF")).toBe("application/pdf");
-    expect(downloadMime(null, "archive.zip")).toBe("application/zip");
-    expect(downloadMime("application/force-download", "constructor")).toBe(
+  it("normalizes MIME aliases, legacy Office mismatches, and generic extensions for attachments and downloads", async () => {
+    expect(resolveAttachmentMime("application/pdf", "x.zip")).toBe("application/pdf");
+    expect(resolveAttachmentMime("Application/Octet-Stream", "Invoice.PDF")).toBe(
+      "application/pdf",
+    );
+    expect(resolveAttachmentMime(null, "archive.zip")).toBe("application/zip");
+    expect(resolveAttachmentMime("application/force-download", "constructor")).toBe(
       "application/octet-stream",
     );
-    expect(downloadMime(null, null)).toBe("application/octet-stream");
-    // A name without an extension names no type.
-    expect(downloadMime(null, "pdf")).toBe("application/octet-stream");
-    expect(downloadMime(null, ".zip")).toBe("application/octet-stream");
+    expect(resolveAttachmentMime(null, null)).toBe("application/octet-stream");
+    expect(resolveAttachmentMime(null, "pdf")).toBe("application/octet-stream");
+    expect(resolveAttachmentMime(null, ".zip")).toBe("application/octet-stream");
+    expect(resolveAttachmentMime("image/jpg", "photo.jpg")).toBe("image/jpeg");
+    expect(resolveAttachmentMime("application/x-pdf", "doc.pdf")).toBe("application/pdf");
+    expect(resolveAttachmentMime("application/msword", "report.docx")).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    expect(resolveAttachmentMime("application/vnd.ms-excel", "sheet.xlsx")).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    expect(resolveAttachmentMime("text/x-markdown; charset=utf-8", "notes.md")).toBe(
+      "text/markdown",
+    );
+    expect(resolveAttachmentMime("application/octet-stream", "notes.md")).toBe("text/markdown");
+
+    // End-to-end: a live mail with a mislabeled .docx (`application/msword`), a generic
+    // `.md` attachment, a PKCS #7 signature, and a TLS-RPT report converts ONLY the .docx,
+    // skips signature/TLS-RPT/Markdown from attachment_conversions, and indexes both!
+    const docxBytes = encode("synthetic mislabeled docx");
+    const mdBytes = encode("# Synthetic Markdown\nRelease marker 991122.");
+    const sigBytes = encode("synthetic pkcs7");
+    const rptBytes = encode("synthetic tlsrpt");
+    const put = async (label: string, bytes: Uint8Array) => {
+      const sha256 = await digest(bytes);
+      const key = `synthetic/norm/${label}/${sha256}`;
+      await env.MAIL_ARCHIVE.put(key, bytes, { sha256 });
+      return { key, sha256, size: bytes.length };
+    };
+    const docx = await put("docx", docxBytes);
+    const md = await put("md", mdBytes);
+    const sig = await put("sig", sigBytes);
+    const rpt = await put("rpt", rptBytes);
+    const raw = "ingest/2026-11-12/norm-mime-case/raw.eml";
+    const manifest = "synthetic/manifest/norm-mime-case";
+    await env.MAIL_ARCHIVE.put("synthetic/body-json", JSON.stringify({ text: "Body", html: null }));
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES('email_routing','ingress-v1','norm-mime-case',?,?,'2026-11-12T00:00:00.000Z','present','missing',?,0,0)",
+      ).bind(raw, `${raw}.receipt`, "b".repeat(64)),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at) VALUES(?,'mime-v1',?,100,'inst','complete',?,?,4,'synthetic/body-json',?,0)",
+      ).bind(
+        raw,
+        "b".repeat(64),
+        JSON.stringify({ subject: "MIME normalization" }),
+        JSON.stringify([
+          {
+            index: 0,
+            key: docx.key,
+            sha256: docx.sha256,
+            size: docx.size,
+            mimeType: "application/msword",
+            filename: "proposal.docx",
+          },
+          {
+            index: 1,
+            key: md.key,
+            sha256: md.sha256,
+            size: md.size,
+            mimeType: "application/octet-stream",
+            filename: "README.md",
+          },
+          {
+            index: 2,
+            key: sig.key,
+            sha256: sig.sha256,
+            size: sig.size,
+            mimeType: "application/pkcs7-signature",
+            filename: "smime.p7s",
+          },
+          {
+            index: 3,
+            key: rpt.key,
+            sha256: rpt.sha256,
+            size: rpt.size,
+            mimeType: "application/tlsrpt+gzip",
+            filename: "report.json.gz",
+          },
+        ]),
+        manifest,
+      ),
+    ]);
+    const toMarkdown = vi.fn(async (file: { name: string }) => ({
+      name: file.name,
+      format: "text",
+      data: "Converted proposal marker 884422.",
+    }));
+    const { maxCalls: _cap, ...uncapped } = policy;
+    const liveAll = runtime({
+      AI: { toMarkdown },
+      ATTACHMENT_CONVERSION_CONFIG: JSON.stringify(uncapped),
+    });
+    expect(await convertMailAttachments(liveAll, raw, now)).toEqual({
+      enabled: true,
+      processed: 1,
+      submitted: 0,
+    });
+    // Only part 0 (mislabeled .docx) enters attachment_conversions, keeping declared source_mime for attachmentFence.
+    const stored = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT part_index,source_mime,state FROM attachment_conversions WHERE raw_key=? ORDER BY part_index",
+      )
+        .bind(raw)
+        .all()
+    ).results;
+    expect(stored).toEqual([
+      { part_index: 0, source_mime: "application/msword", state: "complete" },
+    ]);
+    // Running discover again skips the mail completely (no wasted LIMIT slots for excluded parts).
+    expect(await repairAttachmentConversions(liveAll, now)).toEqual({
+      enabled: true,
+      processed: 0,
+    });
+    expect(await repairContentSearch(env)).toEqual({ indexed: 1, deferred: 0 });
+    expect(
+      (await searchMailContent(env, reader, { query: "884422" }, base)).matches[0]!.citation,
+    ).toMatchObject({ part: "converted_0" });
+    expect(
+      (await searchMailContent(env, reader, { query: "991122" }, base)).matches[0]!.citation,
+    ).toMatchObject({ part: "part_1" });
+  });
+  it("stays backward-compatible with pre-R2 legacy blocked attachment_conversions rows", async () => {
+    const mdBytes = encode("# Legacy Markdown\nLegacy md marker 773311.");
+    const noteBytes = encode("Legacy downloaded note marker 662200.");
+    const orphanBytes = encode("Orphaned legacy note marker 551100.");
+    const put = async (label: string, bytes: Uint8Array) => {
+      const sha256 = await digest(bytes);
+      const key = `synthetic/legacy/${label}/${sha256}`;
+      await env.MAIL_ARCHIVE.put(key, bytes, { sha256 });
+      return { key, sha256, size: bytes.length };
+    };
+    const md = await put("md", mdBytes);
+    const note = await put("note", noteBytes);
+    const orphan = await put("orphan", orphanBytes);
+    const raw = "ingest/2026-11-12/legacy-compat/raw.eml";
+    const manifest = "synthetic/manifest/legacy-compat";
+    await env.MAIL_ARCHIVE.put("synthetic/body-json", JSON.stringify({ text: "Body", html: null }));
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES('email_routing','ingress-v1','legacy-compat',?,?,'2026-11-12T00:00:00.000Z','present','missing',?,0,0)",
+      ).bind(raw, `${raw}.receipt`, "c".repeat(64)),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at) VALUES(?,'mime-v1',?,100,'inst','complete',?,?,1,'synthetic/body-json',?,0)",
+      ).bind(
+        raw,
+        "c".repeat(64),
+        JSON.stringify({ subject: "Legacy compat" }),
+        JSON.stringify([
+          {
+            index: 0,
+            key: md.key,
+            sha256: md.sha256,
+            size: md.size,
+            mimeType: "text/markdown",
+            filename: "legacy.md",
+          },
+        ]),
+        manifest,
+      ),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,object_key,sha256,size,mime_type,filename,created_at) VALUES(?,5,'https://files.example.com/n.txt','fetched',?,?,?,'text/plain','n.txt',0)",
+      ).bind(raw, note.key, note.sha256, note.size),
+      // Pre-R2 legacy rows: blocked/unsupported_format on text/markdown attachment,
+      // blocked/native_text_indexed on link_5 (matching mail_link_downloads),
+      // and blocked/native_text_indexed on link_6 (orphaned without mail_link_downloads).
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO attachment_conversions(raw_key,part_index,manifest_key,mime_sha256,source_key,source_sha256,source_size,source_mime,policy_hash,state,failure_code,updated_at) VALUES(?,0,?,?,?,?,?,'text/markdown','legacy','blocked','unsupported_format',0)",
+      ).bind(raw, manifest, "c".repeat(64), md.key, md.sha256, md.size),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO attachment_conversions(raw_key,part_index,manifest_key,mime_sha256,source_key,source_sha256,source_size,source_mime,policy_hash,state,failure_code,updated_at) VALUES(?,1005,?,?,?,?,?,'text/plain','legacy','blocked','native_text_indexed',0)",
+      ).bind(raw, manifest, "c".repeat(64), note.key, note.sha256, note.size),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO attachment_conversions(raw_key,part_index,manifest_key,mime_sha256,source_key,source_sha256,source_size,source_mime,policy_hash,state,failure_code,updated_at) VALUES(?,1006,?,?,?,?,?,'text/plain','legacy','blocked','native_text_indexed',0)",
+      ).bind(raw, manifest, "c".repeat(64), orphan.key, orphan.sha256, orphan.size),
+    ]);
+    expect(await repairContentSearch(env)).toEqual({ indexed: 1, deferred: 0 });
+    expect(
+      (await searchMailContent(env, reader, { query: "773311" }, base)).matches[0]!.citation,
+    ).toMatchObject({ part: "part_0" });
+    expect(
+      (await searchMailContent(env, reader, { query: "662200" }, base)).matches[0]!.citation,
+    ).toMatchObject({ part: "link_5" });
+    expect(
+      (await searchMailContent(env, reader, { query: "551100" }, base)).matches[0]!.citation,
+    ).toMatchObject({ part: "link_6" });
+    // Legacy unsupported_format on text/markdown does not produce an omitted entry.
+    const doc = await env.MAIL_CATALOG.prepare(
+      "SELECT coverage_json FROM mail_search_documents WHERE raw_key=?",
+    )
+      .bind(raw)
+      .first<{ coverage_json: string }>();
+    expect((JSON.parse(doc!.coverage_json) as { omitted: string[] }).omitted).toEqual([]);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
   });
   it("does not discover live mail received before liveSince or mail without attachments", async () => {
     const old = await source(undefined, undefined, "old-live");
@@ -659,7 +854,13 @@ describe("private bounded attachment conversion", () => {
     await repairAttachmentConversions(runtime({ ATTACHMENT_OCR: ocr }), now);
     expect(await row()).toMatchObject({ state: "blocked", failure_code: "encrypted_pdf" });
     expect(ocr.info).not.toHaveBeenCalled();
-    await source("application/octet-stream", encode("unsupported"), "unsupported");
+    await source(
+      "application/octet-stream",
+      encode("unsupported"),
+      "unsupported",
+      undefined,
+      "untrusted.bin",
+    );
     await source("application/pdf", new Uint8Array(10 * 1024 * 1024 + 1), "oversized");
     await repairAttachmentConversions(runtime({ ATTACHMENT_OCR: ocr }), now);
     const rows = (
@@ -1456,7 +1657,7 @@ describe("private bounded attachment conversion", () => {
         }
         return (sql: string) => {
           const statement = actual(sql);
-          if (!sql.startsWith("SELECT * FROM attachment_conversions")) return statement;
+          if (!sql.startsWith("SELECT attachment_conversions.*,")) return statement;
           return {
             bind(...values: unknown[]) {
               const bound = statement.bind(...values);

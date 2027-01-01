@@ -9,6 +9,11 @@ import { hasScope, type MailPrincipal } from "./principal.ts";
 import { pairBoundary, truncateCodeUnits } from "./utf16.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
+  isNativeSearchTextMime,
+  isNonDocumentMime,
+  resolveAttachmentMime,
+} from "./attachment-mime.ts";
+import {
   BODY_SEARCH_CHARACTERS,
   chunks,
   InvalidSearchSource,
@@ -31,9 +36,18 @@ interface Extraction {
 interface Part {
   index: number;
   mimeType: string;
+  filename?: string | null;
   key: string;
   size: number;
   sha256: string;
+}
+interface FetchedDownload {
+  link_index: number;
+  object_key: string;
+  sha256: string;
+  size: number;
+  mime_type: string | null;
+  filename: string | null;
 }
 interface Conversion {
   part_index: number;
@@ -68,16 +82,24 @@ export async function indexMailContent(
     if (text.length > BODY_SEARCH_CHARACTERS) omitted.push("body_truncated");
   } else if (source.body_html_key) omitted.push("html_only_body");
   const attachments = JSON.parse(source.attachments_json) as Part[];
-  const conversions = (
-    await env.MAIL_CATALOG.prepare(
+  const [conversions, fetchedDownloads] = await Promise.all([
+    env.MAIL_CATALOG.prepare(
       "SELECT part_index,state,failure_code,result_key,result_sha256,source_key,source_sha256,source_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index",
     )
       .bind(source.raw_key, source.manifest_key)
       .all<Conversion>()
-  ).results;
+      .then((result) => result.results),
+    env.MAIL_CATALOG.prepare(
+      "SELECT link_index,object_key,sha256,size,mime_type,filename FROM mail_link_downloads WHERE raw_key=? AND state='fetched' ORDER BY link_index",
+    )
+      .bind(source.raw_key)
+      .all<FetchedDownload>()
+      .then((result) => result.results),
+  ]);
   const conversionSnapshot = JSON.stringify(
     conversions.map((c) => [c.part_index, c.state, c.result_sha256, c.policy_hash]),
   );
+  const downloadSnapshot = JSON.stringify(fetchedDownloads.map((d) => [d.link_index, d.sha256]));
   let selected = 0;
   let derivedSelected = 0;
   let derivedCharacters = 0;
@@ -126,63 +148,76 @@ export async function indexMailContent(
         `${id}:${converted?.failure_code ?? converted?.state ?? "conversion_not_enabled_or_pending"}`,
       );
   };
-  for (const part of attachments) {
-    if (part.mimeType !== "text/plain") {
-      // oxlint-disable-next-line no-await-in-loop -- At most four immutable, bounded derivative objects per message.
-      await indexConverted(
-        `part_${part.index}`,
-        part.sha256,
-        conversions.find((c) => c.part_index === part.index && c.source_sha256 === part.sha256),
-      );
-      continue;
+  const indexNativeText = async (
+    id: string,
+    objectKey: string,
+    sha256: string,
+    size: number,
+    withSourcePart: boolean,
+  ) => {
+    if (size > 64 * 1024 || selected >= 8) {
+      omitted.push(`${id}:size_or_count_limit`);
+      return;
     }
-    if (part.size > 64 * 1024 || selected >= 8) {
-      omitted.push(`part_${part.index}:size_or_count_limit`);
-      continue;
-    }
-    selected += 1;
     let text: string;
     try {
-      // oxlint-disable-next-line no-await-in-loop -- Keep attachment reads sequential and bounded.
-      text = await verifiedText(env.MAIL_ARCHIVE, part.key, part.sha256, 64 * 1024);
+      text = await verifiedText(env.MAIL_ARCHIVE, objectKey, sha256, 64 * 1024);
     } catch (error) {
       if (!(error instanceof UnsupportedEncoding)) throw error;
-      omitted.push(`part_${part.index}:unsupported_encoding`);
+      omitted.push(`${id}:unsupported_encoding`);
+      return;
+    }
+    selected += 1;
+    entries.push(
+      ...chunks(truncateCodeUnits(text, 16_000), id, sha256).map((chunk) =>
+        withSourcePart ? { ...chunk, source_part: id } : chunk,
+      ),
+    );
+    if (text.length > 16_000) omitted.push(`${id}:truncated`);
+  };
+  for (const part of attachments) {
+    const effectiveMime = resolveAttachmentMime(part.mimeType, part.filename);
+    if (isNativeSearchTextMime(effectiveMime)) {
+      // oxlint-disable-next-line no-await-in-loop -- Keep attachment reads sequential and bounded.
+      await indexNativeText(`part_${part.index}`, part.key, part.sha256, part.size, false);
       continue;
     }
-    entries.push(...chunks(truncateCodeUnits(text, 16_000), `part_${part.index}`, part.sha256));
-    if (text.length > 16_000) omitted.push(`part_${part.index}:truncated`);
+    if (isNonDocumentMime(effectiveMime)) continue;
+    // oxlint-disable-next-line no-await-in-loop -- At most four immutable, bounded derivative objects per message.
+    await indexConverted(
+      `part_${part.index}`,
+      part.sha256,
+      conversions.find((c) => c.part_index === part.index && c.source_sha256 === part.sha256),
+    );
+  }
+  const nativeDownloadParts = new Set<number>();
+  for (const download of fetchedDownloads) {
+    const effectiveMime = resolveAttachmentMime(download.mime_type, download.filename);
+    if (!isNativeSearchTextMime(effectiveMime)) continue;
+    const partIndex = DOWNLOAD_PART_BASE + download.link_index;
+    nativeDownloadParts.add(partIndex);
+    // oxlint-disable-next-line no-await-in-loop -- Keep reads sequential and bounded.
+    await indexNativeText(
+      conversionPartId(partIndex),
+      download.object_key,
+      download.sha256,
+      download.size,
+      true,
+    );
   }
   for (const download of conversions.filter((c) => c.part_index >= DOWNLOAD_PART_BASE)) {
+    if (nativeDownloadParts.has(download.part_index)) continue;
     const id = conversionPartId(download.part_index);
-    // A plain-text download is not converted: its own text is read, like a text part.
+    // Legacy fallback: a plain-text download row blocked before #811 still indexes directly.
     if (download.state === "blocked" && download.failure_code === "native_text_indexed") {
-      if (download.source_size > 64 * 1024 || selected >= 8) {
-        omitted.push(`${id}:size_or_count_limit`);
-        continue;
-      }
-      let text: string;
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- Keep reads sequential and bounded.
-        text = await verifiedText(
-          env.MAIL_ARCHIVE,
-          download.source_key,
-          download.source_sha256,
-          64 * 1024,
-        );
-      } catch (error) {
-        if (!(error instanceof UnsupportedEncoding)) throw error;
-        omitted.push(`${id}:unsupported_encoding`);
-        continue;
-      }
-      selected += 1;
-      entries.push(
-        ...chunks(truncateCodeUnits(text, 16_000), id, download.source_sha256).map((chunk) => ({
-          ...chunk,
-          source_part: id,
-        })),
+      // oxlint-disable-next-line no-await-in-loop -- Keep reads sequential and bounded.
+      await indexNativeText(
+        id,
+        download.source_key,
+        download.source_sha256,
+        download.source_size,
+        true,
       );
-      if (text.length > 16_000) omitted.push(`${id}:truncated`);
       continue;
     }
     // oxlint-disable-next-line no-await-in-loop -- Same bounded budget as attachments.
@@ -191,7 +226,7 @@ export async function indexMailContent(
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const attempt = processingFence(expectedInstanceId);
   // Only a current extraction is published: its original is still present and unchanged.
-  const guard = `EXISTS (SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE e.raw_key=? AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=?${attempt.sql}) AND (SELECT json_group_array(json_array(part_index,state,result_sha256,policy_hash)) FROM (SELECT part_index,state,result_sha256,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index))=?`;
+  const guard = `EXISTS (SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE e.raw_key=? AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=?${attempt.sql}) AND (SELECT json_group_array(json_array(part_index,state,result_sha256,policy_hash)) FROM (SELECT part_index,state,result_sha256,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index))=? AND (SELECT json_group_array(json_array(link_index,sha256)) FROM (SELECT link_index,sha256 FROM mail_link_downloads WHERE raw_key=? AND state='fetched' ORDER BY link_index))=?`;
   const guardValues = [
     source.raw_key,
     source.manifest_key,
@@ -199,6 +234,8 @@ export async function indexMailContent(
     source.raw_key,
     source.manifest_key,
     conversionSnapshot,
+    source.raw_key,
+    downloadSnapshot,
   ];
   const coverage = JSON.stringify({
     version: VERSION,

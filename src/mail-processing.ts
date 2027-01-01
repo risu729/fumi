@@ -456,6 +456,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // Files the mail links to (ADR 0023): selected by a model once, then each link
     // downloaded in its own step, after routing has decided whether it is spam and before
     // conversion. Not repaired by Cron: links are fetched only moments after receipt.
+    let fetchedLinks = false;
     try {
       const links = await step.do("select-links-v1", linkSelectRetry, () =>
         redacted("select-links-v1", params.rawKey, () => selectMailLinks(this.env, params.rawKey)),
@@ -464,11 +465,12 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         const downloadStep = `download-link-v1-${index}`;
         try {
           // oxlint-disable-next-line no-await-in-loop -- One link per step, in order.
-          await step.do(downloadStep, linkDownloadRetry, () =>
+          const downloaded = await step.do(downloadStep, linkDownloadRetry, () =>
             redacted(downloadStep, params.rawKey, () =>
               downloadMailLink(this.env, params.rawKey, index),
             ),
           );
+          if (downloaded.state === "fetched") fetchedLinks = true;
         } catch (error) {
           logDeferred("mail_link_download", error, "failed");
           try {
@@ -525,7 +527,8 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
           convertMailAttachments(conversionEnv, params.rawKey),
         ),
       );
-      if (conversion.processed > 0) await indexContent("index-content-search-v1-converted-0");
+      if (conversion.processed > 0 || fetchedLinks)
+        await indexContent("index-content-search-v1-converted-0");
       for (let round = 1; round <= OCR_COLLECTIONS && conversion.submitted > 0; round++) {
         // oxlint-disable-next-line no-await-in-loop -- Collections are sequential by design.
         await step.sleep(`wait-attachment-ocr-v1-${round}`, "1 minute");

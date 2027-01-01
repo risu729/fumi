@@ -24,6 +24,12 @@ import { isEncryptedPdf } from "./attachment-conversion-pdf-encryption.ts";
 import { unlockPdf } from "./attachment-conversion-pdf.ts";
 import { archiveCandidate } from "./archive-key.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
+import {
+  excludedConversionSql,
+  isExcludedConversionMime,
+  isNativeSearchTextMime,
+  resolveAttachmentMime,
+} from "./attachment-mime.ts";
 import { safeErrorSummary, safeRawKeyContext } from "./error-summary.ts";
 import libpdfPackage from "@libpdf/core/package.json" with { type: "json" };
 
@@ -99,6 +105,7 @@ interface Part {
   sha256: string;
   size: number;
   mimeType: string;
+  filename?: string | null;
 }
 interface Row {
   raw_key: string;
@@ -109,6 +116,7 @@ interface Row {
   source_sha256: string;
   source_size: number;
   source_mime: string;
+  source_filename: string | null;
   policy_hash: string;
   state: string;
   remote_item_id: string | null;
@@ -251,9 +259,13 @@ async function discover(
     : ` AND s.source_kind='email_routing'${cfg.liveSince ? " AND s.received_at>=?" : ""}`;
   const since = !cfg.sourceRawKeys && cfg.liveSince ? [new Date(cfg.liveSince).toISOString()] : [];
   const one = rawKey === undefined ? "" : " AND e.raw_key=?";
+  const excludedPart = excludedConversionSql(
+    "json_extract(p.value,'$.mimeType')",
+    "json_extract(p.value,'$.filename')",
+  );
   const rows = (
     await env.MAIL_CATALOG.prepare(
-      `SELECT e.raw_key,e.manifest_key,e.raw_sha256 AS mime_sha256,e.attachments_json FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}${live}${one} AND EXISTS(SELECT 1 FROM json_each(e.attachments_json) p WHERE NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=e.raw_key AND a.part_index=json_extract(p.value,'$.index') AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.policy_hash=?)) AND ${scope.sql} ORDER BY e.raw_key LIMIT 3`,
+      `SELECT e.raw_key,e.manifest_key,e.raw_sha256 AS mime_sha256,e.attachments_json FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}${live}${one} AND EXISTS(SELECT 1 FROM json_each(e.attachments_json) p WHERE NOT ${excludedPart} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=e.raw_key AND a.part_index=json_extract(p.value,'$.index') AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.policy_hash=?)) AND ${scope.sql} ORDER BY e.raw_key LIMIT 3`,
     )
       .bind(...since, ...(rawKey === undefined ? [] : [rawKey]), policy, ...scope.values)
       .all<{
@@ -281,9 +293,13 @@ async function discover(
       )
     )
       continue;
+    const eligible = parts.filter(
+      (part) => !isExcludedConversionMime(resolveAttachmentMime(part.mimeType, part.filename)),
+    );
+    if (eligible.length === 0) continue;
     // oxlint-disable-next-line no-await-in-loop -- One bounded metadata page per run, no attachment buffers held.
     await env.MAIL_CATALOG.batch(
-      parts.map((part) =>
+      eligible.map((part) =>
         upsert(env, {
           rawKey: row.raw_key,
           partIndex: part.index,
@@ -292,6 +308,8 @@ async function discover(
           key: part.key,
           sha256: part.sha256,
           size: part.size,
+          // Keep declared mimeType in source_mime so attachmentFence matches attachments_json;
+          // processRow resolves aliases and extension fallbacks via resolveAttachmentMime().
           mime: part.mimeType,
           policy,
           now,
@@ -351,9 +369,10 @@ async function discoverDownloads(
     : ` AND s.source_kind='email_routing'${cfg.liveSince ? " AND s.received_at>=?" : ""}`;
   const since = !cfg.sourceRawKeys && cfg.liveSince ? [new Date(cfg.liveSince).toISOString()] : [];
   const one = rawKey === undefined ? "" : " AND d.raw_key=?";
+  const excludedDownload = excludedConversionSql("d.mime_type", "d.filename");
   const rows = (
     await env.MAIL_CATALOG.prepare(
-      `SELECT d.raw_key,d.link_index,d.object_key,d.sha256,d.size,d.mime_type,d.filename,e.manifest_key,e.raw_sha256 AS mime_sha256 FROM mail_link_downloads d JOIN mail_extractions e ON e.raw_key=d.raw_key JOIN archive_sources s ON s.raw_key=e.raw_key WHERE d.state='fetched' AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}${live}${one} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=d.raw_key AND a.part_index=${DOWNLOAD_PART_BASE}+d.link_index AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.source_sha256=d.sha256 AND a.policy_hash=?) AND ${scope.sql} ORDER BY d.raw_key,d.link_index LIMIT 16`,
+      `SELECT d.raw_key,d.link_index,d.object_key,d.sha256,d.size,d.mime_type,d.filename,e.manifest_key,e.raw_sha256 AS mime_sha256 FROM mail_link_downloads d JOIN mail_extractions e ON e.raw_key=d.raw_key JOIN archive_sources s ON s.raw_key=e.raw_key WHERE d.state='fetched' AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}${live}${one} AND NOT ${excludedDownload} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=d.raw_key AND a.part_index=${DOWNLOAD_PART_BASE}+d.link_index AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.source_sha256=d.sha256 AND a.policy_hash=?) AND ${scope.sql} ORDER BY d.raw_key,d.link_index LIMIT 16`,
     )
       .bind(...since, ...(rawKey === undefined ? [] : [rawKey]), policy, ...scope.values)
       .all<{
@@ -368,9 +387,12 @@ async function discoverDownloads(
         mime_sha256: string;
       }>()
   ).results;
-  if (rows.length === 0) return;
+  const eligible = rows
+    .map((row) => ({ row, mime: resolveAttachmentMime(row.mime_type, row.filename) }))
+    .filter(({ mime }) => !isExcludedConversionMime(mime));
+  if (eligible.length === 0) return;
   await env.MAIL_CATALOG.batch(
-    rows.map((row) =>
+    eligible.map(({ row, mime }) =>
       upsert(env, {
         rawKey: row.raw_key,
         partIndex: DOWNLOAD_PART_BASE + row.link_index,
@@ -379,55 +401,14 @@ async function discoverDownloads(
         key: row.object_key,
         sha256: row.sha256,
         size: row.size,
-        mime: downloadMime(row.mime_type, row.filename),
+        mime,
         policy,
         now,
       }),
     ),
   );
 }
-/** Declared types that say nothing about the content: the file name's extension decides. */
-const GENERIC_TYPES = new Set([
-  "",
-  "application/octet-stream",
-  "binary/octet-stream",
-  "application/binary",
-  "application/download",
-  "application/force-download",
-  "application/x-download",
-  "application/unknown",
-]);
-const EXTENSION_TYPES: Readonly<Record<string, string>> = {
-  pdf: "application/pdf",
-  zip: "application/zip",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
-  xls: "application/vnd.ms-excel",
-  xlsm: "application/vnd.ms-excel.sheet.macroenabled.12",
-  xlsb: "application/vnd.ms-excel.sheet.binary.macroenabled.12",
-  csv: "text/csv",
-  txt: "text/plain",
-};
-/**
- * The media type a downloaded file is converted as: its declared type, or, when that is
- * missing or generic (`application/octet-stream`…), the type its file name's extension
- * names. Servers often declare a PDF or ZIP as a generic download.
- */
-export function downloadMime(declared: string | null, filename: string | null): string {
-  const type = (declared ?? "").trim().toLowerCase();
-  if (!GENERIC_TYPES.has(type)) return type;
-  const dot = filename?.lastIndexOf(".") ?? -1;
-  const extension = dot > 0 ? filename!.slice(dot + 1).toLowerCase() : "";
-  return Object.hasOwn(EXTENSION_TYPES, extension)
-    ? EXTENSION_TYPES[extension]!
-    : "application/octet-stream";
-}
+export { resolveAttachmentMime };
 // Conditions an operator or a later message can fix defer a paid submission instead of discarding it.
 const submissionWaitCodes = [
   "password_required",
@@ -453,6 +434,7 @@ async function processRow(
       .prepare(`UPDATE attachment_conversions SET ${sql} WHERE ${owned}`)
       .bind(...args, ...values)
       .run();
+  const mime = resolveAttachmentMime(row.source_mime, row.source_filename);
   const identity = await digest(
     new TextEncoder().encode(
       JSON.stringify([
@@ -461,7 +443,7 @@ async function processRow(
         row.part_index,
         row.source_sha256,
         row.source_size,
-        row.source_mime,
+        mime,
         row.policy_hash,
       ]),
     ),
@@ -564,13 +546,12 @@ async function processRow(
     // Applied after a poll, so a pause in scheduled runs cannot discard a finished paid item.
     submissionExpired = row.state === "submitted" && now - row.updated_at > 86400000;
     if (row.source_size > CONVERSION_LIMITS.sourceBytes) throw new ConversionBlocked("source_size");
-    const mime = row.source_mime;
-    const zip = mime === "application/zip" || mime === "application/x-zip-compressed";
+    const zip = mime === "application/zip";
     const pdf = mime === "application/pdf";
     const ocr = Boolean(ocrFormat(mime));
     if (!zip && !ocr && !documentFormat(mime))
       throw new ConversionBlocked(
-        mime === "text/plain" ? "native_text_indexed" : "unsupported_format",
+        isNativeSearchTextMime(mime) ? "native_text_indexed" : "unsupported_format",
       );
     if (
       !pdf &&
@@ -916,7 +897,7 @@ async function run(
     const only = options.rawKey === undefined ? [] : [options.rawKey];
     const rows = (
       await env.MAIL_CATALOG.prepare(
-        `SELECT * FROM attachment_conversions WHERE policy_hash=?${one} AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part_index LIMIT ?`,
+        `SELECT attachment_conversions.*,CASE WHEN part_index<${DOWNLOAD_PART_BASE} THEN (SELECT json_extract(p.value,'$.filename') FROM mail_extractions e,json_each(e.attachments_json) p WHERE e.raw_key=attachment_conversions.raw_key AND e.extractor_version='mime-v1' AND e.manifest_key=attachment_conversions.manifest_key AND json_extract(p.value,'$.index')=attachment_conversions.part_index LIMIT 1) ELSE (SELECT filename FROM mail_link_downloads d WHERE d.raw_key=attachment_conversions.raw_key AND d.link_index=attachment_conversions.part_index-${DOWNLOAD_PART_BASE} LIMIT 1) END AS source_filename FROM attachment_conversions WHERE policy_hash=?${one} AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part_index LIMIT ?`,
       )
         .bind(policy, ...only, now, now, ...scope.values, options.limit)
         .all<Row>()

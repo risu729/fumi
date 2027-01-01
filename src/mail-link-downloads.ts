@@ -13,6 +13,7 @@ import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "./link-fetch
 import { isClaudeRefusal, type ClaudeEnvironment } from "./claude-credential.ts";
 import { htmlLabels, LINK_SELECTION_MODEL, selectLinkDownloads } from "./link-selection.ts";
 import { CONVERSION_LIMITS } from "./attachment-conversion-io.ts";
+import { isNativeSearchTextMime, resolveAttachmentMime } from "./attachment-mime.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-read.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { mayFetchAtReceipt } from "./remote-image-gate.ts";
@@ -289,21 +290,44 @@ export async function downloadMailLink(
     sha256: provenance.sha256,
     ...(provenance.mimeType ? { httpMetadata: { contentType: provenance.mimeType } } : {}),
   });
-  await env.MAIL_CATALOG.prepare(
-    `UPDATE mail_link_downloads SET state='fetched',outcome=NULL,final_url=?,object_key=?,sha256=?,size=?,mime_type=?,filename=?,fetched_at=? WHERE ${mine}`,
-  )
-    .bind(
+  const filename = provenance.filename ?? urlFilename(provenance.finalUrl);
+  const nativeText = isNativeSearchTextMime(resolveAttachmentMime(provenance.mimeType, filename));
+  const fetchedAt = now();
+  const statements = [
+    env.MAIL_CATALOG.prepare(
+      `UPDATE mail_link_downloads SET state='fetched',outcome=NULL,final_url=?,object_key=?,sha256=?,size=?,mime_type=?,filename=?,fetched_at=? WHERE ${mine}`,
+    ).bind(
       provenance.finalUrl,
       key,
       provenance.sha256,
       provenance.size,
       provenance.mimeType,
-      provenance.filename ?? urlFilename(provenance.finalUrl),
-      now(),
+      filename,
+      fetchedAt,
       rawKey,
       index,
       claimedAt,
-    )
-    .run();
+    ),
+  ];
+  if (nativeText) {
+    // Plain-text/Markdown downloads skip attachment_conversions and are indexed natively
+    // by content-search; invalidate existing search rows atomically in the same batch so
+    // a retry or crash cannot leave the mail permanently indexed without this download.
+    const saved =
+      "EXISTS(SELECT 1 FROM mail_link_downloads WHERE raw_key=? AND link_index=? AND state='fetched' AND fetched_at=? AND sha256=?)";
+    statements.push(
+      env.MAIL_CATALOG.prepare(`DELETE FROM mail_search_chunks WHERE raw_key=? AND ${saved}`).bind(
+        rawKey,
+        rawKey,
+        index,
+        fetchedAt,
+        provenance.sha256,
+      ),
+      env.MAIL_CATALOG.prepare(
+        `DELETE FROM mail_search_documents WHERE raw_key=? AND ${saved}`,
+      ).bind(rawKey, rawKey, index, fetchedAt, provenance.sha256),
+    );
+  }
+  await env.MAIL_CATALOG.batch(statements);
   return { state: "fetched" };
 }
