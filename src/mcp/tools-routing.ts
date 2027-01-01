@@ -12,8 +12,6 @@ import {
   ROUTING_USAGE_LIMITS,
   routingRuleUsage,
 } from "../routing/routing-rules.ts";
-import { MailReadError } from "../shared/mail-read-error.ts";
-import { hasScope } from "../shared/principal.ts";
 import type { Tools } from "./mcp-tool.ts";
 
 const RULE_PUSH_NOTE =
@@ -43,12 +41,10 @@ export const routingTools = {
   },
   explain_routing: {
     scopes: ["mail:routing"],
-    description: `Operator only (mail:routing). Explain how one mail_ message, or one sms_ SMS (which also needs sms:read), was routed from stored evidence: the deciding rule, plugin or classifier outcome and the rule set revision it was decided under, with the dispatch job and offer state (attempts, owner manifest version, the rule that sent a notification) and classification (at most ${ROUTING_USAGE_LIMITS.explainRows} rows each, newest first), and expiring_rules: the rules with expires_at in the rule set it was decided under, each with applied (the mail was received before its expiry), or null without a decision; and expiring_sender_notes: the same for the sender notes of the policy that classified it, while that policy is still the newest (else null). Dispatch stores the deciding rule ID since 2026-12-11; an older decision by a rule is rule_or_default. Returns no mail or SMS content. Read-only.`,
+    description: `Operator only (mail:routing). Explain how one mail_ message, or one sms_ SMS, was routed from stored evidence: the deciding rule, plugin or classifier outcome and the rule set revision it was decided under, with the dispatch job and offer state (attempts, owner manifest version, the rule that sent a notification) and classification (at most ${ROUTING_USAGE_LIMITS.explainRows} rows each, newest first), and expiring_rules: the rules with expires_at in the rule set it was decided under, each with applied (the mail was received before its expiry), or null without a decision; and expiring_sender_notes: the same for the sender notes of the policy that classified it, while that policy is still the newest (else null). Dispatch stores the deciding rule ID since 2026-12-11; an older decision by a rule is rule_or_default. Returns no mail or SMS content. Read-only.`,
     readOnly: true,
-    run(input, { env, p }) {
-      const id = input.message_id;
-      if (id.startsWith("sms_") && !hasScope(p, "sms:read")) throw new MailReadError("forbidden");
-      return explainRouting(env, id);
+    run(input, { env }) {
+      return explainRouting(env, input.message_id);
     },
   },
   // A writer also needs the read scope, so it can list the rule set whose id it passes.
@@ -56,7 +52,7 @@ export const routingTools = {
   // activation, still need only mail:routing.
   propose_routing_rule: {
     scopes: ["mail:routing", "mail:routing:write"],
-    description: `Operator only (mail:routing and mail:routing:write). ${RULE_PUSH_NOTE} Add one ordinary rule (id, priority, match, outcome: notify, leave, ignore or unresolved for the classifier; optional category and urgent for notify; optional label: a readable name of at most 80 characters that the web client shows in place of the ID, also to mail:read and sms:read principals; no decision reads it, and it never holds an address or a match term; draft it for the owner's approval; optional push: true requests Web Push for new mail the rule decides, with any outcome. A rule with push: true and no outcome is push-only. It requests a push for matching mail and leaves the decision to the first matching rule with an outcome or the fallback. An ignore fallback suppresses its request. Only a push-only rule may read hasCode (an unexpired verification code the mail list shows) and hasSignInLink (the sign-in link the mail list shows); optional spam: true, only with outcome ignore, marks the mail it decides as spam (read_email routing_outcome.spam, is:spam); optional expires_at, a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z and later than now, else rule_expiry_past: the rule then decides only mail received before it, and mail received at or after it is routed as if the rule were not there, with no cleanup needed; an expired rule stays in the set (list_routing_rules expired: true) until retire_routing_rule removes it) to the live rule set as a new rule set. ${RULE_CHANGE_NOTE}`,
+    description: `Operator only (mail:routing and mail:routing:write). ${RULE_PUSH_NOTE} Add one ordinary rule (id, priority, match, outcome: notify, leave, ignore or unresolved for the classifier; optional category and urgent for notify; optional label: a readable name of at most 80 characters that the web client shows in place of the ID, also to mail:read principals; no decision reads it, and it never holds an address or a match term; draft it for the owner's approval; optional push: true requests Web Push for new mail the rule decides, with any outcome. A rule with push: true and no outcome is push-only. It requests a push for matching mail and leaves the decision to the first matching rule with an outcome or the fallback. An ignore fallback suppresses its request. Only a push-only rule may read hasCode (an unexpired verification code the mail list shows) and hasSignInLink (the sign-in link the mail list shows); optional spam: true, only with outcome ignore, marks the mail it decides as spam (read_email routing_outcome.spam, is:spam); optional expires_at, a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z and later than now, else rule_expiry_past: the rule then decides only mail received before it, and mail received at or after it is routed as if the rule were not there, with no cleanup needed; an expired rule stays in the set (list_routing_rules expired: true) until retire_routing_rule removes it) to the live rule set as a new rule set. ${RULE_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       const { expires_at, ...rule } = a.rule;

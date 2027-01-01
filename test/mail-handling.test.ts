@@ -412,7 +412,7 @@ describe("mail handling", () => {
     error.mockRestore();
   });
 
-  it("shows the rule, the owners and the classifier of an SMS, only with sms:read", async () => {
+  it("shows the rule, the owners and the classifier of an SMS, as of a mail", async () => {
     await activate(1);
     const stored = policyJson(
       await storePolicy(JSON.parse(policy("claude-synthetic-model")) as Record<string, unknown>),
@@ -451,8 +451,7 @@ describe("mail handling", () => {
         now,
       )
       .run();
-    const smsOwner: MailPrincipal = { ...owner, scopes: ["mail:routing", "sms:read"] };
-    const details = (id: string, principal = smsOwner) =>
+    const details = (id: string, principal = owner) =>
       webMail(env, principal, "UTC", () => now).details(id);
     expect(await details(ruled!.id)).toMatchObject({
       status: "ready",
@@ -494,17 +493,17 @@ describe("mail handling", () => {
         },
       },
     } as unknown as typeof env;
-    expect(await webMail(broken, smsOwner, "UTC", () => now).details(judged!.id)).toEqual({
+    expect(await webMail(broken, owner, "UTC", () => now).details(judged!.id)).toEqual({
       status: "unavailable",
     });
     expect(error).toHaveBeenCalledWith(
       JSON.stringify({ event: "web_mail_details_failed", error: "Error" }),
     );
     error.mockRestore();
-    expect(await details(ruled!.id, { ...owner, scopes: ["sms:read"] })).toEqual(nothing);
-    // No mail scope reaches an SMS.
-    expect(await details(ruled!.id, owner)).toEqual({ status: "not_allowed" });
-    expect(await readMailHandling(env, owner, ruled!.id)).toBeNull();
+    expect(await details(ruled!.id, { ...owner, scopes: ["mail:read"] })).toEqual(nothing);
+    expect(await details(ruled!.id, { ...owner, scopes: ["mail:routing"] })).toEqual({
+      status: "not_allowed",
+    });
   });
 });
 

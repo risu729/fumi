@@ -767,8 +767,7 @@ The owner asked on 2026-12-11 at 16:25 UTC to narrow the list to SMS
 ("make it possible to narrow to SMS, for example"), and approved design E with
 its type filter (Mail and SMS, Mail, SMS) at 17:34 UTC. So the list holds the
 SMS from the owner's phone ([SMS](sms.md)) among the mail, newest first, for a
-sign-in with `sms:read` beside `mail:read`; a sign-in without it sees mail
-alone, and `/sms/<id>` says "This sign-in may not read SMS."
+sign-in with `mail:read`.
 
 - **Rows.** `listSmsRows` in `src/sms/sms-read.ts` reads them as `listLiveMail`
   reads mail, with the routing dispatch's record of each (an SMS is routed as
@@ -795,10 +794,9 @@ alone, and `/sms/<id>` says "This sign-in may not read SMS."
 - **Type.** `?type=sms` lists the SMS alone and `?type=mail` the mail alone
   (`kind` of the list's server function and of `list` in `WebMail`; any other
   value is both). The other kind's query is not run, and a position of either
-  kind is read as above. SMS alone to a sign-in without `sms:read` is an empty
-  list ("No SMS."), and its words say SMS ("Older SMS", "SMS could not be
-  loaded"). "Older mail", "Newest mail", the refresh and "Try again" keep `type`
-  beside `q`; the [conditions](#conditions) set it.
+  kind is read as above. The words of SMS alone say SMS ("No SMS.", "Older SMS",
+  "SMS could not be loaded"). "Older mail", "Newest mail", the refresh and "Try
+  again" keep `type` beside `q`; the [conditions](#conditions) set it.
 - **Page.** `/sms/<id>` (`web/routes/_panes.sms.$id.tsx`, server function
   `getSms`, `readSms` of `WebMail`): the sender, the time, "To" and the line,
   how fumi handled it, the code with its copy button, the whole text as text,
@@ -1343,7 +1341,7 @@ only when first opened, by the server function `getMailDetails` (`mailDetails`
 in `src/web/web-mail.ts`), not with the page: the page itself reads no routing
 evidence and no original. The answer is
 `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
-`mail:read`, for an SMS no `sms:read`), `not_found` or `unavailable` (the log
+`mail:read`), `not_found` or `unavailable` (the log
 has `web_mail_details_failed` with the error's name only); a failed read says
 "The details could not be loaded." with a "Try again" button, and is tried again
 on the next opening too; a second opening reads nothing. The sheets the list
@@ -1385,10 +1383,10 @@ at 15:03 UTC and for short explanations of the values
 ([issue 487](https://github.com/risu729/fumi/issues/487), recorded on 2026-12-13
 at 05:56 UTC). `readHandling` reads the evidence behind `explain_routing`
 through `routingEvidence`. This requires `mail:routing` because the rule
-expressions are private, and for an SMS `sms:read` too. `getMailDetails` answers
-for an `sms_<uuid>` with `sender: null`: an SMS has no sender details beyond its
-page. The handling is then all there is, so evidence that cannot be read is
-`unavailable`, with "Try again".
+expressions are private. `getMailDetails` answers for an `sms_<uuid>` with
+`sender: null`: an SMS has no sender details beyond its page. The handling is
+then all there is, so evidence that cannot be read is `unavailable`, with "Try
+again".
 
 | Row | What it explains |
 | --- | --- |

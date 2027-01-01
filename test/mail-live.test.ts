@@ -26,7 +26,7 @@ const settings = {
   ACCESS_AUDIENCE: "synthetic-app",
   MAIL_GRANTS: JSON.stringify({
     "user:owner": { scopes: [...MAIL_SCOPES], fromAddresses: [] },
-    "user:sms": { scopes: ["sms:read"], fromAddresses: [] },
+    "user:router": { scopes: ["mail:routing"], fromAddresses: [] },
   }),
 } as unknown as Env;
 
@@ -101,7 +101,7 @@ describe("the open lists' WebSocket", () => {
   it.each([
     ["no sign-in", {}, { sub: null }, 401, "authentication_required"],
     ["no grant", {}, { sub: "stranger" }, 403, "grant_required"],
-    ["no mail:read", {}, { sub: "sms" }, 403, "forbidden"],
+    ["no mail:read", {}, { sub: "router" }, 403, "forbidden"],
     ["another origin", { Origin: "https://evil.example" }, {}, 403, "origin_not_allowed"],
     ["another method", {}, { method: "POST" }, 405, "method_not_allowed"],
     ["no upgrade", { Upgrade: "" }, {}, 426, "websocket_required"],
