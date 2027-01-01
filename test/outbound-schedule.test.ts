@@ -11,21 +11,21 @@ import {
   sendWithUndo,
   UNDO_SECONDS,
 } from "../src/outbound/outbound-schedule.ts";
+import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
 import {
   createDraft,
   deleteDraft,
-  forwardMail,
   getDraft,
+  updateDraft,
+} from "../src/outbound/outbound-drafts.ts";
+import type { OutboundContext, MailInput } from "../src/outbound/outbound-input.ts";
+import { getSentMail, listSentMail } from "../src/outbound/outbound-sent.ts";
+import {
+  forwardMail,
   getSendStatus,
-  getSentMail,
-  listSentMail,
   sendDraft,
   sendMail,
-  updateDraft,
-  uploadAttachment,
-  type OutboundContext,
-  type MailInput,
-} from "../src/outbound/outbound.ts";
+} from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const owner: MailPrincipal = {

@@ -39,7 +39,7 @@ archive-only and was retired on 2026-12-31 at 21:08 UTC in
   `searchMailContent` in `src/search/content-search.ts` (phases and tokens),
   chunking shared in `src/search/search-text.ts`, and the `/text` download in
   `handleMailResource` (`src/mcp/mcp.ts`) and `getSentText`
-  (`src/outbound/outbound.ts`).
+  (`src/outbound/outbound-sent.ts`).
 
 ## What existed before
 
@@ -51,7 +51,7 @@ design.
   `outbound/sent/<operation_id>/input.json` in R2, and its SHA-256 as
   `outbound_operations.input_hash`. Readers fetch it with a 6 MiB bound and
   compare the digest (`getSentMailImpl` and `projectSentSearch` in
-  `src/outbound/outbound.ts`). The object is never rewritten.
+  `src/outbound/outbound-sent.ts`). The object is never rewritten.
 
 - `input.json` holds the composed message: a reply's Gmail-style quote and a
   forward's block are already part of `payload.text` and `payload.html`. The

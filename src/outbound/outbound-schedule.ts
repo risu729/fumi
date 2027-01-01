@@ -2,26 +2,21 @@
  * credential is stored. The scheduled handler resolves the current grant. */
 import { resolveGrant } from "../shared/auth.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { getDraft } from "./outbound-drafts.ts";
+import { authorizedSender, type NormalizedMail, type OutboundContext } from "./outbound-input.ts";
+import { pageCursor, pageLimit, pageState } from "./outbound-page.ts";
+import { sentEnvelope, sentInput } from "./outbound-sent.ts";
 import {
-  authorizedSender,
   claimOperation,
   deliverClaimed,
   freezeScheduledMail,
-  getDraft,
   getSendStatus,
-  pageCursor,
-  pageLimit,
-  pageState,
   prepareOperation,
   rejectExpiredClaim,
   scheduledMessage,
-  sentEnvelope,
-  sentInput,
   validateSendKey,
-  type NormalizedMail,
-  type OutboundContext,
   type ScheduledStatus,
-} from "./outbound.ts";
+} from "./outbound-submission.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import type { MailPrincipal } from "../shared/principal.ts";

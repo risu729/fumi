@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDraft, getDraft, sendMail, updateDraft } from "../src/outbound/outbound.ts";
+import { createDraft, getDraft, updateDraft } from "../src/outbound/outbound-drafts.ts";
+import { sendMail } from "../src/outbound/outbound-submission.ts";
 import {
   dispatchScheduledSends,
   dispatchUndoable,

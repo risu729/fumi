@@ -7,7 +7,8 @@ import { CONVERSATION_LIMITS, discoverConversation } from "../mail/mail-conversa
 import { HEADER_MESSAGE_ID } from "../mail/mail-rows.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID, SENT_STATES_SQL } from "../shared/mail-record.ts";
 import { messageIds, replyLinkIds, REPLY_LINK_VERSION } from "../mail/mail-reply-links.ts";
-import { sentInput, type NormalizedMail, type OutboundContext } from "./outbound.ts";
+import type { NormalizedMail, OutboundContext } from "./outbound-input.ts";
+import { sentInput } from "./outbound-sent.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError } from "./outbound-error.ts";
 import type { MailPrincipal } from "../shared/principal.ts";

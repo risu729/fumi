@@ -27,6 +27,6 @@ export const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 export const SENT_STATES = ["accepted", "unknown"];
 export const SENT_STATES_SQL = "o.state IN ('accepted','unknown','submitting')";
 
-/** The ISO time of an operation's created_at, so both sources share one order key. */
+/** The ISO time of an operation's created_at, so sent and archived mail share one order key. */
 export const SENT_TIME_SQL =
   "strftime('%Y-%m-%dT%H:%M:%S',o.created_at/1000,'unixepoch')||printf('.%03dZ',o.created_at%1000)";

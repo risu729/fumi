@@ -921,9 +921,9 @@ alone.
 
 `/sent/<id>` shows one send of this principal as it was composed, read from its
 `input.json` checked against its digest (`getSentMail` of
-`src/outbound/outbound.ts`): From, To, Cc, Bcc, subject, the text (or the HTML
-of an HTML-only send read as text, said so), and attachment names and sizes. A
-send's body is at most 256 KiB. The full text is available, with
+`src/outbound/outbound-sent.ts`): From, To, Cc, Bcc, subject, the text (or the
+HTML of an HTML-only send read as text, said so), and attachment names and
+sizes. A send's body is at most 256 KiB. The full text is available, with
 [quoted replies](#quoted-replies) folded. Under `mail:send` it lists each
 recipient's delivery state. Another principal's operation, one that never
 started (`prepared`) or was taken back, or an ID that names no send, is "no such
@@ -984,7 +984,7 @@ opens `/write?draft=<id>`.
 `web/composer.tsx` writes a new mail, an answer, a forward or a kept draft
 ([ADR 0030](adr/0030-redesign-the-web-client.md)). It is the drafts and sends of
 the MCP tools (`src/web/web-write.ts` over
-[`src/outbound/outbound.ts`](../src/outbound/outbound.ts)), so an agent goes on
+[`src/outbound/`](../src/outbound/)), so an agent goes on
 with what the owner began and the other way round. It needs `mail:read`,
 `mail:draft` and `mail:send`.
 

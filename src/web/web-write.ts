@@ -1,5 +1,5 @@
 // Writing mail in the web client (ADR 0030, docs/web-client.md "Writing"): drafts and sends
-// are those of the MCP tools (src/outbound/outbound.ts), for the request's principal. Nothing a mail
+// are those of the MCP tools (src/outbound/), for the request's principal. Nothing a mail
 // says decides who gets an answer without the owner: its addresses only fill the fields.
 import { waitUntil } from "cloudflare:workers";
 import * as v from "valibot";
@@ -24,23 +24,22 @@ import {
   waitingSend,
   waitingSends,
 } from "../outbound/outbound-schedule.ts";
+import { ownFiles, uploadFile } from "../outbound/outbound-attachments.ts";
 import {
   createDraftAs,
   deleteDraft,
   draftedInput,
-  type DraftInput,
   getDraft,
-  getSendStatus,
-  getSentMail,
-  type NormalizedMail,
-  ownFiles,
-  replyHeaders,
-  sentMessageId,
-  sentRecord,
-  type OutboundContext,
   updateDraft,
-  uploadFile,
-} from "../outbound/outbound.ts";
+} from "../outbound/outbound-drafts.ts";
+import {
+  type DraftInput,
+  type NormalizedMail,
+  replyHeaders,
+  type OutboundContext,
+} from "../outbound/outbound-input.ts";
+import { getSentMail, sentMessageId, sentRecord } from "../outbound/outbound-sent.ts";
+import { getSendStatus } from "../outbound/outbound-submission.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { whyHeld } from "../push/send-push.ts";
@@ -104,8 +103,9 @@ const OPERATION_ID = /^send_[A-Za-z0-9_-]{1,150}$/;
 const mayWrite = (principal: MailPrincipal) =>
   (["mail:read", "mail:draft", "mail:send"] as const).every((scope) => hasScope(principal, scope));
 
-/** This address as the principal's grant has it, when it may send from it (src/outbound/outbound.ts
- * checks that again, letter for letter, at every save and send); else null. */
+/** This address as the principal's grant has it, when it may send from it
+ * (src/outbound/outbound-input.ts checks that again, letter for letter, at every save and
+ * send); else null. */
 function ownOf(principal: MailPrincipal, one: string): string | null {
   const value = one.toLowerCase();
   const domain = value.slice(value.lastIndexOf("@") + 1);
@@ -749,7 +749,8 @@ export function webWrite(
         ["draft_conflict", "draft_not_found"].includes(error.code)
       )
         return { status: "conflict" };
-      // The one code of src/outbound/outbound.ts for whatever failed below it: nothing is known then.
+      // The one code of src/outbound/outbound-error.ts for whatever failed below it: nothing is
+      // known then.
       const unknown = error instanceof OutboundError && error.code === "storage_unavailable";
       if (!unknown && (error instanceof OutboundError || error instanceof MailReadError))
         return { status: "refused", code: error.code };
