@@ -76,13 +76,17 @@ async function source(id: string, labels: string[], namespace = "account-a", ext
   return { id: `mail_${row.external_id}`, rawKey: row.raw_key };
 }
 
-/** Runs the processing Workflow of a mail here, and returns the names of its steps. */
-async function processingSteps(rawKey: string) {
+/** Runs the processing Workflow of a mail here, and returns the names of its steps and the
+ * last one's result. The step named `failing` fails. */
+async function processingSteps(rawKey: string, failing?: string) {
   const names: string[] = [];
+  let last: unknown;
   const step = {
     do: async (name: string, _retry: unknown, run: () => Promise<unknown>) => {
       names.push(name);
-      return run();
+      if (name === failing) throw new Error("Synthetic outage");
+      last = await run();
+      return last;
     },
     sleep: async () => undefined,
   } as unknown as WorkflowStep;
@@ -104,7 +108,7 @@ async function processingSteps(rawKey: string) {
       (result) => result,
       (error: unknown) => error,
     );
-  return { names, outcome };
+  return { names, outcome, last };
 }
 
 beforeAll(async () => {
@@ -175,6 +179,12 @@ describe("historical Gmail retrieval integration", () => {
     const { names, outcome } = await processingSteps(imported.rawKey);
     expect(outcome).toBeInstanceOf(Error);
     expect(names.at(-1)).toBe("record-mime-failure-v1");
+
+    // Before the attempt was read, the step that would dispatch reads it itself.
+    const early = await source("failed456", ["INBOX"]);
+    const unread = await processingSteps(early.rawKey, "index-mime-v1");
+    expect(unread.names.at(-1)).toBe("dispatch-routing-failure-v1");
+    expect(unread.last).toEqual({ status: "kept" });
   });
   it("preserves SENT/custom labels, pending/blocked coverage, and binds cursors to source and labels", async () => {
     const sent = await source("sent123", ["SENT", "Label_1"]);

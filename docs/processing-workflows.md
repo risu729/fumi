@@ -287,10 +287,12 @@ link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - check-smime
 - The steps are in
   [`src/processing/archive-indexing.ts`](../src/processing/archive-indexing.ts).
   Live mail runs the same ones among its own. That file must not reach the
-  routing, observer, push, preview, sign-in link, image, link download or BIMI
-  code, which `test/module-layout.test.ts` checks. Those stages also refuse
-  imported mail themselves.
-- A failed imported mail is not sent to routing.
+  routing dispatch, observer, push, preview, sign-in link, image, link download
+  or BIMI code, which `test/module-layout.test.ts` checks. Those stages also
+  refuse imported mail themselves.
+- A failed imported mail is not sent to routing. One that fails before
+  `read-attempt-v2` still runs `dispatch-routing-failure-v1`, which reads the
+  attempt itself and answers `kept`.
 - Its header identity and copy group are left to the scheduled repair's ordered
   batches, and its attachments are converted only with an operator's exact
   allowlist, by the scheduled repair

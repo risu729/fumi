@@ -9,8 +9,9 @@ import { logDeferred, previewRetry, redacted, retry } from "./mail-steps.ts";
 /**
  * The steps that index an archived mail once its MIME extraction is complete. An imported
  * mail takes only these (docs/processing-workflows.md#imported-mail); a live mail takes
- * them among its own steps in mail-processing.ts. This file never imports routing,
- * observers, push, image or link fetching, or BIMI: test/module-layout.test.ts checks it.
+ * them among its own steps in mail-processing.ts. This file never loads routing
+ * dispatch, observers, push, previews, image or link fetching, or BIMI:
+ * test/module-layout.test.ts checks it.
  */
 // The S/MIME check (ADR 0024) also records a temporary failure itself, but a path may name
 // several CRLs of up to 15 s each and a large list is written in one batch.

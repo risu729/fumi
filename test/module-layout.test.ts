@@ -129,9 +129,10 @@ function chainTo(from: string, matches: (target: string) => boolean) {
 
 const heavyChain = (from: string) => chainTo(from, isHeavy);
 
-/** What only a mail that has just arrived goes through (#793). */
+/** The stages that only a mail that has just arrived goes through (#793). Reading mail
+ * loads other routing files, so those are named one by one. */
 const LIVE_ONLY =
-  /^src\/(?:routing|push)\/|\/(?:routing-dispatch|mail-observers|mail-preview|mail-sign-in-link|mail-image-prefetch|mail-link-downloads|bimi)\.ts$/;
+  /^src\/push\/|\/(?:routing-dispatch|mail-observers|owner-ingress|mail-preview|mail-sign-in-link|mail-image-prefetch|mail-link-downloads|bimi)\.ts$/;
 
 describe("source layout (#762)", () => {
   it("reads the imports it checks", () => {
