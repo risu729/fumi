@@ -74,7 +74,7 @@ function artifact(): Artifact & { destination: NonNullable<Artifact["destination
         adoptions: [],
         // Matches everything, SMS too: a rule is evaluated for an SMS only when it names
         // `channel` (ADR 0017 item 9).
-        rules: [{ id: "synthetic-review", priority: 1, match: 'channel != ""', outcome: "review" }],
+        rules: [{ id: "synthetic-review", priority: 1, match: 'channel != ""', outcome: "notify" }],
         fallback: "unresolved",
       }),
       manifests: [],
@@ -671,13 +671,12 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("keeps the digests that fence activation stable", async () => {
     // The control row stores these digests; a change in what they are made of would
-    // make the stored revision stale and stop dispatch until a new revision. These
-    // values were taken from the code that still read the destination's `offerFields`.
+    // make the stored revision stale and stop dispatch until a new revision.
     const config: Artifact = artifact();
     config.routing.configJson = config.routing.configJson.replace('channel != \\"\\"', "true");
     await configure(await withOwner(config));
     expect(await loadDispatchConfiguration(env)).toMatchObject({
-      configurationSha256: "b7188e93b24a1e3ec65451805bd52ca45eb190c8663d6cbbd4dead36cff7842d",
+      configurationSha256: "5ac9ca2182e96f6fb228810ded73ef44705f76fa1b772880b7367e3206239171",
       destinationSha256: "ab47c9bcfdaf19fe0e51eff5219fc5008521c159ea122be88d2fd0b4b95006e8",
     });
   });
@@ -1028,7 +1027,7 @@ describe("durable routing dispatch in workerd", () => {
           id: "synthetic-notify",
           priority: 1,
           match: 'subject == "Notify" || subject == "Gated"',
-          outcome: "review",
+          outcome: "notify",
         },
         {
           id: "synthetic-drop",
@@ -1816,7 +1815,7 @@ describe("durable routing dispatch in workerd", () => {
       adoptions: [],
       rules: [
         { id: "synthetic-noise", priority: 1, match: 'subject == "noise"', outcome: "ignore" },
-        { id: "synthetic-urgent", priority: 2, match: 'subject == "urgent"', outcome: "review" },
+        { id: "synthetic-urgent", priority: 2, match: 'subject == "urgent"', outcome: "notify" },
       ],
       fallback: "unresolved",
     });
@@ -1983,7 +1982,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("does not notify mail a rule ignored when a later revision turns that rule to review", async () => {
     const config: Artifact = artifact();
-    const rules = (outcome: "ignore" | "review") =>
+    const rules = (outcome: "ignore" | "notify") =>
       JSON.stringify({
         schemaVersion: 1,
         adoptions: [],
@@ -1997,7 +1996,7 @@ describe("durable routing dispatch in workerd", () => {
       run = runtime({ "active-a": destination.binding });
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(0);
-    config.routing.configJson = rules("review");
+    config.routing.configJson = rules("notify");
     config.revision = 2;
     await configure(config);
     const fresh = await source(2, { subject: "Drop" });
@@ -2044,14 +2043,14 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("follows a newer rule set in D1 as the next revision", async () => {
     const config: Artifact = artifact();
-    const rules = (outcome: "ignore" | "review") =>
+    const rules = (outcome: "ignore" | "notify") =>
       JSON.stringify({
         schemaVersion: 1,
         adoptions: [],
         rules: [{ id: "synthetic-drop", priority: 1, match: 'subject == "Drop"', outcome }],
         fallback: "ignore",
       });
-    config.routing.configJson = rules("review");
+    config.routing.configJson = rules("notify");
     await configure(config);
     const destination = service(),
       run = runtime({ "active-a": destination.binding });
@@ -2252,7 +2251,7 @@ describe("durable routing dispatch in workerd", () => {
             id: "synthetic-one",
             priority: 1,
             match: 'subject == "one" || channel == "sms"',
-            outcome: "review",
+            outcome: "notify",
           },
         ],
         fallback: "unresolved",
@@ -2704,7 +2703,7 @@ describe("durable routing dispatch in workerd", () => {
         id: "synthetic-sms-sender",
         priority: 1,
         match: 'channel == "sms" && from == "+81000000009" && to == "+817000000001"',
-        outcome: "review",
+        outcome: "notify",
         category: "security",
         urgent: true,
       },

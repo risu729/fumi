@@ -27,7 +27,7 @@ const rules = {
       id: "synthetic-sign-in",
       priority: 10,
       match: `from == "${SECRET}"`,
-      outcome: "review",
+      outcome: "notify",
       category: "security",
       urgent: true,
       label: "Sign-in code",
@@ -289,7 +289,7 @@ describe("mail handling", () => {
     });
     await env.MAIL_CATALOG.batch([
       classification(key, currentSha, {
-        outcome: "ignore",
+        outcome: "leave",
         category: null,
         urgent: false,
         evidenceCode: "model_policy_exclusion",
@@ -297,7 +297,7 @@ describe("mail handling", () => {
       classification(
         key,
         "b".repeat(64),
-        { outcome: "hold", category: null, urgent: false, evidenceCode: "model_uncertain" },
+        { outcome: "unknown", category: null, urgent: false, evidenceCode: "model_uncertain" },
         "held",
       ),
     ]);
@@ -313,7 +313,6 @@ describe("mail handling", () => {
       "The classifier found this outside the alert policy.",
     );
     expect(classifierAnswer(handling!.classifications[1]!)).toBe("No decision yet");
-    // Answers stored before ADR 0017 read by their new names.
     expect(handling?.rule).toBeNull();
     expect(handling?.classifications).toEqual([
       {

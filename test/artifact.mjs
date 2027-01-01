@@ -474,8 +474,8 @@ try {
     // The routing dispatch left this mail out on the classifier's answer.
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,updated_at)
-         VALUES(?,?,0,1,'ignored','model_policy_exclusion',0)`,
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,outcome,updated_at)
+         VALUES(?,?,0,1,'ignored','model_policy_exclusion','leave',0)`,
       )
       .bind(rawKey, "a".repeat(64)),
   ]);

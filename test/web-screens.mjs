@@ -324,13 +324,18 @@ const outcomes = [
     ],
   },
   { state: "complete", action: ["schedule", "model_action_required"] },
-  { state: "ignored", failureCode: "model_policy_exclusion" },
-  { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-shop-receipts" },
-  { state: "held", failureCode: "body_not_supported" },
+  { state: "ignored", failureCode: "model_policy_exclusion", outcome: "leave" },
+  {
+    state: "ignored",
+    failureCode: "static_rule",
+    ruleId: "synthetic-shop-receipts",
+    outcome: "ignore",
+  },
+  { state: "held", failureCode: "body_not_supported", outcome: "unknown" },
   { state: "complete", owner: "synthetic-owner" },
   // Nothing follows these words, so they stay on screen beside their icons.
   { state: "dead", failureCode: "notification_pending" },
-  { state: "ignored", failureCode: "static_rule" },
+  { state: "ignored", failureCode: "static_rule", outcome: "ignore" },
 ];
 const archive = await worker.getR2Bucket("MAIL_ARCHIVE", config.name);
 // The active rules the mail page names (synthetic, like every mail here), as the D1
@@ -344,8 +349,8 @@ await catalog.batch([
   catalog
     .prepare(
       `INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label)
-       VALUES(1,'synthetic-sign-in',10,'true','review','security',1,'Previous label'),
-             (2,'synthetic-sign-in',10,?,'review','security',1,'Device sign-in')`,
+       VALUES(1,'synthetic-sign-in',10,'true','notify','security',1,'Previous label'),
+             (2,'synthetic-sign-in',10,?,'notify','security',1,'Device sign-in')`,
     )
     .bind('from.endsWith("@example.invalid") && subject.contains("verify")'),
 ]);
@@ -427,8 +432,8 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
       ? [
           catalog
             .prepare(
-              `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,updated_at)
-               VALUES(?,?,0,1,?,?,?,?)`,
+              `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,outcome,updated_at)
+               VALUES(?,?,0,1,?,?,?,?,?)`,
             )
             .bind(
               rawKey,
@@ -436,6 +441,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               outcome.state,
               outcome.failureCode ?? null,
               outcome.ruleId ?? null,
+              outcome.outcome ?? null,
               // Decided a little after it arrived, as the mail page shows.
               receivedAt + 20_000,
             ),
@@ -495,7 +501,11 @@ for (let index = 0; index < rows; index += 1)
       `Synthetic subject ${index}`,
       "Synthetic preview text.",
     ],
-    outcomes[index] ?? { state: "ignored", failureCode: "model_policy_exclusion" },
+    outcomes[index] ?? {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+      outcome: "leave",
+    },
   );
 // The first mail's original begins with Cloudflare's own fields, as live mail does.
 await archive.put(
@@ -613,7 +623,7 @@ await catalog
     policySha,
     "a".repeat(64),
     JSON.stringify({
-      outcome: "review",
+      outcome: "notify",
       category: "security",
       urgent: true,
       evidenceCode: "model_action_required",

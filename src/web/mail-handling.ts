@@ -7,7 +7,6 @@ import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "../routing/routing-policy.ts";
-import { outcomeName } from "../routing/routing.ts";
 import { routingEvidence } from "../routing/routing-rules.ts";
 import type { MailHandling, MailHandlingLane } from "./web-context.ts";
 
@@ -76,7 +75,7 @@ export function mailHandling(
           id: ruleId,
           label: rule?.label ?? null,
           match: rule?.match ?? null,
-          outcome: rule?.outcome !== undefined ? outcomeName(rule.outcome) : null,
+          outcome: rule?.outcome ?? null,
           category: rule?.category ?? null,
           urgent: rule?.urgent === true,
           // No active configuration at all has no rules either.

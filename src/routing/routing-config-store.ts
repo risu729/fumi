@@ -1,4 +1,5 @@
 import type { WebhookAdapter } from "./plugin-offer.ts";
+import type { RuleOutcome } from "./routing.ts";
 
 /**
  * The routing configuration and the classifier policy as D1 rows (ADR 0020, migration
@@ -7,14 +8,12 @@ import type { WebhookAdapter } from "./plugin-offer.ts";
  * `routingPolicyConfigSchema` check the values whenever they are read or written.
  */
 
-/** As stored; `review` is `notify` from before ADR 0017 (`outcomeName`). */
-type Outcome = "notify" | "leave" | "ignore" | "unresolved" | "review";
 export interface StoredRule {
   id: string;
   priority: number;
   match: string;
   /** None for a push-only rule (ADR 0017 item 15). */
-  outcome?: Outcome;
+  outcome?: RuleOutcome;
   category?: string;
   urgent?: boolean;
   label?: string;
@@ -56,7 +55,7 @@ export interface StoredRuleSet {
   rolledBackTo: number | null;
   enabled: boolean;
   generation: number;
-  fallback: Outcome;
+  fallback: RuleOutcome;
   notifyReceivedAfter: string | null;
   destination: StoredDestination | null;
   rules: StoredRule[];
@@ -72,7 +71,7 @@ interface RuleSetRow {
   rolled_back_to: number | null;
   enabled: number;
   generation: number;
-  fallback: Outcome;
+  fallback: RuleOutcome;
   notify_received_after: string | null;
   destination_id: string | null;
   destination_kind: string | null;
@@ -85,7 +84,7 @@ interface RuleRow {
   priority: number;
   match: string;
   /** NULL for a push-only rule (migration 0050). */
-  outcome: Outcome | null;
+  outcome: RuleOutcome | null;
   category: string | null;
   urgent: number | null;
   label: string | null;

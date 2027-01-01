@@ -31,7 +31,7 @@ const baseConfig = {
       id: "synthetic-review",
       priority: 10,
       match: 'hasAttachments && subject.startsWith("お支払い") && from.endsWith(".invalid")',
-      outcome: "review",
+      outcome: "notify",
     },
   ],
   fallback: "unresolved",
@@ -583,7 +583,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     const router = await compileShadowRouter(
       {
         ...baseConfig,
-        rules: [{ id: "synthetic-subset", priority: 1, match, outcome: "review" }],
+        rules: [{ id: "synthetic-subset", priority: 1, match, outcome: "notify" }],
       },
       [],
     );
@@ -630,7 +630,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     const rules = [
       { id: "z-last", priority: 2, match: "true", outcome: "ignore" },
       { id: "b-second", priority: 1, match: "true", outcome: "unresolved" },
-      { id: "a-first", priority: 1, match: "true", outcome: "review" },
+      { id: "a-first", priority: 1, match: "true", outcome: "notify" },
     ];
     const router = await compileShadowRouter({ ...baseConfig, rules }, []);
     expect(router.evaluate(mail, "live", null).fallback).toEqual({
@@ -869,7 +869,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       compileShadowRouter(
         {
           ...baseConfig,
-          rules: [{ id: "invalid", priority: 1, match, outcome: "review" }],
+          rules: [{ id: "invalid", priority: 1, match, outcome: "notify" }],
         },
         [],
       ),
@@ -888,7 +888,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       id: `rule-${index}`,
       priority: 1,
       match: "true",
-      outcome: "review",
+      outcome: "notify",
     }));
     await expect(compileShadowRouter({ ...baseConfig, rules }, [])).rejects.toThrow();
     const duplicate = { ...baseConfig, rules: [baseConfig.rules[0], baseConfig.rules[0]] };
@@ -900,7 +900,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       id: `rule-${index}`,
       priority: index,
       match: 'subject.contains("見つからない")',
-      outcome: "review",
+      outcome: "notify",
     }));
     const router = await compileShadowRouter({ ...baseConfig, rules }, []);
     const largeMail = { ...mail, subject: "a".repeat(ROUTING_LIMITS.fieldBytes) };

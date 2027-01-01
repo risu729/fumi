@@ -1193,39 +1193,32 @@ describe("live rule set change validation", () => {
     expect(await setCount()).toBe(1);
   });
 
-  it("reads a stored review rule and fallback as notify, and rewrites the rule's name on update", async () => {
-    await seed({
-      ...baseConfig,
-      rules: [{ ...baseConfig.rules[0], outcome: "review" }, baseConfig.rules[1]],
-      fallback: "review",
-    });
-    const listed = await listRoutingRules(env);
-    expect(listed.rule_set.rules[0]).toMatchObject({ id: "synthetic-alpha", outcome: "notify" });
-    expect(listed.rule_set.fallback).toBe("notify");
-    // The same fields under the new name are a change: the stored name is rewritten.
+  it("refuses the outcome names from before ADR 0017, stored or given to a tool", async () => {
+    await seed(baseConfig);
+    const rule = { priority: 10, match: 'subject.contains("alpha")' };
     await call("update_routing_rule", {
       expected_rule_set_id: 3,
       rule_id: "synthetic-alpha",
-      rule: { priority: 10, match: 'subject.contains("alpha")', outcome: "notify" },
+      rule: { ...rule, outcome: "leave" },
     });
-    expect((await newest()).rules[0]).toMatchObject({ id: "synthetic-alpha", outcome: "notify" });
-    // Tool inputs take only the new names.
-    expect(
-      await rejected(
-        call("update_routing_rule", {
-          expected_rule_set_id: 4,
-          rule_id: "synthetic-alpha",
-          rule: { priority: 10, match: 'subject.contains("alpha")', outcome: "review" },
-        }),
+    for (const change of [
+      call("update_routing_rule", {
+        expected_rule_set_id: 4,
+        rule_id: "synthetic-alpha",
+        rule: { ...rule, outcome: "review" },
+      }),
+      call("update_routing_settings", { expected_rule_set_id: 4, fallback: "review" }),
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- One refused change at a time.
+      expect(await rejected(change)).toMatchObject({ code: "invalid_arguments" });
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_rules SET outcome='review' WHERE rule_id='synthetic-alpha'",
       ),
-    ).toMatchObject({ code: "invalid_arguments" });
-    expect(
-      await rejected(
-        call("update_routing_settings", { expected_rule_set_id: 4, fallback: "review" }),
-      ),
-    ).toMatchObject({ code: "invalid_arguments" });
-    await call("update_routing_settings", { expected_rule_set_id: 4, fallback: "leave" });
-    expect((await listRoutingRules(env)).rule_set.fallback).toBe("leave");
+      // A set is compiled once per isolate; its `created_at` tells another one apart.
+      env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET created_at=created_at+1"),
+    ]);
+    expect((await listRoutingRules(env)).rule_set.status).toBe("unreadable");
   });
 
   it("enforces the 128-rule cap and accepts a proposal after a retirement", async () => {

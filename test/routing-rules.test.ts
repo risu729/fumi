@@ -32,7 +32,7 @@ const config = {
       id: "synthetic-alpha",
       priority: 10,
       match: 'subject.contains("alpha")',
-      outcome: "review",
+      outcome: "notify",
       category: "notice",
       urgent: false,
       label: "Alpha notice",
@@ -47,7 +47,7 @@ const newerConfig = {
   rules: [
     { ...config.rules[0], match: 'subject.contains("alpha") || hasAttachments' },
     config.rules[1],
-    { id: "synthetic-retired", priority: 40, match: "false", outcome: "review" },
+    { id: "synthetic-retired", priority: 40, match: "false", outcome: "notify" },
   ],
 };
 const routingPrincipal: MailPrincipal = {
@@ -752,19 +752,19 @@ describe("routing_rule_usage", () => {
       );
     await env.MAIL_CATALOG.batch([
       classification(a.rawKey, "complete", null, {
-        outcome: "review",
+        outcome: "notify",
         category: "billing",
         urgent: false,
         evidenceCode: "model_action_required",
       }),
       classification(b.rawKey, "complete", null, {
-        outcome: "review",
+        outcome: "notify",
         category: "billing",
         urgent: true,
         evidenceCode: "model_action_required",
       }),
       classification(c.rawKey, "held", "model_invalid_or_unavailable", {
-        outcome: "hold",
+        outcome: "unknown",
         category: null,
         urgent: false,
         evidenceCode: "model_invalid_or_unavailable",
@@ -1043,7 +1043,7 @@ describe("explain_routing", () => {
     const quiet = await source(day(0), "quiet");
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
-        revision,state,failure_code,rule_id,updated_at) VALUES (?,?,1,2,'complete',NULL,NULL,?),(?,?,1,2,'ignored','static_rule','synthetic-beta',?)`).bind(
+        revision,state,failure_code,rule_id,outcome,updated_at) VALUES (?,?,1,2,'complete',NULL,NULL,'notify',?),(?,?,1,2,'ignored','static_rule','synthetic-beta','ignore',?)`).bind(
         notified.rawKey,
         "a".repeat(64),
         NOW,
@@ -1135,7 +1135,7 @@ describe("explain_routing", () => {
     const classified = await source(day(0), "classified");
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
-        revision,state,failure_code,updated_at) VALUES (?,?,1,3,'complete',NULL,?),(?,?,1,3,'ignored','model_policy_exclusion',?)`).bind(
+        revision,state,failure_code,outcome,updated_at) VALUES (?,?,1,3,'complete',NULL,NULL,?),(?,?,1,3,'ignored','model_policy_exclusion','leave',?)`).bind(
         owned.rawKey,
         "a".repeat(64),
         NOW,
@@ -1153,7 +1153,7 @@ describe("explain_routing", () => {
         "a".repeat(64),
         `${classified.rawKey}.manifest`,
         JSON.stringify({
-          outcome: "ignore",
+          outcome: "leave",
           category: null,
           urgent: false,
           evidenceCode: "model_policy_exclusion",
@@ -1176,7 +1176,6 @@ describe("explain_routing", () => {
       BASE,
     );
     expect(v.is(toolOutputSchemas.explain_routing, model)).toBe(true);
-    // A classifier ignore stored before ADR 0017 reads as leave: it closed nothing.
     expect(model).toMatchObject({
       decided_by: {
         kind: "classifier",

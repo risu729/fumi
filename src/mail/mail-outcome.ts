@@ -2,7 +2,7 @@
 // read_email and read_sms tools say it (docs/web-client.md, "Outcome"): one summary of the
 // dispatch's record, safe for `mail:read` because it holds no match
 // expression.
-import { jobOutcome, NOTE_IGNORE_PREFIX } from "../routing/routing-outcome.ts";
+import { NOTE_IGNORE_PREFIX } from "../routing/routing-outcome.ts";
 import type { MailOutcome } from "../shared/mail-facts.ts";
 
 /**
@@ -15,7 +15,7 @@ export interface RoutingRecord {
   job_failure_code: string | null;
   /** The static rule that ended the routing without a notification, when one did. */
   job_rule_id: string | null;
-  /** ADR 0017's outcome of the job; null on jobs written before it (`jobOutcome`). */
+  /** ADR 0017's outcome of the job; null on a job without a decision of its own. */
   job_outcome: string | null;
   /** The spam flag of the decision (ADR 0021 decision 4): 1, 0, or null. */
   job_spam: number | null;
@@ -70,7 +70,7 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
   }
   const owner = symbol(row.owner);
   if (owner) return { ...none, result: "owner", owner };
-  const outcome = jobOutcome(row.state, row.job_failure_code, row.job_outcome);
+  const outcome = row.job_outcome;
   if (outcome === "leave" || outcome === "ignore" || outcome === "unknown")
     return {
       ...none,

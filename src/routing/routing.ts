@@ -98,20 +98,11 @@ export const routingInstantSchema = v.pipe(
 );
 /**
  * A rule's outcome (ADR 0017 item 7): `notify` wakes the bot, `leave` lets the sweep
- * read it, `ignore` closes it, `unresolved` hands it to the classifier. `review` is the
- * name `notify` had before ADR 0017 and is still read as it, so the stored rules and
- * their digest stay as they are; a decision never says `review`.
+ * read it, `ignore` closes it, `unresolved` hands it to the classifier. The fallback, the
+ * outcome of mail no rule or owner decides, is one of the same.
  */
-const outcomeSchema = v.picklist(["notify", "leave", "ignore", "unresolved", "review"]);
-/** The outcome of mail no rule or owner decides. */
-export const routingFallbackSchema = outcomeSchema;
-/** An outcome a rule tool writes: the ADR 0017 names only. */
-export const routingOutcomeInputSchema = v.picklist(["notify", "leave", "ignore", "unresolved"]);
-type StoredOutcome = v.InferOutput<typeof outcomeSchema>;
-type Outcome = Exclude<StoredOutcome, "review">;
-/** A stored outcome by its ADR 0017 name. */
-export const outcomeName = (outcome: StoredOutcome): Outcome =>
-  outcome === "review" ? "notify" : outcome;
+export const ruleOutcomeSchema = v.picklist(["notify", "leave", "ignore", "unresolved"]);
+export type RuleOutcome = v.InferOutput<typeof ruleOutcomeSchema>;
 const manifestSchema = v.strictObject({
   schemaVersion: v.literal(1),
   pluginId: idSchema,
@@ -175,7 +166,7 @@ export const routingRuleSchema = v.strictObject({
   match: matchSchema,
   /** Left out by a push-only rule: it decides no outcome, so the next rule does
    * (ADR 0017 item 15, as amended). */
-  outcome: v.optional(outcomeSchema),
+  outcome: v.optional(ruleOutcomeSchema),
   category: v.optional(routingCategorySchema),
   urgent: v.optional(v.boolean()),
   label: v.optional(routingLabelSchema),
@@ -194,7 +185,7 @@ const configSchema = v.strictObject({
   schemaVersion: v.literal(1),
   adoptions: v.pipe(v.array(ownerAdoptionSchema), v.maxLength(ROUTING_LIMITS.plugins)),
   rules: v.pipe(v.array(routingRuleSchema), v.maxLength(ROUTING_LIMITS.rules)),
-  fallback: outcomeSchema,
+  fallback: ruleOutcomeSchema,
 });
 const metadataSchema = v.strictObject({
   subject: v.string(),
@@ -488,7 +479,7 @@ export interface ShadowDecision {
   status: "shadow" | "historical_suppressed" | "invalid_metadata" | "evaluation_error";
   candidates: ShadowCandidate[];
   fallback: {
-    outcome: Outcome;
+    outcome: RuleOutcome;
     ruleId: string | null;
     category?: string;
     urgent?: boolean;
@@ -626,10 +617,10 @@ export async function compileShadowRouter(
             rule.category !== undefined ||
             rule.urgent !== undefined ||
             rule.spam !== undefined
-          : (outcomeName(rule.outcome) !== "notify" &&
+          : (rule.outcome !== "notify" &&
               (rule.category !== undefined || rule.urgent !== undefined)) ||
             // Spam is ignored mail (ADR 0021 decision 2).
-            (rule.spam === true && outcomeName(rule.outcome) !== "ignore"),
+            (rule.spam === true && rule.outcome !== "ignore"),
       )
     )
       throw new RoutingConfigError();
@@ -692,7 +683,7 @@ export async function compileShadowRouter(
           dispatchAllowed: false,
           status: "shadow",
           candidates: [],
-          fallback: { outcome: outcomeName(config.fallback), ruleId: null },
+          fallback: { outcome: config.fallback, ruleId: null },
         };
         if (provenance === "historical") return { ...decision, status: "historical_suppressed" };
         if (provenance !== "live") return { ...decision, status: "invalid_metadata" };
@@ -736,7 +727,7 @@ export async function compileShadowRouter(
           );
           if (rule)
             decision.fallback = {
-              outcome: outcomeName(rule.outcome),
+              outcome: rule.outcome,
               ruleId: rule.id,
               ...(rule.category !== undefined ? { category: rule.category } : {}),
               ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),

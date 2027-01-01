@@ -550,7 +550,7 @@ describe("web mail list", () => {
           failureCode: "model_policy_exclusion",
           owner: { id: "synthetic-owner", state: "not_applicable" },
         },
-        // A classifier's ignore from before ADR 0017 closed nothing: it reads as left.
+        // A classifier's ignore that no sender note allowed closed nothing: it is left.
         { ...none, result: "left", by: "model", reason: "policy_exclusion" },
       ],
       // A classifier ignore a sender note allowed names the note's reason (ADR 0017 item 12).
@@ -758,7 +758,7 @@ describe("web mail list", () => {
           id: "synthetic-sign-in",
           priority: 10,
           match: 'subject.contains("code")',
-          outcome: "review",
+          outcome: "notify",
           category: "security",
           label: "Sign-in code",
         },

@@ -24,7 +24,6 @@ import type { RoutingMetadata } from "./routing.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
 import {
   CLASSIFICATION_FAILED_EVIDENCE,
-  classifierOutcome,
   NOTE_IGNORE_PREFIX,
   SPAM_EVIDENCE,
   type RoutingOutcome,
@@ -260,13 +259,6 @@ const CLASSIFICATION_FAILED: PolicyResolution = {
 };
 /** How long a hold that spends no attempt is waited out, from the first one. */
 const UNJUDGED_MS = 60 * 60_000;
-/** A stored answer by its ADR 0017 name (`classifierOutcome`). */
-function storedResolution(resolution: Omit<PolicyResolution, "outcome"> & { outcome: string }) {
-  return {
-    ...resolution,
-    outcome: classifierOutcome(resolution.outcome, resolution.evidenceCode),
-  } satisfies PolicyResolution;
-}
 async function currentPolicy(env: PolicyEnvironment, source: PolicySource, etag: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
@@ -628,7 +620,7 @@ export async function resolveRoutingPolicy(
     .first<{ result_json: string }>();
   if (previous)
     return (await currentPolicy(env, source, object.etag))
-      ? storedResolution(JSON.parse(previous.result_json) as PolicyResolution)
+      ? (JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
   await db
     .prepare(`INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,updated_at)
