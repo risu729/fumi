@@ -100,9 +100,6 @@ const SETTLED_LANE = new Set(["handled", "accepted"]);
 /** Owner lane states that are still in progress: the owner may yet answer `handled`. A
  * `revoked` lane is offered again after a configuration change. */
 const PENDING_LANE = new Set(["ready", "sending", "retry", "uncertain", "revoked"]);
-/** Owner lane states of an owner that failed: routing notifies the failure instead of
- * applying the rule. */
-const FAILED_LANE = new Set(["rejected", "dead"]);
 
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((n) => n.toString(16).padStart(2, "0")).join("");
@@ -123,9 +120,6 @@ interface Gate {
   /** The deciding rule or a push-only rule asks for a push (ADR 0017 items 15, 16):
    * nothing else pushes. With `owner_pending`, it holds once no owner handles the mail. */
   rulePush: boolean;
-  /** With `owner_pending`: a push-only rule matched, so the push is worth waiting for even
-   * when the deciding rule would stop it, since an owner that fails lets it through. */
-  pushOnly?: boolean;
   /** The authenticated From domain (`""` for none) when the rules read it, so the
    * notification does not read it again. */
   authDomain?: string | undefined;
@@ -180,8 +174,8 @@ async function gateInputs(
 /**
  * Whether routing has kept the mail from pushing: an owner answered `handled`, or the
  * rule routing applies is `ignore`; and whether that rule asks for a push. Mirrors
- * routeOne's order: exclusive owners first, a `not_applicable` answer passes the mail
- * on, a failed owner is notified instead of the rule, and the rule decides last. The
+ * routeOne's order: exclusive owners first, a `not_applicable` or failed (`rejected`/
+ * `dead`) owner passes the mail on, and the rule decides last (ADR 0014 amendment). The
  * classifier is never consulted: its answer does not matter here (ADR 0017 item 15).
  */
 async function routingGate(
@@ -245,19 +239,13 @@ function decideGate(
     // earlier offer to it is still in flight: then routing holds the mail.
     if (!config.owners.some((owner) => owner.pluginId === candidate.pluginId)) {
       if (state === "sending" || state === "uncertain")
-        return { status: "owner_pending", rulePush, pushOnly: decision.pushOnlyMatched === true };
+        return { status: "owner_pending", rulePush };
       continue;
     }
-    if (state === "not_applicable") continue;
+    if (state === "not_applicable" || state === "rejected" || state === "dead") continue;
     if (state === undefined || PENDING_LANE.has(state))
-      return { status: "owner_pending", rulePush, pushOnly: decision.pushOnlyMatched === true };
-    // rejected or dead: routing notifies the owner's failure instead of the rule, so only
-    // a push-only rule, which needs no deciding rule, still pushes.
-    return { status: "push", rulePush: decision.pushOnlyMatched === true };
+      return { status: "owner_pending", rulePush };
   }
-  // A failed lane of any owner, a candidate or not, is notified as that owner's failure.
-  if (lanes.some((lane) => FAILED_LANE.has(lane.state)))
-    return { status: "push", rulePush: decision.pushOnlyMatched === true };
   return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
 }
 
@@ -311,8 +299,7 @@ export async function pushMail(
     { hasCode: pushCode !== null, hasSignInLink: pushLink !== null },
   );
   if (gate.status === "owner_handled") return { status: "owner_handled" };
-  // An owner that has not answered may still fail, which lets a push-only rule through.
-  if (gate.status === "owner_pending" && !options.final && (gate.rulePush || gate.pushOnly))
+  if (gate.status === "owner_pending" && !options.final && gate.rulePush)
     return { status: "owner_pending" };
   // No rule asks for it. A push-only rule's match is already vetoed by `ignore` without
   // push (src/routing.ts), so `ignore_rule` only names why.

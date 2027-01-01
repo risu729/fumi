@@ -72,7 +72,9 @@ Added by an agent and not confirmed by the owner:
     once, those waiting to be sent again included.
 12. **Lost answers of an owner.** Mail whose exclusive owner never told whether
     it handled it is not copied either. It is notified as an owner failure
-    today.
+    today. (Since 2026-12-31 it goes to the rules and the classifier instead:
+    [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), last
+    amendment.)
 
 ## Consequences
 

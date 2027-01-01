@@ -251,9 +251,9 @@ Known limits, told to the owner before the approval:
 - Someone else's sign-in to the same site within about five minutes after a
   login by Pateat is closed in its place when the notice of Pateat's own login
   never comes or comes later. The mail stays in the archive.
-- While Pateat's entrypoint fails, a notice is told as an
-  [owner failure](routing-dispatch.md#owner-failures), which is not urgent and
-  can come 15 to 20 minutes late.
+- While Pateat's entrypoint fails, a notice goes to the rules as an
+  [owner failure](routing-dispatch.md#owner-failures), which can take 15 to 20
+  minutes. (Until 2026-12-31 it was notified as an owner failure instead.)
 
 Adopted on 2026-12-28 at 18:09 UTC as rule set 82, a copy of 81 with this owner
 added, written to D1 because the rule tools cannot add an owner. fumi names the
@@ -280,8 +280,8 @@ The first real notices:
 
 Requested OTP is handled once; unrelated OTP falls through; expired request is
 not accepted; two simultaneous offers cannot consume one request twice; a
-timeout after commit does not fall through to rules or the classifier, and is
-notified as an owner failure once it is exhausted or 15 minutes old
+timeout after commit reaches no later owner, and reaches the rules and the
+classifier only once its status lookups are exhausted or it is 15 minutes old
 ([owner failures](routing-dispatch.md#owner-failures)); revoked adoption leaks
 no payload; version or digest mismatch is held for review; invalid rules cannot
 block the Gmail lane; plugin upgrade and rollback remain reproducible.

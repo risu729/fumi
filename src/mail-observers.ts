@@ -380,16 +380,25 @@ function log(
   elapsedMs?: number,
   diagnostic?: SafeErrorSummary,
 ) {
+  const ok = result === "handled" || result === "not_applicable";
+  const failureCode =
+    result === "rejected"
+      ? "adapter_rejected"
+      : result === "uncertain"
+        ? "outcome_uncertain"
+        : result;
   const line = JSON.stringify({
     event: "mail_observer",
+    mode: "observer",
     ingestId: rawKey.split("/")[2] ?? "",
     pluginId,
     result,
+    ...(ok ? {} : { failureCode }),
     attempts,
     ...(elapsedMs === undefined ? {} : { elapsedMs }),
     ...(diagnostic ?? {}),
   });
-  if (result === "handled" || result === "not_applicable") console.log(line);
+  if (ok) console.log(line);
   else console.error(line);
 }
 
@@ -409,8 +418,14 @@ export async function repairMailObservers(env: RoutingDispatchEnvironment, runti
       .bind(failureCode, now, ...values)
       .run();
   // Mail text leaves D1 after a day even while the configuration cannot be read.
-  const expired = await end("retry_expired", "created_at<=?", now - MAIL_OBSERVERS.keepMs);
-  const counts = { expired: expired.meta.changes, retried: 0, copied: 0 };
+  const expired = await db
+    .prepare(`UPDATE mail_observer_copies SET state='dead',failure_code='retry_expired',
+      payload_json=NULL,updated_at=? WHERE state='pending' AND created_at<=?
+      RETURNING raw_key,plugin_id,attempts`)
+    .bind(now, now - MAIL_OBSERVERS.keepMs)
+    .all<{ raw_key: string; plugin_id: string; attempts: number }>();
+  for (const row of expired.results) log(row.raw_key, row.plugin_id, "retry_expired", row.attempts);
+  const counts = { expired: expired.results.length, retried: 0, copied: 0 };
   let config: DispatchConfiguration | null;
   try {
     config = await loadDispatchConfiguration(env);

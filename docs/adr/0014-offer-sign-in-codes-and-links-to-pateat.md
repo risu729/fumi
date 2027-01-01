@@ -6,16 +6,15 @@ password-manager Worker, as a second exclusive owner beside Kogane's OTP owner,
 building on the verification-code extractor ("Build on it; do not add a second
 extractor") and keeping a link's URL secret ("offered only to an owner granted
 the field, never logged, never in a notification"). A proposal reviewed twice by
-independent subagents against the code went to the owner, who chose
-"go ahead with the recommended options" at 04:38 UTC for what counts as a
-sign-in link, how the sender's domain is authenticated and how long
-offered codes are stored. For owner failures the owner decided at 04:38 UTC:
-"always notify when it fails, Kogane included, but so that it is clear it
-failed; I can usually ignore those". Implemented; decision 11's SMS latency was
-recorded on 2026-12-18 in [plugins](../plugins.md). Pateat is adopted in
-production since 2026-12-11 15:21 UTC (after Kogane); it takes codes since its
-owner setting `FUMI_OWNER_ID` was set at 15:34 UTC (see the
-[roadmap](../roadmap.md)). Amends
+independent subagents against the code went to the owner, who chose "go ahead
+with the recommended options" at 04:38 UTC for what counts as a sign-in link,
+how the sender's domain is authenticated and how long offered codes are stored.
+For owner failures the owner decided at 04:38 UTC: "always notify when it fails,
+Kogane included, but so that it is clear it failed; I can usually ignore those".
+Implemented; decision 11's SMS latency was recorded on 2026-12-18 in
+[plugins](../plugins.md). Pateat is adopted in production since 2026-12-11 15:21
+UTC (after Kogane); it takes codes since its owner setting `FUMI_OWNER_ID` was
+set at 15:34 UTC (see the [roadmap](../roadmap.md)). Amends
 [ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered
 to owners granted the new field, and fumi now records an authenticated sender
 domain. Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner
@@ -30,7 +29,11 @@ Cloudflare's DMARC result, by position, as the `authDomain` input. Amended on
 on 2026-12-24 by the owner: exclusion words are read in their phrases, and a
 mail that reports a sign-in has no link. Amended on 2026-12-30 by the owner: a
 mail whose subject names a code that fumi does not find is offered with empty
-lists (see the last amendment).
+lists. Amended on 2026-12-31 by the owner
+([#807](https://github.com/risu729/fumi/issues/807)): exclusive owner failures
+no longer force an `owner_failed` notification; they fall through to ordinary
+CEL rules and the classifier and are reported as Workers Logs / Workers Issues
+errors.
 
 Date: 2026-12-11
 
@@ -134,7 +137,8 @@ Date: 2026-12-11
     after receipt. The source is notified once, marked as an owner failure and
     not urgent, like a failed MIME outcome (ADR 0007): no rule or classifier
     runs, and the cutoff and destination still apply. A `handled` or
-    `not_applicable` lane is unchanged.
+    `not_applicable` lane is unchanged. (Replaced on 2026-12-31: see the
+    amendment below.)
 11. **Latency is recorded** for SMS, from receipt to the owner's answer, in
     [plugins](../plugins.md), beside Kogane's sixty-second note; for mail it is
     measured with ADR 0012's handler offers (the `owner_ingress` log).
@@ -473,3 +477,38 @@ Consequences:
 
 Rejected: a separate owner for ANA's mail alone (a special case that helps no
 other site), and counting the body (see the measurement).
+
+## Amendment 2026-12-31: owner failures fall through to ordinary routing and report to Workers Logs (owner)
+
+The owner decided on 2026-12-31
+([#807](https://github.com/risu729/fumi/issues/807)) that adding an exclusive
+owner should only change a message's routing outcome when that owner explicitly
+returns `handled`, decoupling mail triage from plugin operational health.
+Decision 10 now reads:
+
+- **Fall through on owner failure.** When an exclusive owner lane ends
+  `rejected` or guaranteed-no-effect `dead` (`retry_exhausted`,
+  `sign_in_expired`, `input_unavailable`), or its binding stays unavailable past
+  15 minutes (`owner_unavailable_timeout`), routing treats the owner as not
+  handling the message and continues to the next matching exclusive owner, then
+  to ordinary CEL rules and the classifier. When an `uncertain` or previously
+  sent lane exhausts status reconciliation (`reconciliation_exhausted`) or stays
+  unsettled 15 minutes after the later of receipt and lane creation
+  (`owner_settle_timeout`), routing skips subsequent exclusive owners (to avoid
+  double-consuming a single-use code or link) and still falls through to
+  ordinary CEL rules and the classifier.
+- **No synthetic `owner_failed` notification.** The forced
+  `{outcome: "review", category: "owner_failed", urgent: false}` notification
+  path and the reserved `owner_failed` category are removed. Web Push gates
+  mirror this: a failed owner lane no longer bypasses an `ignore` rule.
+  Historical outbox rows and already-sent notifications retain their recorded
+  evidence and retry their frozen payloads unchanged.
+- **Operational error reporting.** Exclusive owner failures (`rejected`, `dead`,
+  `uncertain`, `reconciliation_exhausted`, `sign_in_expired`,
+  `input_unavailable`, `owner_unavailable_timeout`, `owner_settle_timeout`) and
+  observer failures (`adapter_rejected`, `retryable_error`, `outcome_uncertain`,
+  `input_deferred`, `input_unavailable`, `retry_expired`) emit structured
+  `console.error` diagnostics (`pluginId`, `mode`, `failureCode` — never mail
+  content or tokens) for Cloudflare Workers Logs and Workers Issues, and remain
+  recorded in `routing_dispatch_outbox` / `mail_observer_copies` for
+  `explain_routing`.
