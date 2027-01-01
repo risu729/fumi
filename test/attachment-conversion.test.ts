@@ -25,7 +25,7 @@ import {
 import type { MailPrincipal } from "../src/principal.ts";
 import { extractArchiveMail } from "../src/mime-extraction.ts";
 import { indexArchiveSource } from "../src/reconcile.ts";
-import { encryptedPdf, syntheticPdfPassword } from "./fixtures/encrypted-pdf.ts";
+import { encryptedPdf, ownerOnlyPdf, syntheticPdfPassword } from "./fixtures/encrypted-pdf.ts";
 import { resolveAttachmentPasswords } from "../src/attachment-passwords.ts";
 import zipPackage from "@zip.js/zip.js/package.json" with { type: "json" };
 
@@ -1077,15 +1077,20 @@ describe("private bounded attachment conversion", () => {
     expect(await row()).toMatchObject({ state: "submitted", remote_item_id: "synthetic-item" });
     expect(await digest(await upload.mock.calls[0]![1].arrayBuffer())).toBe(original.sha256);
   });
-  it("records encrypted PDF and oversized/unsupported coverage without provider calls", async () => {
+  it("records encrypted PDF (via isolated PDF_LOADER) and oversized/unsupported coverage without OCR uploads", async () => {
     const upload = vi.fn();
     const ocr = { info: vi.fn(), items: { upload, get: vi.fn() } };
-    await source(
-      "application/pdf",
-      encode("%PDF-1.7 synthetic\ntrailer << /Root 1 0 R /En#63rypt 2 0 R >>"),
+    const encryptedBytes = Uint8Array.from(atob(encryptedPdf), (c) => c.charCodeAt(0));
+    await source("application/pdf", encryptedBytes);
+    await repairAttachmentConversions(
+      runtime({
+        ATTACHMENT_OCR: ocr,
+        PDF_LOADER: env.PDF_LOADER!,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
     );
-    await repairAttachmentConversions(runtime({ ATTACHMENT_OCR: ocr }), now);
-    expect(await row()).toMatchObject({ state: "blocked", failure_code: "encrypted_pdf" });
+    expect(await row()).toMatchObject({ state: "blocked", failure_code: "password_required" });
     expect(ocr.info).not.toHaveBeenCalled();
     await source(
       "application/octet-stream",
@@ -1095,16 +1100,404 @@ describe("private bounded attachment conversion", () => {
       "untrusted.bin",
     );
     await source("application/pdf", new Uint8Array(10 * 1024 * 1024 + 1), "oversized");
-    await repairAttachmentConversions(runtime({ ATTACHMENT_OCR: ocr }), now);
+    await repairAttachmentConversions(
+      runtime({
+        ATTACHMENT_OCR: ocr,
+        PDF_LOADER: env.PDF_LOADER!,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
+    );
     const rows = (
       await env.MAIL_CATALOG.prepare(
         "SELECT failure_code FROM attachment_conversions ORDER BY raw_key",
       ).all()
     ).results;
     expect(rows.map((r) => r["failure_code"]).sort()).toEqual(
-      ["encrypted_pdf", "source_size", "unsupported_format"].sort(),
+      ["password_required", "source_size", "unsupported_format"].sort(),
     );
     expect(upload).not.toHaveBeenCalled();
+  });
+  it("converts clean digital PDFs synchronously via AI.toMarkdown() without OCR, PDF_LOADER, or paid calls (#813)", async () => {
+    const original = await source("application/pdf", encode("%PDF-1.7 digital invoice"));
+    const toMarkdown = vi.fn(async (file: { name: string }) => ({
+      name: file.name,
+      format: "text",
+      data: "ご請求書 2026年12月分\n株式会社テスト\n請求金額: 28,400円 (Invoice #992211)",
+    }));
+    const upload = vi.fn();
+    const ocr = {
+      info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+      items: { upload, get: vi.fn() },
+    };
+    const loader = { load: vi.fn(), get: vi.fn() } as unknown as WorkerLoader;
+    await repairAttachmentConversions(
+      runtime({
+        AI: { toMarkdown },
+        ATTACHMENT_OCR: ocr,
+        PDF_LOADER: loader,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
+    );
+    const converted = await row();
+    expect(converted).toMatchObject({
+      state: "complete",
+      representation: "managed_document_text",
+      source_sha256: original.sha256,
+    });
+    expect(JSON.parse(String(converted!["provenance_json"]))).toMatchObject({
+      service: "workers-ai-toMarkdown",
+      pdf_stage: "toMarkdown",
+    });
+    expect(toMarkdown).toHaveBeenCalledTimes(1);
+    expect(ocr.info).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(loader.load).not.toHaveBeenCalled();
+    // Paid OCR calls are never reserved when Stage 1 succeeds.
+    const calls = await env.MAIL_CATALOG.prepare(
+      "SELECT COUNT(*) AS n FROM attachment_conversion_calls",
+    ).first<number>("n");
+    expect(calls).toBe(0);
+  });
+  it("falls back to ATTACHMENT_OCR for scanned, garbled, and hybrid PDFs, while keeping raster images on OCR (#813)", async () => {
+    const scenarios = [
+      {
+        id: "scanned-pdf",
+        bytes: encode("%PDF-1.7\n1 0 obj << >> endobj\n"),
+        markdown: "Page 1",
+        expectedReason: "empty_or_minimal_text",
+      },
+      {
+        id: "garbled-pdf",
+        bytes: encode("%PDF-1.7 garbled"),
+        markdown: "Invoice \ufffd\ufffd\ufffd\ufffd\ufffd\ufffd broken ToUnicode CMap output",
+        expectedReason: "garbled_text",
+      },
+      {
+        id: "hybrid-pdf",
+        bytes: new Uint8Array(250 * 1024),
+        markdown: "領収書 2026年12月1日 株式会社サンプル Page 1 / 1 お問い合わせ窓口 03-0000-0000",
+        expectedReason: "low_text_density",
+      },
+    ];
+    for (const scenario of scenarios) {
+      // oxlint-disable-next-line no-await-in-loop -- Isolated scenario reset per PDF class.
+      await env.MAIL_CATALOG.exec(
+        "DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM attachment_conversion_calls; DELETE FROM attachment_conversion_control;",
+      );
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      const original = await source("application/pdf", scenario.bytes, scenario.id);
+      const key = `fumi-${original.sha256}.pdf`;
+      const toMarkdown = vi.fn(async (file: { name: string }) => ({
+        name: file.name,
+        format: "text",
+        data: scenario.markdown,
+      }));
+      const upload = vi.fn(async () => ({ id: `ocr-${scenario.id}`, key }));
+      const ocr = {
+        info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+        items: { upload, get: vi.fn() },
+      };
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      await repairAttachmentConversions(
+        runtime({
+          AI: { toMarkdown },
+          ATTACHMENT_OCR: ocr,
+          PDF_LOADER: env.PDF_LOADER!,
+          ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+        }),
+        now,
+      );
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      const stored = await row();
+      expect(stored, scenario.id).toMatchObject({
+        state: "submitted",
+        remote_item_id: `ocr-${scenario.id}`,
+      });
+      expect(JSON.parse(String(stored!["preprocessing_json"])), scenario.id).toMatchObject({
+        pdf_fallback_reason: scenario.expectedReason,
+      });
+      expect(upload, scenario.id).toHaveBeenCalledTimes(1);
+    }
+
+    // Raster images (PNG/JPEG/WebP) must NEVER call AI.toMarkdown() and always use ATTACHMENT_OCR.
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM attachment_conversion_calls; DELETE FROM attachment_conversion_control;",
+    );
+    const png = await source("image/png", encode("\x89PNG\r\n\x1a\nsynthetic"), "raster-img");
+    const toMarkdown = vi.fn();
+    const upload = vi.fn(async () => ({ id: "ocr-img", key: `fumi-${png.sha256}.png` }));
+    const ocr = {
+      info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+      items: { upload, get: vi.fn() },
+    };
+    await repairAttachmentConversions(runtime({ AI: { toMarkdown }, ATTACHMENT_OCR: ocr }), now);
+    expect(toMarkdown).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+  it("unlocks an AES-256 encrypted PDF via PDF_LOADER when AI.toMarkdown() fails and finishes via Stage 1 with redaction (#813)", async () => {
+    const encryptedBytes = Uint8Array.from(atob(encryptedPdf), (c) => c.charCodeAt(0));
+    const original = await source("application/pdf", encryptedBytes, "aes-to-md");
+    const toMarkdown = vi.fn(async (file: { name: string }) => {
+      if (file.name === `fumi-${original.sha256}.pdf`) throw new Error("encrypted_pdf_rejected");
+      return {
+        name: file.name,
+        format: "text",
+        data: `Unlocked statement total 55,000 JPY. Password echo ${syntheticPdfPassword} redacted.`,
+      };
+    });
+    const upload = vi.fn();
+    const ocr = {
+      info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+      items: { upload, get: vi.fn() },
+    };
+    await repairAttachmentConversions(
+      runtime({
+        AI: { toMarkdown },
+        ATTACHMENT_OCR: ocr,
+        PDF_LOADER: env.PDF_LOADER!,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+        ATTACHMENT_PASSWORDS: JSON.stringify({ [original.sha256]: [syntheticPdfPassword] }),
+      }),
+      now,
+    );
+    const converted = await row();
+    expect(converted).toMatchObject({
+      state: "complete",
+      representation: "managed_document_text",
+    });
+    expect(toMarkdown).toHaveBeenCalledTimes(2);
+    expect(upload).not.toHaveBeenCalled();
+    const savedObj = await env.MAIL_ARCHIVE.get(String(converted!["result_key"]));
+    const savedText = await savedObj!.text();
+    expect(savedText).toContain("Unlocked statement total 55,000 JPY.");
+    expect(savedText).not.toContain(syntheticPdfPassword);
+  });
+  it("preserves encrypted_pdf provenance, fallback reason, and redaction when an unlocked PDF falls back to OCR (#813)", async () => {
+    const encryptedBytes = Uint8Array.from(atob(encryptedPdf), (c) => c.charCodeAt(0));
+    const original = await source("application/pdf", encryptedBytes, "aes-to-ocr");
+    const key = `fumi-${original.sha256}.pdf`;
+    const toMarkdown = vi.fn(async (file: { name: string }) => {
+      if (file.name === key) throw new Error("encrypted_pdf_rejected");
+      // Decrypted PDF is scanned (empty text) -> must fall back to ATTACHMENT_OCR.
+      return { name: file.name, format: "text", data: "  " };
+    });
+    const upload = vi.fn(async () => ({ id: "ocr-decrypted-item", key }));
+    const ocr = {
+      info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+      items: {
+        upload,
+        get: () => ({
+          info: async () => ({
+            id: "ocr-decrypted-item",
+            key,
+            status: "completed",
+            chunks_count: 1,
+          }),
+          chunks: async () => ({
+            result: [
+              {
+                id: "c1",
+                text: `Scanned encrypted invoice 77,000 JPY secret=${syntheticPdfPassword}`,
+                start_byte: 0,
+                end_byte: 64,
+              },
+            ],
+            result_info: { count: 1, total: 1, limit: 32, offset: 0 },
+          }),
+        }),
+      },
+    };
+    const envWithAll = runtime({
+      AI: { toMarkdown },
+      ATTACHMENT_OCR: ocr,
+      PDF_LOADER: env.PDF_LOADER!,
+      ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      ATTACHMENT_PASSWORDS: JSON.stringify({ [original.sha256]: [syntheticPdfPassword] }),
+    });
+    await repairAttachmentConversions(envWithAll, now);
+    const submitted = await row();
+    expect(submitted).toMatchObject({ state: "submitted", remote_item_id: "ocr-decrypted-item" });
+    expect(JSON.parse(String(submitted!["preprocessing_json"]))).toMatchObject({
+      encrypted_pdf: true,
+      pdf_fallback_reason: "empty_or_minimal_text",
+    });
+    await repairAttachmentConversions(envWithAll, now + 300000);
+    const completed = await row();
+    expect(completed).toMatchObject({
+      state: "complete",
+      representation: "managed_ocr_indexed_text",
+    });
+    expect(JSON.parse(String(completed!["provenance_json"]))).toMatchObject({
+      service: "ai-search-ocr",
+      preprocessing: {
+        encrypted_pdf: true,
+        pdf_fallback_reason: "empty_or_minimal_text",
+      },
+    });
+    const savedText = await (await env.MAIL_ARCHIVE.get(String(completed!["result_key"])))!.text();
+    expect(savedText).toContain("Scanned encrypted invoice 77,000 JPY");
+    expect(savedText).not.toContain(syntheticPdfPassword);
+  });
+  it("handles owner-password-only PDFs, unencrypted toMarkdown failures, output_limit, transient retries, and missing PDF_LOADER (#813)", async () => {
+    // 1. Owner-password-only PDF unprotects in probe() without password lookup or OCR.
+    const ownerBytes = Uint8Array.from(atob(ownerOnlyPdf), (c) => c.charCodeAt(0));
+    const ownerOrig = await source("application/pdf", ownerBytes, "owner-only");
+    const resolvePasswords = vi.fn(async () => []);
+    const toMarkdownOwner = vi.fn(async (file: { name: string }) => {
+      if (file.name === `fumi-${ownerOrig.sha256}.pdf`) throw new Error("owner_protected");
+      return {
+        name: file.name,
+        format: "text",
+        data: "源泉徴収票 2026年分 支払金額 5,000,000円 確認済みテキスト",
+      };
+    });
+    const uploadOwner = vi.fn();
+    await repairAttachmentConversions(
+      runtime({
+        AI: { toMarkdown: toMarkdownOwner },
+        ATTACHMENT_OCR: {
+          info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+          items: { upload: uploadOwner, get: vi.fn() },
+        },
+        PDF_LOADER: env.PDF_LOADER!,
+        resolveAttachmentPasswords: resolvePasswords,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
+    );
+    expect(await row()).toMatchObject({
+      state: "complete",
+      representation: "managed_document_text",
+      password_checks: 0,
+    });
+    expect(resolvePasswords).not.toHaveBeenCalled();
+    expect(uploadOwner).not.toHaveBeenCalled();
+
+    // 2. Unencrypted PDF where AI.toMarkdown() fails -> probe returns unencrypted -> OCR with 0 password checks.
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM attachment_conversion_calls; DELETE FROM attachment_conversion_control;",
+    );
+    const clearBytes = (
+      await (async () => {
+        const { unlockPdf } = await import("../src/attachment-conversion-pdf.ts");
+        return unlockPdf(
+          env.PDF_LOADER!,
+          Uint8Array.from(atob(encryptedPdf), (c) => c.charCodeAt(0)),
+          [syntheticPdfPassword],
+        );
+      })()
+    ).bytes;
+    const unenc = await source("application/pdf", new Uint8Array(clearBytes), "unenc-fail");
+    const uploadUnenc = vi.fn(async () => ({ id: "ocr-unenc", key: `fumi-${unenc.sha256}.pdf` }));
+    await repairAttachmentConversions(
+      runtime({
+        AI: {
+          toMarkdown: vi.fn(async () => {
+            throw new Error("corrupt_font_table");
+          }),
+        },
+        ATTACHMENT_OCR: {
+          info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+          items: { upload: uploadUnenc, get: vi.fn() },
+        },
+        PDF_LOADER: env.PDF_LOADER!,
+        resolveAttachmentPasswords: resolvePasswords,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
+    );
+    expect(await row()).toMatchObject({
+      state: "submitted",
+      remote_item_id: "ocr-unenc",
+      password_checks: 0,
+    });
+    expect(resolvePasswords).not.toHaveBeenCalled();
+
+    // 3. Stage 1 output > outputCharacters blocks with output_limit without calling OCR or reserving calls.
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM attachment_conversion_calls; DELETE FROM attachment_conversion_control;",
+    );
+    await source("application/pdf", encode("%PDF-1.7 huge text"), "huge-text");
+    const uploadHuge = vi.fn();
+    await repairAttachmentConversions(
+      runtime({
+        AI: {
+          toMarkdown: vi.fn(async (file: { name: string }) => ({
+            name: file.name,
+            format: "text",
+            data: "A".repeat(100_001),
+          })),
+        },
+        ATTACHMENT_OCR: {
+          info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+          items: { upload: uploadHuge, get: vi.fn() },
+        },
+      }),
+      now,
+    );
+    expect(await row()).toMatchObject({ state: "blocked", failure_code: "output_limit" });
+    expect(uploadHuge).not.toHaveBeenCalled();
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM attachment_conversion_calls",
+      ).first<number>("n"),
+    ).toBe(0);
+
+    // 4. Transient AI.toMarkdown() 503 error stays pending (retries later) instead of spilling into paid OCR.
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM attachment_conversion_calls; DELETE FROM attachment_conversion_control;",
+    );
+    await source("application/pdf", encode("%PDF-1.7 transient"), "transient-503");
+    const uploadTransient = vi.fn();
+    await repairAttachmentConversions(
+      runtime({
+        AI: {
+          toMarkdown: vi.fn(async () => {
+            const err = new Error("Workers AI overloaded") as Error & { status?: number };
+            err.status = 503;
+            throw err;
+          }),
+        },
+        ATTACHMENT_OCR: {
+          info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+          items: { upload: uploadTransient, get: vi.fn() },
+        },
+        PDF_LOADER: env.PDF_LOADER!,
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
+    );
+    expect(await row()).toMatchObject({
+      state: "pending",
+      failure_code: "temporarily_unavailable",
+    });
+    expect(uploadTransient).not.toHaveBeenCalled();
+
+    // 5. cfg.pdf: true without PDF_LOADER blocks as backend_disabled instead of burning paid OCR.
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM attachment_conversion_calls; DELETE FROM attachment_conversion_control;",
+    );
+    await source("application/pdf", encode("%PDF-1.7 no loader"), "no-loader");
+    const uploadNoLoader = vi.fn();
+    await repairAttachmentConversions(
+      runtime({
+        AI: {
+          toMarkdown: vi.fn(async () => {
+            throw new Error("encrypted");
+          }),
+        },
+        ATTACHMENT_OCR: {
+          info: vi.fn(async () => ({ indexing_options: { use_ocr: true } })),
+          items: { upload: uploadNoLoader, get: vi.fn() },
+        },
+        ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({ ...policy, pdf: true }),
+      }),
+      now,
+    );
+    expect(await row()).toMatchObject({ state: "blocked", failure_code: "backend_disabled" });
+    expect(uploadNoLoader).not.toHaveBeenCalled();
   });
   it("treats an untrusted MIME type naming an Object.prototype member as unsupported", async () => {
     const upload = vi.fn();
@@ -1539,6 +1932,7 @@ describe("private bounded attachment conversion", () => {
     };
     const enabled = runtime({ AI: { toMarkdown }, ATTACHMENT_OCR: ocr });
     await repairAttachmentConversions(enabled, now);
+    toMarkdown.mockClear();
     await source(undefined, undefined, "a-pending");
     await source(undefined, undefined, "b-pending");
     await source(undefined, undefined, "c-pending");

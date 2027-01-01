@@ -4,7 +4,9 @@ const fixture = JSON.parse(raw) as {
   password: string;
   encryptedPdf: string;
   overPageLimitPdf: string;
+  ownerOnlyPdf: string;
 };
 export const encryptedPdf = fixture.encryptedPdf;
 export const overPageLimitPdf = fixture.overPageLimitPdf;
+export const ownerOnlyPdf = fixture.ownerOnlyPdf;
 export const syntheticPdfPassword = fixture.password;

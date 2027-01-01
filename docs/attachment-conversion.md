@@ -61,11 +61,27 @@ attachment of its mail.
 | Input | Processing | Representation |
 | --- | --- | --- |
 | DOCX, XLSX/XLSM/XLSB/XLS, ODT/ODS, CSV, HTML | Workers AI `AI.toMarkdown(original Blob)` with embedded image conversion disabled | `managed_document_text` |
-| PDF, PNG, JPEG, WebP | Dedicated AI Search instance with OCR enabled: upload original Blob, poll item, retrieve indexed chunks | `managed_ocr_indexed_text` |
+| PDF | Two-stage ([#813](https://github.com/risu729/fumi/issues/813)): synchronous `AI.toMarkdown()` first (`pdf: { metadata: false, images: { convert: false } }`); on failure or empty text, probe/unlock encrypted PDFs in an isolated LibPDF child (`PDF_LOADER`) and retry `AI.toMarkdown()`; fall back to AI Search OCR only when unencrypted parsing fails or lightweight quality checks detect scanned, garbled-font, or low-density hybrid output | `managed_document_text`, `managed_ocr_indexed_text`, or `local_decrypted_pdf` |
+| PNG, JPEG, WebP | Dedicated AI Search instance with OCR enabled (never `AI.toMarkdown()`): upload original Blob, poll item, retrieve indexed chunks | `managed_ocr_indexed_text` |
 | ZIP, including AES and ZipCrypto | Local `@zip.js/zip.js` custom core at the version locked in `bun.lock`; verify authentication/CRC before saving members | `local_zip_text` or `local_zip_manifest` |
 | `message/rfc822` (`.eml`) | Local depth-1 `postal-mime` parse (never recursive; HTML-only bodies converted via `src/html-text.ts`), bounded by `CONVERSION_LIMITS` | `local_rfc822_text` |
-| Password-protected PDF | Fresh isolated LibPDF child; verify authentication, unencrypted save and reopen before storing; optional OCR on the decrypted derivative | `local_decrypted_pdf`, optionally `managed_ocr_indexed_text` |
 | Other or oversized input | Explicit fixed coverage reason | Blocked, never claimed indexed |
+
+PDF Stage 1 (`AI.toMarkdown()`) avoids remote AI Search copies, async polling,
+and OCR token billing for clean digital text-layer PDFs. Stage 3 fallback to
+`ATTACHMENT_OCR` uses only cheap checks on the extracted string and source size
+(`assessPdfMarkdownQuality`): fewer than 24 non-whitespace characters
+(`empty_or_minimal_text`), 5%+ replacement/PUA/control characters or under 25%
+alphanumeric/CJK characters (`garbled_text`), or a large PDF (>= 200 KiB) with
+fewer than 400 non-whitespace characters and density under 0.5 chars/KiB
+(`low_text_density`, catching common hybrid PDFs without secondary PDF parsing
+passes; minor misses on unusual hybrid PDFs are an intentional trade-off).
+Raster images (`PNG`, `JPEG`, `WebP`) stay on `ATTACHMENT_OCR` because
+`AI.toMarkdown()` downscales images and generates English scene captions rather
+than verbatim Japanese/numeric OCR. Paid calls in `attachment_conversion_calls`
+are reserved for PDFs only when `ATTACHMENT_OCR` actually runs, and
+`provenance_json` records `pdf_stage: "toMarkdown"` or
+`preprocessing.pdf_fallback_reason`.
 
 Managed OCR output can include recognized text and managed document conversion;
 it is a derived indexed representation. AI Search chunk byte ranges describe its
@@ -366,53 +382,36 @@ limit enforcement still needs separate synthetic production acceptance; no CPU
 or OOM enforcement is claimed from a successful decryption. No brittle PDF token
 filter substitutes for isolation.
 
-A PDF that never mentions an `/Encrypt` name, after `#xx` unescaping, takes the
-unencrypted path. A name that starts with the UTF-8 byte order mark, such as
-`/#EF#BB#BFEncrypt`, also counts, because LibPDF decodes an escaped name as
-UTF-8 and drops that mark. A PDF that mentions the name is routed to decryption
-when any of these checks in `src/attachment-conversion-pdf-encryption.ts` finds
-it:
-
-- a lexical scan for an `/Encrypt` name outside comments, literal and hex
-  strings and stream data; unterminated string or stream data counts any later
-  mention;
-- the dictionary after every `trailer` keyword, wherever it appears;
-- the classic table and trailer or the cross-reference stream dictionary at
-  every `startxref`, `/Prev` and `/XRefStm` offset found anywhere in the bytes,
-  including inside strings, comments and streams, because a parser seeks to
-  those offsets; a `/Prev` or `/XRefStm` name may also start with the byte order
-  mark, and an offset may follow `+` or `-` signs, because LibPDF reads
-  `/Prev +N` and `/Prev --N` as N.
-
-It is also routed to decryption when it does not start with `%PDF-`; has no
-offset; has an offset outside the file, or one that, after white-space, is not
-`xref` followed later by a `trailer` dictionary or `N G obj <<`; has a comment
-between one of those keywords and its value; has white-space and comments that
-run past 64 KiB after a `trailer` keyword, or a dictionary that does not close
-within 64 KiB; or has more than 32 distinct offsets or `trailer` keywords. So
-the token in page content, a metadata stream or an Info string does not block
-OCR of an unencrypted PDF whose cross-reference data is intact. Synthetic tests
-place the AES-256 fixture's cross-reference stream, or a classic trailer for it,
-inside a literal or hex string, behind a bare `stream` keyword, on a comment
-line or more than 64 KiB after a `trailer` keyword that follows a decoy
-`trailer` in a table entry, or spell its entry with a byte order mark, and the
-isolated LibPDF child still decrypts each one.
-
-This is routing, not a PDF parser. A parser that rejects a cross-reference
-section these checks accept (for example a corrupt stream or malformed table
-entries) and rebuilds it by scanning objects can still find an encryption
-dictionary hidden from the lexical scan; that PDF then takes the unencrypted
-path. An unencrypted PDF routed to decryption ends as `password_rejected`,
-because the child requires LibPDF to report encryption. The isolated parser
-still decides authentication.
+The custom parent-Worker `/Encrypt` pre-parser
+(`src/attachment-conversion-pdf-encryption.ts`) is retired
+([#813](https://github.com/risu729/fumi/issues/813)). Instead, no untrusted PDF
+bytes are parsed in the archive isolate: when `AI.toMarkdown()` fails (with a
+non-transient rejection; timeouts and 429/5xx errors retry instead of spilling
+into paid OCR) or yields empty/minimal text (or when `documents` / `AI` is
+disabled), the isolated LibPDF child (`PDF_LOADER`) probes whether the PDF is
+encrypted (`probePdfEncryption`). Owner-password-only PDFs (empty user
+password) are unprotected directly inside the child without a password-lookup
+round and retried on `AI.toMarkdown()`; user-password-encrypted PDFs (including
+PDF 1.5+ files whose `/Root` lives inside an encrypted `/ObjStm`) unlock via
+`unlockPdf()` and retry synchronous `AI.toMarkdown()` before falling back to
+`ATTACHMENT_OCR` only if needed. Unencrypted PDFs proceed directly to
+`ATTACHMENT_OCR` without spending a password-lookup round (note that an
+unusually complex unencrypted scanned PDF that exceeds the isolated child's
+2,000 ms CPU ceiling during probing blocks as
+`pdf_resource_limit_or_unavailable`). When `pdf:true` is configured without
+`PDF_LOADER`, probing defers as `backend_disabled`; when `pdf:false`, encrypted
+PDFs that fail `AI.toMarkdown()` are not probed and fall through to
+`ATTACHMENT_OCR` if enabled.
 
 Without OCR the decrypted PDF is downloadable and explicitly excluded from text
-indexing. With opted-in OCR, the managed service receives the verified decrypted
-PDF, and provenance retains both original encrypted and decrypted hashes. Before
-indexing returned OCR text, candidates are resolved and verified again for
-redaction; loss of a password or of the `PDF_LOADER` binding defers the existing
-submission instead of uploading again. The first upload's identity remains
-durable throughout that wait.
+indexing when synchronous `AI.toMarkdown()` cannot extract usable text. With
+opted-in OCR, the managed service receives the verified decrypted PDF, and
+provenance retains both original encrypted and decrypted hashes (alongside
+`pdf_fallback_reason`). Before indexing returned OCR text (or synchronous
+`AI.toMarkdown()` text from an unlocked PDF), candidates are resolved and
+verified again for redaction; loss of a password or of the `PDF_LOADER` binding
+defers an existing OCR submission instead of uploading again. The first
+upload's identity remains durable throughout that wait.
 
 References: [LibPDF](https://github.com/LibPDF-js/core),
 [pdf-lib encryption](https://github.com/Hopding/pdf-lib#encryption-handling),
