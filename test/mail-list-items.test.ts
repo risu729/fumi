@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { compareMailListItems, repairMailListItems } from "../src/mail/mail-list-items.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
@@ -111,9 +111,8 @@ async function expectCurrent(count: number) {
   expect(await compareMailListItems(env, 1000)).toEqual({ compared: count, different: [] });
 }
 
-beforeAll(async () => {
-  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
-});
+// Here rather than in a hook: the cases below are made from the tables' columns.
+await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
 beforeEach(async () => {
   await clearMail(db());
   await db().exec("DELETE FROM mail_states");
@@ -300,48 +299,61 @@ const SHOWN: Record<string, string[]> = {
   routing_dispatch_outbox: ["state", "rule_id", "payload_json"],
 };
 const TABLES = Object.keys(SHOWN);
+/** Every column, not only those of SHOWN: one that the computation starts to read without
+ * its trigger fails. */
+const COLUMNS = (
+  await db()
+    .prepare(
+      `SELECT t.value AS "table",c.name,c.type FROM json_each(?) t
+       JOIN pragma_table_info(t.value) c WHERE c.name<>'raw_key'`,
+    )
+    .bind(JSON.stringify(TABLES))
+    .all<{ table: string; name: string; type: string }>()
+).results;
 
 describe("what marks an item as out of date", () => {
-  // Every column, not only those of SHOWN: one that the computation starts to read
-  // without its trigger fails here.
-  it.each(TABLES)("any change of %s that the list shows", async (table) => {
-    const columns = (
-      await db()
-        .prepare("SELECT name,type FROM pragma_table_info(?)")
-        .bind(table)
-        .all<{ name: string; type: string }>()
-    ).results.filter(({ name }) => name !== "raw_key");
-    const shown = new Set<string>();
-    for (const { name, type } of columns)
-      for (const value of [
-        ...(VALUES[`${table}.${name}`] ?? [type === "INTEGER" ? 7 : "synthetic-moved"]),
-        null,
-      ])
-        for (const start of Object.values(STARTS)) {
-          /* oxlint-disable no-await-in-loop -- Each change starts from the same rows. */
-          await clearMail(db());
-          await db().exec("DELETE FROM mail_states");
-          const rawKey = await completeMail();
-          if (start !== "") await db().exec(start.replaceAll("\n", " "));
-          await repairMailListItems(env);
-          const before = await item(rawKey);
-          const together = value === null ? "" : (TOGETHER[`${table}.${name}`] ?? "");
-          try {
-            await db()
-              .prepare(`UPDATE ${table} SET ${name}=?${together} WHERE raw_key=?`)
-              .bind(value, rawKey)
-              .run();
-          } catch {
-            continue; // A CHECK refuses it.
-          }
-          const { different } = await compareMailListItems(env, 10);
-          expect([`${table}.${name}`, value, different]).toEqual([`${table}.${name}`, value, []]);
-          await repairMailListItems(env);
-          const after = await item(rawKey);
-          if (JSON.stringify(values(before)) !== JSON.stringify(values(after))) shown.add(name);
-          /* oxlint-enable no-await-in-loop */
+  it("names only columns that exist", () => {
+    const known = new Set(COLUMNS.map(({ table, name }) => `${table}.${name}`));
+    const named = Object.entries(SHOWN).flatMap(([table, names]) =>
+      names.map((name) => `${table}.${name}`),
+    );
+    expect([...named, ...Object.keys(VALUES)].filter((name) => !known.has(name))).toEqual([]);
+  });
+
+  // One case for each column: each rebuilds its rows many times, and a slow runner gets
+  // through one column well within the time limit of a test.
+  it.each(COLUMNS)("any change of $table, column $name, that the list shows", async (column) => {
+    const { table, name, type } = column;
+    let shown = false;
+    for (const value of [
+      ...(VALUES[`${table}.${name}`] ?? [type === "INTEGER" ? 7 : "synthetic-moved"]),
+      null,
+    ])
+      for (const start of Object.values(STARTS)) {
+        /* oxlint-disable no-await-in-loop -- Each change starts from the same rows. */
+        await clearMail(db());
+        await db().exec("DELETE FROM mail_states");
+        const rawKey = await completeMail();
+        if (start !== "") await db().exec(start.replaceAll("\n", " "));
+        await repairMailListItems(env);
+        const before = await item(rawKey);
+        const together = value === null ? "" : (TOGETHER[`${table}.${name}`] ?? "");
+        try {
+          await db()
+            .prepare(`UPDATE ${table} SET ${name}=?${together} WHERE raw_key=?`)
+            .bind(value, rawKey)
+            .run();
+        } catch {
+          continue; // A CHECK refuses it.
         }
-    expect([...shown].toSorted()).toEqual(SHOWN[table]!.toSorted());
+        const { different } = await compareMailListItems(env, 10);
+        expect([value, different]).toEqual([value, []]);
+        await repairMailListItems(env);
+        const after = await item(rawKey);
+        if (JSON.stringify(values(before)) !== JSON.stringify(values(after))) shown = true;
+        /* oxlint-enable no-await-in-loop */
+      }
+    expect(shown).toBe(SHOWN[table]!.includes(name));
   });
 
   it.each(TABLES.slice(1))("a row of %s that appears or goes", async (table) => {
