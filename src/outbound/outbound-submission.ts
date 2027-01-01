@@ -15,7 +15,7 @@ import {
 import { compose, forwarded, forwardParent } from "./outbound-message.ts";
 import { type Operation, replyParent } from "./outbound-sent.ts";
 import { indexSentBody } from "../search/sent-body-search.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 
 /** How long a send waits to index its body before answering (ADR 0022). */
@@ -95,6 +95,8 @@ async function getSendStatusImpl(
     };
   }
   if (!operation || !recipients) fail("send_not_found");
+  // Whom a mail went to, Bcc included, is its content: reading another's takes `mail:read`.
+  const readable = operation.principal_id === principal.id || hasScope(principal, "mail:read");
   // A process can disappear at any point after claim. A surviving claim is
   // uncertainty, never permission for a second provider call.
   return {
@@ -102,12 +104,13 @@ async function getSendStatusImpl(
     state: operation.state === "submitting" ? "unknown" : operation.state,
     provider_message_id: operation.provider_message_id,
     failure_code: operation.failure_code,
-    recipients: recipients.results as {
+    recipients: (readable ? recipients.results : []) as {
       address: string;
       kind: string;
       state: string;
       event_timestamp: number;
     }[],
+    ...(readable ? {} : { recipients_omitted: true }),
     created_at: operation.created_at,
     updated_at: operation.updated_at,
   };

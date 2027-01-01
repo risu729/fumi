@@ -129,6 +129,9 @@ Decision:
   checked for the one who acts, so a principal cannot send another's draft from
   an address that its own grant does not allow. A scheduled send is checked at
   its time against the grant of the one who scheduled it.
+- `mail:draft` therefore reads every draft, with its Bcc, quotes and files.
+  `mail:send` without `mail:read` does not learn whom another principal's mail
+  went to.
 - An idempotency key belongs to the principal that used it: two principals may
   use the same key for different mail.
 - One revision of a draft is submitted once, whoever sends it and under whatever

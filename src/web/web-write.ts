@@ -115,14 +115,16 @@ function ownOf(principal: MailPrincipal, one: string): string | null {
   );
 }
 
-/** The addresses mail was last sent from that this principal may use, then the ones its grant
- * names. */
+/** The addresses this principal last sent from, then those other mail was sent from, that it may
+ * use, then the ones its grant names. */
 async function senders(env: WebWriteEnvironment, principal: MailPrincipal): Promise<string[]> {
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT from_address FROM outbound_operations WHERE state<>'rejected'
-      GROUP BY from_address ORDER BY MAX(created_at) DESC LIMIT ?`,
+      GROUP BY from_address
+      ORDER BY MAX(principal_id=?) DESC,MAX(iif(principal_id=?,created_at,NULL)) DESC,
+        MAX(created_at) DESC LIMIT ?`,
   )
-    .bind(WEB_WRITE_LIMITS.senders)
+    .bind(principal.id, principal.id, WEB_WRITE_LIMITS.senders)
     .all<{ from_address: string }>();
   const found = [...results.map((row) => row.from_address), ...principal.fromAddresses];
   return [...new Set(found)]

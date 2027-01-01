@@ -17,6 +17,9 @@ DROP INDEX outbound_schedules_owner;
 DROP INDEX outbound_schedules_draft;
 CREATE UNIQUE INDEX outbound_schedules_draft ON outbound_schedules (draft_id, draft_revision)
   WHERE draft_id IS NOT NULL AND state IN ('scheduled','dispatched');
+-- What list_scheduled_sends reads, without walking every mail that was sent after its undo time.
+CREATE INDEX outbound_schedules_open ON outbound_schedules (state)
+  WHERE state IN ('scheduled','needs_review');
 
 -- As in 0062, and new: one revision of a draft is not submitted at once twice either, under
 -- two keys or by two principals. One that the provider refused can be sent again.

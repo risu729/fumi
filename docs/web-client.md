@@ -998,10 +998,10 @@ with what the owner began and the other way round. It needs `mail:read`,
 - **What is filled in.** An answer goes to the Reply-To addresses, else to From;
   Reply to all adds To and Cc without the owner's own addresses; an answer to
   the owner's own mail goes to whom that went. It is sent from the address the
-  mail came to when the principal's grant allows it, else from the one last
-  used. These only fill the fields: what a mail says decides nothing without the
-  owner. A mail without a Message-ID cannot be answered, and says so before
-  anything is typed.
+  mail came to when the principal's grant allows it, else from the one this
+  sign-in last used. These only fill the fields: what a mail says decides
+  nothing without the owner. A mail without a Message-ID cannot be answered, and
+  says so before anything is typed.
 - **An answer that was begun** is what Reply opens again, whoever began it.
   Reply to all does so when that one goes to everybody it would.
 - **Addresses** are separated by a comma, a semicolon or a new line; one typed

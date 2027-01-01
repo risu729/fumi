@@ -89,8 +89,8 @@ design.
 - Text and HTML bodies together are at most 256 KiB
   (`OUTBOUND_LIMITS.bodyBytes`).
 
-- Sent records belong to one principal (`outbound_operations.principal_id`). The
-  archive is single-owner: `mail:read` reads every archived message.
+- Sent records belonged to one principal (`outbound_operations.principal_id`).
+  The archive is single-owner: `mail:read` reads every archived message.
 
 - `/api/mail/sent_<id>/body` answers `{"input": …}` as JSON: the composed
   message, including Bcc, with attachment object keys removed and
@@ -559,7 +559,7 @@ measured.
   rows, as the archive search does.
 - While each principal found only its own sends: with 2,000 matching chunks of
   another principal below 20 of the caller's, a page of 20 read 4,079 rows,
-  about two per visited match (the test bounds it below 2.1), because the walk
+  about two per visited match, because the walk
   looks for a 21st match of the caller through all of them. This is the
   response-time signal the owner accepted; with one principal today, no
   principal-key column is added (question 6).

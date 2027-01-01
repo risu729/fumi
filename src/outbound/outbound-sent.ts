@@ -66,7 +66,7 @@ async function getSentMailImpl(
   scope(principal, "mail:read");
   const operation = await operationFor(ctx, operationId);
   const input = await sentInput(ctx, operation);
-  // Bcc is returned only here, by the sent record's own ID, never by a search.
+  // A search never returns Bcc: only the sent record does, and its send status.
   return {
     operation_id: operationId,
     state: operation.state === "submitting" ? "unknown" : operation.state,

@@ -384,8 +384,8 @@ alone do not establish production delivery.
       2026-11-23). Migration `0021` adds the subject and attachment count to D1.
       Synthetic tests only. See
       [searching sent mail](agent-mail.md#searching-sent-mail).
-- [x] Search sent mail bodies in `search_mail_content` through a principal-owned
-      index (approved by the owner on 2026-11-24 in
+- [x] Search sent mail bodies in `search_mail_content` through its own index
+      (approved by the owner on 2026-11-24 in
       [sent mail body search](sent-body-search.md), which keeps
       `search_mail_semantic` archive-only). Migration `0024` adds the index; a
       scheduled stage fills it. Verified in production on 2026-11-24.

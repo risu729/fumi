@@ -5,6 +5,7 @@ import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
 import { createDraft, getDraft, listDrafts, updateDraft } from "../src/outbound/outbound-drafts.ts";
 import {
   cancelScheduledSend,
+  dispatchScheduledSends,
   listScheduledSends,
   scheduleSend,
   sendWithUndo,
@@ -181,6 +182,40 @@ describe("one mailbox for every sign-in", () => {
       code: "forbidden",
     });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("shows whom another's mail went to only to those who may read mail", async () => {
+    const sent = await sendMail(ctx, both, { ...mail, bcc: ["hidden@two.example"] }, "key");
+    const sender = { ...agent, scopes: ["mail:send"] };
+    expect(await getSendStatus(ctx, sender, sent.operation_id)).toMatchObject({
+      state: "accepted",
+      recipients: [],
+      recipients_omitted: true,
+    });
+    expect((await getSendStatus(ctx, agent, sent.operation_id)).recipients).toHaveLength(2);
+    const own = await sendMail(ctx, sender, mail, "key");
+    expect((await getSendStatus(ctx, sender, own.operation_id)).recipients).toHaveLength(1);
+  });
+
+  it("sends a scheduled draft of another under the grant of who scheduled it", async () => {
+    const { draft_id: id } = await createDraft(ctx, agent, mail);
+    const at = inAnHour();
+    const waits = await scheduleSend(ctx, both, "later", at, {
+      draft: { id, revision: 1 },
+    });
+    const later = () => Date.parse(at) + 1000;
+    // The agent's own grant is gone by then.
+    const grants = JSON.stringify({ [both.id]: { scopes, fromAddresses: both.fromAddresses } });
+    await dispatchScheduledSends({ ...ctx, MAIL_GRANTS: grants }, later);
+    expect(send).toHaveBeenCalledOnce();
+    expect(await getSendStatus(ctx, both, waits.operation_id)).toMatchObject({ state: "accepted" });
+  });
+
+  it("starts the owner's new mail from the owner's last address, not an agent's", async () => {
+    await sendMail(ctx, both, { ...mail, from_address: "owner@example.invalid" }, "own");
+    await sendMail(ctx, agent, mail, "agent");
+    const opened = await write().open({ kind: "new" });
+    expect(opened).toMatchObject({ written: { from: "owner@example.invalid" } });
   });
 
   it("does not send an agent's HTML under a text that says something else", async () => {

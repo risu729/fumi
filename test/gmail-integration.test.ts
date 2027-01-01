@@ -282,7 +282,7 @@ describe("historical Gmail retrieval integration", () => {
       reader,
       "https://mail.example.invalid",
     );
-    expect(operations["coverage"]).toMatchObject({ source: "principal_outgoing_operations" });
+    expect(operations["coverage"]).toMatchObject({ source: "outgoing_operations" });
     const reply = {
       to: ["recipient@example.invalid"],
       subject: "Synthetic reply",

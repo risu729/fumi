@@ -133,7 +133,7 @@ async function searchEmails(
             ),
           }),
       next_page_token: page.next_cursor ?? null,
-      coverage: { source: "principal_outgoing_operations", delivery_not_inferred: true },
+      coverage: { source: "outgoing_operations", delivery_not_inferred: true },
     };
   }
   const page = await searchMail(env, p, a);

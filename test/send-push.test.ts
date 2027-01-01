@@ -129,6 +129,19 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     expect(await Promise.all(sent)).toMatchObject([{ path: "/sent/sent_send_a" }]);
   });
 
+  it("tells every sign-in that may read mail", async () => {
+    const reader = { scopes: ["mail:read"], fromAddresses: [] };
+    const both = JSON.stringify({ [OWNER]: reader, "user:synthetic-other": reader });
+    const push = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null));
+    await send("send_a", { "a@example.invalid": "bounced" });
+    expect(await pushFailedSends({ ...configured, MAIL_GRANTS: both })).toEqual({
+      failed: 1,
+      pushed: 1,
+      accepted: 2,
+    });
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
   it("pushes again when another recipient of the same mail fails, not at once", async () => {
     const sent = pushService();
     await send("send_a", { "a@example.invalid": "failed", "b@example.invalid": "pending" });

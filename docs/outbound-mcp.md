@@ -28,7 +28,15 @@ key, unless the provider refused it (`rejected`). The unique index and the
 triggers of migration `0076_shared_outbound_mailbox.sql` hold this also for two
 sends at the same moment; the second fails with `draft_conflict`. A draft that
 is to go again after an `unknown` outcome needs a new revision, which is a
-deliberate resend.
+deliberate resend. So does one whose send stopped before it reached the provider
+(`prepared`), unless its own key is repeated, which finishes it.
+
+`mail:draft` shows every draft in full: its Bcc, what it quotes and its files,
+which a draft or a send of another principal can name. `mail:send` alone shows
+that a mail was sent or waits, and whom it went to only for the principal's own
+sends; the rest takes `mail:read` (`recipients_omitted` in `get_send_status`).
+Give a principal that must not read the mailbox neither `mail:read` nor
+`mail:draft`.
 
 Migration `0076` changes no rows: it replaces indexes and triggers, and it runs
 before the Worker deployment. An older Worker that still filters by principal

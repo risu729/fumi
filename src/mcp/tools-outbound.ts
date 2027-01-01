@@ -30,7 +30,7 @@ const REPLY_NOTE =
 const SCHEDULE_NOTE =
   "Only with explicit approval of this message and time, set send_at to an RFC 3339 timestamp with Z or a numeric UTC offset, up to 30 days ahead. The five-minute pass never sends early. Approval survives logout. Over 15 minutes late, changed permissions or observed reply context require new review and a new key. Reuse the same key, input and time for retries. Omit send_at to submit now.";
 
-/** Archive IDs resolve to raw keys. Sent IDs stay opaque until outbound checks ownership. */
+/** Archive IDs resolve to raw keys. Sent IDs stay opaque until outbound looks them up. */
 async function inputWithReply<T extends { reply_message_id?: string | undefined }>(
   env: McpEnvironment,
   p: MailPrincipal,
@@ -175,7 +175,7 @@ export const outboundTools = {
   get_send_status: {
     scopes: ["mail:send"],
     description:
-      "Read the current schedule state or a submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send.",
+      "Read the current schedule state or a submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send. Without mail:read, the recipients of a send of another sign-in are left out (recipients_omitted).",
     readOnly: true,
     run(input, { env, p }) {
       return getSendStatus(env, p, input.operation_id);
