@@ -10,7 +10,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { handleHttp } from "../src/http/http.ts";
 import { MAIL_LIVE_PATH, notifyMailLive } from "../src/mail/mail-live.ts";
 import { MAIL_SCOPES, type MailPrincipal } from "../src/shared/principal.ts";
-import { dispatchMailTool, type McpEnvironment } from "../src/mcp/mcp.ts";
+import { dispatchMailTool } from "../src/mcp/mcp.ts";
+import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import { webMail } from "../src/web/web-mail.ts";
 import { insertMail } from "./synthetic-live-mail.ts";
 

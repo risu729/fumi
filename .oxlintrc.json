@@ -12,7 +12,7 @@
       }
     },
     // Over a ceiling when it was set. Only ever lower a number, and remove a file that fits:
-    // #764 splits routing-dispatch.ts, and #765 mcp.ts.
+    // #764 splits routing-dispatch.ts.
     { "files": ["web/composer.tsx"], "rules": { "max-lines": ["error", { "max": 1050 }] } },
     {
       "files": ["src/extraction/attachment-conversion.ts"],
@@ -41,12 +41,7 @@
       "rules": { "max-lines-per-function": ["error", { "max": 300 }] }
     },
     {
-      "files": [
-        "src/mail/mail-health.ts",
-        "src/mcp/mcp.ts",
-        "web/mail-list.tsx",
-        "web/search-top.tsx"
-      ],
+      "files": ["src/mail/mail-health.ts", "web/mail-list.tsx", "web/search-top.tsx"],
       "rules": { "max-lines-per-function": ["error", { "max": 400 }] }
     },
     {

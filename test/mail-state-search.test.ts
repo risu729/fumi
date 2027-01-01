@@ -4,7 +4,8 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
-import { dispatchMailTool, type McpEnvironment } from "../src/mcp/mcp.ts";
+import { dispatchMailTool } from "../src/mcp/mcp.ts";
+import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import {
   clearMail,
