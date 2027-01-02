@@ -298,6 +298,10 @@ agents
   what is still to be done
   ([mail tasks](docs/mail-tasks.md#adding-a-task),
   [#775](https://github.com/risu729/fumi/issues/775)).
+- A new enrichment stage or importer is event-driven too: the mail's Workflow or
+  the import starts it. [`test/cron-stages.test.ts`](test/cron-stages.test.ts)
+  lists every stage that a cron may run. Do not add one for work that an event
+  starts ([#776](https://github.com/risu729/fumi/issues/776)).
 - A Queue that a provider writes to, such as `fumi-delivery-events`, never
   carries fumi's own tasks, and no event from outside goes into
   `fumi-mail-tasks`. Each new source gets its own Queue and dead letter queue,

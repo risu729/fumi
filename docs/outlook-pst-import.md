@@ -161,14 +161,14 @@ configure a run:
 ```
 
 - The manifest key must be `<accountNamespace>/<YYYY-MM-DD>/manifest.jsonl`, or
-  the configuration is refused (`invalid_pst_configuration`; the cron logs
+  the configuration is refused (`invalid_pst_configuration`; the sweep logs
   `deferred` and starts nothing). The object must have exactly the configured
   size, or the run stops (`pst_manifest_size_mismatch`, `pst_manifest_missing`).
   The first step records the manifest's etag; a manifest replaced during the
   run, even by one of the same size, stops it (`pst_manifest_changed`). The run
   keeps the etag it recorded, so the way on is to restore the original object or
   to start a new `runId`.
-- The five-minute cron starts the `PstImport` Workflow (`fumi-pst-import`,
+- The hourly sweep starts the `PstImport` Workflow (`fumi-pst-import`,
   concurrency
   1) for a configured run that is still `running`. Each step processes at most
      50 lines or 128 MiB of items. A step that fails after five retries stops

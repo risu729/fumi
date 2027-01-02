@@ -87,13 +87,13 @@ objects, accounts or behaviour:
   Takeout parts is one run. Each object must have exactly the configured size
   before any entry is read; otherwise the run stops with
   `takeout_object_size_mismatch`.
-- The five-minute cron starts the `TakeoutImport` Workflow
+- The hourly sweep starts the `TakeoutImport` Workflow
   (`fumi-gmail-takeout`, one instance at a time) for a configured run that is
   still `running`, and starts a new instance when the previous one ended. Each
   Workflow step takes the run's lease and processes at most 100 entries from the
   checkpoint. When a step still fails after its five retries, the Workflow stops
   the run with that step's fixed code (or `takeout_import_failed`), so a broken
-  run does not restart every five minutes. Only the instance the run last
+  run does not restart every hour. Only the instance the run last
   started can stop it; a step that timed out may still hold the lease, so every
   entry write is also fenced on the run still `running`.
 - [`src/importers/gmail-takeout-mbox.ts`](../src/importers/gmail-takeout-mbox.ts)
@@ -268,7 +268,7 @@ The owner chose (2026-11-24 04:59 UTC):
    `POST /accounts/{account_id}/workflows/{name}/instances`), but the
    [Workflows Workers API guide](https://developers.cloudflare.com/workflows/build/workers-api/)
    does not describe it yet. If `create` with the hint fails for any reason, the
-   cron logs
+   sweep logs
    `{"event":"gmail_takeout_create","status":"retry_without_hint","errorName":"Error"}`
    (with the [safe error summary](../src/shared/error-summary.ts) only) and
    creates the same instance without the hint, which then runs wherever

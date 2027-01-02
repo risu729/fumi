@@ -267,7 +267,7 @@ describe("out-of-band attachment upload", () => {
 
       const daily = createScheduledController({ cron: DAILY_CRON });
       await expect(worker.scheduled(daily, env)).rejects.toThrow(
-        "The daily sweep did not complete",
+        `The cron ${DAILY_CRON} did not complete`,
       );
     } finally {
       remove.mockRestore();
