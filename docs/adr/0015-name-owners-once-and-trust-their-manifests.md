@@ -204,8 +204,9 @@ offer on the way:
   old Worker from committing an offer late; the atomic claim by `operationId`
   covers that. What is left is an offer that an owner commits only after fumi
   gave up on it: when its result stayed unknown, the user may also be notified
-  of the mail, and when the owner first answered `not_found` and the attempts
-  were used up, the next owner may also be offered it. No mail is lost.
+  of the mail, and when the owner first answered `not_found` and the attempts or
+  the 15 minutes were used up, the next owner may also be offered it. No mail is
+  lost.
 
 Kept: one atomic claim for each `operationId`, the schema checks on both sides,
 the 32 KiB bound, the deadline of each call, and the OIDC token of each call
