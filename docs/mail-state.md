@@ -244,8 +244,10 @@ order or case. Use each value once. Keep `is:todo` (equivalent to
 `is:new,kept`) and `is:spam` as separate operators. Separate operators must
 all match. A search changes no records.
 
-Only `-is:spam` among these operators can select a `sent_` record. State and
-outcome operators match live mail only. Imported mail stays outside even
+In `search_mail_content` these operators select SMS as they select live mail,
+except `rfc822msgid:`. The other two searches return mail only. Only `-is:spam`
+among these operators can select a `sent_` record. State and outcome operators
+match live mail only, and SMS there. Imported mail stays outside even
 `is:unmarked` and `outcome:none`.
 With copies collapsed, each original is matched first and then grouped, so a
 message is listed by `is:todo` while any live copy is to do, and the copy
