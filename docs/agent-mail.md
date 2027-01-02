@@ -367,12 +367,11 @@ principal in `0077`), and a partial index of unprojected rows. The subject and
 attachment count were only in each operation's R2 `input.json`; recipients and
 the sender were already in D1. The Worker writes both columns with each new
 operation. Rows stored before the migration, or by the running Worker while the
-deploy job applies it, stay `NULL` until the scheduled `sent_search_projection`
-step copies them from their SHA-256-verified `input.json`, at most 20 rows per
-five-minute run. An input that is missing or fails its digest gets
-`attachment_count` -1 and is not read again. Until then such a row is still
-found without `subject:` and `has:attachment`, which it never matches, and
-`metadata_unavailable` counts the searchable rows in this state.
+deploy job applied it, were filled from their SHA-256-verified `input.json` by a
+scheduled step, which was removed on 2027-01-02 when no such row was left. An
+input that was missing or failed its digest got `attachment_count` -1. Such a
+row is still found without `subject:` and `has:attachment`, which it never
+matches, and `metadata_unavailable` counts the searchable rows in this state.
 
 Known gaps:
 
@@ -987,9 +986,10 @@ mixed recipient outcomes remain separate. Failed processing retries through the
 Queue after a delay of 30 seconds doubled per attempt, at most 15 minutes, so
 the five retries span about 15 minutes before the message moves to
 `fumi-delivery-events-dlq`, which has no consumer. Provider-event reconciliation
-updates evidence and never sends mail. It runs separately from
-[scheduled sends](#scheduled-sends). A failure in either stage marks the run
-failed without skipping later stages in that run.
+updates evidence and never sends mail. It runs with each event, 60 seconds after
+each send as a [mail task](mail-tasks.md), and in the
+[hourly sweep](mail-tasks.md#the-hourly-sweep), separately from
+[scheduled sends](#scheduled-sends).
 `get_send_status` reads the submission and its recipients in one D1 batch, so a
 recipient outcome never appears beside a submission state from before it was
 projected.

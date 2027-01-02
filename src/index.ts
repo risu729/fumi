@@ -5,7 +5,6 @@ import { handleHttp } from "./http/http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
 import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
-import { projectSentReplyParents, projectSentSearch } from "./outbound/outbound-sent.ts";
 import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
 import { repairMailListItems } from "./mail/mail-list-items.ts";
 import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
@@ -16,6 +15,7 @@ import { startSmsProcessing } from "./processing/sms-processing.ts";
 import { repairContentSearch } from "./search/content-search.ts";
 import { repairPluginDeliveries } from "./plugins/post-routing.ts";
 import { repairMailPreviews } from "./processing/mail-preview.ts";
+import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
 import { repairRoutingDispatch } from "./routing/routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing/routing-owner-repin.ts";
@@ -23,7 +23,12 @@ import { routingRuntime } from "./plugins/routing-runtime.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
-import { DAILY_CRON } from "../worker-runtime.ts";
+import {
+  DAILY_CRON,
+  DELIVERY_EVENTS_QUEUE,
+  HOURLY_CRON,
+  MAIL_TASKS_QUEUE,
+} from "../worker-runtime.ts";
 
 export { MailLive } from "./mail/mail-live.ts";
 export { OutboundScheduler } from "./outbound/outbound-scheduler.ts";
@@ -44,10 +49,47 @@ async function sweepDaily(env: Env): Promise<void> {
   }
 }
 
+/** Runs and logs one stage of a sweep. False when it did not do all of its work, which holds
+ * no other stage. */
+async function swept<Result extends object>(
+  event: string,
+  stage: () => Promise<Result>,
+  incomplete: (result: Result) => boolean = () => false,
+): Promise<boolean> {
+  try {
+    const result = await stage();
+    const failed = incomplete(result);
+    const line = JSON.stringify({ event, ...result });
+    if (failed) console.error(line);
+    else console.log(line);
+    return !failed;
+  } catch (error) {
+    logStageError(event, "deferred", error);
+    return false;
+  }
+}
+
+/** Finds what a lost or given up mail task left undone (docs/mail-tasks.md#the-hourly-sweep). */
+async function sweepHourly(env: Env): Promise<void> {
+  const stages = [
+    await swept("outbound_reconcile", () => reconcileProviderEvents(env)),
+    await swept("send_failure_push", () => pushFailedSends(env)),
+    await swept(
+      "sent_body_search",
+      () => indexSentBodies(env),
+      ({ deferred }) => deferred > 0,
+    ),
+  ];
+  if (stages.includes(false)) throw new Error("The hourly sweep did not complete");
+}
+
 export default {
   fetch: handleHttp,
   async queue(batch, env): Promise<void> {
-    if (batch.queue !== "fumi-delivery-events") throw new Error("Unexpected delivery queue");
+    // Each Queue has one sender: what Cloudflare says about a delivery is never mixed with
+    // what fumi asks of itself.
+    if (batch.queue === MAIL_TASKS_QUEUE) return handleMailTasks(batch, env);
+    if (batch.queue !== DELIVERY_EVENTS_QUEUE) throw new Error("Unexpected queue");
     let stored = 0;
     for (const message of batch.messages) {
       try {
@@ -56,24 +98,17 @@ export default {
         message.ack();
         stored += 1;
       } catch (error) {
-        // Back off so a short D1 or R2 outage cannot spend every Queue retry
-        // before the event is stored: 30 s doubling per attempt, at most 15 min.
-        const attempt = Number.isSafeInteger(message.attempts) ? Math.max(message.attempts, 1) : 1;
-        message.retry({ delaySeconds: Math.min(30 * 2 ** Math.min(attempt - 1, 5), 900) });
+        message.retry({ delaySeconds: retryDelay(message) });
         logStageError("delivery_event", "deferred", error);
       }
     }
     if (!stored) return;
-    try {
-      const failures = await pushFailedSends(env);
-      if (failures.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
-    } catch (error) {
-      // The events are stored: the scheduled handler finds the failure again.
-      logStageError("send_failure_push", "deferred", error);
-    }
+    const failures = await pushFailedSendsOrQueue(env);
+    if (failures?.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
   },
   async scheduled(controller, env): Promise<void> {
     if (controller.cron === DAILY_CRON) return sweepDaily(env);
+    if (controller.cron === HOURLY_CRON) return sweepHourly(env);
     let failed = false;
     // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
     try {
@@ -202,34 +237,6 @@ export default {
       failed = true;
     }
     try {
-      const outbound = await reconcileProviderEvents(env);
-      console.log(JSON.stringify({ event: "outbound_reconcile", ...outbound }));
-    } catch (error) {
-      logStageError("outbound_reconcile", "deferred", error);
-      failed = true;
-    }
-    try {
-      const sent = await projectSentSearch(env);
-      console.log(JSON.stringify({ event: "sent_search_projection", ...sent }));
-    } catch (error) {
-      logStageError("sent_search_projection", "deferred", error);
-      failed = true;
-    }
-    try {
-      const sent = await projectSentReplyParents(env);
-      console.log(JSON.stringify({ event: "sent_reply_projection", ...sent }));
-    } catch (error) {
-      logStageError("sent_reply_projection", "deferred", error);
-      failed = true;
-    }
-    try {
-      const failures = await pushFailedSends(env);
-      console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
-    } catch (error) {
-      logStageError("send_failure_push", "deferred", error);
-      failed = true;
-    }
-    try {
       const sms = await reconcileSms(env, Date.now(), (key) => startSmsProcessing(env, key));
       if (sms.invalid) {
         // A raw SMS object without trustworthy metadata needs an operator; it is never
@@ -239,18 +246,6 @@ export default {
       } else console.log(JSON.stringify({ event: "sms_reconcile", ...sms }));
     } catch (error) {
       logStageError("sms_reconcile", "deferred", error);
-      failed = true;
-    }
-    try {
-      const bodies = await indexSentBodies(env);
-      // A row whose input could not be read or published stays for the next run, and
-      // marks this run failed so that repeated request failures are visible.
-      if (bodies.deferred > 0) {
-        console.error(JSON.stringify({ event: "sent_body_search", ...bodies }));
-        failed = true;
-      } else console.log(JSON.stringify({ event: "sent_body_search", ...bodies }));
-    } catch (error) {
-      logStageError("sent_body_search", "deferred", error);
       failed = true;
     }
     // After the dispatch repair and everything else but the senders' checks: a plugin

@@ -12,8 +12,9 @@ import {
   type ScopePolicy,
 } from "../shared/principal.ts";
 import type { ScheduleAlarmEnvironment } from "./schedule-alarm.ts";
+import type { MailTaskEnvironment } from "../shared/mail-tasks.ts";
 
-export interface OutboundContext extends ScheduleAlarmEnvironment {
+export interface OutboundContext extends ScheduleAlarmEnvironment, MailTaskEnvironment {
   MAIL_CATALOG: D1Database;
   MAIL_ARCHIVE: R2Bucket;
   EMAIL: SendEmail;

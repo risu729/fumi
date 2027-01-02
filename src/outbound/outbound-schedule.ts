@@ -19,6 +19,7 @@ import {
   type ScheduledStatus,
 } from "./outbound-submission.ts";
 import { logStageError } from "../shared/error-summary.ts";
+import { queueMailTask } from "../shared/mail-tasks.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
@@ -533,32 +534,37 @@ export async function dispatchScheduledSends(
     .bind(start, start, start - GRACE)
     .run();
   totals.held = expired.meta.changes;
-  while (clock() - start < MINUTE) {
-    // oxlint-disable-next-line no-await-in-loop -- Re-read the earliest eligible page after its claims.
-    const { results } = await db
-      .prepare(`SELECT * FROM outbound_schedules WHERE state='scheduled' AND next_attempt_at<=?
-      ORDER BY next_attempt_at,send_at,rowid LIMIT ?`)
-      .bind(start - late, PAGE)
-      .all<Pending>();
-    for (const row of results) {
-      if (clock() - start >= MINUTE) break;
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- One message's attachment bytes in memory at a time.
-        totals[await dispatch(ctx, db, row, clock)] += 1;
-      } catch (error) {
-        // Storage errors can contain mail: the log gets no message of theirs. If the batch
-        // committed, the state guard excludes this operation from every subsequent attempt.
-        logStageError("scheduled_send", "deferred", error, { operationId: row.operation_id });
-        // oxlint-disable-next-line no-await-in-loop -- Move this row behind other due work before continuing.
-        await db
-          .prepare(`UPDATE outbound_schedules SET next_attempt_at=?
-          WHERE operation_id=? AND state='scheduled'`)
-          .bind(retryAt(clock(), row.send_at), row.operation_id)
-          .run();
-        totals.deferred += 1;
+  try {
+    while (clock() - start < MINUTE) {
+      // oxlint-disable-next-line no-await-in-loop -- Re-read the earliest eligible page after its claims.
+      const { results } = await db
+        .prepare(`SELECT * FROM outbound_schedules WHERE state='scheduled' AND next_attempt_at<=?
+        ORDER BY next_attempt_at,send_at,rowid LIMIT ?`)
+        .bind(start - late, PAGE)
+        .all<Pending>();
+      for (const row of results) {
+        if (clock() - start >= MINUTE) break;
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- One message's attachment bytes in memory at a time.
+          totals[await dispatch(ctx, db, row, clock)] += 1;
+        } catch (error) {
+          // Storage errors can contain mail: the log gets no message of theirs. If the batch
+          // committed, the state guard excludes this operation from every subsequent attempt.
+          logStageError("scheduled_send", "deferred", error, { operationId: row.operation_id });
+          // oxlint-disable-next-line no-await-in-loop -- Move this row behind other due work before continuing.
+          await db
+            .prepare(`UPDATE outbound_schedules SET next_attempt_at=?
+            WHERE operation_id=? AND state='scheduled'`)
+            .bind(retryAt(clock(), row.send_at), row.operation_id)
+            .run();
+          totals.deferred += 1;
+        }
       }
+      if (results.length < PAGE) break;
     }
-    if (results.length < PAGE) break;
+  } finally {
+    // Its owner hears of a held send soon, also when this pass stops halfway.
+    if (totals.held) await queueMailTask(ctx, { task: "push_failed_sends" });
   }
   const abandoned = await db
     .prepare(`SELECT operation_id,input_key FROM outbound_schedules

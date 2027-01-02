@@ -13,10 +13,21 @@ const { encryptedPdf, password: syntheticPdfPassword } = JSON.parse(
 const config = await readBuiltWorker();
 assert.equal(config.env.INGRESS_MODE, undefined);
 assert.equal(config.env.FORWARD_TO.type, "secret");
-// The five-minute pass and the daily sweep; the Worker tells them apart by the schedule.
+// The five-minute pass, the hourly sweep and the daily one; the Worker tells them apart by the schedule.
 assert.deepEqual(
   config.triggers.filter(({ type }) => type === "scheduled").map(({ schedule }) => schedule),
-  ["*/5 * * * *", "17 3 * * *"],
+  ["*/5 * * * *", "41 * * * *", "17 3 * * *"],
+);
+// Cloudflare's delivery events and fumi's own tasks never share a Queue.
+assert.deepEqual(config.env.MAIL_TASKS, { type: "queue", name: "fumi-mail-tasks" });
+assert.deepEqual(
+  config.triggers
+    .filter(({ type }) => type === "queue")
+    .map(({ name, deadLetterQueue }) => [name, deadLetterQueue]),
+  [
+    ["fumi-delivery-events", "fumi-delivery-events-dlq"],
+    ["fumi-mail-tasks", "fumi-mail-tasks-dlq"],
+  ],
 );
 assert.deepEqual(config.exports.MailProcessing, {
   type: "workflow",

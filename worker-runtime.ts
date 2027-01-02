@@ -1,3 +1,9 @@
 export const compatibilityDate = "2026-11-07";
 /** The daily cron, 03:17 UTC, apart from the five-minute one. */
 export const DAILY_CRON = "17 3 * * *";
+/** The hourly cron, at minute 41, which no run of the two others starts in. */
+export const HOURLY_CRON = "41 * * * *";
+/** The Queue of Cloudflare's delivery events. */
+export const DELIVERY_EVENTS_QUEUE = "fumi-delivery-events";
+/** The Queue of fumi's own tasks (docs/mail-tasks.md). */
+export const MAIL_TASKS_QUEUE = "fumi-mail-tasks";

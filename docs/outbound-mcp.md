@@ -156,7 +156,8 @@ interoperability against the pinned specification before production.
 Persist an immutable send input, principal ID, payload hash, attachment hashes,
 optional draft revision/reply parent and logical operation ID before provider
 I/O. One logical key permits one active submission; the same key with different
-content is rejected. Queue items carry operation IDs rather than full messages.
+content is rejected. [Queue messages](mail-tasks.md) carry operation IDs rather
+than full messages.
 
 Submission states are `prepared`, `submitting`, `accepted`, `rejected`,
 `unknown`. Recipient delivery states are separate. An accepted API call is not
