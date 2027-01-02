@@ -5,7 +5,7 @@ import {
 } from "./routing-dispatch-config.ts";
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
 import { ruleSetStatements, type StoredRuleSet } from "./routing-config-store.ts";
-import type { RoutingAdoption } from "./routing.ts";
+import { type RoutingAdoption, validateRoutingManifest } from "./routing.ts";
 
 /**
  * fumi applies an owner's manifest update by itself (ADR 0015 decisions 4 and 5).
@@ -258,8 +258,8 @@ async function refusal(
   adoption: Pick<RoutingAdoption, "pluginId" | "version" | "mode">,
   now: number,
 ): Promise<OwnerRepinOutcome | null> {
-  // The owner's binding already checked the manifest contract and its SHA-256.
-  const manifest = JSON.parse(json) as { pluginId: string; mode: string; version: string };
+  // The owner's binding already checked these bytes, so this does not throw.
+  const manifest = validateRoutingManifest(json);
   // The plugin ID names the owner's lane and its operation IDs.
   if (manifest.pluginId !== adoption.pluginId) return "refused_plugin_id";
   // Only a person makes an owner of an observer or the reverse (ADR 0031).

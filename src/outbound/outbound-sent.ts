@@ -8,6 +8,7 @@ import {
   encoder,
   fail,
   type NormalizedMail,
+  readSentEnvelope,
   type OutboundContext,
   publicMail,
   scope,
@@ -103,7 +104,7 @@ export async function sentEnvelope(
   }
   const json = await object.text();
   if ((await sha256Hex(json)) !== operation.input_hash) fail("send_content_unavailable");
-  return JSON.parse(json) as { input: NormalizedMail; forward_message_id?: string | null };
+  return readSentEnvelope(json) ?? fail("send_content_unavailable");
 }
 
 /**
@@ -117,8 +118,8 @@ async function getSentTextImpl(
 ) {
   scope(principal, "mail:read");
   const operation = await operationFor(ctx, operationId);
-  const body = (await sentInput(ctx, operation)).payload?.text;
-  if (typeof body !== "string") fail("send_content_unavailable");
+  const body = (await sentInput(ctx, operation)).payload.text;
+  if (body === undefined) fail("send_content_unavailable");
   return encoder.encode(body);
 }
 
@@ -236,7 +237,7 @@ async function verifiedInput(
   archive: R2Bucket,
   key: string,
   hash: string,
-): Promise<Partial<NormalizedMail> | null> {
+): Promise<NormalizedMail | null> {
   const object = await archive.get(key);
   if (!object) return null;
   if (object.size > 6 * 1024 * 1024) {
@@ -245,19 +246,12 @@ async function verifiedInput(
   }
   const json = await object.text();
   if ((await sha256Hex(json)) !== hash) return null;
-  try {
-    const input = (JSON.parse(json) as { input?: unknown }).input;
-    return input && typeof input === "object" ? (input as Partial<NormalizedMail>) : null;
-  } catch {
-    return null;
-  }
+  return readSentEnvelope(json)?.input ?? null;
 }
 
 async function sentSearchFields(archive: R2Bucket, key: string, hash: string) {
   const input = await verifiedInput(archive, key, hash);
-  const attachments = input?.payload?.attachments;
-  if (typeof input?.subject !== "string" || !Array.isArray(attachments)) return null;
-  return { subject: input.subject, attachments: attachments.length };
+  return input && { subject: input.subject, attachments: input.payload.attachments.length };
 }
 
 export const getSentMail = withOutboundErrors(getSentMailImpl);

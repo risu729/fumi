@@ -1,4 +1,5 @@
 // Sending: one claimed submission per idempotency key, its receipt, and its status.
+import * as v from "valibot";
 import { loadDraft } from "./outbound-drafts.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -7,6 +8,7 @@ import {
   fail,
   normalize,
   type NormalizedMail,
+  readSentEnvelope,
   OUTBOUND_LIMITS,
   type OutboundContext,
   scope,
@@ -21,13 +23,21 @@ import { sha256Hex } from "../shared/sha256.ts";
 /** How long a send waits to index its body before answering (ADR 0022). */
 const SEND_INDEX_TIMEOUT_MS = 5000;
 
-interface AcceptanceReceipt {
-  version?: string;
-  operation_id?: string;
-  input_hash?: string;
-  provider_message_id?: string;
-  accepted_at?: string;
-}
+/** What fumi writes to R2 when Cloudflare accepted a send. */
+const acceptanceReceipt = v.pipe(
+  v.string(),
+  v.parseJson(),
+  v.object({
+    version: v.literal("outbound-v1"),
+    operation_id: v.string(),
+    input_hash: v.string(),
+    provider_message_id: v.pipe(v.string(), v.minLength(1), v.maxLength(1024)),
+    accepted_at: v.pipe(
+      v.string(),
+      v.check((value) => Number.isFinite(Date.parse(value))),
+    ),
+  }),
+);
 
 const definiteRejections = new Set([
   "E_VALIDATION_ERROR",
@@ -385,7 +395,7 @@ async function submit(
     json = await archived.text();
     hash = operation.input_hash;
     if ((await sha256Hex(json)) !== hash) fail("send_content_unavailable");
-    input = (JSON.parse(json) as { input: NormalizedMail }).input;
+    input = (readSentEnvelope(json) ?? fail("send_content_unavailable")).input;
   } else {
     await checkReservation(session, principal.id, key);
     // The archived input is the composed message, so the sent record matches what was submitted.
@@ -597,44 +607,32 @@ async function reconcileOutboundReceiptsImpl(ctx: OutboundContext) {
   for (const operation of rows.results) {
     // oxlint-disable-next-line no-await-in-loop -- Bounded recovery rotates each durable operation.
     const object = await ctx.MAIL_ARCHIVE.get(operation.receipt_key);
-    let receipt: AcceptanceReceipt | null = null;
+    let accepted: string | null = null;
     if (object && object.size <= 4096) {
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- Only this operation's bounded private receipt is read.
-        receipt = JSON.parse(await object.text()) as AcceptanceReceipt;
-      } catch {
-        receipt = null;
-      }
+      // oxlint-disable-next-line no-await-in-loop -- Only this operation's bounded private receipt is read.
+      const json = await object.text().catch(() => "");
+      const receipt = v.safeParse(acceptanceReceipt, json);
+      if (
+        receipt.success &&
+        receipt.output.operation_id === operation.operation_id &&
+        receipt.output.input_hash === operation.input_hash
+      )
+        accepted = receipt.output.provider_message_id;
     } else if (object) {
       // oxlint-disable-next-line no-await-in-loop -- Release malformed oversized receipt streams.
       await object.body.cancel();
     }
-    const valid =
-      receipt &&
-      receipt.version === "outbound-v1" &&
-      receipt.operation_id === operation.operation_id &&
-      receipt.input_hash === operation.input_hash &&
-      typeof receipt.provider_message_id === "string" &&
-      receipt.provider_message_id.length > 0 &&
-      receipt.provider_message_id.length <= 1024 &&
-      typeof receipt.accepted_at === "string" &&
-      Number.isFinite(Date.parse(receipt.accepted_at));
     // oxlint-disable-next-line no-await-in-loop -- Receipt check time and state transition commit atomically.
     await session.batch([
       session
         .prepare("UPDATE outbound_operations SET receipt_checked_at = ? WHERE operation_id = ?")
         .bind(Date.now(), operation.operation_id),
-      ...(valid
+      ...(accepted
         ? [
             session
               .prepare(`UPDATE outbound_operations SET state = 'accepted', provider_message_id = ?, failure_code = NULL,updated_at = ?
         WHERE operation_id = ? AND state IN ('submitting','unknown') AND (provider_message_id IS NULL OR provider_message_id = ?)`)
-              .bind(
-                receipt?.provider_message_id ?? null,
-                Date.now(),
-                operation.operation_id,
-                receipt?.provider_message_id ?? null,
-              ),
+              .bind(accepted, Date.now(), operation.operation_id, accepted),
           ]
         : []),
     ]);

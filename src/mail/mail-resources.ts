@@ -153,7 +153,7 @@ export async function attachmentConversionCoverage(
             id,
             `conversions/${conversionPartId(row.part_index)}/${row.result_sha256}`,
           ),
-          members: conversionMembers(row.provenance_json).map((member) => ({
+          members: conversionMembers(row).map((member) => ({
             index: member.index,
             filename: member.filename ?? null,
             sha256: member.sha256,
@@ -244,8 +244,10 @@ interface ConversionMember {
   status: string;
 }
 
-function conversionMembers(json: string | null): ConversionMember[] {
-  return json ? ((JSON.parse(json) as { members?: ConversionMember[] }).members ?? []) : [];
+function conversionMembers(row: { provenance_json: string | null }): ConversionMember[] {
+  return row.provenance_json
+    ? ((JSON.parse(row.provenance_json) as { members?: ConversionMember[] }).members ?? [])
+    : [];
 }
 
 export async function readAttachmentConversion(
@@ -287,7 +289,7 @@ export async function readAttachmentConversion(
   if (!row || !original || original.sha256 !== row.source_sha256)
     throw new MailReadError("content_unavailable");
   const selected = member
-    ? conversionMembers(row.provenance_json).find(
+    ? conversionMembers(row).find(
         (entry) => entry.index === member.index && entry.sha256 === member.sha,
       )
     : { key: row.result_key, sha256: sha, size: row.result_size };

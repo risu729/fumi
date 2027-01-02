@@ -1,4 +1,5 @@
 // What a caller may ask fumi to send: its shape, its limits and the checks that normalize it.
+import * as v from "valibot";
 import { parseReceipt } from "../catalog/receipt-schema.ts";
 import { messageIds } from "../mail/mail-reply-links.ts";
 import { OutboundError } from "./outbound-error.ts";
@@ -38,27 +39,48 @@ export interface DraftInput extends MailInput {
   forward_message_id?: string;
 }
 
-export interface NormalizedMail {
-  to: string[];
-  cc: string[];
-  bcc: string[];
-  from_address: string;
-  subject: string;
-  payload: { text?: string; html?: string; attachments: AttachmentReference[] };
-  reply_message_id?: string;
-  quote?: boolean;
-  include_attachments?: boolean;
-  reply_to?: string;
-  headers: Record<string, string>;
-}
+const attachmentReferenceSchema = v.object({
+  attachment_id: v.string(),
+  sha256: v.string(),
+  size: v.number(),
+  filename: v.string(),
+  content_type: v.string(),
+  object_key: v.string(),
+});
+export type AttachmentReference = v.InferOutput<typeof attachmentReferenceSchema>;
 
-export interface AttachmentReference {
-  attachment_id: string;
-  sha256: string;
-  size: number;
-  filename: string;
-  content_type: string;
-  object_key: string;
+const normalizedMailSchema = v.object({
+  to: v.array(v.string()),
+  cc: v.array(v.string()),
+  bcc: v.array(v.string()),
+  from_address: v.string(),
+  subject: v.string(),
+  payload: v.object({
+    text: v.exactOptional(v.string()),
+    html: v.exactOptional(v.string()),
+    attachments: v.array(attachmentReferenceSchema),
+  }),
+  reply_message_id: v.exactOptional(v.string()),
+  quote: v.exactOptional(v.boolean()),
+  include_attachments: v.exactOptional(v.boolean()),
+  reply_to: v.exactOptional(v.string()),
+  headers: v.record(v.string(), v.string()),
+});
+export type NormalizedMail = v.InferOutput<typeof normalizedMailSchema>;
+
+const sentEnvelopeSchema = v.pipe(
+  v.string(),
+  v.parseJson(),
+  v.object({
+    input: normalizedMailSchema,
+    /** The mail it forwards, which stands beside the message. */
+    forward_message_id: v.optional(v.nullable(v.string())),
+  }),
+);
+/** An operation's archived input.json, or null when it is not one. */
+export function readSentEnvelope(json: string) {
+  const parsed = v.safeParse(sentEnvelopeSchema, json);
+  return parsed.success ? parsed.output : null;
 }
 
 export const OUTBOUND_LIMITS = {

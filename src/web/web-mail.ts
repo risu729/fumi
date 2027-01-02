@@ -858,7 +858,7 @@ async function sentDetails(
   if (withDelivery)
     statements.push(
       env.MAIL_CATALOG.prepare(
-        `SELECT o.operation_id,o.state,json_group_array(r.state) AS recipients FROM outbound_operations o
+        `SELECT o.operation_id,o.state,json_group_array(r.state) AS states_json FROM outbound_operations o
          LEFT JOIN outbound_recipients r ON r.operation_id=o.operation_id
          WHERE o.operation_id IN (SELECT value FROM json_each(?))
          GROUP BY o.operation_id`,
@@ -872,12 +872,12 @@ async function sentDetails(
     ]),
   );
   const deliveries = new Map(
-    ((states?.results ?? []) as { operation_id: string; state: string; recipients: string }[]).map(
+    ((states?.results ?? []) as { operation_id: string; state: string; states_json: string }[]).map(
       (row) => [
         row.operation_id,
         delivery(
           row.state,
-          (JSON.parse(row.recipients) as (string | null)[]).flatMap((state) =>
+          (JSON.parse(row.states_json) as (string | null)[]).flatMap((state) =>
             state === null ? [] : [state],
           ),
         ),

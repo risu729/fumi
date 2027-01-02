@@ -103,6 +103,16 @@ export function parseReceipt(value: unknown): ArchiveReceipt | null {
   return result.success ? result.output : null;
 }
 
+const versioned = v.object({ schemaVersion: v.unknown() });
+const supported = v.object({
+  schemaVersion: v.picklist(
+    receiptSchema.options.map((option) => option.entries.schemaVersion.literal),
+  ),
+});
+/** Whether a value names a receipt version that this code does not read. */
+export const unsupportedReceipt = (value: unknown): boolean =>
+  v.is(versioned, value) && !v.is(supported, value);
+
 // Explicit ordering makes formatting and object property order irrelevant.
 export function canonicalReceipt(receipt: ArchiveReceipt): string {
   return JSON.stringify({

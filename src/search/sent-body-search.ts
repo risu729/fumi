@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { SENT_STATES, SENT_STATES_SQL } from "../shared/mail-record.ts";
 import {
   BODY_SEARCH_CHARACTERS,
@@ -30,29 +31,34 @@ interface Unindexed {
   state: string;
 }
 
+/** What the index reads of an input.json. */
+const sentInput = v.pipe(
+  v.string(),
+  v.parseJson(),
+  v.object({
+    input: v.object({
+      payload: v.object({ text: v.optional(v.string()), html: v.optional(v.unknown()) }),
+      reply_message_id: v.optional(v.unknown()),
+    }),
+    forward_message_id: v.optional(v.unknown()),
+  }),
+);
+
 /** The searchable fields of a verified input.json, or null when it is not the expected JSON. */
 function sentBody(json: string) {
-  try {
-    const value = JSON.parse(json) as {
-      input?: { payload?: { text?: unknown; html?: unknown }; reply_message_id?: unknown };
-      forward_message_id?: unknown;
-    };
-    const payload = value.input?.payload;
-    if (typeof payload !== "object" || payload === null) return null;
-    if (payload.text !== undefined && typeof payload.text !== "string") return null;
-    return {
-      text: payload.text,
-      html: typeof payload.html === "string",
-      composed:
-        typeof value.forward_message_id === "string"
-          ? "forward"
-          : typeof value.input?.reply_message_id === "string"
-            ? "reply"
-            : "new",
-    };
-  } catch {
-    return null;
-  }
+  const parsed = v.safeParse(sentInput, json);
+  if (!parsed.success) return null;
+  const { input, forward_message_id: forwarded } = parsed.output;
+  return {
+    text: input.payload.text,
+    html: typeof input.payload.html === "string",
+    composed:
+      typeof forwarded === "string"
+        ? "forward"
+        : typeof input.reply_message_id === "string"
+          ? "reply"
+          : "new",
+  };
 }
 
 /**

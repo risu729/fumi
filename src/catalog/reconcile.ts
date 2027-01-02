@@ -1,9 +1,10 @@
+import * as v from "valibot";
 import { commitPage, commitSource, readCheckpoint } from "./catalog.ts";
 import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 import type { ArchiveCandidate as Candidate } from "./archive-key.ts";
 import { MAX_RAW_BYTES } from "./limits.ts";
-import { canonicalReceipt, parseReceipt } from "./receipt-schema.ts";
+import { canonicalReceipt, parseReceipt, unsupportedReceipt } from "./receipt-schema.ts";
 import type { CatalogIssue, IssueCode, SourceObservation } from "./catalog.ts";
 import type { ArchiveReceipt } from "./receipt-schema.ts";
 import { parseGmailProvenance, gmailRawMatches, gmailNamespace } from "./gmail-provenance.ts";
@@ -35,33 +36,37 @@ export interface ReconcileResult {
   pass: number;
 }
 
+/** What the ingress writes beside an original. */
+const rawMetadataSchema = v.object({
+  schemaVersion: v.literal("1"),
+  ingestId: v.string(),
+  receivedAt: v.string(),
+  envelopeFrom: v.string(),
+  envelopeTo: v.string(),
+  sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
+});
+
 function rawEvidence(raw: R2Object, candidate: Candidate): RawEvidence | null {
-  const metadata = raw.customMetadata;
+  const parsed = v.safeParse(rawMetadataSchema, raw.customMetadata);
+  if (!parsed.success) return null;
+  const metadata = parsed.output;
   if (
-    !metadata ||
-    metadata["schemaVersion"] !== "1" ||
-    metadata["ingestId"] !== candidate.ingestId ||
-    typeof metadata["receivedAt"] !== "string" ||
-    !validArchiveTime(metadata["receivedAt"], candidate.day) ||
-    typeof metadata["envelopeFrom"] !== "string" ||
-    typeof metadata["envelopeTo"] !== "string" ||
-    typeof metadata["sha256"] !== "string" ||
-    !/^[a-f0-9]{64}$/.test(metadata["sha256"]) ||
+    metadata.ingestId !== candidate.ingestId ||
+    !validArchiveTime(metadata.receivedAt, candidate.day) ||
     !Number.isSafeInteger(raw.size) ||
     raw.size < 0 ||
     raw.size > MAX_RAW_BYTES ||
     !raw.checksums.sha256
-  ) {
+  )
     return null;
-  }
   const checksum = Array.from(new Uint8Array(raw.checksums.sha256), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  if (metadata["sha256"] !== checksum) return null;
+  if (metadata.sha256 !== checksum) return null;
   return {
-    receivedAt: metadata["receivedAt"],
-    from: metadata["envelopeFrom"],
-    to: metadata["envelopeTo"],
+    receivedAt: metadata.receivedAt,
+    from: metadata.envelopeFrom,
+    to: metadata.envelopeTo,
     size: raw.size,
     sha256: checksum,
   };
@@ -99,17 +104,7 @@ async function readReceipt(bucket: R2Bucket, candidate: Candidate): Promise<Rece
   } catch {
     return { state: "invalid", code: "invalid_receipt" };
   }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "schemaVersion" in value &&
-    value.schemaVersion !== 1 &&
-    value.schemaVersion !== 3 &&
-    value.schemaVersion !== 4 &&
-    value.schemaVersion !== 5
-  ) {
-    return { state: "invalid", code: "unsupported_receipt" };
-  }
+  if (unsupportedReceipt(value)) return { state: "invalid", code: "unsupported_receipt" };
   const receipt = parseReceipt(value);
   if (
     !receipt ||

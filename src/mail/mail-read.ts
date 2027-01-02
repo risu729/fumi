@@ -34,6 +34,7 @@ import {
   sourceRow,
   textPart,
 } from "./mail-rows.ts";
+import { readBodyJson } from "../extraction/body-json.ts";
 import { bimiForMcp, readMailBimi } from "../security/bimi-view.ts";
 import { type MailAuth, readMailAuth } from "../security/mail-auth.ts";
 import { readMailSmime, smimeForMcp } from "../security/smime-view.ts";
@@ -47,7 +48,7 @@ const LIMIT = 16_000;
 function bodyPreview(value: string | null): string | null {
   if (value === null) return null;
   // Detach the small prefix: V8 slices can retain the entire multi-megabyte source string.
-  return JSON.parse(JSON.stringify(truncateCodeUnits(value, LIMIT))) as string;
+  return structuredClone(truncateCodeUnits(value, LIMIT));
 }
 
 /**
@@ -177,7 +178,8 @@ export async function readMail(
     await object.body.cancel();
     throw new MailReadError("content_unavailable");
   }
-  const body = await object.json<{ text: string | null; html: string | null }>();
+  const body = readBodyJson(await object.text());
+  if (!body) throw new MailReadError("content_unavailable");
   const content = {
     text: bodyPreview(body.text),
     html: bodyPreview(body.html),
