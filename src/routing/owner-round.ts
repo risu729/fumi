@@ -36,10 +36,16 @@ export async function attemptOffers(
   );
   for (const { budget } of turns) turn.budget.remaining -= own - budget.remaining;
   const made = ended.some(({ status }) => status === "fulfilled");
-  return ended.map((one) => {
+  return ended.map((one, index) => {
     if (one.status === "fulfilled") return one.value;
     if (!made) throw one.reason;
-    logStageError("owner_offer", "deferred", one.reason);
+    const { item, targetId } = offers[index]!;
+    logStageError("owner_offer", "deferred", one.reason, {
+      mode: "exclusive",
+      // The key's third part is the ingest ID, not mail content.
+      ingestId: item.rawKey.split("/")[2] ?? "",
+      pluginId: targetId,
+    });
     return "held";
   });
 }
