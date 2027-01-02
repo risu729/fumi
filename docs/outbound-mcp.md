@@ -216,7 +216,7 @@ restrictions.
 [Inbound reply API](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/).
 
 fumi stores its own sent records and does not insert its sends into Gmail. Their
-metadata is searchable with `search_emails`
+metadata is searchable with `search_messages`
 ([searching sent mail](agent-mail.md#searching-sent-mail)). Mail the owner sends
 by hand from Gmail is not in those records and is not captured; hand-written
 mail moves to fumi's own web client, which sends through this path

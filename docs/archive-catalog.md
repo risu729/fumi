@@ -100,11 +100,10 @@ It is derived data and never a source of truth:
   the same for up to 10,000 (`mail_list_items` in the log). A failed write is
   logged and never fails the read.
 - **Who reads.** The inbox list (`listItems`, one statement for mail and SMS),
-  its count of mail being read, `state` of `search_sms`, and the `is:`,
-  `outcome:` and `is:spam` operators everywhere (`src/search/query-parser.ts`
-  defines each once, over an item). Search results, the Sent list and
-  conversations show imported mail too, so they read the other tables, with the
-  same functions (`listedValues`).
+  its count of mail being read, and the `is:`, `outcome:` and `is:spam`
+  operators everywhere (`src/search/query-parser.ts` defines each once, over an
+  item). Search results, the Sent list and conversations show imported mail too,
+  so they read the other tables, with the same functions (`listedValues`).
 - **Plans.** `test/mail-list-read.test.ts` fails when a filter of the list
   leaves its index or reads a table beside the items, other than the sign-in
   links and, for `is:done`, the copies of each mail. The indexes hold the order

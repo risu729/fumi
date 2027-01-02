@@ -67,10 +67,14 @@ its own field right below Cloudflare's joins the run), with empty values when
 unknown, and since [#809](https://github.com/risu729/fumi/issues/809) `hasCode`,
 `hasSignInLink` and `signInLinkHost`, as rules read them
 ([fields](plugins.md#fields)), each null when a read failed: the mail is
-classified without them. The code and the link are not among them. The system
-prompt explains these fields. An SMS has only `hasCode`. The output is a strict
-schema of symbolic outcome, descriptive category, urgency, confidence and a
-fixed reason code. Validation rejects extra fields, refusal, partial output,
+classified without them. Since
+[#815](https://github.com/risu729/fumi/issues/815) `answersSentMail` says
+whether the mail
+[answers one sent from fumi](plugins.md#mail-that-answers-sent-mail), or null
+when that could not be told. The code and the link are not among them. The
+system prompt explains these fields. An SMS has only `hasCode`. The output is a
+strict schema of symbolic outcome, descriptive category, urgency, confidence and
+a fixed reason code. Validation rejects extra fields, refusal, partial output,
 invalid classification combinations and oversized responses. The model still
 answers `review` or `ignore`; fumi turns the answer into a
 [routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7,
@@ -252,7 +256,7 @@ mail listed every spam answer for the owner (decision 7). Both are live since
 2026-12-12 15:52 UTC (policy 6; the run is in the ADR's "Rollout"). A wrongly
 closed mail is reopened with `set_mail_state`. From migration 0054 until the
 paragraph went live the code was offered on its name alone; such mail was left
-(or notified when urgent) with the flag, never closed. `read_email` shows the
+(or notified when urgent) with the flag, never closed. `read_messages` shows the
 flag as `routing_outcome.spam`, the web client's outcome line as "Spam", and
 search selects it with `is:spam` and `-is:spam`; a flagged live mail loads no
 remote images by itself

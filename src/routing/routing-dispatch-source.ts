@@ -5,7 +5,12 @@ import { parseReceipt } from "../catalog/receipt-schema.ts";
 import { inboundMessageId, SMS_MANIFEST } from "../shared/mail-record.ts";
 import { readSignIn, signInFacts } from "../extraction/sign-in-reading.ts";
 import type { SignInReading } from "../extraction/sign-in-reading.ts";
-import { routingSignals, routingSignIn } from "./routing-auth.ts";
+import {
+  repliedIds,
+  routingAnswersSentMail,
+  routingSignals,
+  routingSignIn,
+} from "./routing-auth.ts";
 import { FAILED_MANIFEST } from "./routing-outcome.ts";
 import { ROUTING_LIMITS, routingReceivedAt } from "./routing.ts";
 import type { FieldNeeds } from "./routing-fields.ts";
@@ -418,17 +423,27 @@ export async function neededMetadata(
       metadata,
       await routingSignIn(env, rawKey, rawSha256, { reading: () => signInReading(env, item) }, now),
     );
+  if (needs.reply && metadata.answersSentMail === undefined)
+    metadata.answersSentMail = await routingAnswersSentMail(
+      env,
+      rawKey,
+      rawSha256,
+      repliedIds(item.metadataJson),
+      now,
+    );
   return metadata;
 }
 
 /** A mail's receipt and what routing stored of it, as a query of many mails reads them from
- * `archive_sources` and `routing_auth_domains`. */
+ * `archive_sources`, `mail_extractions` and `routing_auth_domains`. */
 export interface StoredFields extends ReceiptRow {
+  metadata_json: string | null;
   auth_domain: string | null;
   dmarc: string | null;
   has_code: number | null;
   has_sign_in_link: number | null;
   sign_in_link_host: string | null;
+  answers_sent_mail: number | null;
 }
 
 /** The fields of `neededMetadata` as far as they are stored; null when one that `needs`
@@ -436,7 +451,12 @@ export interface StoredFields extends ReceiptRow {
 export function storedFields(row: StoredFields, needs: FieldNeeds) {
   if (
     (needs.sender && (row.auth_domain === null || row.dmarc === null)) ||
-    (needs.signIn && row.has_code === null)
+    (needs.signIn && row.has_code === null) ||
+    // Stored only for a mail that could answer one.
+    (needs.reply &&
+      row.answers_sent_mail === null &&
+      row.auth_domain !== "" &&
+      repliedIds(row.metadata_json ?? "{}").length > 0)
   )
     return null;
   return {
@@ -446,6 +466,7 @@ export function storedFields(row: StoredFields, needs: FieldNeeds) {
     hasCode: row.has_code === 1,
     hasSignInLink: row.has_sign_in_link === 1,
     signInLinkHost: row.sign_in_link_host ?? "",
+    answersSentMail: row.answers_sent_mail === 1,
   };
 }
 

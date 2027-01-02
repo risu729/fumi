@@ -10,7 +10,13 @@ import {
 } from "./routing.ts";
 import { TAYORI_WEBHOOK_PLUGIN } from "./builtin-plugins.ts";
 import { jobOutcome, ROUTING_OUTCOMES, type RoutingOutcome } from "./routing-outcome.ts";
-import { AuthDomainUnavailableError, routingSignals, routingSignIn } from "./routing-auth.ts";
+import {
+  AuthDomainUnavailableError,
+  repliedIds,
+  routingAnswersSentMail,
+  routingSignals,
+  routingSignIn,
+} from "./routing-auth.ts";
 import { allNeeds } from "./routing-fields.ts";
 import type { FieldNeeds } from "./routing-fields.ts";
 import { storedSignIn } from "./sign-in-offer.ts";
@@ -272,7 +278,7 @@ export const USAGE_SQL = {
   // any. Unary + keeps the planner on the raw_key range, not the primary key's source_kind.
   sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count,
     e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state,s.raw_sha256,s.receipt_snapshot,
-    a.auth_domain,a.dmarc,a.has_code,a.has_sign_in_link,a.sign_in_link_host,
+    a.auth_domain,a.dmarc,a.has_code,a.has_sign_in_link,a.sign_in_link_host,a.answers_sent_mail,
     e.body_text_key,e.body_html_key
     FROM archive_sources s LEFT JOIN mail_extractions e
     ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
@@ -294,7 +300,6 @@ export const USAGE_SQL = {
 interface UsageSource extends StoredFields {
   external_id: string;
   status: string | null;
-  metadata_json: string | null;
   attachment_count: number | null;
   current: number;
   job_state: string | null;
@@ -364,6 +369,16 @@ async function readMissingSignals(
           const signals = await routingSignals(auth, row.raw_key, row.raw_sha256, now);
           row.auth_domain = signals.authDomain;
           row.dmarc = signals.dmarc;
+          if (needs.reply)
+            row.answers_sent_mail = Number(
+              await routingAnswersSentMail(
+                auth,
+                row.raw_key,
+                row.raw_sha256,
+                repliedIds(row.metadata_json ?? "{}"),
+                now,
+              ),
+            );
           if (!needs.signIn) return;
           const facts = await routingSignIn(
             auth,

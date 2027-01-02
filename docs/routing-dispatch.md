@@ -92,7 +92,9 @@ handler itself.
   it was given with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
   extraction) and evaluates the adopted CEL rules over the same
   [fields](plugins.md#fields) as the Workflow. Without a matching exclusive
-  owner it offers nothing.
+  owner it offers nothing. When an exclusive owner names `answersSentMail`, a
+  mail from an authenticated domain that names an earlier one is left to the
+  Workflow.
 - **Catalog first.** The message is catalogued with `indexArchiveSource` (up to
   three tries) before it is offered and before the Workflow is requested, so the
   two catalog commits do not race; the Workflow is requested at the latest 5
@@ -455,7 +457,8 @@ removed with the R2 readers afterwards.
 
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`,
-  `retire`, `rollback`, `settings` or `manifest`), `rule_id`, `rolled_back_to`,
+  `retire`, `change` for several rules, `rollback`, `settings` or `manifest`),
+  `rule_id`, `rolled_back_to`,
   `enabled`, `generation`, `fallback` and `notify_received_after`. The five
   `destination_*` columns are no longer read; each new row still gets the fixed
   receiver there, for a rollback to the Worker that read them, until
@@ -526,12 +529,19 @@ each change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label`, `push`, `spam` and `expires_at` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push`, `spam` and `expires_at` of `rule_id`; omitted `category`, `urgent`, `label`, `push`, `spam` and `expires_at` are removed; an omitted `outcome` makes it push-only |
-| `retire_routing_rule` | Remove `rule_id` |
+| `change_routing_rules` | `add`: rules with `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label`, `push`, `spam` and `expires_at`. `update`: whole rules, each in place of the one with its `id`; an optional field left out is removed, and without an `outcome` the rule is push-only. `remove`: rule IDs |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, cutoff, `enabled` and generation stay |
 | `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after` (null turns notifications off); omitted fields stay |
 
+- **Several rules at once.** One `change_routing_rules` call stores all its
+  changes as one new rule set, or none of them: a broken rule refuses the whole
+  call, and the error has its place (`add.1.match`) and its `rule_id`. Removals
+  come first, so an added rule can take a removed one's place among the 128. An
+  ID may stand in one of the three lists only, once. The rule set's `operation`
+  is `propose`, `update` or `retire` with the `rule_id` for a call about one
+  rule, and `change` without one for several. Since 2027-01-02
+  ([the tools](agent-mail.md#which-tools-there-are)); before, each rule was a
+  call and a rule set of its own.
 - **Input and conflict check.** Every tool takes `expected_rule_set_id`, the
   newest id the caller read (`list_routing_rules` `rule_set.id` without
   `rule_set_id`; `rule_sets` lists the newest 20). A different newest id fails
@@ -543,7 +553,7 @@ each change is a new rule set whose principal and time are kept.
   change and checked with the dispatch loader (at most 128 rules, the bounded
   CEL subset over the [field catalog](plugins.md#fields) and
   [`receivedAt`](#matching-the-time-of-day), labels as below). Errors are
-  `{"error": {"code", "path"}}` with an input key path such as `rule.match`,
+  `{"error": {"code", "path"}}` with an input key path such as `add.0.match`,
   never a value; for a key the caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a
   dispatch pass (`dispatch` in the result): it moves dispatch to the new set at
@@ -590,9 +600,9 @@ each change is a new rule set whose principal and time are kept.
   remove `push` first.
 - **Spam.** A rule's optional `spam: true` marks the mail it decides as spam
   ([ADR 0021](adr/0021-flag-and-close-spam.md) decisions 2 and 4): the job's
-  `spam` flag (see [Outcomes](#outcomes)), shown as `read_email`
+  `spam` flag (see [Outcomes](#outcomes)), shown as `read_messages`
   `routing_outcome.spam` and searched with `is:spam`. Only an `ignore` rule may
-  set it (`rule_category_not_allowed`, path `rule.spam`), so it closes the mail
+  set it (`rule_category_not_allowed`, path `add.0.spam`), so it closes the mail
   as any `ignore` rule does. An unset or false `spam` is stored as NULL and left
   out of the rule, so other rules keep their configuration hash; a Worker older
   than migration 0054 drops it from any rule set it writes and reads that set
@@ -607,10 +617,10 @@ each change is a new rule set whose principal and time are kept.
   nothing. The receive time is the source's `received_at` (fumi's receipt of the
   mail or SMS), so a decision does not depend on when a pass runs, and no
   cleanup job is needed for it. An expired rule stays in the set until it is
-  retired: `list_routing_rules` shows `expires_at` and `expired` (whether it has
+  removed: `list_routing_rules` shows `expires_at` and `expired` (whether it has
   passed now), it still counts toward the 128 rules, and a rollback can bring
   one back. A new expiry must be later than the change (`rule_expiry_past`, path
-  `rule.expires_at`); an update may keep a rule's existing expiry, passed or
+  `add.0.expires_at`); an update may keep a rule's existing expiry, passed or
   not. `routing_rule_usage` evaluates each mail by its own receive time, and
   `explain_routing` `expiring_rules` lists the expiring rules of the rule set
   the mail was decided under, each with `applied` (received before its expiry).
@@ -672,16 +682,16 @@ mail done. Its `push` setting determines whether to request Web Push.
 | `ignore`, `push` omitted or false | true | Priority 1 request suppressed | No request |
 | `ignore`, `push: true` | false | Request a push | Request a push |
 
-Keep `push: true` in each `update_routing_rule` call for that rule to keep
+Keep `push: true` in each update of that rule to keep
 Web Push. The rule asks for its own push even without a push-only match.
 
 `list_routing_rules` shows `suppresses_push_only_rules` on every rule.
-`propose_routing_rule` and `update_routing_rule` return it for the edited
-rule. It is true only for an `ignore` rule without `push: true`, and applies
-only when that rule decides the mail. An `ignore` fallback also suppresses
-push-only matches (`fallback_suppresses_push_only_rules` in the list).
-Both fields are read-only. [Owner handling and device
-delivery](verification-codes.md#push) still apply.
+`change_routing_rules` returns the IDs of the added and updated rules for which
+it is true. It is true only for an `ignore` rule without `push: true`, and
+applies only when that rule decides the mail. An `ignore` fallback also
+suppresses push-only matches (`fallback_suppresses_push_only_rules` in the
+list). Both fields are read-only.
+[Owner handling and device delivery](verification-codes.md#push) still apply.
 
 ### Matching the time of day
 
@@ -910,10 +920,10 @@ receiver changes the outcome or the mail's state.
 - **Waiting.** Without the binding nothing is sent and no try is used up: the
   delivery waits. It waits in the same way while notifications are off, and is
   sent once they are on again, unless the cutoff then excludes it.
-- **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
-  `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
-  the classification, with `input: {}`. The receiver reads mail through fumi's
-  MCP tools.
+- **Body.** It carries `messageId` (`mail_<ingestId>`, or `sms_<uuid>` for an
+  [SMS](#sms), the IDs that `read_messages` takes), the source identity and the
+  classification, with `input: {}`. The receiver reads mail through fumi's MCP
+  tools.
 
 Until migration 0086 (2027-01) a notification was the `routing_dispatch_outbox`
 row with the lane `action`, and its receiver was the `destination` of the rule
@@ -957,7 +967,7 @@ agents.
   its URL or key, so the owner copies them from the routine panel into the
   relay's Worker secrets. Neither value is kept in a repository.
 - **Routine input.** The routine reads only `kind` and `messageId` from the body
-  and reads the mail through `fumi_read_email`.
+  and reads the mail through `fumi_read_messages`.
 - **Deduplication.** The relay deduplicates on (`source`, webhook ID) for 7
   days. When Grok does not answer in time, fumi's next attempt resends, which
   may cause a duplicate run. The routine checks existing drafts and replies for
@@ -1160,7 +1170,7 @@ MIME outcome, success or failure, and a failure is always notified.
   an owner found handled still ends it. One never sent goes, and the completed
   extraction is routed as usual. While an operator retry runs, the source is not
   a failure.
-- **Receiver.** The body has only the ID and classification. `read_email`
+- **Receiver.** The body has only the ID and classification. `read_messages`
   returns the header fields of a mail without extraction metadata, from its
   `mail_identity` row, with `metadata_source: "headers"`
   ([agent mail](agent-mail.md)).
@@ -1183,12 +1193,13 @@ notification as live mail.
   the routing key). The router sees `subject: ""`, `from` = the sender as the
   phone reported it, `to` = the owner's `line_number` (empty when unknown) and
   `hasAttachments: false`, `channel: "sms"`, `hasCode` as read from its text,
-  `hasSignInLink: false`, and `authDomain`, `recipient`, `dmarc` and
-  `signInLinkHost` empty. `receivedAt` is when fumi received it, not the phone's
-  `device_received_at`. A rule is evaluated for an SMS only when it names
-  `channel` ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
-  9), so a mail rule, even a negated or catch-all one, never decides an SMS. A
-  rule for SMS names the channel and a sender number, such as
+  `hasSignInLink: false`, `answersSentMail: false`, and `authDomain`,
+  `recipient`, `dmarc` and `signInLinkHost` empty. `receivedAt` is when fumi
+  received it, not the phone's `device_received_at`. A rule is evaluated for an
+  SMS only when it names `channel`
+  ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9), so a
+  mail rule, even a negated or catch-all one, never decides an SMS. A rule for
+  SMS names the channel and a sender number, such as
   `channel == "sms" && from == "+81..."`.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
   An SMS is evaluated only against owner manifests whose `inputFields` list
@@ -1221,7 +1232,7 @@ notification as live mail.
   the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`.
   Results are kept in `routing_classifications` beside those of mail.
 - **Notification.** The body is the ordinary notification with `messageId` =
-  `sms_<uuid>`, the `read_sms` ID; the receiver reads it with `read_sms` (scope
+  `sms_<uuid>`; the receiver reads it with `read_messages` (scope
   `mail:read`). Every check before the send claims that
   the `sms_messages` row still holds the same original bytes. tayori accepts
   `sms_` IDs since

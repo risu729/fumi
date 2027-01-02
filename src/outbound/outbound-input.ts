@@ -1,7 +1,7 @@
 // What a caller may ask fumi to send: its shape, its limits and the checks that normalize it.
 import * as v from "valibot";
 import { parseReceipt } from "../catalog/receipt-schema.ts";
-import { messageIds } from "../mail/mail-reply-links.ts";
+import { messageIds } from "../shared/message-ids.ts";
 import { OutboundError } from "./outbound-error.ts";
 import { mailAddress } from "../shared/mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "../shared/mail-record.ts";

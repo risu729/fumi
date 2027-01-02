@@ -190,3 +190,11 @@ Date: 2026-12-10
   ([Twilio Japan guidelines](https://www.twilio.com/en-us/guidelines/jp/porting)).
 - **The app's cloud mode or httpSMS:** both route codes through a third party.
 - **Google Messages for Web only:** needs the owner's Chrome and a live tab.
+
+## Amendment 2027-01-02: SMS in the tools for mail
+
+`search_messages` and `read_messages` take SMS and mail alike and replace
+`search_sms` and `read_sms`
+([#796](https://github.com/risu729/fumi/issues/796),
+[which tools there are](../agent-mail.md#which-tools-there-are)). SMS stays its
+own record type with `sms_` IDs.

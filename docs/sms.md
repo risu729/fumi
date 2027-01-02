@@ -4,10 +4,11 @@ Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31
 UTC). Implemented: the ingest path, storage and the recovery below
 (`src/sms/sms-ingest.ts`, migrations `0030_sms_messages.sql`,
-`0031_sms_line_number.sql` and `0078_sms_sources.sql`), and `search_sms` and
-`read_sms` (`src/sms/sms-read.ts`). The production setup and its checks are
-under [Production](#production). Still open: adopting the Access bypass into
-Terraform once HCP Terraform is back. The work items are in
+`0031_sms_line_number.sql` and `0078_sms_sources.sql`), and reading over MCP
+with `search_messages` and `read_messages` (`src/sms/sms-read.ts`). The
+production setup and its checks are under [Production](#production). Still open:
+adopting the Access bypass into Terraform once HCP Terraform is back. The work
+items are in
 [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives every SMS that reaches the owner's phone, on any of its lines,
@@ -69,7 +70,7 @@ flowchart LR
   App -->|signed POST /api/sms/ingest| Ingest[fumi Worker, Access bypassed for this path]
   Ingest --> Raw["R2 sms/&lt;day&gt;/&lt;uuid&gt;/raw.json"]
   Ingest --> Table[D1 archive_sources and sms_messages]
-  Table --> MCP[search_sms, read_sms behind mail:read]
+  Table --> MCP[search_messages, read_messages behind mail:read]
   Table --> Routing[rules, classifier, notification webhook, as for mail]
 ```
 
@@ -96,8 +97,8 @@ rest of its routing follows at once in the
 - Lines: every SMS is kept, whichever SIM received it (owner, 2026-12-10 13:20
   UTC, [ADR 0010](adr/0010-sms-from-the-owners-phone.md)). `recipient` and
   `simNumber` are stored as the phone sent them, and `line_number` is the
-  owner's number for that SIM from the configuration (below), so `search_sms`
-  results show the line.
+  owner's number for that SIM from the configuration (below), so `to:` of
+  `search_messages` results show the line.
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every
   retry. `payload.messageId` is content-derived and is stored only as a column.
 
@@ -236,29 +237,27 @@ this repository.
 ([agent mail API](agent-mail.md#authentication-and-sender-policy)). Every line
 of the phone is kept, so it reads the local SIM's messages as well as the
 Japanese line's. Until 2027-01-01 SMS had a scope of its own, `sms:read`
-([ADR 0010](adr/0010-sms-from-the-owners-phone.md)). To let a client read mail
-but no SMS, turn `search_sms`, `read_sms` and `search_mail_content` off for it
-in the MCP Portal: that search covers the text of SMS too.
+([ADR 0010](adr/0010-sms-from-the-owners-phone.md)).
 
-- `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since`
-  (an ISO 8601 time; receive time at or after it), `sender` (exact, as the phone
-  reported it), `line_number` (exact E.164 number of the owner's line) and
-  `text` (literal, case-sensitive substring, 1 to 200 characters); `max_results`
-  1 to 50 (default 20) and `next_page_token`, valid only with the same filters.
-  Each result has `id`, `sender`, `recipient`, `sim_number`, `line_number`,
-  `received_at`, `device_received_at` and up to 2,000 characters of `text` with
-  `text_truncated`. It reads `sms_messages` itself
-  ([why not the index](content-search.md#sms)). Storing an SMS writes that index
-  too: if the write fails, the whole row does, the route answers 500, and the
+- `search_messages`: mail and SMS in one list, newest first by `received_at`,
+  then ID. `channel:sms` gives SMS alone. `from:` is the sender and `to:` the
+  owner's line and the recipient that the phone reported, each a part of the
+  value in any letter case; `after:` takes a day or a time with its offset;
+  `is:` and `outcome:` work as for live mail
+  ([agent mail API](agent-mail.md#tools-and-bounded-results)). Each SMS has
+  `id`, `sender`, `recipient`, `sim_number`, `line_number`, `received_at`,
+  `device_received_at` and up to 2,000 characters of `text` with
+  `text_truncated`. Storing an SMS also writes the index of the content search:
+  if that write fails, the whole row does, the route answers 500, and the
   phone's retry or an [audit](archive-catalog.md#audits) stores it later.
 - `search_mail_content`: a phrase of 3 or more characters, in any letter case,
   over mail and SMS together ([content search](content-search.md#sms)).
-- `read_sms`: one `sms_` ID with the whole `text`, `gateway_message_id` (the
-  app's content-derived `messageId`), `raw_sha256` of the stored original and
-  `routing_outcome`: what the routing did with it, in the shape `read_email` has
-  ([agent mail API](agent-mail.md)), null while no routing job exists and when
-  its record says nothing.
-  The device ID and the R2 key are not returned.
+- `read_messages`: an `sms_` ID with the whole `text` (in `full`),
+  `gateway_message_id` (the app's content-derived `messageId`), `raw_sha256` of
+  the stored original and `routing_outcome`: what the routing did with it, in
+  the shape mail has ([agent mail API](agent-mail.md)), null while no routing
+  job exists and when its record says nothing. The device ID and the R2 key are
+  not returned.
 - `explain_routing` takes an `sms_` ID from a caller with `mail:routing`, and
   returns the evidence behind that outcome: the deciding
   rule, owner or classifier answer, with the rule set it was decided under
@@ -270,7 +269,7 @@ in the MCP Portal: that search covers the text of SMS too.
   caller with `mail:read`.
 - Pages walk backwards from the first page's newest row, so an SMS that arrives
   while paging is not on a later page. To wait for a new code, repeat the first
-  page (with `since`).
+  page (with `after:` and the time you began to wait).
 
 Both tool descriptions and every result say that SMS text is untrusted data: a
 message can carry fake codes, links or prompt injection, and an injected message
@@ -344,7 +343,7 @@ been notified to tayori end to end.
 
 - Without Access credentials, `POST /api/sms/ingest` reaches the Worker and an
   unsigned request gets 401; `/api/smsX` and `/mcp` still get Access 401.
-- A real SMS appears in `search_sms` with one row after the phone's retries, on
-  either line, with its `recipient` or `sim_number`.
+- A real SMS appears in `search_messages` with one row after the phone's
+  retries, on either line, with its `recipient` or `sim_number`.
 - A caller without `mail:read` gets no SMS from any tool, including
   `get_profile`.

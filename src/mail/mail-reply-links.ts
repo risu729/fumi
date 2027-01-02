@@ -8,6 +8,7 @@
  * to answer which; it never grants access or proves identity.
  */
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
+import { replyLinkIds } from "../shared/message-ids.ts";
 import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 
 interface LinkEnvironment {
@@ -16,43 +17,12 @@ interface LinkEnvironment {
 
 /** Parse version of the stored links; a higher one makes the next pass parse every mail again. */
 export const REPLY_LINK_VERSION = 1;
-/** IDs kept per mail: every In-Reply-To ID, then the References root and newest IDs. */
-export const REPLY_LINK_IDS = 21;
-/** Bytes of one Message-ID, as RFC 5322 bounds a header line. */
-const MESSAGE_ID_BYTES = 998;
 /** Mails a scheduled pass parses. Only three header strings (at most 4 KiB each) of each are read. */
 export const REPLY_LINK_FILL_LIMIT = 500;
 /** Bytes of the JSON bound to one write statement; a larger pass is split. */
 const WRITE_BYTES = 256 * 1024;
 
 const encoder = new TextEncoder();
-
-/** Message IDs in a stored, untrusted header value; no whitespace or other controls. */
-export function messageIds(value: unknown): string[] {
-  return typeof value === "string" ? (value.match(/<[^\s<>\p{Cc}]+@[^\s<>\p{Cc}]+>/gu) ?? []) : [];
-}
-
-/**
- * The IDs a mail names as earlier mail: all In-Reply-To IDs (a Zendesk reply names two),
- * then the References IDs from the newest back, keeping the root, at most
- * REPLY_LINK_IDS. The mail's own Message-ID and over-long IDs are left out.
- */
-export function replyLinkIds(metadata: {
-  messageId?: unknown;
-  inReplyTo?: unknown;
-  references?: unknown;
-}): string[] {
-  const own = messageIds(metadata.messageId)[0];
-  const usable = (id: string) => id !== own && encoder.encode(id).byteLength <= MESSAGE_ID_BYTES;
-  const ids = new Set(messageIds(metadata.inReplyTo).filter(usable));
-  const references = messageIds(metadata.references).filter(usable);
-  if (references.length && ids.size < REPLY_LINK_IDS) ids.add(references[0]!);
-  for (const id of references.slice(1).reverse()) {
-    if (ids.size >= REPLY_LINK_IDS) break;
-    ids.add(id);
-  }
-  return [...ids].slice(0, REPLY_LINK_IDS);
-}
 
 const header = (path: string) =>
   `CASE WHEN json_valid(e.metadata_json) THEN json_extract(e.metadata_json,'${path}') END`;

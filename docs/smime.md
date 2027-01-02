@@ -13,7 +13,8 @@ Decision: [ADR 0024](adr/0024-verify-smime-signatures.md) (owner, 2026-12-12
   temporary failure, the hourly pass that checks live and imported mail received
   before the check started, the roots file and its monthly check.
 - Implemented: what shows it (below): the S/MIME row under "How it arrived",
-  `smime` in `read_email`, and the signature part left out of the attachments.
+  `smime` in `read_messages`, and the signature part left out of the
+  attachments.
 
 ## Which mail
 
@@ -45,7 +46,7 @@ All passed gives `signed`. Any unexpected error gives `bad_structure`; a read of
 the original or a CRL that fails for now gives `check_failed` (below).
 
 - **MIME.** The check reads the parts itself, so it refuses anything postal-mime
-  (which extracts what the web client and `read_email` show) could split
+  (which extracts what the web client and `read_messages` show) could split
   elsewhere: a `Content-Type` with a non-ASCII character, a comment, a value
   that is not exactly one token or one quoted string, a parameter given twice,
   or an RFC 2231 form of `boundary` or `protocol`; and a bare CR, which
@@ -166,16 +167,16 @@ code. A mail whose check still fails for now, was not checked yet, or is
   signature." Any other failure is its one line: a signature that failed shows
   none of its words.
 - **Attachments.** The signature part leaves the mail page's files,
-  the list's `files` count and paperclip, and `read_email`'s `attachments`,
+  the list's `files` count and paperclip, and `read_messages`'s `attachments`,
   matched by `signature_sha256` and the PKCS #7 type, for results that read the
   mail as a `multipart/signed` (all but `bad_structure`, `not_signed` and
   `check_failed`: a malformed mail keeps every part) (ADR 0024 decision 6). The
   part can still be fetched by its index, and the original keeps it.
   `attachment_count`, the routing input `hasAttachments` and `has:attachment`
   still count it.
-- **MCP.** `read_email` (`full` and `metadata`, and the tools that read mail as
-  it does) carries `smime`: `result`, `covers` (`"body"`), `signer`
-  (`organization`, `country`, `common_name`, `emails`, `validation`, `issuer`,
-  `root`, `not_before`, `not_after`; null unless the path passed), `signed_at`,
-  `revocation`, `revocation_checked_at`, `key_compromise_later`, `checked_at`
-  and `after_receipt`; null for a mail with nothing to show.
+- **MCP.** `read_messages` (`full` and `metadata`) carries `smime`: `result`,
+  `covers` (`"body"`), `signer` (`organization`, `country`, `common_name`,
+  `emails`, `validation`, `issuer`, `root`, `not_before`, `not_after`; null
+  unless the path passed), `signed_at`, `revocation`, `revocation_checked_at`,
+  `key_compromise_later`, `checked_at` and `after_receipt`; null for a mail with
+  nothing to show.

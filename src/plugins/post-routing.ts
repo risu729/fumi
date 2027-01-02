@@ -434,7 +434,7 @@ async function ungiven(db: Session, config: DispatchConfiguration, now: number) 
     db
       .prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,e.metadata_json,e.attachment_count,
           CASE WHEN ? THEN s.receipt_snapshot END AS receipt_snapshot,
-          a.auth_domain,a.dmarc,a.has_code,a.has_sign_in_link,a.sign_in_link_host
+          a.auth_domain,a.dmarc,a.has_code,a.has_sign_in_link,a.sign_in_link_host,a.answers_sent_mail
         FROM archive_sources s
         JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
         LEFT JOIN routing_auth_domains a ON a.raw_key=s.raw_key AND a.raw_sha256=s.raw_sha256

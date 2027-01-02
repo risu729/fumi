@@ -135,7 +135,7 @@ window, and `failed_forwards_truncated` says when the list is shorter. `code`
 and `smtp_status` come from the retained receipt snapshot
 ([forward failure reasons](ingress.md#forward-failure-reasons)); failures
 recorded before reasons existed show `forward_failed` and `null`. Pass an `id`
-to `read_email` for the message itself.
+to `read_messages` for the message itself.
 
 `recovery` is `recovered` when a later ingress row in the window was forwarded
 (a v5 row never is, so new failures are rarely marked recovered), its current

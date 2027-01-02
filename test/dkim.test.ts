@@ -66,8 +66,19 @@ describe("headerSignals (ADR 0021 decision 1)", () => {
       dmarc: "fail",
       spamScore: 1,
     });
-    // A field that ends Cloudflare's run may carry a sender's folded text: no DMARC result.
-    expect(signals(mail({ score: false })).dmarc).toBe("");
+    // A field that ends Cloudflare's run may carry a sender's folded text: its result is
+    // read only when it authenticates the From domain.
+    expect(signals(mail({ score: false }))).toMatchObject({
+      domain: "example.com",
+      signed: false,
+      dmarc: "pass",
+    });
+    for (const results of [
+      "dkim=none; dmarc=fail header.from=example.com",
+      "dkim=pass header.d=example.com; dmarc=none header.from=example.com",
+      "dkim=none; dmarc=pass header.from=example.com",
+    ])
+      expect(signals(mail({ score: false, results }))).toMatchObject({ domain: null, dmarc: "" });
   });
 
   it("reads no DMARC result from a doubled one, and no score from a doubled or odd field", () => {

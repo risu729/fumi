@@ -17,7 +17,7 @@ The original MIME and versioned derivatives remain authoritative. Body citations
 download the decoded UTF-8 plain text through `/api/mail/<id>/text`, or the HTML
 through `/api/mail/<id>/html` ([HTML bodies](#html-bodies)); attachment
 citations download the exact decoded bytes. Each digest hashes the download
-bytes. Use `read_email` to inspect the message metadata and any omitted
+bytes. Use `read_messages` to inspect the message metadata and any omitted
 representations.
 
 Search, indexing and repair use only a current extraction, the definition in
@@ -48,7 +48,7 @@ token: received mail, imported mail,
 message, or a new direction, gets entries here, not an index of its own: sent
 mail had one until 2027-01-02, and with it a second order, second counts and a
 second schedule ([#802](https://github.com/risu729/fumi/issues/802)). `filters`
-accept `in:sent` and `in:inbox` as in `search_emails`.
+accept `in:sent` and `in:inbox` as in `search_messages`.
 
 ## HTML bodies
 
@@ -71,7 +71,7 @@ before.
 ## Order
 
 Results come newest message first, whatever its kind, and the last chunk of
-a message before its first. That is the order of `search_emails`.
+a message before its first. That is the order of `search_messages`.
 
 The index returns matches by descending chunk ID and stops at a full page, so
 the ID holds the time: the second of `received_at`, or for a send of its
@@ -93,10 +93,10 @@ The wider IDs make the full-text index larger: 1.6 times with synthetic text
 
 The archive index also holds the text of every SMS from the owner's phone
 ([SMS](sms.md), [#788](https://github.com/risu729/fumi/issues/788)). A match has
-the `sms_` ID that `read_sms` takes. An SMS has no authenticated download, so
-its citation names the part, the chunk, the representation `original_text` and
-`raw_sha256`, the SHA-256 of the stored webhook body that `read_sms` returns
-too.
+the `sms_` ID that `read_messages` takes. An SMS has no authenticated download,
+so its citation names the part, the chunk, the representation `original_text`
+and `raw_sha256`, the SHA-256 of the stored webhook body that `read_messages`
+returns too.
 
 - An SMS has no MIME extraction. Triggers on `sms_messages` (migration `0090`)
   write its chunks and its `mail_search_documents` row, with the manifest key
@@ -105,16 +105,19 @@ too.
   has no `sms_messages` row, never gets an entry. The chunks follow the limits
   below, in characters, up to the first NUL character if the text has one.
 - `after:`, `before:`, `is:`, `outcome:` and `-outcome:` match SMS as they match
-  live mail. `from:`, `to:`, `subject:`, `rfc822msgid:`, `has:attachment` and
-  `in:` match none; `-is:spam` keeps every SMS that is not spam.
+  live mail. `from:` is the sender, `to:` the owner's line and the recipient
+  that the phone reported. `channel:sms` leaves mail out and `channel:mail` SMS.
+  `subject:`, `rfc822msgid:`, `has:` and `in:` match none; `-is:spam` keeps
+  every SMS that is not spam.
 - The coverage counts below count mail only: every stored SMS is indexed.
   `coverage.sms_searched` says whether the search covered SMS.
 - The word search of the web client leaves SMS out, as it leaves out sent mail.
-- `search_sms` does not use this index. Its `text` is case-sensitive and can be
-  one character, and the trigram index is neither; and the index holds the text
-  of all mail, so a common phrase costs far more there. On 2027-01-02 in
-  production, `https` read 85,902 rows in 2.9 s through the index and 50 rows in
-  0.2 ms from `sms_messages`, which held 50 SMS.
+- This is the only search over the text of SMS, in any letter case and from 3
+  characters on. Until 2027-01-02 `search_sms` also had a `text` filter that
+  read `sms_messages` itself ([the tools](agent-mail.md#which-tools-there-are)).
+  A phrase that is common in mail costs more here, also with `channel:sms`: on
+  that day in production, `https` read 85,902 rows in 2.9 s through the index
+  and 50 rows in 0.2 ms from `sms_messages`, which held 50 SMS.
 
 ## Coverage and resource bounds
 
@@ -218,9 +221,9 @@ must drop the view and its triggers first, and create them again.
 
 `test/search-coverage.test.ts` compares the counts with a full count after every
 pair of changes, and checks that the rows a search reads stay the same when the
-archive doubles. It covers `search_mail_content` and `search_emails`, each alone
-and with filters that match. Migration `0093` added the sends that are searched
-to the view, with triggers on `outbound_operations`.
+archive doubles. It covers `search_mail_content` and `search_messages`, each
+alone and with filters that match. Migration `0093` added the sends that are
+searched to the view, with triggers on `outbound_operations`.
 
 ## Consistency and recovery
 

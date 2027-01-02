@@ -19,7 +19,7 @@ import {
   SENT_STATES_SQL,
   SENT_TIME_SQL,
 } from "../shared/mail-record.ts";
-import { messageIds, replyLinkIds } from "./mail-reply-links.ts";
+import { messageIds, replyLinkIds } from "../shared/message-ids.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 
 export const CONVERSATION_LIMITS = {
@@ -54,7 +54,7 @@ interface Found {
   sends: Map<string, { at: string }>;
 }
 
-/** The IDs a mail names, as stored; parsed as its links are (src/mail/mail-reply-links.ts). */
+/** The IDs a mail names, as stored; parsed as its links are (src/shared/message-ids.ts). */
 const NAMED_SQL = `CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.inReplyTo') END AS in_reply_to,
   CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.references') END AS refs`;
 
