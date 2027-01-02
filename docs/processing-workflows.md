@@ -166,7 +166,11 @@ from 2026-12-24 15:43 UTC, when both were live, to 2026-12-26 13:00 UTC.
 starts anything, creates one `MailEnrichment` instance and does not wait for it.
 It follows routing, whose decision the images and links need, and the lexical
 index, which a converted attachment writes again. The code is
-[`mail-enrichment.ts`](../src/processing/mail-enrichment.ts). Its stages run one
+[`mail-enrichment.ts`](../src/processing/mail-enrichment.ts), which the
+Workflow's class in
+[`enrichment-workflow.ts`](../src/processing/enrichment-workflow.ts) loads when
+an instance runs
+([cold starts](architecture.md#what-a-cold-start-evaluates)). Its stages run one
 after another, and each catches its own failure:
 
 | Stage | Steps | When it did not run |

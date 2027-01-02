@@ -26,8 +26,9 @@ loads ([`test/module-layout.test.ts`](../test/module-layout.test.ts)):
 - [`archive-original.ts`](../src/importers/archive-original.ts): the raw object
   and its receipt with conditional writes, so nothing stored is replaced, then
   the catalog row in one fenced commit.
-- [`imports.ts`](../src/importers/imports.ts): the two Workflow classes and the
-  cron's check.
+- [`imports.ts`](../src/importers/imports.ts): the two Workflow classes, which
+  load their importer when an instance runs.
+- [`resume-imports.ts`](../src/importers/resume-imports.ts): the cron's check.
 
 | | Google Takeout | Outlook PST |
 | --- | --- | --- |

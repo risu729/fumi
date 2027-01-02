@@ -16,7 +16,7 @@ import {
   importStepError,
   resumeImport,
 } from "../src/importers/import-workflow.ts";
-import { resumeImports } from "../src/importers/imports.ts";
+import { resumeImports } from "../src/importers/resume-imports.ts";
 import { parseGmailProvenance } from "../src/catalog/gmail-provenance.ts";
 import { reconcileArchive } from "../src/catalog/reconcile.ts";
 import { ImportError } from "../src/importers/archive-original.ts";

@@ -4,7 +4,7 @@ import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { enrichmentInstanceId, startEnrichment } from "../src/processing/enrichment-start.ts";
 import type { EnrichmentParams } from "../src/processing/enrichment-start.ts";
-import { MailEnrichment } from "../src/processing/mail-enrichment.ts";
+import { MailEnrichment } from "../src/processing/enrichment-workflow.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import { repairMailSmime } from "../src/security/smime-check.ts";
