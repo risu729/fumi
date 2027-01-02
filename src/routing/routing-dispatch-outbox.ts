@@ -232,7 +232,7 @@ export async function ingressOwnerCandidates(
   rawKey: string,
 ): Promise<ShadowCandidate[]> {
   const rows = await db
-    .prepare(`SELECT payload_json FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+    .prepare(`SELECT payload_json FROM routing_dispatch_outbox WHERE raw_key=?
     AND manifest_key=? AND attempts>0 AND state IN ('retry','revoked') ORDER BY created_at,operation_id`)
     .bind(rawKey, INGRESS_MANIFEST)
     .all<{ payload_json: string }>();
@@ -268,7 +268,7 @@ export function ownerLaneUncertainTimedOut(
 ) {
   return db
     .prepare(`SELECT operation_id,raw_key,lane,target_id,state,attempts,failure_code FROM routing_dispatch_outbox
-    WHERE raw_key=? AND lane!='action'
+    WHERE raw_key=?
     AND ((state='uncertain' AND failure_code='reconciliation_exhausted')
       OR (attempts>0 AND state IN ('sending','uncertain','revoked') AND ?>=MAX(created_at,?)+?))
     LIMIT 1`)
@@ -320,7 +320,7 @@ export async function dueRetry(
 ): Promise<number | null> {
   const row = await db
     .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
-    AND lane!='action' AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
+    AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
     .bind(rawKey, MAX_ATTEMPTS, operationId ?? null, operationId ?? null)
     .first<{ due: number | null }>();
   return row?.due ?? null;

@@ -87,10 +87,10 @@ function wanted(config: DispatchConfiguration, metadata: RoutingMetadata) {
   return { candidates, plugins };
 }
 
-/** Whether dispatch runs exactly this rule set now; takes its ID and configuration hash. */
+/** Whether dispatch runs exactly this rule set now; takes its ID twice. */
 const ACTIVE_SQL = `(SELECT max(id) FROM routing_rule_sets)=?
   AND EXISTS(SELECT 1 FROM routing_dispatch_control c WHERE c.id=1 AND c.accepting=1
-    AND c.paused=0 AND c.configuration_sha256=?)`;
+    AND c.paused=0 AND c.revision=?)`;
 
 /** When the plugin was adopted: the time of the oldest rule set since which every one
  * has been enabled with the plugin enabled in it as an observer. Mail received before is
@@ -123,7 +123,7 @@ export async function givePostRouting(
   if (!plugins.length) return { status: "none" };
 
   const [active, lanes, jobs, ...adopted] = await db.batch<Record<string, unknown>>([
-    db.prepare(`SELECT ${ACTIVE_SQL} AS active`).bind(config.stored.id, config.configurationSha256),
+    db.prepare(`SELECT ${ACTIVE_SQL} AS active`).bind(config.stored.id, config.stored.id),
     ...ownerStandingStatements(db, rawKey),
     ...plugins.map((plugin) => db.prepare(ADOPTED_SINCE_SQL).bind(plugin.id)),
   ]);
@@ -220,7 +220,7 @@ async function send(
         WHERE s.raw_key=plugin_deliveries.raw_key AND ${LIVE_SOURCE_SQL}
         AND s.raw_sha256=plugin_deliveries.raw_sha256)
       AND NOT ${ownerLaneSql("plugin_deliveries.raw_key", `(${TAKEN_SQL} OR o.state IN ('sending','uncertain'))`)}`,
-    binds: [config.stored.id, config.configurationSha256],
+    binds: [config.stored.id, config.stored.id],
   });
   if (!claimed) return false;
   const answer = await plugin.deliver({ env, runtime, config, delivery });
@@ -298,7 +298,7 @@ export async function repairPluginDeliveries(
   );
   const active = await db
     .prepare(`SELECT ${ACTIVE_SQL} AS active`)
-    .bind(config.stored.id, config.configurationSha256)
+    .bind(config.stored.id, config.stored.id)
     .first("active");
   if (active !== 1) {
     await requestFullScan(db, "mail_observers");

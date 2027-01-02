@@ -1,4 +1,4 @@
-import type { WebhookAdapter } from "./plugin-offer.ts";
+import { LEGACY_DESTINATION } from "./builtin-plugins.ts";
 import type { RuleOutcome } from "./routing.ts";
 
 /**
@@ -34,10 +34,6 @@ export interface StoredOwner {
   enabled: boolean;
   manifestJson: string;
 }
-export interface StoredDestination {
-  id: string;
-  adapter: WebhookAdapter;
-}
 export type RuleSetOperation =
   | "import"
   | "propose"
@@ -57,7 +53,6 @@ export interface StoredRuleSet {
   generation: number;
   fallback: RuleOutcome;
   notifyReceivedAfter: string | null;
-  destination: StoredDestination | null;
   rules: StoredRule[];
   owners: StoredOwner[];
 }
@@ -73,11 +68,6 @@ interface RuleSetRow {
   generation: number;
   fallback: RuleOutcome;
   notify_received_after: string | null;
-  destination_id: string | null;
-  destination_kind: string | null;
-  destination_url: string | null;
-  destination_auth_ref: string | null;
-  destination_timeout_ms: number | null;
 }
 interface RuleRow {
   rule_id: string;
@@ -105,17 +95,6 @@ interface OwnerRow {
   manifest_json: string;
 }
 
-function adapterFromRow(row: RuleSetRow): WebhookAdapter {
-  // A kind fumi does not know is refused, never read as another kind.
-  if (row.destination_kind !== "webhook") throw new Error("Invalid destination kind");
-  return {
-    kind: "webhook",
-    url: row.destination_url ?? "",
-    authRef: row.destination_auth_ref ?? "",
-    timeoutMs: row.destination_timeout_ms ?? 0,
-  };
-}
-
 /** The rule set with this id, or the newest one; null when none is stored. A storage
  * error is thrown to the caller. The three reads are one batch, so they see one state. */
 export async function readRuleSet(
@@ -129,8 +108,7 @@ export async function readRuleSet(
     db
       .prepare(
         `SELECT id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,
-        fallback,notify_received_after,destination_id,destination_kind,destination_url,
-        destination_auth_ref,destination_timeout_ms
+        fallback,notify_received_after
         FROM routing_rule_sets WHERE id=${which}`,
       )
       .bind(...bind),
@@ -156,8 +134,6 @@ export async function readRuleSet(
     generation: row.generation,
     fallback: row.fallback,
     notifyReceivedAfter: row.notify_received_after,
-    destination:
-      row.destination_id === null ? null : { id: row.destination_id, adapter: adapterFromRow(row) },
     rules: ((rules?.results ?? []) as RuleRow[]).map((rule) => ({
       id: rule.rule_id,
       priority: rule.priority,
@@ -229,8 +205,9 @@ export function ruleSetStatements(
   set: StoredRuleSet,
   after: number | null,
 ): D1PreparedStatement[] {
-  const destination = set.destination;
-  const adapter = destination?.adapter;
+  // Only a Worker from before the receiver was part of the code reads these columns, which
+  // go with https://github.com/risu729/fumi/issues/902.
+  const receiver = set.notifyReceivedAfter === null ? null : LEGACY_DESTINATION.adapter;
   return [
     database
       .prepare(`INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,
@@ -249,11 +226,11 @@ export function ruleSetStatements(
         set.generation,
         set.fallback,
         set.notifyReceivedAfter,
-        destination?.id ?? null,
-        adapter?.kind ?? null,
-        adapter?.url ?? null,
-        adapter?.authRef ?? null,
-        adapter?.timeoutMs ?? null,
+        receiver && LEGACY_DESTINATION.id,
+        receiver && receiver.kind,
+        receiver && receiver.url,
+        receiver && receiver.authRef,
+        receiver && receiver.timeoutMs,
       ),
     ...set.rules.map((rule) =>
       database

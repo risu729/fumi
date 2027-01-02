@@ -87,7 +87,6 @@ async function configure() {
       }),
       manifests: [{ json }],
     },
-    destination: null,
   });
 }
 

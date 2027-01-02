@@ -302,8 +302,8 @@ agents
   endpoints on the production Worker; run prompt and model evaluations offline
   against historical fixtures instead
   ([#795](https://github.com/risu729/fumi/issues/795)).
-- Owners and observers use Service Binding RPC only, and notification
-  destinations use Standard Webhooks (`kind: "webhook"`); connect external
+- External owners and observers use Service Binding RPC only, and notifications
+  go to tayori as a Standard Webhook; connect external
   non-Cloudflare hosts via Standard Webhooks or a thin Bridge Worker rather than
   adding custom HTTP offer adapters to fumi
   ([#799](https://github.com/risu729/fumi/issues/799)).

@@ -226,7 +226,6 @@ describe("authenticated routing controls", () => {
         }),
         manifests: [],
       },
-      destination: null,
     });
     try {
       expect(await (await handleRoutingAdmin(request("activate"), env, operator)).json()).toEqual({

@@ -7,7 +7,8 @@ import {
   routingLabelSchema,
   type ShadowRouter,
 } from "./routing.ts";
-import { dispatchDigest, webhookAdapterSchema } from "./plugin-offer.ts";
+import { LEGACY_DESTINATION } from "./builtin-plugins.ts";
+import { dispatchDigest } from "./plugin-offer.ts";
 import { newestRuleSet, readRuleSet, type StoredRuleSet } from "./routing-config-store.ts";
 
 export const offerFieldSchema = v.picklist([
@@ -22,7 +23,6 @@ export const offerFieldSchema = v.picklist([
   "authenticatedDomain",
 ]);
 export type OfferField = v.InferOutput<typeof offerFieldSchema>;
-const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 /** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
 export const instant = v.pipe(
@@ -43,10 +43,7 @@ const ruleSetSchema = v.object({
     v.array(v.object({ manifestJson: v.pipe(v.string(), v.maxLength(8192)) })),
     v.maxLength(16),
   ),
-  /** Where notifications go: a signed webhook, which carries identifiers and the
-   * classification only. Its receiver reads mail through fumi's MCP tools (ADR 0003). */
-  destination: v.nullable(v.strictObject({ id, adapter: webhookAdapterSchema })),
-  /** Mail received before this instant is never notified. */
+  /** Mail received before this instant is never notified; null: nothing is. */
   notifyReceivedAfter: v.nullable(instant),
 });
 /** The RPC deadline of an owner (ADR 0015). */
@@ -168,27 +165,15 @@ function routerConfiguration(set: StoredRuleSet) {
 }
 
 /**
- * The text whose SHA-256 names a rule set in `routing_dispatch_control`, and that of its
- * destination. Changing one byte of it for the set in force would stop dispatch as `stale`
- * until the next rule change, so it keeps the shape and key order of the private R2 object
- * that held the configuration until ADR 0020: the rules as a JSON string inside the JSON,
- * and the list of fields granted to a destination, always empty for a webhook.
+ * The text whose SHA-256 `routing_dispatch_control` keeps of a rule set. This Worker goes by
+ * the ID of the set; one from before the receiver of notifications was part of the code
+ * stops as `stale` when the digest differs, so the text stays as it was, receiver included,
+ * until https://github.com/risu729/fumi/issues/902 removes both.
  */
 export function digestInput(set: StoredRuleSet) {
-  const destination = set.destination && {
-    id: set.destination.id,
-    adapter: {
-      kind: set.destination.adapter.kind,
-      url: set.destination.adapter.url,
-      authRef: set.destination.adapter.authRef,
-      timeoutMs: set.destination.adapter.timeoutMs,
-    },
-    offerFields: [],
-  };
   const configJson = JSON.stringify(routerConfiguration(set));
   return {
     configJson,
-    destination: JSON.stringify(destination),
     configuration: JSON.stringify({
       schemaVersion: 1,
       revision: set.id,
@@ -198,7 +183,7 @@ export function digestInput(set: StoredRuleSet) {
         configJson,
         manifests: set.owners.map((owner) => ({ json: owner.manifestJson })),
       },
-      destination,
+      destination: set.notifyReceivedAfter === null ? null : LEGACY_DESTINATION,
       ...(set.notifyReceivedAfter !== null ? { notifyReceivedAfter: set.notifyReceivedAfter } : {}),
     }),
   };
@@ -223,9 +208,6 @@ export async function compileRuleSet(stored: StoredRuleSet): Promise<DispatchCon
   )
     throw new RuleSetTooLargeError();
   v.assert(ruleSetSchema, stored);
-  // Without a cutoff, configuring a destination would notify every held backlog source.
-  if (stored.destination && stored.notifyReceivedAfter === null)
-    throw new Error("Invalid dispatch configuration");
   const router = await compileShadowRouter(
     routerConfiguration(stored),
     stored.owners.map((owner) => ({ json: owner.manifestJson })),
@@ -256,7 +238,6 @@ export async function compileRuleSet(stored: StoredRuleSet): Promise<DispatchCon
     owners: adopted("exclusive"),
     observers: adopted("observer"),
     configurationSha256: await dispatchDigest(input.configuration),
-    destinationSha256: await dispatchDigest(input.destination),
   });
 }
 export interface DispatchOwner {
@@ -275,5 +256,4 @@ export interface DispatchConfiguration {
   /** The enabled observers, which routing never consults (src/plugins/post-routing.ts). */
   readonly observers: readonly DispatchOwner[];
   readonly configurationSha256: string;
-  readonly destinationSha256: string;
 }

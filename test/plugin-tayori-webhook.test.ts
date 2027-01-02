@@ -25,7 +25,7 @@ const run: RoutingDispatchRuntime = {
   now: () => clock,
   notification: tayoriNotifications,
   transport: {
-    auth: { synthetic: `whsec_${btoa("s".repeat(32))}` },
+    auth: { "tayori-fumi": `whsec_${btoa("s".repeat(32))}` },
     rpcServices: {},
     fetch: async (input, init) => {
       const request = new Request(input, init);
@@ -62,17 +62,9 @@ async function refused() {
   return sms!.rawKey;
 }
 
-const destination = {
-  id: "synthetic-receiver",
-  adapter: {
-    kind: "webhook" as const,
-    url: "https://receiver.example.com/in",
-    authRef: "synthetic",
-    timeoutMs: 1000,
-  },
-};
-/** Puts a rule set in force that notifies every SMS. */
-async function configure(revision: number, to: typeof destination | null) {
+const CUTOFF = "2027-01-01T00:00:00.000Z";
+/** Puts a rule set in force that notifies every SMS received since `cutoff`. */
+async function configure(revision: number, cutoff?: string) {
   await storeRuleSet({
     revision,
     generation: revision,
@@ -86,10 +78,9 @@ async function configure(revision: number, to: typeof destination | null) {
       }),
       manifests: [],
     },
-    destination: to,
-    notifyReceivedAfter: "2027-01-01T00:00:00.000Z",
+    notifyReceivedAfter: cutoff,
   });
-  await activateRoutingDispatch(env, run);
+  await activateRoutingDispatch(env);
 }
 
 beforeAll(async () => {
@@ -106,7 +97,7 @@ beforeEach(async () => {
   await clearMail(env.MAIL_CATALOG);
   await clearRoutingConfiguration();
   await env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control").run();
-  await configure(1, destination);
+  await configure(1, CUTOFF);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -147,14 +138,14 @@ it("gives up a notification whose Worker stopped in its last try", async () => {
   expect(await body()).toEqual({ payload_json: null });
 });
 
-it("keeps a notification while there is no destination", async () => {
+it("keeps a notification while notifications are off", async () => {
   await refused();
-  await configure(2, null);
+  await configure(2);
   clock += 24 * 60 * MINUTE;
   await repair();
   expect(sent).toHaveLength(1);
   expect(await delivery()).toMatchObject({ state: "pending", attempts: 1 });
-  await configure(3, destination);
+  await configure(3, CUTOFF);
   status = 202;
   clock += MINUTE;
   await repair();
@@ -198,7 +189,7 @@ it("keeps a notification while dispatch is paused, however long, and then sends 
   }
   expect(sent).toHaveLength(1);
   expect(await delivery()).toMatchObject({ state: "pending", attempts: 1 });
-  await activateRoutingDispatch(env, run);
+  await activateRoutingDispatch(env);
   clock += 5 * MINUTE;
   await repair();
   expect(sent).toHaveLength(2);
