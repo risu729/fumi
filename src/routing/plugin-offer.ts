@@ -23,10 +23,10 @@ export type OfferResult =
   | "rejected"
   | "uncertain"
   | "not_found";
-const receiptSchema = v.strictObject({
+/** An owner's answer; its other keys are ignored. */
+const receiptSchema = v.object({
   schemaVersion: v.literal(1),
   operationId: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-  requestSha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
   result: v.picklist([
     "handled",
     "not_applicable",
@@ -64,7 +64,6 @@ export interface PluginOfferRequest {
   source: { eventId: string; rawSha256: string; receivedAt: string | null };
   pluginId?: string;
   manifestVersion?: string;
-  manifestSha256?: string;
   classification?: {
     /** The wire word for the outcome `notify` (ADR 0017), kept so that a payload built
      * earlier keeps its bytes and receivers need no change. */
@@ -79,41 +78,9 @@ export interface RoutingOfferService {
   /** A new OpenID Connect token that names the fumi Worker to this receiver, the second
    * argument of the one call it is asked for. Never log or store it. */
   token?(): Promise<string>;
-  offer(
-    request: PluginOfferRequest & {
-      requestSha256: string;
-      attempt: { generation: number; expiresAt: number };
-    },
-    token?: string,
-  ): Promise<unknown>;
-  receipt(
-    request: {
-      schemaVersion: 1;
-      operationId: string;
-      requestSha256: string;
-    },
-    token?: string,
-  ): Promise<unknown>;
+  offer(request: PluginOfferRequest, token?: string): Promise<unknown>;
+  receipt(request: { schemaVersion: 1; operationId: string }, token?: string): Promise<unknown>;
 }
-/** Canonical protocol JSON: sorted object keys, preserved arrays, JSON primitive
- * encoding. Protocol values contain no floating-point numbers or undefined. */
-export function canonicalOfferJson(value: unknown): string {
-  function canonical(input: unknown, depth: number): unknown {
-    if (depth > 16) throw new Error("Invalid protocol value");
-    if (input === null || typeof input === "string" || typeof input === "boolean" || input === 1)
-      return input;
-    if (Array.isArray(input) && input.length <= 32)
-      return input.map((item) => canonical(item, depth + 1));
-    if (input && typeof input === "object") {
-      const entries = Object.entries(input).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      if (entries.length > 32) throw new Error("Invalid protocol value");
-      return Object.fromEntries(entries.map(([key, item]) => [key, canonical(item, depth + 1)]));
-    }
-    throw new Error("Invalid protocol value");
-  }
-  return JSON.stringify(canonical(value, 0));
-}
-
 /** Exact-size/byte bounded reads; the caller supplies the shared operation deadline. */
 /** {@link readDispatchBytes} read the whole body, but it is not UTF-8: reading it again
  * gives the same bytes. */
@@ -209,23 +176,17 @@ function tokenFailure(error: unknown) {
   return message.startsWith("Internal error") ? "internal_error" : "unknown";
 }
 
-/** The endpoint must atomically deduplicate operationId + requestSha256. */
+/** Offers a body to an owner, which must atomically deduplicate its `operationId`, or asks for
+ * the operation's stored result. */
 export async function exchangeOffer(
   adapter: PluginAdapter,
   transport: OfferTransport,
   operationId: string,
-  requestSha256: string,
-  /** As it was frozen in the outbox or the observer's copy (`payload_json`). */
-  payloadJson: string,
-  statusOnly: boolean,
-  attempt: { generation: number; expiresAt: number } = { generation: 1, expiresAt: 0 },
+  /** As it was frozen in the outbox or the observer's copy (`payload_json`); null asks for the
+   * result alone. */
+  payloadJson: string | null,
 ): Promise<OfferReceipt> {
-  const uncertain: OfferReceipt = {
-    schemaVersion: 1,
-    operationId,
-    requestSha256,
-    result: "uncertain",
-  };
+  const uncertain: OfferReceipt = { schemaVersion: 1, operationId, result: "uncertain" };
   const rpc = mappedEntry(transport.rpcServices, adapter.serviceRef);
   if (!rpc) return uncertain;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -247,21 +208,17 @@ export async function exchangeOffer(
           cause: tokenFailure(error),
         }),
       );
-      return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
+      return payloadJson === null ? uncertain : { ...uncertain, result: "retryable_error" };
     }
     const value = await Promise.race([
-      statusOnly
-        ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
-        : rpc.offer(
-            { ...(JSON.parse(payloadJson) as PluginOfferRequest), requestSha256, attempt },
-            token,
-          ),
+      payloadJson === null
+        ? rpc.receipt({ schemaVersion: 1, operationId }, token)
+        : rpc.offer(JSON.parse(payloadJson) as PluginOfferRequest, token),
       deadline,
     ]);
     const receipt = v.parse(receiptSchema, value);
     return receipt.operationId === operationId &&
-      receipt.requestSha256 === requestSha256 &&
-      (statusOnly || receipt.result !== "not_found")
+      (payloadJson === null || receipt.result !== "not_found")
       ? receipt
       : uncertain;
   } catch {

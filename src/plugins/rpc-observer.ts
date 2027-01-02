@@ -3,9 +3,9 @@
  * a plugin whose pinned manifest has `mode: "observer"`. It gets the same offer as an
  * exclusive owner, over the same kind of binding, but its answer decides nothing.
  */
-import { canonicalOfferJson, dispatchDigest, exchangeOffer } from "../routing/plugin-offer.ts";
+import { dispatchDigest, exchangeOffer } from "../routing/plugin-offer.ts";
 import { routingSignals } from "../routing/routing-auth.ts";
-import type { DispatchConfiguration, DispatchOwner } from "../routing/routing-dispatch-config.ts";
+import type { DispatchOwner } from "../routing/routing-dispatch-config.ts";
 import { GrantUnavailableError, projectedInput } from "../routing/routing-dispatch-input.ts";
 import { transportFor } from "../routing/routing-dispatch-transport.ts";
 import type { RoutingDispatchSource } from "../routing/routing-dispatch-source.ts";
@@ -23,7 +23,6 @@ const PAYLOAD_BYTES = 32 * 1024;
 export interface RpcContext {
   env: RoutingDispatchEnvironment;
   runtime: Pick<RoutingDispatchRuntime, "transport">;
-  config: DispatchConfiguration;
   delivery: PluginDelivery;
 }
 export interface RpcObserver extends RoutingPlugin<RpcContext> {
@@ -40,18 +39,12 @@ export const rpcObserver = (observer: DispatchOwner): RpcObserver => ({
   retry: "long",
   observer,
   wants: ({ candidates }) => candidates.some(({ pluginId }) => pluginId === observer.pluginId),
-  async deliver({ env, runtime, config, delivery }) {
+  async deliver({ env, runtime, delivery }) {
     return exchangeOffer(
       observer.adapter,
       transportFor(env, runtime),
       delivery.operation_id,
-      delivery.request_sha256!,
       delivery.payload_json!,
-      false,
-      {
-        generation: config.stored.generation,
-        expiresAt: Date.now() + observer.adapter.timeoutMs,
-      },
     );
   },
 });
@@ -68,7 +61,7 @@ export async function observerPayload(
 ): Promise<string | null> {
   const input = await grantedInput(env, item, observer);
   if (!input) return null;
-  const payload = canonicalOfferJson({
+  const payload = JSON.stringify({
     schemaVersion: 1,
     kind: "owner",
     operationId,
@@ -79,7 +72,6 @@ export async function observerPayload(
     },
     pluginId: candidate.pluginId,
     manifestVersion: candidate.manifestVersion,
-    manifestSha256: candidate.manifestSha256,
     input,
   });
   return new TextEncoder().encode(payload).byteLength <= PAYLOAD_BYTES ? payload : null;

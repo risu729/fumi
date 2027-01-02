@@ -469,7 +469,6 @@ export interface PublishedManifest {
 export interface ShadowCandidate {
   pluginId: string;
   manifestVersion: string;
-  manifestSha256: string;
   mode: "exclusive" | "observer";
 }
 
@@ -588,7 +587,6 @@ function adopt(
       candidate: {
         pluginId: adoption.pluginId,
         manifestVersion: manifest.version,
-        manifestSha256: bundle.sha256,
         mode: manifest.mode,
       },
       channel: manifest.inputFields.includes("channel"),

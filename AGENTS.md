@@ -308,8 +308,9 @@ agents
   adding custom HTTP offer adapters to fumi
   ([#799](https://github.com/risu729/fumi/issues/799)).
 - Workers of the same account are trusted through their Service Binding. Keep
-  schema validation and the `operationId`, and do not delay an owner's new
-  manifest until it was read twice or compare its `version`
+  schema validation and the `operationId`. Do not add digests or an expiry to
+  offers and receipts, delay an owner's new manifest until it was read twice, or
+  compare its `version`
   ([ADR 0015](docs/adr/0015-name-owners-once-and-trust-their-manifests.md#amendment-2027-01-02-a-manifest-is-pinned-on-the-first-read),
   [#814](https://github.com/risu729/fumi/issues/814)).
 - A new notification, push or integration is a plugin: built in, in

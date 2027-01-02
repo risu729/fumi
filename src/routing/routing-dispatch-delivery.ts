@@ -1,6 +1,6 @@
 // One offer of a source to an owner: whether it may still be sent, the row that carries it, the
 // claim that lets one worker send it, and its answer.
-import { canonicalOfferJson, dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
+import { dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
 import { GrantUnavailableError, projectedInput } from "./routing-dispatch-input.ts";
 import {
   MAX_ATTEMPTS,
@@ -58,14 +58,14 @@ export function ownerOffer(
   candidate: ShadowCandidate,
   owner: DispatchConfiguration["owners"][number],
 ): RoutingOffer {
-  const { pluginId, manifestVersion, manifestSha256 } = candidate;
+  const { pluginId, manifestVersion } = candidate;
   return {
     item,
     lane: `owner:${pluginId}`,
     targetId: pluginId,
     adapter: owner.adapter,
     fields: owner.offerFields,
-    payloadExtra: { pluginId, manifestVersion, manifestSha256 },
+    payloadExtra: { pluginId, manifestVersion },
   };
 }
 
@@ -335,16 +335,16 @@ function credentialsReplaceable(row: Outbox, generation: number) {
 
 /** The statement that claims a row for this attempt, and when the attempt expires.
  *
- * The claim binds the exact bytes sent. A worker whose source lease
- * expired may still rebuild a never-attempted row: the bytes sent must be the
- * bytes whose hash D1 keeps for receipts and reconciliation, and the source and
- * grant identity a retry compares must be the ones checked before. A stored rule set is
- * never changed, so it is still current while no newer one exists (ADR 0020). */
+ * The claim binds the exact bytes sent. A worker whose source lease expired may
+ * still rebuild a never-attempted row: the bytes sent must be the bytes that D1
+ * keeps for the retries, and the source and grant identity a retry compares must
+ * be the ones checked before. A stored rule set is never changed, so it is still
+ * current while no newer one exists (ADR 0020). */
 function claimStatement(
   turn: RoutingTurn,
   offer: RoutingOffer,
   attempt: Attempt,
-  sent: Pick<Outbox, "request_sha256" | "grant_fields_json">,
+  sent: Pick<Outbox, "payload_json" | "grant_fields_json">,
 ) {
   const { config } = turn;
   const { item, adapter } = offer;
@@ -353,7 +353,7 @@ function claimStatement(
   const expiresAt = Date.now() + adapter.timeoutMs;
   const statement = turn.db
     .prepare(`UPDATE routing_dispatch_outbox SET state='sending',lease_token=?,lease_until=?,attempts=attempts+1,attempt_expires_at=?,
-    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
+    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND payload_json=?
     AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
     AND state IN ('ready','retry','revoked') AND attempts<?
     AND NOT (${SIGN_IN_ROW_SQL} AND created_at<=?) AND ${fence.sql}
@@ -369,7 +369,7 @@ function claimStatement(
       attempt.fingerprint,
       now,
       attempt.operationId,
-      sent.request_sha256,
+      sent.payload_json,
       item.rawSha256,
       item.extractionUpdatedAt,
       item.manifestKey,
@@ -406,7 +406,7 @@ async function buildRow(
   const input = known ?? (await offerInput(turn.env, offer));
   if (input === INPUT_UNAVAILABLE) return unavailable();
   if (!input) return { ended: "not_applicable" };
-  const body = canonicalOfferJson({
+  const body = JSON.stringify({
     schemaVersion: 1,
     kind: "owner",
     operationId,
@@ -421,7 +421,6 @@ async function buildRow(
   if (new TextEncoder().encode(body).byteLength > 32 * 1024)
     // The same source gives the same body on every pass, so an owner is never offered it.
     return item.basis !== "mime" && item.basis !== "sms" ? { ended: "held" } : unavailable();
-  const hash = await dispatchDigest(body);
   const grant = JSON.stringify(offer.fields);
   // The insert, the read of the row that won and its claim, in one round trip: a mail waits
   // for each.
@@ -429,7 +428,7 @@ async function buildRow(
     db
       .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
       extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?)`)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'',?,'ready',?,?)`)
       .bind(
         operationId,
         item.rawKey,
@@ -443,7 +442,6 @@ async function buildRow(
         JSON.stringify(offer.adapter),
         attempt.fingerprint,
         body,
-        hash,
         grant,
         now,
         now,
@@ -452,7 +450,7 @@ async function buildRow(
   ];
   const claim =
     turn.budget.remaining > 0
-      ? claimStatement(turn, offer, attempt, { request_sha256: hash, grant_fields_json: grant })
+      ? claimStatement(turn, offer, attempt, { payload_json: body, grant_fields_json: grant })
       : null;
   if (claim) statements.push(claim.statement);
   const [, inserted, sending] = await db.batch<Outbox>(statements);
@@ -460,7 +458,7 @@ async function buildRow(
   // A concurrent worker inserted a different payload first. Its decision was never
   // checked here, so hold; the next pass sends it if the decision is unchanged and
   // rebuilds it if it changed and the row is still unattempted.
-  if (row?.request_sha256 !== hash) return { ended: "held" };
+  if (row?.payload_json !== body) return { ended: "held" };
   return {
     row,
     claim: claim && sending ? { won: sending.meta.changes > 0, expiresAt: claim.expiresAt } : null,
@@ -471,21 +469,13 @@ async function buildRow(
  * or data lookup is started here. Interruption or missing acknowledgement leaves the durable
  * sending row uncertain. */
 async function sendToOwner(
-  { db, config }: RoutingTurn,
+  { db }: RoutingTurn,
   adapter: PluginAdapter,
   row: Outbox,
   { operationId, transport, token, now }: Attempt,
   expiresAt: number,
 ): Promise<LaneState> {
-  const receipt = await exchangeOffer(
-    adapter,
-    transport,
-    operationId,
-    row.request_sha256,
-    row.payload_json,
-    false,
-    { generation: config.stored.generation, expiresAt },
-  );
+  const receipt = await exchangeOffer(adapter, transport, operationId, row.payload_json);
   await saveReceipt(
     db,
     { ...row, attempts: row.attempts + 1, attempt_expires_at: expiresAt },

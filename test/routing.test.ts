@@ -788,7 +788,6 @@ describe("bounded shadow CEL routing in workerd", () => {
       {
         pluginId: manifest.pluginId,
         manifestVersion: "1.0.0",
-        manifestSha256: await hash(json),
         mode: "exclusive",
       },
     ]);

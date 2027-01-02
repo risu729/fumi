@@ -142,7 +142,7 @@ delivery.
 ## Shadow output and claim semantics
 
 `router.evaluate(metadata, provenance)` returns `configurationSha256`, evaluator
-version, ordered matching candidates with manifest version/digest, and the first
+version, ordered matching candidates with manifest version, and the first
 ordinary rule outcome or default fallback. The configuration hash covers the
 evaluator version and validated administrator snapshot, including owner digests.
 Config whitespace is immaterial; owner manifest whitespace changes its exact

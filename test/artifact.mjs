@@ -61,8 +61,8 @@ function syntheticOwnerWorker(name, entrypoint) {
             return {json,sha256};
           }
           async offer(request) {
-            if(request.kind!=="owner"||request.input.envelope.receivedAt!==request.source.receivedAt||request.attempt.expiresAt<=Date.now())throw new Error("Invalid synthetic offer");
-            return {schemaVersion:1,operationId:request.operationId,requestSha256:request.requestSha256,result:"not_applicable"};
+            if(request.kind!=="owner"||request.input.envelope.receivedAt!==request.source.receivedAt)throw new Error("Invalid synthetic offer");
+            return {schemaVersion:1,operationId:request.operationId,result:"not_applicable"};
           }
           async receipt(request) { return {...request,result:"not_found"}; }
         }
@@ -216,7 +216,6 @@ try {
     const identity = {
       schemaVersion: 1,
       operationId: "a".repeat(64),
-      requestSha256: "b".repeat(64),
     };
     const receivedAt = "2026-01-01T00:00:00.000Z";
     const ownerRequest = {
@@ -224,8 +223,6 @@ try {
       kind: "owner",
       pluginId: "synthetic-owner",
       manifestVersion: "1.0.0",
-      manifestSha256: "c".repeat(64),
-      attempt: { generation: 1, expiresAt: Date.now() + 5000 },
       source: { eventId: "d".repeat(64), rawSha256: "e".repeat(64), receivedAt },
       input: {
         subject: "Synthetic",
@@ -237,7 +234,6 @@ try {
     const receiptValue = async (value) => ({
       schemaVersion: await value.schemaVersion,
       operationId: await value.operationId,
-      requestSha256: await value.requestSha256,
       result: await value.result,
     });
     assert.deepEqual(await receiptValue(await owner.offer(ownerRequest)), {
