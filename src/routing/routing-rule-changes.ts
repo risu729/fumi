@@ -66,6 +66,6 @@ export async function checkRule(rule: RoutingRule) {
   // Only an ignore rule marks spam (ADR 0021 decision 2).
   if (rule.spam === true && rule.outcome !== "ignore")
     throw new RuleChangeError("rule_category_not_allowed", "rule.spam");
-  if (!(await isValidRoutingRuleMatch(rule.match, rule.outcome === undefined)))
+  if (!(await isValidRoutingRuleMatch(rule.match)))
     throw new RuleChangeError("rule_match_invalid", "rule.match");
 }

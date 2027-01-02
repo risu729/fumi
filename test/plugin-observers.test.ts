@@ -32,6 +32,7 @@ type Plugin = {
   mode: "exclusive" | "observer";
   enabled?: boolean;
   match?: string;
+  inputFields?: string[];
   offerInputFields?: string[];
 };
 
@@ -70,14 +71,14 @@ async function adopt(plugins: Plugin[], revision = 1, active = true) {
         rules: [],
         fallback: "leave",
       }),
-      manifests: plugins.map(({ pluginId, mode, match, offerInputFields }) => ({
+      manifests: plugins.map(({ pluginId, mode, match, inputFields, offerInputFields }) => ({
         json: JSON.stringify({
           schemaVersion: 1,
           pluginId,
           version: "1.0.0",
           protocol: "fumi-offer-v1",
           mode,
-          inputFields: ["subject", "from"],
+          inputFields: inputFields ?? ["subject", "from"],
           offerInputFields,
           capabilities: ["offer"],
           match,
@@ -893,6 +894,30 @@ describe("turning an observer off", () => {
 });
 
 describe("the scheduled look for mail without a copy", () => {
+  it("finds mail by what fumi read in it, and reads what it never did", async () => {
+    await adopt([
+      {
+        ...OBSERVER,
+        inputFields: ["hasCode", "authDomain", "recipient"],
+        match: 'hasCode && authDomain == "example.com" && recipient == "me@example.net"',
+        offerInputFields: ["hasCode", "authDomain", "recipient"],
+      },
+    ]);
+    await mail({ text: "Synthetic notice." });
+    await mail({ text: "Your verification code is 482913." });
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 1 });
+    expect(observer.requests.map(({ input }) => input)).toEqual([
+      { hasCode: true, authDomain: "example.com", recipient: "me@example.net" },
+    ]);
+    // Both were read once and stored, so the next look reads neither again.
+    await due();
+    const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 0 });
+    expect(reads).not.toHaveBeenCalled();
+  });
+
   it("gives a few mails each pass, the newest first, until none is left", async () => {
     await adopt([OBSERVER]);
     const made = [];

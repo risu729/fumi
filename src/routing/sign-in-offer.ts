@@ -19,10 +19,10 @@
  */
 import { senderAuthentication } from "../security/dkim.ts";
 import type { SenderAuthentication } from "../security/dkim.ts";
-import { htmlToText } from "../extraction/html-text.ts";
-import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "../extraction/sign-in-link.ts";
+import { SIGN_IN_LINK_LIMITS } from "../extraction/sign-in-link.ts";
 import type { SignInLink } from "../extraction/sign-in-link.ts";
-import { extractVerificationCode, subjectNamesCode } from "../extraction/verification-code.ts";
+import { readSignIn } from "../extraction/sign-in-reading.ts";
+import type { SignInReading } from "../extraction/sign-in-reading.ts";
 import type { VerificationCode } from "../extraction/verification-code.ts";
 
 export interface SignInOffer {
@@ -32,20 +32,11 @@ export interface SignInOffer {
   links: SignInLink[];
 }
 
-export interface SignInBody {
-  text: string | null;
-  html: string | null;
-  /** False when a part was too large to read whole: no link is offered then, since
-   * what was left unread could refuse one. */
-  complete: boolean;
-}
-
 export interface SignInSource {
   channel: "mail" | "sms";
-  subject: string;
-  /** The body parts, read only when the owner is granted `signIn`. `null` when they
-   * cannot be read: the source is not offered then. */
-  body(): Promise<SignInBody | null>;
+  /** What fumi read in the message, asked only when the owner is granted `signIn`. `null`
+   * when its body cannot be read. */
+  reading(): Promise<SignInReading | null>;
   /** The original bytes, read only for the sender check. `null` for an SMS or when the
    * stored original is not the one routed. */
   original(): Promise<Uint8Array | ReadableStream<Uint8Array> | null>;
@@ -54,6 +45,9 @@ export interface SignInSource {
 export interface SignInGrants {
   signIn: boolean;
   authenticatedDomain: boolean;
+  /** The plugin's match reads `hasCode` or a field like it, so it has chosen itself: a
+   * message without a code or link is offered to it too, with empty lists. */
+  chosen?: boolean;
 }
 
 /** UTF-8 bytes of a part read for links: the link extractor reads at most 512 Ki
@@ -70,43 +64,28 @@ export async function signInFields(
   source: SignInSource,
   grants: SignInGrants,
 ): Promise<{ signIn?: SignInOffer; authenticatedDomain?: string | null } | null> {
-  let codes: VerificationCode[] = [];
-  let links: SignInLink[] = [];
-  // The subject names a code: offered even when neither a code nor a link is found.
-  let named = false;
-  if (grants.signIn) {
-    const body = await source.body();
-    if (body) {
-      // The same text the web client reads a code from: the text part, or for mail with
-      // only HTML, its HTML as text (src/processing/mail-preview.ts).
-      const code = extractVerificationCode(
-        source.subject,
-        body.text ?? (body.html === null ? "" : htmlToText(body.html)),
-        source.channel,
-      );
-      if (code) codes = [code];
-      // A link is only worth reading for an owner that can check it against a verified
-      // sender domain.
-      if (source.channel === "mail" && grants.authenticatedDomain && body.complete)
-        links = extractSignInLinks(source.subject, { text: body.text, html: body.html });
-      // Mail with no text and no HTML part has nothing to offer beside its subject.
-      named =
-        source.channel === "mail" &&
-        (body.text !== null || body.html !== null) &&
-        subjectNamesCode(source.subject);
-    }
-    if (!codes.length && !links.length && !named) return null;
-  }
+  const reading = grants.signIn ? await source.reading() : null;
+  // A body that cannot be read is not offered as one without a code.
+  if (grants.signIn && !reading) return null;
+  const codes = reading?.code ? [reading.code] : [];
+  // A link is offered only to an owner that can check it against a verified sender domain.
+  let links = grants.authenticatedDomain ? (reading?.links.links ?? []) : [];
+  const offered = () =>
+    !grants.signIn ||
+    grants.chosen === true ||
+    codes.length > 0 ||
+    links.length > 0 ||
+    // Offered even when neither a code nor a link is found.
+    reading?.namesCode === true;
+  if (!offered()) return null;
   const fields: { signIn?: SignInOffer; authenticatedDomain?: string | null } = {};
   if (grants.authenticatedDomain) {
     const sender = source.channel === "mail" ? await authenticated(source) : null;
     fields.authenticatedDomain = sender?.domain ?? null;
     if (!sender?.signed) links = [];
   }
-  if (grants.signIn) {
-    if (!codes.length && !links.length && !named) return null;
-    fields.signIn = { codes, links };
-  }
+  if (!offered()) return null;
+  if (grants.signIn) fields.signIn = { codes, links };
   return fields;
 }
 
@@ -139,6 +118,25 @@ export async function readSignInPart(
   const whole = object.size <= SIGN_IN_PART_BYTES;
   const value = new TextDecoder().decode(await object.arrayBuffer());
   return { value: whole ? value : value.replace(/\uFFFD+$/u, ""), whole };
+}
+
+/** What fumi reads in a stored mail; `null` when a stored part is missing. */
+export async function storedSignIn(
+  bucket: R2Bucket,
+  mail: { subject: string; textKey: string | null; htmlKey: string | null },
+): Promise<SignInReading | null> {
+  const [text, html] = await Promise.all([
+    readSignInPart(bucket, mail.textKey),
+    readSignInPart(bucket, mail.htmlKey),
+  ]);
+  if (text === undefined || html === undefined) return null;
+  return readSignIn({
+    channel: "mail",
+    subject: mail.subject,
+    text: text?.value ?? null,
+    html: html?.value ?? null,
+    complete: (text?.whole ?? true) && (html?.whole ?? true),
+  });
 }
 
 /** The original's bytes when the stored object's SHA-256 is `sha256`, the one routed;

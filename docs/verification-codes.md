@@ -288,13 +288,14 @@ pushes.
 - **Push-only rules.** A rule with `push: true` and no outcome pushes the mail
   it matches without deciding its outcome, unless `ignore` without `push`
   decided it (a rule's or the fallback's)
-  ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)). It may read
-  `hasCode` (the mail has an unexpired code, as the list shows it) and
-  `hasSignInLink` (the mail has the sign-in link the list shows), which the push
-  step sets from what it loaded. The owner decided on 2026-12-12 at 11:10–11:20
-  UTC that codes and links push through such a rule rather than fixed code (ADR
-  0017 item 15 as amended); the live rule `code-or-sign-in-link`
-  (`hasCode || hasSignInLink`) is that rule.
+  ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)). For it,
+  `hasCode` means an unexpired code and `hasSignInLink` the sign-in link, as the
+  list shows them, which the push step sets from what it loaded. A rule with an
+  outcome reads the [same fields](plugins.md#fields) without regard to expiry,
+  so its decision does not depend on when it is made. The owner decided on
+  2026-12-12 at 11:10–11:20 UTC that codes and links push through such a rule
+  rather than fixed code (ADR 0017 item 15 as amended); the live rule
+  `code-or-sign-in-link` (`hasCode || hasSignInLink`) is that rule.
 - **No classifier push.** The classifier's `security_alert` does not push: it is
   always `notify` and urgent, so the Grok bot already warns the owner (owner,
   2026-12-12 11:10 UTC, amending ADR 0017 item 16).

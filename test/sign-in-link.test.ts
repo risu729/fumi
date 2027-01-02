@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { htmlAnchors, textLinks } from "../src/extraction/link-extraction.ts";
 import { ACTION_STEMS } from "../src/extraction/link-policy.ts";
 import {
-  extractSignInLinks,
   readSignInLinks,
   SIGN_IN_ACTION_STEMS,
   SIGN_IN_LINK_LIMITS,
 } from "../src/extraction/sign-in-link.ts";
+
+/** The links that owners and the mail list get. */
+const extractSignInLinks = (...message: Parameters<typeof readSignInLinks>) =>
+  readSignInLinks(...message).links;
 
 // Synthetic senders and tokens only.
 const token = "a1".repeat(10);

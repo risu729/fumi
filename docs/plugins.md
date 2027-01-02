@@ -35,6 +35,82 @@ only once no exclusive owner can take the message. Both learn that from
 `src/routing/owner-standing.ts`, except `tayori-webhook`, which routing calls
 after its owners.
 
+## Fields
+
+There is one catalog of the fields that routing works with,
+[`src/routing/routing-fields.ts`](../src/routing/routing-fields.ts)
+([#809](https://github.com/risu729/fumi/issues/809)). A rule, a push-only rule
+and the `match` of any manifest may read every field of the first table. A field
+is added there alone, and no kind of rule and no mode gets a list of its own.
+
+| Field | Type | Value |
+| --- | --- | --- |
+| `subject`, `from`, `to` | text | from the message's own headers, which the sender writes; an SMS has no subject |
+| `hasAttachments` | true or false | |
+| `channel` | text | `mail` or `sms`; a rule or manifest is evaluated for an SMS only when it names this field |
+| `authDomain` | text | the From domain that Cloudflare's verdict authenticates ([sender authentication](dkim.md)) |
+| `dmarc` | text | Cloudflare's DMARC result word, such as `pass` |
+| `recipient` | text | the address the mail was delivered to, lowercase, from the receipt |
+| `hasCode` | true or false | fumi found a [verification code](verification-codes.md), expired by now or not |
+| `hasSignInLink` | true or false | fumi found a [sign-in link](sign-in-links.md) that an owner could be offered: the From domain is authenticated, and the signatures cover `To` |
+| `signInLinkHost` | text | the host of those links; empty when they name several |
+
+A text is empty when it is unknown or the message has none. The code and the
+link's address are never in a match, a log or Workflow state. Rules alone may
+also read `receivedAt`
+([time of day](routing-dispatch.md#matching-the-time-of-day)).
+
+A plugin may ask in `offerInputFields` for any of these, and for `envelope`,
+`text`, `signIn` (the code and the links) and `authenticatedDomain` (`null`
+when there is none) ([input
+disclosure](routing-dispatch.md#input-disclosure-and-source-integrity)). One
+limit by mode is left until the rest of #809 is done: an observer may not read
+`channel` or ask for `signIn`.
+
+**One reading.** `readSignIn`
+([`src/extraction/sign-in-reading.ts`](../src/extraction/sign-in-reading.ts)) is
+the only caller of the code and link extractors, which a test checks. The
+matches, the offers, the classifier's `fumiChecks`, the rows of the web client
+and Web Push all take its result. A plugin should likewise ask for `signIn`
+rather than `text` with a parser of its own.
+
+**What is read when.** Routing waits for the sender and sign-in fields only when
+an adopted manifest or a rule names one. Owners come first, so what an exclusive
+manifest names is read before the first offer. The results, except `recipient`
+and never a code or a link's address, are kept in D1 `routing_auth_domains`
+(migrations 0049, 0053 and 0095), where the head start also puts them for later.
+They are read once for each original, so a later change of the extractors does
+not change them. A stored body that is missing counts as one without a code or a
+link. When the original cannot be read, the message is held as
+`auth_domain_unavailable` and tried again, before the cutoff too when an
+exclusive manifest names the field. A field that only the offer carries is
+waited for until 15 minutes after receipt; then the owner's lane ends as
+`input_unavailable`.
+
+**An older Worker** refuses a rule set that names a field it does not know, and
+then routes nothing: take the field out of the rules and manifests before
+rolling back past the change that added it.
+
+### The manifest
+
+| Key | Value |
+| --- | --- |
+| `schemaVersion`, `protocol` | `1`, `"fumi-offer-v1"` |
+| `pluginId`, `version` | the plugin's name, and a version that is only recorded |
+| `mode` | `exclusive` or `observer` ([roles](#two-roles)) |
+| `inputFields` | the fields that `match` reads |
+| `match` | a [CEL expression](routing-shadow.md#cel-implementation-and-bounds) over them |
+| `offerInputFields` | the fields it is offered; `inputFields` when left out |
+| `capabilities` | `["offer"]` |
+
+- A manifest that reads `channel` must also be offered it, so that the plugin
+  knows an SMS, whose `from` anyone can choose.
+- A plugin offered `signIn` whose `match` names `hasCode`, `hasSignInLink` or
+  `signInLinkHost` chooses its own messages: it is also offered a fresh one
+  without a code or a link, with empty lists. One that names none of them is
+  offered only a message that has one
+  ([sign-in offers](routing-dispatch.md#sign-in-offers)).
+
 ## Deliveries
 
 Every observer, built in or external, has one row per message in D1

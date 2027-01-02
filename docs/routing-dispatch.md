@@ -90,8 +90,9 @@ handler itself.
   256 KiB is not handed over. Nothing here changes the email event's result.
 - **Match.** The object reads the rule configuration, decodes the original bytes
   it was given with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
-  extraction) and evaluates the adopted CEL rules over the same four metadata
-  fields as the Workflow. Without a matching exclusive owner it offers nothing.
+  extraction) and evaluates the adopted CEL rules over the same
+  [fields](plugins.md#fields) as the Workflow. Without a matching exclusive
+  owner it offers nothing.
 - **Catalog first.** The message is catalogued with `indexArchiveSource` (up to
   three tries) before it is offered and before the Workflow is requested, so the
   two catalog commits do not race; the Workflow is requested at the latest 5
@@ -520,10 +521,8 @@ each change is a new rule set whose principal and time are kept.
   pass.
 - **Validation.** The whole next set is built from the newest rows plus the
   change and checked with the dispatch loader (at most 128 rules, the bounded
-  CEL subset over `subject`, `from`, `to`, `hasAttachments`, `channel`,
-  `authDomain`, `recipient`, `dmarc` and
-  [`receivedAt`](#matching-the-time-of-day), plus `hasCode` and `hasSignInLink`
-  in a push-only rule, labels as below). Errors are
+  CEL subset over the [field catalog](plugins.md#fields) and
+  [`receivedAt`](#matching-the-time-of-day), labels as below). Errors are
   `{"error": {"code", "path"}}` with an input key path such as `rule.match`,
   never a value; for a key the caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a
@@ -604,22 +603,22 @@ each change is a new rule set whose principal and time are kept.
   nothing: the first matching rule with an outcome decides, or the fallback. It
   pushes the new mail it matches unless `ignore` decided it, from a rule without
   `push` or the fallback (owner, 2026-12-12 11:20 UTC; ADR 0017 item 15 as
-  amended). Only a push-only rule may read `hasCode`, an unexpired verification
-  code the mail list shows, and `hasSignInLink`, the sign-in link the mail list
-  shows ([verification codes: push](verification-codes.md#push)). The push step
-  supplies both; routing reads them as `false`, so they never change an outcome.
-  A push-only rule is never evaluated for an SMS. Without `push: true`, a rule
-  without an outcome is refused (`rule_outcome_required`), and so is one with
-  `category` or `urgent` (`rule_category_not_allowed`). `list_routing_rules`
-  shows its `outcome` as null, and `routing_rule_usage` lists it with 0 matches,
-  since it never decides a mail, and leaves it out of `unmatched_rule_ids`. A
-  Worker older than migration 0050 refuses a rule set that holds one: roll back
-  no further while one is stored.
+  amended). For a push-only rule `hasCode` is an unexpired verification code
+  that the mail list shows, and `hasSignInLink` and `signInLinkHost` the sign-in
+  link that it shows ([verification codes: push](verification-codes.md#push)).
+  Until [#809](https://github.com/risu729/fumi/issues/809) only a push-only rule
+  could read them. A push-only rule is never evaluated for an SMS. Without
+  `push: true`, a rule without an outcome is refused (`rule_outcome_required`),
+  and so is one with `category` or `urgent` (`rule_category_not_allowed`).
+  `list_routing_rules` shows its `outcome` as null, and `routing_rule_usage`
+  lists it with 0 matches, since it never decides a mail, and leaves it out of
+  `unmatched_rule_ids`. A Worker older than migration 0050 refuses a rule set
+  that holds one: roll back no further while one is stored.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
-| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset (or names `hasCode` or `hasSignInLink` in a rule with an outcome); `category` or `urgent` on a rule that is not `notify`, or `spam` on one that is not `ignore` |
+| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset or names an unknown field; `category` or `urgent` on a rule that is not `notify`, or `spam` on one that is not `ignore` |
 | `rule_outcome_required` | A rule without `outcome` that does not set `push: true` |
 | `rule_expiry_past` | A new `expires_at` that is not later than the change |
 | `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 128 rules already |
@@ -1159,8 +1158,9 @@ notification as live mail.
 - **Source.** A row of `sms_messages` (its R2 key `sms/<day>/<uuid>/raw.json` is
   the routing key). The router sees `subject: ""`, `from` = the sender as the
   phone reported it, `to` = the owner's `line_number` (empty when unknown) and
-  `hasAttachments: false`, `channel: "sms"`, and `authDomain`, `recipient` and
-  `dmarc` empty. `receivedAt` is when fumi received it, not the phone's
+  `hasAttachments: false`, `channel: "sms"`, `hasCode` as read from its text,
+  `hasSignInLink: false`, and `authDomain`, `recipient`, `dmarc` and
+  `signInLinkHost` empty. `receivedAt` is when fumi received it, not the phone's
   `device_received_at`. A rule is evaluated for an SMS only when it names
   `channel` ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
   9), so a mail rule, even a negated or catch-all one, never decides an SMS. A
@@ -1222,12 +1222,9 @@ notification as live mail.
 
 ## Input disclosure and source integrity
 
-Match `inputFields` are the four bounded metadata fields and `channel` (`"mail"`
-or `"sms"`, ADR 0014); ordinary rules read only the four. The owner manifest can
-separately declare `offerInputFields`, defaulting to its `inputFields`. Allowed
-offer fields are `subject`, `from`, `to`, `hasAttachments`, `channel`,
-`envelope`, `text`, `signIn` and `authenticatedDomain`
-([sign-in offers](#sign-in-offers)); at most nine. An owner is offered exactly
+What a match may read and what an offer may carry is the
+[field catalog](plugins.md#fields). The owner manifest can separately declare
+`offerInputFields`, defaulting to its `inputFields`. An owner is offered exactly
 what its pinned manifest requests
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)); no second
 list grants it. A notification carries none. No arbitrary
@@ -1262,7 +1259,9 @@ ordinary rules, and the failure is also logged as an error.
   about another source, or whose length or SHA-256 differs from that manifest;
   and an offer whose JSON is over 32 KiB, such as a text of control characters.
   Derivatives are written before the extraction row and never change, so none of
-  these changes on a later pass of the same extraction.
+  these changes on a later pass of the same extraction. A field of the offer
+  that is read from the original, such as `authDomain`, also counts once it
+  still cannot be read 15 minutes after receipt.
 - **What happens.** The owner is not offered the source, and nothing is sent.
   Its lane is written once as `dead` with failure code `input_unavailable`,
   payload `{}` and no attempts, under the pass's source
@@ -1372,6 +1371,13 @@ only `authenticatedDomain`:
   with no text and no HTML part, or whose stored parts are missing, is declined
   as before. As for any offer, a failing owner or a `text` that cannot be
   granted (over 16 KiB) is an [owner failure](#owner-failures).
+- **An owner that chooses its own messages.** When the manifest's `inputFields`
+  name `hasCode`, `hasSignInLink` or `signInLinkHost`
+  ([#809](https://github.com/risu729/fumi/issues/809)), its `match` already says
+  which messages it wants, so a fresh one without a code or a link is offered
+  with `{"codes": [], "links": []}` instead of being declined. One owner can
+  then take both the codes and the notices of a site:
+  `(subject == "Login code" && hasCode) || subject == "Login notice"`.
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt
   (`handled`, `not_applicable`, `rejected`, `dead`), or any receipt saved once

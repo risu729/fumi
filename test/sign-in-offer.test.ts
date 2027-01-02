@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { signInFields } from "../src/routing/sign-in-offer.ts";
-import type { SignInBody, SignInSource } from "../src/routing/sign-in-offer.ts";
+import type { SignInSource } from "../src/routing/sign-in-offer.ts";
+import { readSignIn } from "../src/extraction/sign-in-reading.ts";
+import type { SignInMessage } from "../src/extraction/sign-in-reading.ts";
 
 // Synthetic values only. The sender check itself is tested in dkim.test.ts and through
 // the owner offer in routing-dispatch.test.ts; here `original` returns nothing.
@@ -8,12 +10,18 @@ import type { SignInBody, SignInSource } from "../src/routing/sign-in-offer.ts";
 const signInHtml =
   '<p>Use the button below to finish signing in.</p><p><a href="https://example.com/login?token=a1b2a1b2a1b2a1b2">Sign in</a></p>';
 
-function mail(body: SignInBody | null, subject = "Sign in to Example") {
+function message(
+  channel: SignInSource["channel"],
+  body: Pick<SignInMessage, "text" | "html" | "complete"> | null,
+  subject = "Sign in to Example",
+) {
   const original = vi.fn(async () => null);
-  const read = vi.fn(async () => body);
-  const source: SignInSource = { channel: "mail", subject, body: read, original };
+  const read = vi.fn(async () => body && readSignIn({ channel, subject, ...body }));
+  const source: SignInSource = { channel, reading: read, original };
   return { source, original, read };
 }
+
+const mail = message.bind(null, "mail");
 
 describe("signInFields", () => {
   it("offers a code without reading the original when authenticatedDomain is not granted", async () => {
@@ -111,24 +119,31 @@ describe("signInFields", () => {
 
   it("uses the transaction pattern for SMS only and only with the signIn grant", async () => {
     const digits = "09".repeat(3);
-    const { source, read } = mail(
-      {
-        text: `パスワード：${digits}\nご利用金額：0円\n加盟店：サンプル商店`,
-        html: null,
-        complete: true,
-      },
-      "",
-    );
-    const sms = { ...source, channel: "sms" as const };
+    const body = {
+      text: `パスワード：${digits}\nご利用金額：0円\n加盟店：サンプル商店`,
+      html: null,
+      complete: true,
+    };
+    const { source: sms, read } = message("sms", body, "");
     await expect(signInFields(sms, { signIn: false, authenticatedDomain: false })).resolves.toEqual(
       {},
     );
     expect(read).not.toHaveBeenCalled();
     const granted = { signIn: true, authenticatedDomain: false };
-    await expect(signInFields(source, granted)).resolves.toBeNull();
+    await expect(signInFields(mail(body, "").source, granted)).resolves.toBeNull();
     await expect(signInFields(sms, granted)).resolves.toEqual({
       signIn: { codes: [{ value: digits, display: digits }], links: [] },
     });
+  });
+
+  it("offers empty lists to an owner whose match chose the message itself", async () => {
+    const granted = { signIn: true, authenticatedDomain: false, chosen: true };
+    const notice = { text: "Synthetic card notice.", html: null, complete: true };
+    await expect(signInFields(mail(notice).source, granted)).resolves.toEqual({
+      signIn: { codes: [], links: [] },
+    });
+    // A body that cannot be read says nothing about a code.
+    await expect(signInFields(mail(null).source, granted)).resolves.toBeNull();
   });
 
   it("offers nothing for a mail with neither a text nor an HTML part, whatever the subject", async () => {
@@ -143,27 +158,26 @@ describe("signInFields", () => {
 
   it("offers no SMS that names a code without one", async () => {
     // An SMS has no subject; the channel alone must decide.
-    const { source } = mail(
+    const { source } = message(
+      "sms",
       { text: "ワンタイムパスワードのお知らせ", html: null, complete: true },
       "Your Example verification code",
     );
     await expect(
-      signInFields({ ...source, channel: "sms" }, { signIn: true, authenticatedDomain: true }),
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
     ).resolves.toBeNull();
   });
 
   it("gives an SMS a code and a null domain, and never reads a link from it", async () => {
-    const original = vi.fn(async () => null);
-    const source: SignInSource = {
-      channel: "sms",
-      subject: "",
-      body: async () => ({
+    const { source, original } = message(
+      "sms",
+      {
         text: "Your verification code is 482913. https://example.com/login?token=a1b2a1b2a1b2a1b2",
         html: null,
         complete: true,
-      }),
-      original,
-    };
+      },
+      "",
+    );
     await expect(
       signInFields(source, { signIn: true, authenticatedDomain: true }),
     ).resolves.toEqual({

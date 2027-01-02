@@ -3,8 +3,11 @@
 // `authenticatedDomain` (src/security/dkim.ts), so rules and owners agree. Empty when it does not.
 // An SMS has none. Each original is read once; the result is kept in
 // `routing_auth_domains` (migration 0049) for its bytes, with the DMARC result and spam
-// score Cloudflare recorded (ADR 0021 decision 1, migration 0053).
-import { senderSignals } from "../security/dkim.ts";
+// score Cloudflare recorded (ADR 0021 decision 1, migration 0053), and what a match may know
+// of its code and sign-in links (migration 0095).
+import { signInFacts } from "../extraction/sign-in-reading.ts";
+import type { SignInFacts, SignInReading } from "../extraction/sign-in-reading.ts";
+import { senderAuthentication, senderSignals } from "../security/dkim.ts";
 import { routedOriginal } from "./sign-in-offer.ts";
 
 export interface RoutingAuthEnvironment {
@@ -41,6 +44,8 @@ export async function routingSignals(
   rawKey: string,
   rawSha256: string,
   now = Date.now(),
+  /** The original, when the caller has it in memory. */
+  original?: Uint8Array,
 ): Promise<RoutingSignals> {
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const stored = await db
@@ -52,7 +57,7 @@ export async function routingSignals(
     return { authDomain: stored.auth_domain, dmarc: stored.dmarc, spamScore: stored.spam_score };
   let signals: RoutingSignals;
   try {
-    const raw = await routedOriginal(env.MAIL_ARCHIVE, rawKey, rawSha256);
+    const raw = original ?? (await routedOriginal(env.MAIL_ARCHIVE, rawKey, rawSha256));
     if (!raw) throw new AuthDomainUnavailableError();
     const read = await senderSignals(raw);
     signals = { authDomain: read.domain ?? "", dmarc: read.dmarc, spamScore: read.spamScore };
@@ -64,8 +69,67 @@ export async function routingSignals(
     .prepare(`INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,spam_score,
       checked_at) VALUES(?,?,?,?,?,?) ON CONFLICT(raw_key) DO UPDATE SET
       raw_sha256=excluded.raw_sha256,auth_domain=excluded.auth_domain,dmarc=excluded.dmarc,
-      spam_score=excluded.spam_score,checked_at=excluded.checked_at`)
+      spam_score=excluded.spam_score,checked_at=excluded.checked_at,
+      has_code=CASE WHEN raw_sha256=excluded.raw_sha256 THEN has_code END`)
     .bind(rawKey, rawSha256, signals.authDomain, signals.dmarc, signals.spamScore, now)
     .run();
   return signals;
+}
+
+/**
+ * What a match may know of the code and sign-in links of a live mail with these bytes.
+ * They are read once and stored, so that every pass decides on the same answer. Throws
+ * `AuthDomainUnavailableError` like {@link routingSignals}, also when the body cannot be
+ * read now.
+ */
+export async function routingSignIn(
+  env: RoutingAuthEnvironment,
+  rawKey: string,
+  rawSha256: string,
+  message: {
+    /** `null` when the stored body is missing, which no later read changes. */
+    reading: () => Promise<SignInReading | null>;
+    original?: Uint8Array;
+  },
+  now = Date.now(),
+): Promise<SignInFacts> {
+  const db = env.MAIL_CATALOG.withSession("first-primary");
+  const stored = await db
+    .prepare(`SELECT has_code,has_sign_in_link,sign_in_link_host FROM routing_auth_domains
+    WHERE raw_key=? AND raw_sha256=? AND has_code IS NOT NULL`)
+    .bind(rawKey, rawSha256)
+    .first<{ has_code: number; has_sign_in_link: number; sign_in_link_host: string }>();
+  if (stored)
+    return {
+      hasCode: stored.has_code === 1,
+      hasSignInLink: stored.has_sign_in_link === 1,
+      signInLinkHost: stored.sign_in_link_host,
+    };
+  const { authDomain } = await routingSignals(env, rawKey, rawSha256, now, message.original);
+  let facts: SignInFacts;
+  try {
+    const reading = await message.reading();
+    let sender = null;
+    if (authDomain && reading?.links.links.length) {
+      const raw = message.original ?? (await routedOriginal(env.MAIL_ARCHIVE, rawKey, rawSha256));
+      if (!raw) throw new AuthDomainUnavailableError();
+      sender = await senderAuthentication(raw);
+    }
+    facts = signInFacts(reading, sender);
+  } catch {
+    // Without the cause: it can hold mail content.
+    throw new AuthDomainUnavailableError();
+  }
+  await db
+    .prepare(`UPDATE routing_auth_domains SET has_code=?,has_sign_in_link=?,sign_in_link_host=?
+      WHERE raw_key=? AND raw_sha256=?`)
+    .bind(
+      Number(facts.hasCode),
+      Number(facts.hasSignInLink),
+      facts.signInLinkHost,
+      rawKey,
+      rawSha256,
+    )
+    .run();
+  return facts;
 }

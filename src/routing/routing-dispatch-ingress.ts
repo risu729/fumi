@@ -15,11 +15,13 @@ import { dueRetry, outboxRow, routingOperationId } from "./routing-dispatch-outb
 import {
   INGRESS_MANIFEST,
   LIVE_SOURCE_SQL,
+  routingRecipient,
   smsSource,
   trustedEnvelope,
 } from "./routing-dispatch-source.ts";
 import { sleep, snapshotRuntime } from "./routing-dispatch-transport.ts";
-import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import type { OfferField } from "./routing-fields.ts";
 import type { LaneState, RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { FailedSourceRow, RoutingDispatchSource } from "./routing-dispatch-source.ts";
@@ -27,6 +29,7 @@ import type {
   RoutingDispatchEnvironment,
   RoutingDispatchRuntime,
 } from "./routing-dispatch-transport.ts";
+import type { SignInReading } from "../extraction/sign-in-reading.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
 /** No immediate owner round of an SMS starts later than this after its receipt, the
@@ -48,6 +51,11 @@ export function ingressOwnerMatches(config: DispatchConfiguration, metadata: Rou
   });
 }
 
+/** The same before the receipt is read, or null when a match names `recipient`, which only
+ * the receipt tells. */
+export const earlyOwnerMatches = (config: DispatchConfiguration, metadata: RoutingMetadata) =>
+  config.router.needs.exclusive.recipient ? null : ingressOwnerMatches(config, metadata);
+
 type IngressMatch = ReturnType<typeof ingressOwnerMatches>[number];
 
 export interface IngressOwnerOffer {
@@ -55,12 +63,13 @@ export interface IngressOwnerOffer {
   rawKey: string;
   /** SHA-256 of the original bytes the metadata and text were read from. */
   rawSha256: string;
+  /** With every field that an owner's match or offer names, but `recipient`: that one is in
+   * the receipt, which is read here. */
   metadata: RoutingMetadata;
   text: string | null;
-  /** The decoded text and HTML parts and the original bytes, for an owner granted
-   * `signIn` or `authenticatedDomain`. Without them such an owner is not offered the
-   * mail here. */
-  mail?: { text: string | null; html: string | null; raw: Uint8Array };
+  /** Its code and links and the original bytes, for an owner granted `signIn` or
+   * `authenticatedDomain`. Without them such an owner is not offered the mail here. */
+  mail?: { signIn: () => Promise<SignInReading>; raw: Uint8Array };
   /** No offer starts after this instant (epoch milliseconds). */
   deadline: number;
   /** Settles once the source is in the catalog, and rejects when it is not. Without it
@@ -178,9 +187,9 @@ export async function offerOwnerAtIngress(
   runtime: RoutingDispatchRuntime = {},
 ): Promise<IngressOwnerResult> {
   runtime = snapshotRuntime(env, runtime);
-  const matches = ingressOwnerMatches(input.config, input.metadata);
-  if (!matches.length) return { status: "no_owner" };
   const { config } = input;
+  const early = earlyOwnerMatches(config, input.metadata);
+  if (early?.length === 0) return { status: "no_owner" };
   const db = env.MAIL_CATALOG.withSession("first-primary");
   // Observing dispatch needs no source, so it does not wait for the catalog commit.
   const [state] = await Promise.all([observe(db, config), input.catalogued]);
@@ -192,6 +201,9 @@ export async function offerOwnerAtIngress(
     .bind(input.rawKey)
     .first<FailedSourceRow>();
   if (!row || row.raw_sha256 !== input.rawSha256) return { status: "not_live" };
+  const metadata = { ...input.metadata, recipient: routingRecipient(row) };
+  const matches = early ?? ingressOwnerMatches(config, metadata);
+  if (!matches.length) return { status: "no_owner" };
   const item: RoutingDispatchSource = {
     basis: "ingress",
     rawKey: row.raw_key,
@@ -199,7 +211,7 @@ export async function offerOwnerAtIngress(
     rawSha256: row.raw_sha256,
     extractionUpdatedAt: 0,
     receivedAt: row.received_at,
-    metadata: input.metadata,
+    metadata,
     metadataJson: "{}",
     bodyJsonKey: "",
     bodyTextKey: null,
@@ -207,7 +219,7 @@ export async function offerOwnerAtIngress(
     manifestKey: INGRESS_MANIFEST,
     envelope: trustedEnvelope(row),
     ingressText: input.text,
-    ...(input.mail ? { ingressMail: input.mail } : {}),
+    ...(input.mail ? { ingressRaw: input.mail.raw, signIn: input.mail.signIn() } : {}),
   };
   return offerOwnersInOrder(
     env,

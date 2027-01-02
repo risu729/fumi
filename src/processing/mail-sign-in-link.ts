@@ -19,11 +19,11 @@
  */
 import { senderAuthentication } from "../security/dkim.ts";
 import type { SenderAuthentication } from "../security/dkim.ts";
-import { htmlToText } from "../extraction/html-text.ts";
 import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../extraction/link-expiry.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
-import { readSignInLinks, signInSubject } from "../extraction/sign-in-link.ts";
-import { readSignInPart, routedOriginal } from "../routing/sign-in-offer.ts";
+import { signInSubject } from "../extraction/sign-in-link.ts";
+import type { SignInReading } from "../extraction/sign-in-reading.ts";
+import { routedOriginal, storedSignIn } from "../routing/sign-in-offer.ts";
 import {
   SIGN_IN_LINK_DEFAULT_MINUTES,
   SIGN_IN_LINK_EXPIRED_MS,
@@ -40,6 +40,8 @@ export interface SignInLinkOptions {
   now?: number;
   /** Replaces the sender check of the routed original, for tests. */
   checkSender?: () => Promise<SenderAuthentication>;
+  /** What fumi read in the mail, whole, when the caller has it in memory. */
+  reading?: SignInReading;
 }
 
 interface Source {
@@ -130,20 +132,19 @@ export async function buildMailSignInLink(
     return { status: "expired", changed: false };
   const subject = source.subject ?? "";
   if (!signInSubject(subject)) return { status: "none", changed: false };
-  const [text, html] = await Promise.all([
-    readSignInPart(env.MAIL_ARCHIVE, source.body_text_key),
-    readSignInPart(env.MAIL_ARCHIVE, source.body_html_key),
-  ]);
-  if (text === undefined || html === undefined) throw new Error("A body part is missing");
+  const message =
+    options.reading ??
+    (await storedSignIn(env.MAIL_ARCHIVE, {
+      subject,
+      textKey: source.body_text_key,
+      htmlKey: source.body_html_key,
+    }));
+  if (!message) throw new Error("A body part is missing");
   // What was left unread could hold a warning word: such a mail shows no link.
-  if (!(text?.whole ?? true) || !(html?.whole ?? true))
-    return { status: "incomplete", changed: false };
-  const reading = readSignInLinks(subject, {
-    text: text?.value ?? null,
-    html: html?.value ?? null,
-  });
+  if (!message.complete) return { status: "incomplete", changed: false };
+  const reading = message.links;
   if (reading.candidates.length === 0) return { status: "none", changed: false };
-  const stated = linkLifetimeMinutes(text?.value ?? (html === null ? "" : htmlToText(html.value)));
+  const stated = linkLifetimeMinutes(message.text);
   const expiresAt = received + (stated ?? SIGN_IN_LINK_DEFAULT_MINUTES) * 60_000;
   if (now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS) return { status: "expired", changed: false };
   const check = await (options.checkSender?.() ??

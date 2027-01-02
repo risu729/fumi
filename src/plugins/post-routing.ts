@@ -22,10 +22,14 @@ import {
 import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { routingOperationId } from "../routing/routing-dispatch-outbox.ts";
+import { allNeeds } from "../routing/routing-fields.ts";
 import {
   LIVE_SOURCE_SQL,
   liveMailSource,
+  neededMetadata,
   routingMetadata,
+  type StoredFields,
+  storedFields,
 } from "../routing/routing-dispatch-source.ts";
 import { ready, transportFor } from "../routing/routing-dispatch-transport.ts";
 import type { RoutingDispatchSource } from "../routing/routing-dispatch-source.ts";
@@ -76,6 +80,11 @@ type Session = D1DatabaseSession;
 
 const clock = (runtime: Runtime) => runtime.now?.() ?? Date.now();
 
+/** What the matches of observers, and of the owners that come first, name beside the
+ * message's own headers. */
+const matchNeeds = ({ router: { needs } }: DispatchConfiguration) =>
+  allNeeds(needs.exclusive, needs.observer);
+
 /** The adopted plugins that want the mail. */
 function wanted(config: DispatchConfiguration, metadata: RoutingMetadata) {
   // Only the candidates are read, and a manifest's match has no expiry.
@@ -118,7 +127,15 @@ export async function givePostRouting(
   const received = item?.receivedAt ? Date.parse(item.receivedAt) : Number.NaN;
   const now = clock(runtime);
   if (!item || !(received > now - DELIVERIES.keepMs)) return { status: "none" };
-  const { candidates, plugins } = wanted(config, item.metadata);
+  let metadata: RoutingMetadata;
+  try {
+    metadata = await neededMetadata(env, item, matchNeeds(config), now);
+  } catch (error) {
+    // Looked at again, like mail whose copy cannot be built.
+    await requestFullScan(db, "mail_observers");
+    throw error;
+  }
+  const { candidates, plugins } = wanted(config, metadata);
   if (!plugins.length) return { status: "none" };
 
   const [active, lanes, jobs, ...adopted] = await db.batch<Record<string, unknown>>([
@@ -136,10 +153,11 @@ export async function givePostRouting(
     await requestFullScan(db, "mail_observers");
     return { status: isActive ? "owner_pending" : "inactive" };
   }
+  const read = { ...item, metadata };
   await Promise.all(
     due.map(async (plugin) => {
       const candidate = candidates.find(({ pluginId }) => pluginId === plugin.id)!;
-      const delivery = await openDelivery(env, db, config, item, candidate, plugin, now);
+      const delivery = await openDelivery(env, db, config, read, candidate, plugin, now);
       if (delivery) await send(env, db, config, plugin, delivery, runtime);
     }),
   );
@@ -370,17 +388,21 @@ export async function repairPluginDeliveries(
 async function ungiven(db: Session, config: DispatchConfiguration, now: number) {
   const since = new Date(now - DELIVERIES.keepMs).toISOString();
   // Keys are `ingest/<UTC day>/<uuid>/raw.eml`; '0' follows '/'.
+  const needs = matchNeeds(config);
   const range = [`ingest/${since.slice(0, 10)}/`, "ingest0"];
   const [mails, deliveries, ...adopted] = await db.batch<Record<string, unknown>>([
     db
-      .prepare(`SELECT s.raw_key,s.received_at,e.metadata_json,e.attachment_count
+      .prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,e.metadata_json,e.attachment_count,
+          CASE WHEN ? THEN s.receipt_snapshot END AS receipt_snapshot,
+          a.auth_domain,a.dmarc,a.has_code,a.has_sign_in_link,a.sign_in_link_host
         FROM archive_sources s
         JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
+        LEFT JOIN routing_auth_domains a ON a.raw_key=s.raw_key AND a.raw_sha256=s.raw_sha256
         WHERE s.raw_key>=? AND s.raw_key<? AND +s.source_kind='email_routing' AND s.notify_events=1
         AND s.raw_state='present' AND s.received_at>? AND e.status='complete'
         AND e.raw_sha256=s.raw_sha256 AND NOT ${ownerLaneSql("s.raw_key", TAKEN_SQL)}
         ORDER BY s.received_at DESC LIMIT ?`)
-      .bind(...range, since, POST_ROUTING.scanRows),
+      .bind(Number(needs.recipient), ...range, since, POST_ROUTING.scanRows),
     db
       .prepare("SELECT raw_key,plugin_id FROM plugin_deliveries WHERE raw_key>=? AND raw_key<?")
       .bind(...range),
@@ -393,20 +415,24 @@ async function ungiven(db: Session, config: DispatchConfiguration, now: number) 
       adoptedSince(adopted[index]?.results[0]),
     ]),
   );
-  const rows = mails!.results as {
-    raw_key: string;
+  const rows = mails!.results as unknown as (StoredFields & {
     received_at: string;
     metadata_json: string;
     attachment_count: number;
-  }[];
+  })[];
   return rows.flatMap((row) => {
-    const metadata = routingMetadata(row);
-    return metadata &&
-      wanted(config, metadata).plugins.some(
-        (plugin) =>
-          Date.parse(row.received_at) >= from.get(plugin.id)! &&
-          !given.has(`${row.raw_key} ${plugin.id}`),
-      )
+    const own = routingMetadata(row);
+    if (!own) return [];
+    const metadata = storedFields(row, needs);
+    // What a match names was never read in this mail: the full look reads and stores it.
+    const plugins = metadata
+      ? wanted(config, { ...own, ...metadata }).plugins
+      : adoptedPlugins(config);
+    return plugins.some(
+      (plugin) =>
+        Date.parse(row.received_at) >= from.get(plugin.id)! &&
+        !given.has(`${row.raw_key} ${plugin.id}`),
+    )
       ? [row.raw_key]
       : [];
   });

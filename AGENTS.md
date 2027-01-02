@@ -362,6 +362,14 @@ agents
   uses `plugin_deliveries`
   ([ADR 0032](docs/adr/0032-give-side-effects-one-plugin-registry.md),
   [#806](https://github.com/risu729/fumi/issues/806)).
+- Rules, push-only rules, every plugin's `match` and every offer use the one
+  field catalog in `src/routing/routing-fields.ts`. Add a field there alone;
+  never give a mode or a kind of rule a field list of its own. Codes and sign-in
+  links are read only by `readSignIn` in `src/extraction/sign-in-reading.ts`:
+  pass its result on, never call the extractors again, and never put a code or a
+  link's address in a match, a log or Workflow state
+  ([plugins: fields](docs/plugins.md#fields),
+  [#809](https://github.com/risu729/fumi/issues/809)).
 - Exclusive owner and observer failures are operational errors reported to
   Cloudflare Workers Logs and Workers Issues via structured `console.error`
   diagnostics (`pluginId`, `mode`, `failureCode` — never mail content or tokens)

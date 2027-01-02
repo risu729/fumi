@@ -21,7 +21,7 @@ import {
 import type { PreparedOwnerOffer } from "../routing/owner-ingress.ts";
 import { requestProcessing, startProcessingAtReceipt } from "../processing/processing-jobs.ts";
 import { indexArchiveSourceAgain } from "../catalog/reconcile.ts";
-import { routingSignals } from "../routing/routing-auth.ts";
+import { routingSignIn } from "../routing/routing-auth.ts";
 import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary.ts";
@@ -216,11 +216,15 @@ export async function runReceipt(
     // The owner's answer is the outcome the list shows.
     if (await offerOwner(env, mail, early.offer, catalogued)) shown();
   })();
-  // The rules that decide a push may read the sender's verdict, which routing keeps in D1:
-  // read from the original meanwhile, it is one lookup when the push needs it.
+  // What the rules, the observers and the classifier may know of the sender, the code and the
+  // links is kept in D1. Stored from memory meanwhile, it is one lookup for each of them, and
+  // none reads the message again.
   const signals = (async () => {
-    if (!(await early.configuration)?.router.readsSignals || !(await catalogued)) return;
-    await routingSignals(env, rawKey, rawSha256);
+    if (!(await early.configuration) || !(await catalogued)) return;
+    await routingSignIn(env, rawKey, rawSha256, {
+      reading: early.original.signIn,
+      original: early.original.bytes,
+    });
   })().catch(() => undefined);
 
   // A copy of the same message may be about to notify, and finds what an owner answers here
@@ -263,9 +267,10 @@ export async function runReceipt(
       if ((await reading).changed) shown();
     };
     // Both must have ended well: a push without the code would spend the mail's only one.
+    const reading = await early.original.signIn();
     await Promise.all([
-      told(buildMailPreview(env, rawKey)),
-      told(buildMailSignInLink(env, rawKey)),
+      told(buildMailPreview(env, rawKey, Date.now(), reading)),
+      told(buildMailSignInLink(env, rawKey, { reading })),
     ]);
     mark("readMs");
     // An owner that has not answered holds the push; the Workflow then waits for it.

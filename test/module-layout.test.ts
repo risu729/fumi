@@ -192,6 +192,16 @@ const k = () => import("./k.ts");
     expect(wrong).toEqual([]);
   });
 
+  it("reads codes and sign-in links in one place (#809)", () => {
+    const READER = "src/extraction/sign-in-reading.ts";
+    const users = Object.entries(sources).filter(
+      ([path, text]) =>
+        path !== READER &&
+        /\b(?<!function )(?:extractVerificationCode|readSignInLinks|subjectNamesCode)\(/.test(text),
+    );
+    expect(users.map(([path]) => path)).toEqual([]);
+  });
+
   it("loads the bulk importers from the entry point alone (#793)", () => {
     const users = [...imports].filter(
       ([path, targets]) =>

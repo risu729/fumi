@@ -10,13 +10,17 @@ import {
 } from "./routing.ts";
 import { TAYORI_WEBHOOK_PLUGIN } from "./builtin-plugins.ts";
 import { jobOutcome, ROUTING_OUTCOMES, type RoutingOutcome } from "./routing-outcome.ts";
-import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
+import { AuthDomainUnavailableError, routingSignals, routingSignIn } from "./routing-auth.ts";
+import { allNeeds } from "./routing-fields.ts";
+import type { FieldNeeds } from "./routing-fields.ts";
+import { storedSignIn } from "./sign-in-offer.ts";
 import {
   DispatchConfigurationUnavailableError,
   compileRuleSet,
   loadDispatchConfiguration,
 } from "./routing-dispatch-config.ts";
-import { routingMetadata, routingRecipient } from "./routing-dispatch-source.ts";
+import { routingMetadata, storedFields } from "./routing-dispatch-source.ts";
+import type { StoredFields } from "./routing-dispatch-source.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
@@ -268,7 +272,8 @@ export const USAGE_SQL = {
   // any. Unary + keeps the planner on the raw_key range, not the primary key's source_kind.
   sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count,
     e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state,s.raw_sha256,s.receipt_snapshot,
-    CASE WHEN a.dmarc IS NOT NULL THEN a.auth_domain END AS auth_domain,a.dmarc
+    a.auth_domain,a.dmarc,a.has_code,a.has_sign_in_link,a.sign_in_link_host,
+    e.body_text_key,e.body_html_key
     FROM archive_sources s LEFT JOIN mail_extractions e
     ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
     LEFT JOIN processing_jobs p ON p.raw_key=s.raw_key AND p.pipeline_version='mime-v1'
@@ -286,20 +291,15 @@ export const USAGE_SQL = {
     WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
 } as const;
 
-interface UsageSource {
-  raw_key: string;
+interface UsageSource extends StoredFields {
   external_id: string;
-  received_at: string | null;
   status: string | null;
   metadata_json: string | null;
   attachment_count: number | null;
   current: number;
   job_state: string | null;
-  raw_sha256: string;
-  receipt_snapshot: string | null;
-  // NULL until routing read the original's signals (both together).
-  auth_domain: string | null;
-  dmarc: string | null;
+  body_text_key: string | null;
+  body_html_key: string | null;
 }
 
 /** The rows of the window that `routingRuleUsage` counts, newest first. The stored mail is
@@ -337,18 +337,24 @@ function readUsageRows(db: D1Database, lower: string, cap: number, evaluated: bo
   ]);
 }
 
-/** Reads the signals of mail that routing decided before a rule named authDomain or dmarc:
- * such mail is never routed again, so its signals are read here, a bounded number per call,
- * and stored as routing would. */
+const metadataOf = ({ metadata_json, attachment_count }: UsageSource) =>
+  metadata_json === null || attachment_count === null
+    ? null
+    : routingMetadata({ metadata_json, attachment_count });
+
+/** Reads what `needs` names in mail that routing decided before a match named it: such mail
+ * is never routed again, so it is read here, a bounded number per call, and stored as
+ * routing would. */
 async function readMissingSignals(
   env: RoutingRulesEnvironment,
   scanned: UsageSource[],
+  needs: FieldNeeds,
   now: number,
 ): Promise<void> {
   if (!env.MAIL_ARCHIVE) return;
   const auth = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
   const missing = scanned
-    .filter((row) => row.auth_domain === null && row.status === "complete" && row.current === 1)
+    .filter((row) => row.status === "complete" && row.current === 1 && !storedFields(row, needs))
     .slice(0, ROUTING_USAGE_LIMITS.authReads);
   for (let index = 0; index < missing.length; index += 5)
     // oxlint-disable-next-line no-await-in-loop -- At most five originals read at once.
@@ -358,6 +364,24 @@ async function readMissingSignals(
           const signals = await routingSignals(auth, row.raw_key, row.raw_sha256, now);
           row.auth_domain = signals.authDomain;
           row.dmarc = signals.dmarc;
+          if (!needs.signIn) return;
+          const facts = await routingSignIn(
+            auth,
+            row.raw_key,
+            row.raw_sha256,
+            {
+              reading: () =>
+                storedSignIn(auth.MAIL_ARCHIVE, {
+                  subject: metadataOf(row)?.subject ?? "",
+                  textKey: row.body_text_key,
+                  htmlKey: row.body_html_key,
+                }),
+            },
+            now,
+          );
+          row.has_code = Number(facts.hasCode);
+          row.has_sign_in_link = Number(facts.hasSignInLink);
+          row.sign_in_link_host = facts.signInLinkHost;
         } catch (error) {
           // Left unread: counted as auth_domain_unread.
           if (!(error instanceof AuthDomainUnavailableError)) throw error;
@@ -400,16 +424,12 @@ export async function routingRuleUsage(
   const plugins = counter<{ plugin_id: string; mode: string }>((value) =>
     JSON.stringify([value.plugin_id, value.mode]),
   );
-  if (set.router?.readsSignals) await readMissingSignals(env, scanned, now);
+  const needs = allNeeds(...Object.values(set.router?.needs ?? {}));
+  if (needs.sender || needs.signIn) await readMissingSignals(env, scanned, needs, now);
   for (const row of scanned) {
     const time = receivedAt(row.received_at, row.raw_key);
     if (oldest === null || time < oldest) oldest = time;
-    if (
-      row.status !== "complete" ||
-      row.current !== 1 ||
-      row.metadata_json === null ||
-      row.attachment_count === null
-    ) {
+    if (row.status !== "complete" || row.current !== 1 || row.metadata_json === null) {
       // As dispatch decides (FAILED_SOURCE_SQL): a failed MIME job without a complete
       // current extraction is notified as a failure, never by a rule. Anything else, a
       // retried job included, may still produce metadata a rule matches.
@@ -420,29 +440,18 @@ export async function routingRuleUsage(
       }
       continue;
     }
-    // The signals as routing stored them; a rule that names one cannot be evaluated for mail
-    // routing has not read yet (ADR 0017 item 9).
-    if (set.router!.readsSignals && row.auth_domain === null) {
+    // As routing stored them; a match that names one cannot be evaluated for mail that
+    // routing has not read for it yet (ADR 0017 item 9).
+    const stored = storedFields(row, needs);
+    if (!stored) {
       // It may match once routing reads it, like mail still being extracted.
       pending++;
       notEvaluated.add({ reason: "auth_domain_unread" });
       continue;
     }
-    const metadata = routingMetadata({
-      metadata_json: row.metadata_json,
-      attachment_count: row.attachment_count,
-    });
+    const metadata = metadataOf(row);
     const decision = metadata
-      ? set.router!.evaluate(
-          {
-            ...metadata,
-            authDomain: row.auth_domain ?? "",
-            dmarc: row.dmarc ?? "",
-            recipient: routingRecipient(row),
-          },
-          "live",
-          routingReceivedAt(row.received_at),
-        )
+      ? set.router!.evaluate({ ...metadata, ...stored }, "live", routingReceivedAt(row.received_at))
       : null;
     if (!decision || decision.status !== "shadow") {
       notEvaluated.add({

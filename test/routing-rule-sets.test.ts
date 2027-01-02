@@ -1131,14 +1131,18 @@ describe("live rule set change validation", () => {
         }),
       ),
     ).toMatchObject({ code: "rule_outcome_required", path: "rule.outcome" });
-    expect(
-      await rejected(
-        call("propose_routing_rule", {
-          expected_rule_set_id: 4,
-          rule: { id: "synthetic-bare", priority: 2, match: "hasCode", outcome: "leave" },
-        }),
-      ),
-    ).toMatchObject({ code: "rule_match_invalid", path: "rule.match" });
+    // A rule with an outcome may read the same fields.
+    await call("propose_routing_rule", {
+      expected_rule_set_id: 4,
+      rule: {
+        id: "synthetic-link",
+        priority: 0,
+        match: 'signInLinkHost == "app.example.com"',
+        outcome: "leave",
+      },
+    });
+    const next = await loadDispatchConfiguration(env);
+    expect(next?.router.needs.rules.signIn).toBe(true);
   });
 
   it("rejects unknown and unchanged rules on update and retire", async () => {

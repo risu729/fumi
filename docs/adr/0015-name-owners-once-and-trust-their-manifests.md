@@ -228,3 +228,15 @@ offers in and returns none. Kogane never read the token.
 - An owner can no longer tell fumi from another Worker of the account that is
   bound to the same entrypoint. The owner of the account accepts this, because
   every Worker in it is their own.
+
+## Amendment 2027-01-02: one field catalog for every manifest and rule
+
+Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809).
+There were four lists: five fields for a manifest's `match`, eight for a rule,
+ten for a push-only rule and nine for an offer. Now there is
+[one catalog](../plugins.md#fields), and a manifest's `match` may also read
+`authDomain`, `recipient`, `dmarc`, `hasCode`, `hasSignInLink` and
+`signInLinkHost`. `schemaVersion` stays 1, because a manifest that fits the old
+lists means the same. A Worker from before this change does not pin a manifest
+that uses a new field. If one is pinned already, that Worker refuses the whole
+rule set and routes nothing, so take the field out before rolling back.

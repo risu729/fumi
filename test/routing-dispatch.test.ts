@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
-import type { OfferField } from "../src/routing/routing-dispatch-config.ts";
+import type { OfferField } from "../src/routing/routing-fields.ts";
+import { readSignIn } from "../src/extraction/sign-in-reading.ts";
 import { dispatchDigest, exchangeOffer, readDispatchBytes } from "../src/routing/plugin-offer.ts";
 import type {
   OfferResult,
@@ -50,6 +51,18 @@ const rpcAdapter = (ref: string): PluginAdapter => ({
   kind: "rpc",
   serviceRef: ref,
   timeoutMs: 5000,
+});
+/** What the offer at receipt holds of a mail beside its metadata. */
+const atReceipt = (subject: string, mail: { text?: string; html?: string; raw: string }) => ({
+  signIn: async () =>
+    readSignIn({
+      channel: "mail",
+      subject,
+      text: mail.text ?? null,
+      html: mail.html ?? null,
+      complete: true,
+    }),
+  raw: new TextEncoder().encode(mail.raw),
 });
 function artifact(): Artifact {
   return {
@@ -631,6 +644,7 @@ describe("durable routing dispatch in workerd", () => {
         pluginId: "synthetic-owner",
         adapter: rpcAdapter("owner"),
         offerFields: ["subject", "envelope"],
+        choosesSignIn: false,
       },
     ]);
     expect(loaded?.adoptions[0]).toMatchObject({ version: "1.0.0", ref: "owner" });
@@ -5702,6 +5716,118 @@ Joe.
     );
   });
 
+  it("offers mail that an owner's match chose by what fumi read in it, with the same reading", async () => {
+    const fields: OfferField[] = [
+      "authDomain",
+      "recipient",
+      "hasCode",
+      "hasSignInLink",
+      "signInLinkHost",
+      "signIn",
+    ];
+    await configure(
+      await withOwner(
+        artifact(),
+        fields,
+        "1.0.0",
+        'recipient == "otp@example.invalid" && (hasCode || subject.contains("ご利用"))',
+        ["subject", "recipient", "hasCode"],
+      ),
+    );
+    const raw = "From: a@example.invalid\r\nSubject: synthetic\r\n\r\n";
+    const codeMail = await source(41, { ...atClock(), raw });
+    const other = await source(42, { ...atClock(), raw, text: "合成のお知らせです。" });
+    // The owner asked for this one without a code, so it is offered with empty lists.
+    const notice = await source(43, {
+      ...atClock(),
+      raw,
+      subject: "ご利用のお知らせ",
+      text: "合成のお知らせです。",
+    });
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
+    await dispatchRoutingSource(env, codeMail.rawKey, run);
+    // The match and the offer share one reading of the body.
+    expect(reads.mock.calls.filter(([key]) => key.startsWith("derived/"))).toHaveLength(1);
+    await dispatchRoutingSource(env, other.rawKey, run);
+    await dispatchRoutingSource(env, notice.rawKey, run);
+    const read = {
+      authDomain: "",
+      recipient: "otp@example.invalid",
+      hasCode: true,
+      hasSignInLink: false,
+      signInLinkHost: "",
+    };
+    expect(owner.requests.map(({ input }) => input)).toEqual([
+      { ...read, signIn: { codes: [code], links: [] } },
+      { ...read, hasCode: false, signIn: { codes: [], links: [] } },
+    ]);
+    expect(destination.requests).toHaveLength(1);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,has_code FROM routing_auth_domains ORDER BY raw_key",
+        ).all()
+      ).results,
+    ).toEqual([
+      { raw_key: codeMail.rawKey, has_code: 1 },
+      { raw_key: other.rawKey, has_code: 0 },
+      { raw_key: notice.rawKey, has_code: 0 },
+    ]);
+  });
+
+  it("holds mail that an owner's match cannot be read for, before any rule", async () => {
+    await configure(
+      await withOwner(artifact(), ["subject"], "1.0.0", "hasCode", ["subject", "hasCode"]),
+    );
+    // Without its original, the sender's verdict is unknown.
+    const item = await source(41, atClock());
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(0);
+    expect(destination.requests).toHaveLength(0);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs",
+      ).first(),
+    ).toEqual({ state: "held", failure_code: "auth_domain_unavailable" });
+  });
+
+  it("waits 15 minutes for an offer field of an original it cannot read, then goes on without the owner", async () => {
+    await configure(
+      await withOwner(artifact(), ["subject", "authDomain"], "1.0.0", undefined, ["subject"]),
+    );
+    // There is no original, so the sender's verdict is unknown.
+    const fresh = await source(41, atClock());
+    const late = await source(42, {
+      receivedAt: new Date(clock - 15 * 60_000).toISOString(),
+    });
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, fresh.rawKey, run);
+    await dispatchRoutingSource(env, late.rawKey, run);
+    expect(owner.requests).toHaveLength(0);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT state,failure_code FROM routing_dispatch_jobs ORDER BY raw_key",
+        ).all()
+      ).results,
+    ).toEqual([
+      { state: "held", failure_code: "processing_unavailable" },
+      { state: "complete", failure_code: null },
+    ]);
+    expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
+      ["notification", "handled", null],
+      ["owner:synthetic-owner", "dead", "input_unavailable"],
+    ]);
+  });
+
   it("offers mail whose subject alone names a code with empty lists, at ingress and on the later pass", async () => {
     await configure(
       await withOwner(
@@ -5740,7 +5866,7 @@ Joe.
           rawSha256: rawSha,
           metadata: { subject, from: "", to: "", hasAttachments: false },
           text,
-          mail: { text, html: null, raw: new TextEncoder().encode("Subject: synthetic\r\n\r\n") },
+          mail: atReceipt(subject, { text, raw: "Subject: synthetic\r\n\r\n" }),
           deadline: clock + 20_000,
         },
         run,
@@ -6004,11 +6130,10 @@ Joe.
           ...offer,
           config: await config(),
           metadata,
-          mail: {
+          mail: atReceipt(metadata.subject, {
             text: "合成の確認コード: 654321",
-            html: null,
-            raw: new TextEncoder().encode("Subject: synthetic\r\n\r\n"),
-          },
+            raw: "Subject: synthetic\r\n\r\n",
+          }),
         },
         run,
       ),
@@ -6068,7 +6193,7 @@ Joe.
           rawSha256: item.sha,
           metadata: { subject: "Sign in to Football", from: "", to: "", hasAttachments: false },
           text: null,
-          mail: { text: null, html: signInHtml, raw: new TextEncoder().encode(signed) },
+          mail: atReceipt("Sign in to Football", { html: signInHtml, raw: signed }),
           deadline: clock + 20_000,
         },
         signInRuntime({ owner: owner.binding }),
@@ -6095,7 +6220,7 @@ Joe.
       rawSha256: rawSha,
       metadata: { subject: "合成の確認", from: "", to: "", hasAttachments: false },
       text: null,
-      mail: { text: "合成の確認コード: 654321", html: null, raw: new Uint8Array() },
+      mail: atReceipt("合成の確認", { text: "合成の確認コード: 654321", raw: "" }),
     };
     expect(
       await offerOwnerAtIngress(env, { ...offer, config: await config(), deadline: clock }, run),

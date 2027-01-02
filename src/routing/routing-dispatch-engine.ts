@@ -2,7 +2,7 @@
 // match, decides it by the rules and the classifier, and notifies it. Every way through ends in
 // one decision, which is written to the source's job.
 import * as v from "valibot";
-import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
+import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { routedCopy } from "./routing-copies.ts";
 import {
   attemptOffer,
@@ -17,7 +17,7 @@ import {
   ownerLaneUncertainTimedOut,
   routingOperationId,
 } from "./routing-dispatch-outbox.ts";
-import { hasCopies } from "./routing-dispatch-source.ts";
+import { hasCopies, neededMetadata } from "./routing-dispatch-source.ts";
 import { beforeNotifyCutoff, recordDecision, sentNotification } from "./routing-notification.ts";
 import {
   boundedCallback,
@@ -38,9 +38,10 @@ import type { RoutingOffer, RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { JobDecision } from "./routing-dispatch-job.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
+import type { FieldNeeds } from "./routing-fields.ts";
 import type { RoutingFallback } from "./routing-dispatch-transport.ts";
 import type { NotificationFacts } from "./routing-notification.ts";
-import type { ShadowCandidate, ShadowDecision } from "./routing.ts";
+import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
 
 /** The source being routed, with the times its steps compare. */
 interface Round extends RoutingTurn {
@@ -245,26 +246,24 @@ const BEFORE_CUTOFF: JobDecision = {
   outcome: "leave",
 };
 
-/** Decides again with `authDomain` and `dmarc` when a rule names them (ADR 0017 item 9).
- * They are read only after the owners and the cutoff checks, so an unreadable original
- * holds only the rules' decision. An SMS has none. */
-async function decideWithSignals(
+/** Decides with what `needs` names beside the message's own headers. An original that
+ * cannot be read for it holds the mail. */
+async function evaluateWith(
   { env, config, item, now }: Round,
-  decision: ShadowDecision,
-): Promise<{ decision: ShadowDecision } | { held: string }> {
-  if (!config.router.readsSignals || item.basis !== "mime") return { decision };
+  needs: FieldNeeds,
+): Promise<{ decision: ShadowDecision; item: RoutingDispatchSource } | { held: string }> {
+  let metadata: RoutingMetadata;
   try {
-    const signals = await routingSignals(env, item.rawKey, item.rawSha256, now);
-    const decided = config.router.evaluate(
-      { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc },
-      "live",
-      routingReceivedAt(item.receivedAt),
-    );
-    return decided.status === "shadow" ? { decision: decided } : { held: "invalid_metadata" };
+    metadata = await neededMetadata(env, item, needs, now);
   } catch (error) {
     if (!(error instanceof AuthDomainUnavailableError)) throw error;
     return { held: "auth_domain_unavailable" };
   }
+  const decision = config.router.evaluate(metadata, "live", routingReceivedAt(item.receivedAt));
+  // The item that comes back keeps what was read, so that an offer does not read it again.
+  return decision.status === "shadow"
+    ? { decision, item: { ...item, metadata } }
+    : { held: "invalid_metadata" };
 }
 
 /** What the rules decided; `unknown` when they left it to the classifier. */
@@ -354,14 +353,15 @@ async function decide(round: Round): Promise<Decided> {
 
 /** Decides a source that was never notified. */
 async function decideUnsent(round: Round, ownerTimedOut: boolean): Promise<JobDecision> {
-  const { db, config, runtime, item } = round;
-  // A MIME failure's fixed classification skips the rules and the classifier. Owners never
-  // read authDomain: it is added just before the rules decide, below.
-  const matched =
-    item.basis === "failed"
-      ? null
-      : config.router.evaluate(item.metadata, "live", routingReceivedAt(item.receivedAt));
-  if (matched && matched.status !== "shadow") return { state: "held", reason: "invalid_metadata" };
+  const { db, config, runtime } = round;
+  const { needs } = config.router;
+  // A MIME failure's fixed classification skips the rules and the classifier. Only what the
+  // owners' matches name is read before they are asked; the rules' fields follow below.
+  const first = round.item.basis === "failed" ? null : await evaluateWith(round, needs.exclusive);
+  // Before the cutoff too: that ends only what no owner takes.
+  if (first && "held" in first) return { state: "held", reason: first.held };
+  const item = first?.item ?? round.item;
+  const matched = first?.decision ?? null;
   // An SMS is offered only to owners whose manifest reads `channel` (the router leaves
   // the rest out), and only when its line is known (ADR 0014).
   // A failed source has no metadata to match, but an owner offer that already left fumi
@@ -375,7 +375,8 @@ async function decideUnsent(round: Round, ownerTimedOut: boolean): Promise<JobDe
       : item.basis === "sms" && !item.envelope
         ? []
         : matched.candidates;
-  const claimed = (await offerToOwners(round, candidates)) ?? (await blockingClaim(round));
+  const claimed =
+    (await offerToOwners({ ...round, item }, candidates)) ?? (await blockingClaim(round));
   if (claimed) return claimed;
   // Owners remain independent of notifications. Without a cutoff, unmatched mail is
   // held before classification.
@@ -387,7 +388,9 @@ async function decideUnsent(round: Round, ownerTimedOut: boolean): Promise<JobDe
   let ruleId: string | null = null;
   if (!matched) resolution = FAILURE_RESOLUTION;
   else {
-    const ruled = await decideWithSignals(round, matched);
+    // Read only after the owners and the cutoff checks, so an unreadable original holds only
+    // the rules' decision.
+    const ruled = await evaluateWith({ ...round, item }, needs.rules);
     if ("held" in ruled)
       return beforeCutoff ? BEFORE_CUTOFF : { state: "held", reason: ruled.held };
     const { decision } = ruled;

@@ -9,14 +9,14 @@
  */
 import { codeExpiresAt } from "../extraction/code-expiry.ts";
 import { DEFAULT_LIFETIME_MINUTES } from "../extraction/expiry.ts";
-import { htmlToText } from "../extraction/html-text.ts";
+import { readSignIn } from "../extraction/sign-in-reading.ts";
+import type { SignInReading } from "../extraction/sign-in-reading.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { previewText } from "../shared/preview-text.ts";
 import { closeScan, FULL_SCAN, openScan, type ScanWindow } from "../shared/scan-schedule.ts";
 import { type PreviewedSms, smsPreviewStatement } from "../sms/sms-preview.ts";
 import {
-  extractVerificationCode,
   VERIFICATION_CODE_BODY_CHARACTERS,
   VERIFICATION_CODE_VERSION,
 } from "../extraction/verification-code.ts";
@@ -72,22 +72,37 @@ const KIND_INDEX = "archive_sources_search_kind_order";
 const CURRENT_MIME_SQL = `e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`;
 const LIVE_SQL = `s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;
 
-/** The text a reader sees first: the text part, or for HTML-only mail its HTML as text. */
-async function sourceText(bucket: R2Bucket, source: PreviewSource) {
-  if (source.body_text_key)
-    return (await objectPrefix(bucket, source.body_text_key, TEXT_BYTES))?.text ?? null;
-  if (source.body_html_key) {
-    const html = await objectPrefix(bucket, source.body_html_key, HTML_BYTES);
-    return html === null ? null : htmlToText(html.text);
-  }
-  return "";
+/** What fumi reads at the start of the part a reader sees first: the text part, or the HTML
+ * of mail without one. Null when the part is missing. */
+async function storedReading(
+  bucket: R2Bucket,
+  source: PreviewSource,
+): Promise<SignInReading | null> {
+  const html = source.body_text_key ? null : source.body_html_key;
+  const key = source.body_text_key ?? html;
+  const part = key && (await objectPrefix(bucket, key, html ? HTML_BYTES : TEXT_BYTES));
+  if (key && !part) return null;
+  const start = part ? part.text : "";
+  return readSignIn({
+    channel: "mail",
+    subject: source.subject ?? "",
+    text: html ? null : start,
+    html: html ? start : null,
+    complete: false,
+  });
 }
 
-async function build(env: PreviewEnvironment, source: PreviewSource, now: number) {
-  const text = await sourceText(env.MAIL_ARCHIVE, source);
+async function build(
+  env: PreviewEnvironment,
+  source: PreviewSource,
+  now: number,
+  known?: SignInReading,
+) {
+  const reading = known ?? (await storedReading(env.MAIL_ARCHIVE, source));
+  const text = reading && reading.text;
   // A missing body object is a lasting outcome, stored as a row without a preview so
   // that no pass selects it again until the extraction or the patterns change.
-  const code = text === null ? null : extractVerificationCode(source.subject ?? "", text);
+  const code = reading && reading.code;
   // Receipt plus the lifetime the mail states, or plus 30 minutes.
   const received = Date.parse(source.received_at ?? "");
   const receivedAt = Number.isFinite(received) ? received : now;
@@ -128,12 +143,14 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
   return text === null ? "missing" : "built";
 }
 
-/** The Workflow step beside routing, also run at receipt: builds the row of one live mail.
+/** The Workflow step beside routing, also run at receipt, which has the `reading` of the mail
+ * in memory: builds the row of one live mail.
  * `changed` is false when this call wrote nothing, as when the row was current. */
 export async function buildMailPreview(
   env: PreviewEnvironment,
   rawKey: string,
   now = Date.now(),
+  reading?: SignInReading,
 ): Promise<{ status: string; changed: boolean }> {
   const source = await env.MAIL_CATALOG.prepare(`SELECT ${SOURCE_COLUMNS},
       p.manifest_key AS preview_manifest,p.extractor_version AS preview_version
@@ -146,7 +163,7 @@ export async function buildMailPreview(
     (source.preview_version ?? 0) >= VERIFICATION_CODE_VERSION
   )
     return { status: "current", changed: false };
-  const status = await build(env, source, now);
+  const status = await build(env, source, now, reading);
   return { status, changed: status !== "unchanged" };
 }
 

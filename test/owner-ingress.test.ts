@@ -7,7 +7,7 @@ import type { PluginOfferRequest, RoutingOfferService } from "../src/routing/plu
 import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { htmlToText } from "../src/extraction/html-text.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
-import { storeRuleSet } from "./routing-store.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 const SUBJECT = "合成の確認コードのお知らせ";
 
@@ -56,7 +56,7 @@ function message(bytes: Uint8Array) {
   } satisfies ForwardableEmailMessage;
 }
 
-async function configure() {
+async function configure(fields: Record<string, unknown> = {}) {
   const manifest = {
     schemaVersion: 1,
     pluginId: "synthetic-owner",
@@ -67,6 +67,7 @@ async function configure() {
     offerInputFields: ["subject", "envelope", "text"],
     capabilities: ["offer"],
     match: `subject == ${JSON.stringify(SUBJECT)}`,
+    ...fields,
   };
   const json = JSON.stringify(manifest);
   await storeRuleSet({
@@ -221,6 +222,27 @@ describe("exclusive owner offer at receipt (ADR 0012)", () => {
     await run(mime(SUBJECT, body, "text/plain", "iso-2022-jp"), target.service);
     expect(target.requests).toHaveLength(1);
     expect(target.requests[0]!.input["text"]).toBe("確認: 482913\n");
+  });
+
+  it("matches and offers what the bytes and the receipt say of the mail", async () => {
+    await clearRoutingConfiguration();
+    await configure({
+      inputFields: ["hasCode", "recipient", "dmarc"],
+      offerInputFields: ["hasCode", "recipient", "authDomain", "signIn"],
+      match: 'hasCode && recipient == "otp@example.invalid" && dmarc != "fail"',
+    });
+    const target = owner(async () => "handled");
+    await run(mime("unrelated subject", "お知らせです。"), target.service);
+    expect(target.requests).toHaveLength(0);
+    await run(mime(), target.service);
+    expect(target.requests.map(({ input }) => input)).toEqual([
+      {
+        hasCode: true,
+        recipient: "otp@example.invalid",
+        authDomain: "",
+        signIn: { codes: [{ value: "482913", display: "482913" }], links: [] },
+      },
+    ]);
   });
 
   it("leaves HTML-only mail whose text is over the bound to the Workflow", async () => {
