@@ -31,7 +31,7 @@ export async function fetchOwnerManifest(
     const read = async () => {
       const result: unknown = await Reflect.apply(manifest, binding, []);
       const publication = v.parse(publicationSchema, result);
-      validateRoutingManifest(publication.json);
+      await validateRoutingManifest(publication.json);
       if ((await dispatchDigest(publication.json)) !== publication.sha256)
         throw new Error("Owner manifest integrity");
       return { json: publication.json, sha256: publication.sha256 };

@@ -65,6 +65,16 @@ the processing and identity repairs and the operator retries. In
 `get_mail_health`, `sections.catalog` counts SMS as `sms_sources`; the MIME,
 copy and forwarding sections sample mail only.
 
+### What D1 holds
+
+D1 holds rows that are looked up, joined or sorted. Bytes that are only read
+whole go in the private bucket: an original under its ingest key, and what fumi
+makes or takes out of one (an attachment, an image, a drawn logo) under a key
+with its own SHA-256, written before the row that names it
+([#774](https://github.com/risu729/fumi/issues/774)).
+[`test/migration-blobs.test.ts`](../test/migration-blobs.test.ts) fails for a
+migration that adds a `BLOB` column.
+
 ### The list table
 
 `mail_list_items` (migration `0083_mail_list_items.sql`,

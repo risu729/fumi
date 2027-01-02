@@ -1,6 +1,6 @@
 // The sources a pass routes: those without a current job, and those whose job is due again.
 import { PASS_LIMIT } from "./routing-dispatch-control.ts";
-import { DISPATCH_SOURCE_SQL, FAILED_SOURCE_SQL } from "./routing-dispatch-source.ts";
+import { DISPATCH_SOURCE_SQL, FAILED_SOURCE_SQL, SMS_PREFIX } from "./routing-dispatch-source.ts";
 
 /** What a selection compares jobs with. */
 export interface Selection {
@@ -52,7 +52,8 @@ const failedRows = async ({ db, revision, now }: Selection, due: boolean) =>
 
 /** SMS without a current job, or whose owners declined or failed at ingest and are due
  * for ordinary routing: those of the last day (the `received_at` index), or all of them.
- * SMS rows are few. No Workflow hook names an SMS, so only Cron routes them. */
+ * SMS rows are few. The Workflow routes a new SMS at once (`namedSource`); this finds one
+ * whose Workflow did not run. */
 const smsRows = async ({ db, revision, now }: Selection, scope: "recent" | "all") =>
   (
     await db
@@ -84,11 +85,22 @@ const dueSmsRows = async ({ db, now }: Selection) =>
       .all<DueRow>()
   ).results;
 
+/** The SMS that its Workflow names: one without a current job, or whose job is undecided. */
+const namedSms = async ({ db, revision }: Selection, rawKey: string) =>
+  (
+    await db
+      .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at FROM sms_messages m
+    LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
+    WHERE m.raw_key=? AND COALESCE(j.lease_until,0)<=?
+    AND (${STALE_SMS_JOB_SQL} OR j.state IN ('waiting','held'))`)
+      .bind(rawKey, Date.now(), revision)
+      .all<SelectedRow>()
+  ).results;
+
 /** The one source that a Workflow hook names, when it may be routed again. */
-export async function namedSource(
-  { db, revision }: Selection,
-  rawKey: string,
-): Promise<SelectedRow[]> {
+export async function namedSource(selection: Selection, rawKey: string): Promise<SelectedRow[]> {
+  if (rawKey.startsWith(SMS_PREFIX)) return namedSms(selection, rawKey);
+  const { db, revision } = selection;
   // Read by key. A `? IS NULL OR e.raw_key=?`
   // filter cannot use the key and read every extraction for each hook call.
   const rows = (
@@ -153,9 +165,9 @@ export async function sweepSources(
   // below, so they cannot keep a full pass from ever coming back below its limit.
   // Failed sources are few and are found through the processing_jobs state index on
   // every pass, so a long full pass cannot keep a failure waiting for its notification.
-  // SMS have no Workflow hook: each pass finds the last day's new SMS, so one waits
-  // for at most one scheduled run, and a full pass finds any older one without a
-  // current job. They share the pass's slots with failures, ahead of mail.
+  // Each pass also finds the last day's SMS whose Workflow did not run, so one waits for
+  // at most one scheduled run, and a full pass finds any older one without a current job.
+  // They share the pass's slots with failures, ahead of mail.
   const sms = await smsRows(selection, full ? "all" : "recent");
   const failed = [...(await failedRows(selection, false)), ...sms];
   const stale = full

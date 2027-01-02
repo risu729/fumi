@@ -6,9 +6,10 @@ Decision: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) (owner,
 ## Status
 
 - Implemented: the check of each live mail on arrival (`src/security/bimi.ts`,
-  the Workflow step `check-bimi-v1`), the per-mail record in D1, the scheduled
-  pass that retries temporary failures and checks live mail received before the
-  check started, and what shows it (below).
+  the step `check-bimi-v1` of the
+  [enrichment Workflow](processing-workflows.md#enrichment)), the per-mail
+  record in D1, the scheduled pass that retries temporary failures and checks
+  live mail received before the check started, and what shows it (below).
 
 ## The check
 
@@ -81,7 +82,8 @@ mail, also when the domain's result is cached, so a domain that drops to
   2,000 elements with every `use` expanded, or has a `use` that refers to
   itself, gives `logo_too_complex`. The checked tree is written out again and
   drawn by `@resvg/resvg-wasm` into a PNG whose longer side is 256 px (a square
-  logo gives 256 × 256), stored in `bimi_logos` by its SHA-256. No font is
+  logo gives 256 × 256), stored in the private bucket as
+  `derived/bimi-v1/logo/<sha256>.png`. No font is
   loaded, so `text` is not drawn.
 - **Fetching.** `fetchLinkFile` with `checkBimiUrl`
   (`src/extraction/link-policy.ts`): the link policy's destination rules without
@@ -113,6 +115,11 @@ with the summary shown (`kind`, `markType`, `holder`, `country`,
 from a failing copy has no summary; a later passing read fills it, and nothing
 else changes a row.
 
+A logo's PNG is in R2 (`MAIL_ARCHIVE`), under its own SHA-256 and written before
+any row names it, so a `logo_sha256` always has its object. Until 2027-01-02 it
+was a `BLOB` in the table `bimi_logos`, which nothing reads or writes any more
+([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md#amendment-2027-01-02-logos-in-r2)).
+
 ## Scheduled pass
 
 `repairMailBimi`, every five minutes and last in the scheduled handler: up to 5
@@ -131,7 +138,7 @@ is set and the pass stops looking for them. The log has `mail_bimi` with
 `src/security/bimi-view.ts` reads the records; it never loads the certificate or
 SVG code.
 
-- **Logo route.** `/api/web/bimi/<sha256>.png` serves a logo from `bimi_logos`
+- **Logo route.** `/api/web/bimi/<sha256>.png` serves a logo from the bucket
   under `mail:read`, only to an image request of fumi's own pages
   (`Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`), as `image/png` with
   `Content-Disposition: attachment`,

@@ -25,7 +25,7 @@ export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const PROCESSING_LOCATION_HINT = "apac" satisfies WorkflowInstanceLocationHint;
 
 /** Whether a mail's original and an attempt name one processing instance. */
-function processingIdentity(rawKey: string, attempt: number) {
+export function processingIdentity(rawKey: string, attempt: number) {
   const candidate = archiveCandidate(rawKey);
   return candidate &&
     rawKey === `${candidate.prefix}/raw.eml` &&
@@ -189,7 +189,7 @@ export async function dispatchProcessingJobs(
   }));
   const acknowledged = new Set<string>();
   try {
-    const batch = await createProcessingInstances(workflow, instances);
+    const batch = await createInstances(workflow, instances);
     for (const instance of batch.created) acknowledged.add(instance.id);
     for (const error of batch.errors) {
       const id = instances[error.index]?.id;
@@ -251,9 +251,9 @@ export async function dispatchDueProcessingJobs(
  * answers 10405, which every caller already counts as acknowledged. If the retry throws,
  * the first answer stands (or the first error is rethrown) for the caller's own handling.
  */
-async function createProcessingInstances(
-  workflow: WorkflowBinding,
-  instances: WorkflowInstanceCreateOptions<ProcessingParams>[],
+export async function createInstances<Params>(
+  workflow: Pick<Workflow<Params>, "createBatch">,
+  instances: WorkflowInstanceCreateOptions<Params>[],
 ): Promise<WorkflowBatchCreateResult> {
   const retryWithoutHint = (error: unknown) => {
     // The error's kind only: messages can name instance IDs and so raw keys.
@@ -352,7 +352,7 @@ async function dispatchJob(
       return expired.meta.changes ? "terminal" : "deferred";
     }
     try {
-      const batch = await createProcessingInstances(workflow, [
+      const batch = await createInstances(workflow, [
         { id: job.instance_id, params: { rawKey, pipelineVersion, attempt: job.attempt } },
       ]);
       const created = batch.created.some((instance) => instance.id === job.instance_id);

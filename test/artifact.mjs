@@ -24,6 +24,12 @@ assert.deepEqual(config.exports.MailProcessing, {
   concurrency: { limit: 25 },
   defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
 });
+assert.deepEqual(config.exports.MailEnrichment, {
+  type: "workflow",
+  name: "fumi-mail-enrichment",
+  concurrency: { limit: 25 },
+  defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
+});
 assert.deepEqual(config.exports.MailLive, { type: "durable-object", storage: "sqlite" });
 assert.deepEqual(config.exports.ReceiptRunner, { type: "durable-object", storage: "sqlite" });
 assert.deepEqual(config.env.RECEIPT_RUNNER, {
@@ -298,9 +304,8 @@ try {
   assert.ok(second);
   await waitForProcessing(second.key);
   // The head start's catalog row, extraction and readings, then the Workflow's routing,
-  // identity and logo steps, which do not repeat the head start's (#773). All are sent by
-  // the time the Workflow is complete, but the connection reaches this process on its own,
-  // so the last ones can arrive after that was seen.
+  // and identity steps, which do not repeat the head start's, and the logo step of its
+  // enrichment (#773), which can come after the processing is complete.
   const noticeDeadline = Date.now() + 10_000;
   // oxlint-disable-next-line no-await-in-loop -- Bounded local runtime polling.
   while (notices.length < 6 && Date.now() < noticeDeadline) await setTimeout(50);

@@ -83,7 +83,7 @@ export const FAILED_SOURCE_SQL = `p.pipeline_version='mime-v1' AND p.state='fail
 const SMS_MANIFEST = "sms-v1";
 
 /** Every R2 key of an SMS original starts with this (`src/sms/sms-ingest.ts`). */
-const SMS_PREFIX = "sms/";
+export const SMS_PREFIX = "sms/";
 
 /** The `manifest_key` of an owner row built at ingress (ADR 0012): there is no MIME
  * manifest yet. Its `extraction_updated_at` is 0. */

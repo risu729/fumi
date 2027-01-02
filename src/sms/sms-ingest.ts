@@ -375,7 +375,8 @@ async function finalizeRaw(
  * signature or a stale timestamp; 403 for a signed body from a device not on the
  * allowlist and 422 for another event, both retried by the phone until the
  * configuration is fixed; 413 above 16 KiB; 503 while the path is not configured.
- * A newly stored SMS is handed to `onStored`, which offers it to owners (ADR 0014).
+ * A newly stored SMS is handed to `onStored`, which offers it to owners (ADR 0014) and
+ * then has it routed.
  */
 export async function handleSmsIngest(
   request: Request,
@@ -485,6 +486,8 @@ export interface SmsReconcileResult {
 export async function reconcileSms(
   env: SmsIngestEnvironment,
   now = Date.now(),
+  /** Called with the raw key of each SMS this stored. */
+  onStored?: (rawKey: string) => Promise<void>,
 ): Promise<SmsReconcileResult> {
   const result: SmsReconcileResult = {
     listed: 0,
@@ -559,6 +562,8 @@ export async function reconcileSms(
       const status = await finalizeRaw(env, prefix, bytes, sha256, metadata.receivedAt, lineFor);
       if (status === "malformed") result.malformed++;
       else result.repaired++;
+      // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
+      if (status === "stored") await onStored?.(object.key);
     }
   }
   return result;

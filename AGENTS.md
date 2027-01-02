@@ -84,7 +84,7 @@ folders above it in this list:
 - `push/`: Web Push subscriptions and sending.
 - `plugins/`: what acts on a message without deciding about it: the plugin
   registry, its deliveries and the built-in plugins.
-- `processing/`: the steps that run on a stored mail, and their Workflow.
+- `processing/`: the steps that run on a stored mail, and their two Workflows.
 - `ingress/`: receiving a mail, up to the first steps after it is stored.
 - `web/`: the Worker's side of the web client, whose own code is in the
   top-level `web/`.
@@ -106,6 +106,14 @@ above both instead of weakening the test.
 lines and a function at 200. It lists the files that were over when this was
 set: lower their numbers as they shrink, and never raise one or add a file.
 Split the code instead.
+
+Every start of the Worker evaluates what `src/index.ts` imports statically
+([#768](https://github.com/risu729/fumi/issues/768)). Load a heavy module that
+not every event needs with `import()` where it is used, and keep a class that
+the entry point exports in a small file that does the same
+([cold starts](docs/architecture.md#what-a-cold-start-evaluates)).
+`test/module-layout.test.ts` and `mise run test:startup` fail for the modules
+they name: add a new heavy one to both.
 
 ## Use adopted libraries first
 
@@ -255,12 +263,25 @@ agents
   so merging is a production change. Code changes alone do not authorize
   changing email routes, backfilling real mail, or sending mail. Honor explicit
   authorization already given in the active task.
+- CI cannot create a Workflow. Before you merge a new one, create it once with
+  another credential
+  ([ADR 0002](docs/adr/0002-continuous-deployment.md#amendment-2027-01-02-a-new-workflow-is-created-by-hand)):
+  otherwise the new version goes live without it, and this and every later
+  deploy fails.
 - A migration must work with the Worker version that is already running,
   because the deploy job applies it before the new version goes live. Never
   edit or revert an applied migration; add a new one. When retiring a table,
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- `MailProcessing` and the head start at receipt do only what a mail needs to be
+  read, found, decided on and notified. External-network fetches other than
+  sending notifications and pushes, AI or OCR other than routing's classifier,
+  and optional enrichments never run inside them: add those to `MailEnrichment`,
+  which `MailProcessing` starts and does not wait for
+  ([enrichment](docs/processing-workflows.md#enrichment),
+  [#773](https://github.com/risu729/fumi/issues/773)). A stage that finds its
+  work done answers `changed: false`, and no open list is told of it.
 - D1's `meta.changes` also counts the rows that triggers write, so one updated
   row can read as 2. Ask whether a statement changed a row with `> 0` or
   `!result.meta.changes`, never with a comparison to another number
@@ -276,6 +297,9 @@ agents
   and state in the shared tables. Never clone a shared table for a channel, and
   filter queries that need mail with `MAIL_SOURCE_SQL`
   ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
+- Binary data goes in R2 (`MAIL_ARCHIVE`), never in a `BLOB` column: what fumi
+  derives from a mail under a key with its SHA-256, written before the D1 row
+  that names it ([what D1 holds](docs/archive-catalog.md#what-d1-holds)).
 - The inbox list's table `mail_list_items` is derived: D1 triggers mark its
   rows, and `src/mail/mail-list-items.ts` alone computes them. Call
   `freshMailListItems` before you read it. Change what the list shows there,

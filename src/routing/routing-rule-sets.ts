@@ -116,7 +116,7 @@ async function buildRuleSet(
       if (rules.length >= ROUTING_LIMITS.rules)
         throw new RuleChangeError("rule_limit_exceeded", "rule");
       const rule = normalized(change.rule);
-      checkRule(rule);
+      await checkRule(rule);
       checkExpiry(rule, now);
       return { ...next, ruleId: rule.id, rules: [...rules, stored(rule, now, now)] };
     }
@@ -129,7 +129,7 @@ async function buildRuleSet(
         return { ...next, ruleId: change.ruleId, rules };
       }
       const rule = normalized({ ...change.rule, id: change.ruleId });
-      checkRule(rule);
+      await checkRule(rule);
       const before = rules[index]!;
       if (JSON.stringify(rule) === JSON.stringify(publicRule(before)))
         throw new RuleChangeError("rule_unchanged", "rule");

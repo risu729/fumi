@@ -1186,10 +1186,9 @@ notification as live mail.
   the scheduled pass, under the 45-second lease of an offer at ingress, and
   starts no round later than 20 seconds after receipt. It runs only the owner
   lanes: a declined or failed SMS keeps its job `waiting` and due
-  (`owner_declined`, `owner_failed`), and the next scheduled pass picks it up
-  with the new SMS and routes it to rules, the classifier and the notification.
-  The scheduled pass also offers owners an SMS the request did not finish. It
-  logs
+  (`owner_declined`, `owner_failed`), and its Workflow, which starts next,
+  routes it to rules, the classifier and the notification. The scheduled pass
+  also offers owners an SMS the request did not finish. It logs
   `{"event":"sms_owner","smsId":...,"status":...,"result":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
   with no SMS content, unless no owner matched or dispatch is inactive.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
@@ -1207,12 +1206,15 @@ notification as live mail.
 - **Counts.** The policy status route counts the classifications of mail and SMS
   together. Rule usage does not cover SMS yet: it reads only mail's jobs and
   classifications.
-- **Triggers.** There is no Workflow hook: every scheduled pass (every 5
-  minutes) selects the last day's SMS without a current job through the
-  `received_at` index, ahead of mail, and due SMS retries share the leftover
-  slots. The hourly full pass, and a new configuration revision, look at all
-  SMS; a full pass whose SMS fill the limit stays open. A new SMS is notified
-  within about one scheduled run.
+- **Triggers.** When its offer to owners ends, the SMS starts a Workflow
+  instance that routes it at once ([processing](processing-workflows.md#sms),
+  [#788](https://github.com/risu729/fumi/issues/788)). Until 2027-01-02 only the
+  scheduled pass did. That pass (every 5 minutes) still selects the last day's
+  SMS without a current job through the `received_at` index, ahead of mail, and
+  due SMS retries share the leftover slots: it takes an SMS whose Workflow did
+  not run, or whose owner had given no final answer yet. The hourly full pass,
+  and a new configuration revision, look at all SMS; a full pass whose SMS fill
+  the limit stays open.
 - **Cutoff.** `notifyReceivedAfter` applies to an SMS's `received_at` (fumi's
   receive time), as for mail.
 

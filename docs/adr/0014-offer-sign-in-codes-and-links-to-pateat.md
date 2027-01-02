@@ -514,3 +514,16 @@ Decision 10 now reads:
   content or tokens) for Cloudflare Workers Logs and Workers Issues, and remain
   recorded in `routing_dispatch_outbox` / `plugin_deliveries` for
   `explain_routing`.
+
+## Amendment 2027-01-02: an SMS is routed at once, not only offered
+
+Decision 4 left the classifier and the ordinary notification of an SMS to the
+scheduled pass, and "Run the whole routing for an SMS at once" was rejected as
+duplicating that pass. [#788](https://github.com/risu729/fumi/issues/788)
+replaces this: an SMS that no owner handles waited up to five minutes for its
+notification, and since [#773](https://github.com/risu729/fumi/issues/773) a
+mail does not. The owner lanes still run in `ctx.waitUntil` as decided. When
+they end, a Workflow instance runs the rest of the routing through the same
+function as a mail's, and the scheduled pass only repairs what that did not
+finish
+([processing](../processing-workflows.md#sms)).

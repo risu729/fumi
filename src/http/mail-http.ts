@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { handleMailResource } from "../mcp/mcp.ts";
+import { handleMailResource } from "../mcp/mail-resource.ts";
 import { readAttachmentConversion } from "../mail/mail-resources.ts";
 import { allowMethods, type Authenticated, requireScope, REST } from "../shared/http.ts";
 

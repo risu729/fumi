@@ -1,5 +1,4 @@
 import type { Context } from "hono";
-import { handleMcp } from "../mcp/mcp.ts";
 import { DOWNLOAD, handleAttachmentDownload } from "../mail/attachment-download.ts";
 import { MAIL_LIVE_PATH, notifyMailLive, openMailLive } from "../mail/mail-live.ts";
 import { handleAttachmentUpload, UPLOAD } from "../outbound/attachment-upload.ts";
@@ -16,6 +15,7 @@ import {
 import { transferPath, transferRequest } from "../shared/transfer-target.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "../sms/sms-ingest.ts";
 import { offerStoredSms } from "../sms/sms-owner.ts";
+import { startSmsProcessing } from "../processing/sms-processing.ts";
 import { archiveRepairRoutes } from "./archive-repair-http.ts";
 import { mailRoutes } from "./mail-http.ts";
 import { processingRetryRoutes } from "./processing-retry-http.ts";
@@ -68,7 +68,8 @@ app.all(transferPath(DOWNLOAD), transferRequest(DOWNLOAD), (c) =>
   handleAttachmentDownload(c.env, c.var.transfer),
 );
 // ADR 0010: the HMAC signature from the owner's phone is the credential.
-// A newly stored SMS is offered to owners after the answer, in waitUntil (ADR 0014).
+// After the answer, in waitUntil, a newly stored SMS is offered to owners (ADR 0014), and
+// then its Workflow routes it, which could only wait for the owners before.
 app.all(SMS_INGEST_PATH, origin, (c) => {
   const ctx = executionContext(c);
   return handleSmsIngest(
@@ -80,7 +81,9 @@ app.all(SMS_INGEST_PATH, origin, (c) => {
           ctx.waitUntil(notifyMailLive(c.env));
           // An owner's answer is the outcome the list shows.
           ctx.waitUntil(
-            offerStoredSms(c.env, rawKey, receivedAt).then(() => notifyMailLive(c.env)),
+            offerStoredSms(c.env, rawKey, receivedAt).then(() =>
+              Promise.all([notifyMailLive(c.env), startSmsProcessing(c.env, rawKey)]),
+            ),
           );
         }
       : undefined,
@@ -99,9 +102,11 @@ function executionContext(c: Context<App>): Pick<ExecutionContext, "waitUntil"> 
 
 // Every other route of the API is behind the Access JWT. The apps mounted below check their
 // own scopes, methods and input; the sign-in to all of them is checked here.
-app.all("/mcp", origin, accessJwt, allowMethods("POST", "GET", "DELETE"), (c) =>
-  handleMcp(c.req.raw, c.env, c.var.principal),
-);
+// The MCP server and its schemas, like the web client, are imported for a request alone.
+app.all("/mcp", origin, accessJwt, allowMethods("POST", "GET", "DELETE"), async (c) => {
+  const { handleMcp } = await import("../mcp/mcp.ts");
+  return handleMcp(c.req.raw, c.env, c.var.principal);
+});
 for (const path of [
   `/api/mail/${REST}`,
   "/api/admin/archive/repair",

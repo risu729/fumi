@@ -341,7 +341,7 @@ webApp.all(`${MAIL}/pdf/${INDEX}`, refusedBy(pdfRequestRefusal), readScope, (c) 
 // A sender's BIMI logo (ADR 0018), as an image of fumi's own pages.
 webApp.all("/api/web/bimi/:file{[0-9a-f]{64}\\.png}", readOnly, loadedAs("image"), readScope, (c) =>
   bimiLogoResponse(
-    c.env.worker.MAIL_CATALOG,
+    c.env.worker.MAIL_ARCHIVE,
     c.req.param("file").slice(0, -".png".length),
     c.req.method === "HEAD",
   ),

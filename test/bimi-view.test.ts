@@ -59,7 +59,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await clearMail(env.MAIL_CATALOG);
-  await env.MAIL_CATALOG.exec("DELETE FROM bimi_certificates; DELETE FROM bimi_logos;");
+  await env.MAIL_CATALOG.exec("DELETE FROM bimi_certificates;");
   await env.MAIL_CATALOG.prepare(
     "INSERT INTO bimi_certificates (sha256,pem,summary_json,created_at) VALUES (?,'pem',?,0)",
   )

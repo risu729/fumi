@@ -4791,7 +4791,8 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
         .bind(message.rawKey)
         .first(),
     ).toEqual({ kind: "sms", state: "done", actor: "owner:synthetic-sign-in" });
-    // The scheduled pass finds it handled and notifies nothing.
+    // Its Workflow and the scheduled pass find it handled and notify nothing.
+    expect(await dispatchRoutingSource(env, message.rawKey, run)).toMatchObject({ processed: 0 });
     await advance();
     await repairRoutingDispatch(env, run, undefined, true);
     expect(second.requests).toHaveLength(1);
@@ -4839,6 +4840,68 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     await repairRoutingDispatch(env, run, undefined, true);
     expect(owner.requests).toHaveLength(1);
     expect(sent).toHaveLength(1);
+  });
+  it("routes a declined SMS at once when its Workflow names it, and once only", async () => {
+    const config = await withOwners(artifact(), [signIn]);
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    const message = await sms("Synthetic notice");
+    const other = await sms("Synthetic other");
+    const owner = service("not_applicable");
+    const sent: string[] = [];
+    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
+      sent.push(JSON.parse(await request.text()).messageId);
+      return new Response(null, { status: 202 });
+    });
+    const run: RoutingDispatchRuntime = {
+      ...base,
+      transport: { ...base.transport!, rpcServices: { "synthetic-sign-in": owner.binding } },
+    };
+    await offerSmsOwners(env, message.rawKey, run);
+    expect(sent).toEqual([]);
+    // Another pass holds it.
+    const lease = (until: number) =>
+      env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_jobs SET lease_until=? WHERE raw_key=?")
+        .bind(until, message.rawKey)
+        .run();
+    await lease(Date.now() + 60_000);
+    expect(await dispatchRoutingSource(env, message.rawKey, run)).toMatchObject({ processed: 0 });
+    await lease(0);
+    expect(await dispatchRoutingSource(env, message.rawKey, run)).toMatchObject({ processed: 1 });
+    expect(sent).toEqual([message.id]);
+    expect(owner.requests).toHaveLength(1);
+    expect(await dispatchRoutingSource(env, message.rawKey, run)).toMatchObject({ processed: 0 });
+    // The one it did not name is left to the scheduled pass, as one whose Workflow never ran.
+    await advance();
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(sent).toEqual([message.id, other.id]);
+  });
+  it("notifies nothing from the Workflow while the SMS's owner has given no final answer", async () => {
+    const config = await withOwners(artifact(), [signIn]);
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    const message = await sms("Synthetic notice");
+    const owner = service("uncertain");
+    let sent = 0;
+    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async () => {
+      sent++;
+      return new Response(null, { status: 202 });
+    });
+    const run: RoutingDispatchRuntime = {
+      ...base,
+      transport: { ...base.transport!, rpcServices: { "synthetic-sign-in": owner.binding } },
+    };
+    await offerSmsOwners(env, message.rawKey, run);
+    await dispatchRoutingSource(env, message.rawKey, run);
+    expect(sent).toBe(0);
+    expect(owner.requests).toHaveLength(1);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(message.rawKey)
+        .first(),
+    ).toEqual({ state: "held", failure_code: "prior_routing_outcome" });
   });
   it("offers no owner an SMS whose line is unknown, and nothing when no owner reads channel", async () => {
     // Granted no envelope, so only the unknown line can keep the offer back.
