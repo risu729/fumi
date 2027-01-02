@@ -40,11 +40,11 @@ interface SmsProcessingEnvironment extends MailTaskEnvironment {
 }
 
 /** Starts the Workflow of a stored SMS. Never rejects: a look routes an SMS whose start
- * failed. */
+ * failed. False when that look could not be queued either. */
 export async function startSmsProcessing(
   env: SmsProcessingEnvironment,
   rawKey: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const batch = await createInstances(env.MAIL_PROCESSING, [
       { id: smsInstanceId(rawKey), params: { rawKey, pipelineVersion: SMS_PIPELINE_VERSION } },
@@ -54,9 +54,10 @@ export async function startSmsProcessing(
       throw Object.assign(new Error("SMS processing creation was not acknowledged"), {
         code: batch.errors[0]?.code,
       });
+    return true;
   } catch (error) {
     logStageError("sms_processing_dispatch", "deferred", error);
-    await queueMessageLook(env, rawKey, 60_000);
+    return queueMessageLook(env, rawKey, 60_000);
   }
 }
 

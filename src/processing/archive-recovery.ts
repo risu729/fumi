@@ -43,8 +43,7 @@ export async function recoverSource(
     // Somebody has to look at it: it is never turned into a row.
     if (outcome === "invalid") throw Object.assign(new Error(), { code: "sms_not_verified" });
     if (outcome !== "stored") return "settled";
-    await startSmsProcessing(env, rawKey);
-    return "recovered";
+    return (await startSmsProcessing(env, rawKey)) ? "recovered" : "deferred";
   }
   const { indexed, rawState, receiptState } = await indexArchiveSourceAgain(
     env.MAIL_ARCHIVE,
@@ -66,7 +65,7 @@ async function recoverAll(env: Env, rawKeys: readonly string[], most: number) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- Rare, and each makes some ten calls.
       const outcome = await recoverSource(env, rawKey);
-      // The repair of the processing jobs starts a deferred one.
+      // The repair of the processing jobs or the sweep of messages starts a deferred one.
       done[outcome === "settled" ? "settled" : "recovered"] += 1;
     } catch (error) {
       done.failed += 1;

@@ -188,7 +188,8 @@ finish, such as a mail whose background work was lost or met a D1 outage.
   be at it. What is then still missing is brought in as an [audit](#audits)
   would, and logged as `archive_event` with `recovered`, `deferred` or
   `settled`. A stored SMS is only started: storing it again would write its
-  receipt, which is a new event.
+  receipt, which is a new event. A message whose
+  receipt was deleted since is left out.
 - While D1, R2 or Workflows fails, the event is tried again for about 15
   minutes. Then it is in the dead letter queue `fumi-archive-events-dlq`, and
   the audit and the repair of the processing jobs take over.

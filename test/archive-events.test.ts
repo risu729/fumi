@@ -3,7 +3,10 @@ import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { recoverSource } from "../src/processing/archive-recovery.ts";
-import { processingInstanceId } from "../src/processing/processing-jobs.ts";
+import {
+  PROCESSING_CHECK_INTERVAL_MS,
+  processingInstanceId,
+} from "../src/processing/processing-jobs.ts";
 import { smsInstanceId } from "../src/processing/sms-processing.ts";
 import { ARCHIVE_EVENTS_QUEUE } from "../worker-runtime.ts";
 import {
@@ -12,6 +15,7 @@ import {
   created,
   putMail,
   putSmsBody,
+  queued,
   sources,
   started,
 } from "./synthetic-archive.ts";
@@ -87,9 +91,12 @@ describe("an event of R2", () => {
     const rawKey = await putMail("2026-11-10");
     await recoverSource(bindings, rawKey);
     created.mockClear();
+    // The object of its head start claimed the job and stopped before it asked for the Workflow.
     await env.MAIL_CATALOG.prepare(
-      "UPDATE processing_jobs SET state='running',dispatched_at=NULL,next_check_at=0",
-    ).run();
+      "UPDATE processing_jobs SET state='running',dispatched_at=NULL,next_check_at=?",
+    )
+      .bind(Date.now() - 60_000 + PROCESSING_CHECK_INTERVAL_MS)
+      .run();
     expect((await event(rawKey, 1)).retry).toHaveBeenCalledOnce();
     expect((await event(rawKey, 2)).ack).toHaveBeenCalledOnce();
     expect(started()).toEqual([processingInstanceId(rawKey)]);
@@ -103,7 +110,9 @@ describe("an event of R2", () => {
     const one = await event(rawKey, 2);
     expect(one.ack).not.toHaveBeenCalled();
     expect(one.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 60 });
-    await env.MAIL_CATALOG.prepare("UPDATE processing_jobs SET next_check_at=0").run();
+    // A minute later the claim of this try holds the job no more.
+    expect((await event(rawKey, 3)).retry).toHaveBeenCalledOnce();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
     expect((await event(rawKey, 3)).ack).toHaveBeenCalledOnce();
   });
 
@@ -121,6 +130,7 @@ describe("an event of R2", () => {
 
   it("stores an SMS that the catalog lacks, and starts it", async () => {
     const rawKey = await putSmsBody();
+    await env.MAIL_ARCHIVE.put(receiptOf(rawKey), JSON.stringify({ status: "stored" }));
     expect((await event(rawKey, 1)).retry).toHaveBeenCalledOnce();
     expect((await event(rawKey, 2)).ack).toHaveBeenCalledOnce();
     expect(await sources()).toMatchObject([{ raw_key: rawKey }]);
@@ -150,6 +160,29 @@ describe("an event of R2", () => {
     expect(await sources()).toMatchObject([{ raw_key: first }]);
     expect(started()).toEqual([]);
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it("records nothing of a mail whose objects were deleted since", async () => {
+    const rawKey = await putMail("2026-11-10");
+    await env.MAIL_ARCHIVE.delete([rawKey, receiptOf(rawKey)]);
+    expect((await event(rawKey, 2)).ack).toHaveBeenCalledOnce();
+    expect(await sources()).toEqual([]);
+    expect(started()).toEqual([]);
+  });
+
+  it("comes again when an SMS could neither be started nor be queued for a look", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const rawKey = await putSmsBody();
+    await recoverSource(bindings, rawKey);
+    for (let call = 0; call < 4; call++) created.mockRejectedValueOnce(new Error("outage"));
+    queued.mockRejectedValueOnce(new Error("outage"));
+    const one = await event(rawKey, 2);
+    expect(one.ack).not.toHaveBeenCalled();
+    expect(one.retry).toHaveBeenCalledOnce();
+    // With its look queued the SMS is taken care of.
+    expect((await event(rawKey, 3)).ack).toHaveBeenCalledOnce();
+    created.mockReset();
+    created.mockResolvedValue({});
   });
 
   it("records a key that belongs to no message", async () => {

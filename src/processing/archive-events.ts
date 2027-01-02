@@ -46,16 +46,26 @@ async function readKnown(db: D1Database, rawKeys: readonly string[]): Promise<Ma
 }
 
 /** Does what the request left. False when it is to be tried again. */
-async function finish(env: Env, rawKey: string, known: Known | undefined): Promise<boolean> {
-  // Only its start: storing the SMS again would write its receipt, which is a new event.
-  const outcome =
-    known?.held && rawKey.startsWith("sms/")
-      ? await startSmsProcessing(env, rawKey).then(() => "recovered" as const)
-      : await recoverSource(env, rawKey);
-  console.log(
-    JSON.stringify({ event: "archive_event", status: outcome, ...safeRawKeyContext(rawKey) }),
-  );
-  return outcome !== "deferred";
+async function finish(
+  env: Env,
+  { key, rawKey }: { key: string; rawKey: string },
+  known: Known | undefined,
+): Promise<boolean> {
+  let outcome: Awaited<ReturnType<typeof recoverSource>>;
+  if (known?.held && rawKey.startsWith("sms/"))
+    // Only its start: storing the SMS again would write its receipt, which is a new event.
+    outcome = (await startSmsProcessing(env, rawKey)) ? "recovered" : "deferred";
+  // A receipt that was deleted since is no mail to record.
+  else if (!(await env.MAIL_ARCHIVE.head(key))) outcome = "settled";
+  else outcome = await recoverSource(env, rawKey);
+  const line = { event: "archive_event", status: outcome, ...safeRawKeyContext(rawKey) };
+  if (outcome !== "deferred") {
+    console.log(JSON.stringify(line));
+    return true;
+  }
+  // The row of its job has the cause (`failure_code`).
+  console.error(JSON.stringify({ ...line, reason: "processing_not_started" }));
+  return false;
 }
 
 /** Each message is acknowledged or tried again alone: one that fails holds no other. */
@@ -88,7 +98,7 @@ export async function handleArchiveEvents(batch: MessageBatch, env: Env): Promis
           continue;
         }
         // oxlint-disable-next-line no-await-in-loop -- Rare, and each makes some ten calls.
-        if (!(await finish(env, rawKey, row))) {
+        if (!(await finish(env, { key, rawKey }, row))) {
           message.retry({ delaySeconds: retryDelay(message) });
           continue;
         }
