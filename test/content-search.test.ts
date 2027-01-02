@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  REPAIR_LIMIT,
+  CONTENT_INDEX_LIMITS,
   repairContentSearch,
   searchMailContent,
   indexMailContent,
@@ -11,7 +11,7 @@ import {
 } from "../src/search/content-search.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { readMailResource } from "../src/mail/mail-resources.ts";
-import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
+import { SEARCH_QUERY_LIMITS } from "../src/search/query-parser.ts";
 import { SCAN_LIMITS } from "../src/shared/scan-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
@@ -515,7 +515,10 @@ describe("bounded content retrieval", () => {
     await env.MAIL_CATALOG.exec(
       "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
     );
-    for (const id of Array.from({ length: REPAIR_LIMIT }, (_, index) => `retry-${index}`)) {
+    for (const id of Array.from(
+      { length: CONTENT_INDEX_LIMITS.repair },
+      (_, index) => `retry-${index}`,
+    )) {
       // oxlint-disable-next-line no-await-in-loop -- Synthetic rows in order.
       const row = await insert(id, `${id} text`);
       // oxlint-disable-next-line no-await-in-loop -- Remove the derivative to force a retry.
@@ -523,7 +526,7 @@ describe("bounded content retrieval", () => {
     }
     expect(await repairContentSearch(env, 100, true)).toEqual({
       indexed: 0,
-      deferred: REPAIR_LIMIT,
+      deferred: CONTENT_INDEX_LIMITS.repair,
     });
     const state = () =>
       env.MAIL_CATALOG.prepare(
@@ -535,7 +538,7 @@ describe("bounded content retrieval", () => {
     // The cheap pass still retries them when due.
     expect(await repairContentSearch(env, 300100, true)).toEqual({
       indexed: 0,
-      deferred: REPAIR_LIMIT,
+      deferred: CONTENT_INDEX_LIMITS.repair,
     });
   });
   it("retries corrupt or missing derivatives without publishing partial results or starving work", async () => {
@@ -792,7 +795,7 @@ describe("bounded content retrieval", () => {
     const first = await searchMailContent(
       env,
       reader,
-      { query: "needle", filters: filters(MAX_SEARCH_FILTERS), max_results: 1 },
+      { query: "needle", filters: filters(SEARCH_QUERY_LIMITS.filters), max_results: 1 },
       base,
     );
     expect(first.matches).toHaveLength(1);
@@ -801,7 +804,7 @@ describe("bounded content retrieval", () => {
       reader,
       {
         query: "needle",
-        filters: filters(MAX_SEARCH_FILTERS),
+        filters: filters(SEARCH_QUERY_LIMITS.filters),
         max_results: 1,
         next_page_token: first.next_page_token!,
       },
@@ -815,7 +818,7 @@ describe("bounded content retrieval", () => {
       searchMailContent(
         env,
         reader,
-        { query: "needle", filters: filters(MAX_SEARCH_FILTERS + 1) },
+        { query: "needle", filters: filters(SEARCH_QUERY_LIMITS.filters + 1) },
         base,
       ),
     ).rejects.toMatchObject({ code: "query_too_long" });

@@ -1,3 +1,4 @@
+import { SEARCH_LIMITS } from "../src/search/search-limits.ts";
 import { useLocation } from "@tanstack/react-router";
 import SearchIcon from "lucide-react/icons/search";
 import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
@@ -17,8 +18,6 @@ import { takeSearch, useShortcuts } from "./shortcuts.ts";
 import { suggestionsFor } from "./suggestions.ts";
 import { listScroll } from "./wide.ts";
 
-/** The fewest characters a search of mail text takes (docs/content-search.md). */
-const FEWEST = 3;
 /** People suggested beside the other suggestions, and in a field that takes people alone. */
 const SOME_PEOPLE = 4;
 
@@ -132,7 +131,8 @@ export function SearchTop(props: {
   // What the box says is what is searched: words deleted from it are gone, whatever is
   // chosen next.
   const isPlain = readQuery(words).rest === words && !/(^|\s)-?[a-z\d]+:\S/.test(words);
-  const isShort = isPlain && words !== "" && words !== rest && words.length < FEWEST;
+  const isShort =
+    isPlain && words !== "" && words !== rest && words.length < SEARCH_LIMITS.phraseLeast;
   const asTyped: Narrowing =
     person?.beside ??
     (isShort
@@ -266,7 +266,7 @@ export function SearchTop(props: {
             autoCapitalize="none"
             spellCheck={false}
             enterKeyHint="search"
-            maxLength={1000}
+            maxLength={SEARCH_LIMITS.queryCharacters}
             onFocus={() => show()}
             onClick={() => show()}
             onChange={(event) => {

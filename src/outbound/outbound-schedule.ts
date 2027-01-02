@@ -1,6 +1,7 @@
 /** Send at or after the approved time (ADR 0025). No session or provider
  * credential is stored. The dispatch resolves the current grant. Its time comes by the alarm
  * of outbound-scheduler.ts. */
+import { SCHEDULE_LIMITS } from "./outbound-limits.ts";
 import { resolveGrant } from "../shared/auth.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { getDraft } from "./outbound-drafts.ts";
@@ -26,17 +27,7 @@ import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { armScheduledSendsLater } from "./schedule-alarm.ts";
 import { scheduledReply } from "./scheduled-reply.ts";
 
-const HORIZON = 30 * 24 * 60 * 60 * 1000;
-const GRACE = 15 * 60 * 1000;
-const MINUTE = 60_000;
-/** How long the message of a held send is kept, for its owner to look at and send again. */
-const HELD_KEPT = 30 * 24 * 60 * 60 * 1000;
-/** How long a send by hand waits before it goes, so that it can be taken back. */
-export const UNDO_SECONDS = 10;
-/** The shortest pause after a send met a transient failure; it grows with how late the send is. */
-const RETRY = 5_000;
-// Bounded reads and a time budget for one pass, no limit on pending mail.
-const PAGE = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function fail(code: string): never {
   throw new OutboundError(code);
@@ -165,7 +156,8 @@ async function reserve(
   const retry = await existing();
   if (retry) return retry;
   const asOf = Date.now();
-  if (!undo && (when.at <= asOf || when.at > asOf + HORIZON)) fail("invalid_send_at");
+  if (!undo && (when.at <= asOf || when.at > asOf + SCHEDULE_LIMITS.aheadDays * DAY_MS))
+    fail("invalid_send_at");
   let author: unknown;
   if ("draft" in request) {
     const saved = await getDraft(ctx, principal, request.draft.id);
@@ -200,7 +192,7 @@ async function reserve(
     : "";
   // The seconds to take it back start here, not before its files were read.
   const now = Date.now();
-  const at = undo ? now + UNDO_SECONDS * 1000 : when.at;
+  const at = undo ? now + SCHEDULE_LIMITS.undoSeconds * 1000 : when.at;
   const inserted = await db
     .prepare(
       `INSERT OR IGNORE INTO outbound_schedules
@@ -423,7 +415,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
       .run();
     return changed.meta.changes ? ("held" as const) : ("skipped" as const);
   };
-  if (clock() > row.send_at + GRACE) return hold("too_late");
+  if (clock() > row.send_at + SCHEDULE_LIMITS.graceMs) return hold("too_late");
   const grants = ctx.MAIL_GRANTS;
   let principal = resolveGrant(grants, row.principal_id);
   if (!principal) return hold("permission_changed");
@@ -457,7 +449,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   }
   if (reply.hash !== row.reply_hash) return hold("reply_changed");
   const now = clock();
-  if (now > row.send_at + GRACE) return hold("too_late");
+  if (now > row.send_at + SCHEDULE_LIMITS.graceMs) return hold("too_late");
   const receiptKey = `outbound/sent/${operationId}/receipt.json`;
   const insert = prepareOperation(
     db,
@@ -477,7 +469,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
     {
       sql: `EXISTS (SELECT 1 FROM outbound_schedules WHERE operation_id=?
       AND state='scheduled' AND send_at BETWEEN ? AND ?) AND (${reply.sql})`,
-      bindings: [operationId, now - GRACE, now, ...reply.bindings],
+      bindings: [operationId, now - SCHEDULE_LIMITS.graceMs, now, ...reply.bindings],
     },
   );
   // One transaction, including the reply and revision fences. An old Worker
@@ -501,7 +493,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   // A slow D1 round trip can itself cross the deadline. Nothing asynchronous
   // remains between this final time check and the provider call.
   const claimedAt = clock();
-  if (claimedAt > row.send_at + GRACE) {
+  if (claimedAt > row.send_at + SCHEDULE_LIMITS.graceMs) {
     await rejectExpiredClaim(db, operationId, claimedAt);
     return "held" as const;
   }
@@ -518,7 +510,7 @@ export async function nextScheduledSend(ctx: OutboundContext) {
 
 /** Doubles how late the send is, in steps of 5 seconds to a minute. */
 const retryAt = (now: number, sendAt: number) =>
-  now + Math.min(Math.max(now - sendAt, RETRY), MINUTE);
+  now + Math.min(Math.max(now - sendAt, SCHEDULE_LIMITS.retryMs), SCHEDULE_LIMITS.retryMostMs);
 
 /** A full page is followed by another while this stage has time. A transient
  * read failure goes behind other due work. A claimed operation never comes back. */
@@ -537,19 +529,19 @@ export async function dispatchScheduledSends(
   const expired = await db
     .prepare(`UPDATE outbound_schedules SET state='needs_review',failure_code='too_late',updated_at=?
     WHERE state='scheduled' AND next_attempt_at<=? AND send_at<?`)
-    .bind(start, start, start - GRACE)
+    .bind(start, start, start - SCHEDULE_LIMITS.graceMs)
     .run();
   totals.held = expired.meta.changes;
   try {
-    while (clock() - start < MINUTE) {
+    while (clock() - start < SCHEDULE_LIMITS.passMs) {
       // oxlint-disable-next-line no-await-in-loop -- Re-read the earliest eligible page after its claims.
       const { results } = await db
         .prepare(`SELECT * FROM outbound_schedules WHERE state='scheduled' AND next_attempt_at<=?
         ORDER BY next_attempt_at,send_at,rowid LIMIT ?`)
-        .bind(start - late, PAGE)
+        .bind(start - late, SCHEDULE_LIMITS.page)
         .all<Pending>();
       for (const row of results) {
-        if (clock() - start >= MINUTE) break;
+        if (clock() - start >= SCHEDULE_LIMITS.passMs) break;
         try {
           // oxlint-disable-next-line no-await-in-loop -- One message's attachment bytes in memory at a time.
           totals[await dispatch(ctx, db, row, clock)] += 1;
@@ -566,7 +558,7 @@ export async function dispatchScheduledSends(
           totals.deferred += 1;
         }
       }
-      if (results.length < PAGE) break;
+      if (results.length < SCHEDULE_LIMITS.page) break;
     }
   } finally {
     // Its owner hears of a held send soon, also when this pass stops halfway.
@@ -576,7 +568,7 @@ export async function dispatchScheduledSends(
     .prepare(`SELECT operation_id,input_key FROM outbound_schedules
     WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review')
       AND (state='cancelled' OR updated_at<?) ORDER BY updated_at LIMIT ?`)
-    .bind(start - HELD_KEPT, PAGE)
+    .bind(start - SCHEDULE_LIMITS.heldMs, SCHEDULE_LIMITS.page)
     .all<{ operation_id: string; input_key: string }>();
   if (abandoned.results.length) {
     await ctx.MAIL_ARCHIVE.delete(abandoned.results.map((row) => row.input_key));

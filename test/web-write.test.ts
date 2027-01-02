@@ -1,13 +1,10 @@
+import { SCHEDULE_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDraft, getDraft, updateDraft } from "../src/outbound/outbound-drafts.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
-import {
-  dispatchScheduledSends,
-  scheduleSend,
-  UNDO_SECONDS,
-} from "../src/outbound/outbound-schedule.ts";
+import { dispatchScheduledSends, scheduleSend } from "../src/outbound/outbound-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { WriteOpening, WriteSource, Written } from "../src/web/web-context.ts";
 import { newDraft } from "../web/draft-keeper.ts";
@@ -35,7 +32,7 @@ const environment = {
 const write = (principal = owner) => webWrite(environment, principal, "UTC");
 /** The alarm once the seconds to take a send back have passed. */
 const secondsPass = () =>
-  dispatchScheduledSends(environment, () => Date.now() + UNDO_SECONDS * 1000);
+  dispatchScheduledSends(environment, () => Date.now() + SCHEDULE_LIMITS.undoSeconds * 1000);
 const ready = async (source: WriteSource, principal = owner) => {
   const opening = await write(principal).open(source);
   if (opening.status !== "ready") throw new Error(opening.status);
@@ -341,8 +338,8 @@ describe("sending what is written", () => {
     const answer = await write().send("attempt-1", draft);
     if (answer.status !== "waiting") throw new Error(answer.status);
     expect(armed).toHaveLength(1);
-    expect(armed[0]).toBeGreaterThanOrEqual(asked + UNDO_SECONDS * 1000);
-    expect(armed[0]).toBeLessThanOrEqual(Date.now() + UNDO_SECONDS * 1000);
+    expect(armed[0]).toBeGreaterThanOrEqual(asked + SCHEDULE_LIMITS.undoSeconds * 1000);
+    expect(armed[0]).toBeLessThanOrEqual(Date.now() + SCHEDULE_LIMITS.undoSeconds * 1000);
     await secondsPass();
     expect(await write().outcome(answer.operation)).toBe("sent");
     expect(send).toHaveBeenCalledOnce();

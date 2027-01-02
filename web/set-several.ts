@@ -1,4 +1,5 @@
 // Setting the state of the rows chosen on a list (docs/web-client.md, "Choosing several").
+import { MAIL_STATE_LIMITS } from "../src/mail/mail-state-limits.ts";
 import type { MailStateAsk, SetMailStateResult } from "../src/web/web-context.ts";
 import { setMailStates } from "./mail.ts";
 import { say } from "./notice.tsx";
@@ -14,8 +15,6 @@ export interface Chosen {
   imported: boolean;
 }
 
-/** The most that one request may set (`MAIL_STATE_LIMITS.ids`, src/mail/mail-state.ts). */
-const AT_ONCE = 50;
 const WORDS = { done: "Done", kept: "Kept" } as const;
 
 const what = (chosen: Chosen[]) => {
@@ -26,8 +25,8 @@ const what = (chosen: Chosen[]) => {
 /** The states asked for, in as many requests as they take; what fails is `unavailable`. */
 async function ask(asks: MailStateAsk[]) {
   const answers: SetMailStateResult["status"][] = [];
-  for (let from = 0; from < asks.length; from += AT_ONCE) {
-    const some = asks.slice(from, from + AT_ONCE);
+  for (let from = 0; from < asks.length; from += MAIL_STATE_LIMITS.ids) {
+    const some = asks.slice(from, from + MAIL_STATE_LIMITS.ids);
     try {
       // oxlint-disable-next-line no-await-in-loop -- One after another: they write the same tables.
       const results = await setMailStates({ data: { asks: some } });

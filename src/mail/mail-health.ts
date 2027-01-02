@@ -13,15 +13,34 @@ import { FORWARD_FAILURE_CODES, SMTP_ENHANCED_STATUS } from "../catalog/receipt-
 export interface MailHealthEnvironment {
   MAIL_CATALOG: Pick<D1Database, "prepare">;
 }
-const CATALOG_LIMIT = 1000;
-/** The failed forward list is a short worklist; counts still cover the whole window. */
-const FAILED_FORWARD_LIMIT = 20;
-/** The newest items of the list table whose values are computed again and compared. */
-const LIST_COMPARE_LIMIT = 50;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const HEALTH_LIMITS = {
+  /** How long the whole answer may take. What is late is left out of it.
+   * Choice: a caller waits for it. */
+  deadlineMs: 5_000,
+  /** Rows that one section counts: the newest of a table, or the oldest undecided and kept
+   * items. Only the count of the list table is over all of it.
+   * Choice: about two weeks of live mail (docs/limits.md). */
+  rows: 1000,
+  /** Characters of a receipt's copy in D1 that is read.
+   * Measured 2027-01-02: a receipt has 550 bytes at most. */
+  snapshotCharacters: 64 * 1024,
+  /** The failed forward list is a short worklist; counts still cover the whole window.
+   * Choice: one fault fails them all alike. */
+  failedForwards: 20,
+  /** The newest items of the list table whose values are computed again and compared.
+   * From: one page of the list (`WEB_MAIL_LIMITS.rows`). */
+  compared: 50,
+  /** Mail to do that is counted as old. Choice: what nobody decided the same day. */
+  undecidedMs: DAY_MS,
+  /** Kept mail that is counted as old. Choice: a week. */
+  keptMs: 7 * DAY_MS,
+} as const;
 const EXTERNAL_ID = /^[a-zA-Z0-9-]{1,128}$/;
 const RECEIVED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // A retained snapshot whose version, forwarding outcome and identity agree with its row.
-const KNOWN_RECEIPT_SQL = `CASE WHEN receipt_snapshot IS NOT NULL AND length(receipt_snapshot)<=65536 AND json_valid(receipt_snapshot)
+const KNOWN_RECEIPT_SQL = `CASE WHEN receipt_snapshot IS NOT NULL AND length(receipt_snapshot)<=${HEALTH_LIMITS.snapshotCharacters} AND json_valid(receipt_snapshot)
         THEN CASE WHEN (
           (json_extract(receipt_snapshot,'$.schemaVersion')=1 AND forward_status IN ('forwarded','failed'))
           OR (json_extract(receipt_snapshot,'$.schemaVersion')=3 AND forward_status='failed')
@@ -97,7 +116,10 @@ export async function getMailHealth(
   now = Date.now(),
 ) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");
-  const deadline = createDeadline(5000, () => new Error("Health query deadline"));
+  const deadline = createDeadline(
+    HEALTH_LIMITS.deadlineMs,
+    () => new Error("Health query deadline"),
+  );
   const bounded = <T>(read: () => Promise<T>): Promise<T> =>
     deadline.expired() ? Promise.reject(new Error("Health query deadline")) : deadline.race(read());
   try {
@@ -120,7 +142,7 @@ export async function getMailHealth(
       required: string[],
       sql: string,
       fields: readonly string[],
-      limit = CATALOG_LIMIT,
+      limit: number = HEALTH_LIMITS.rows,
       values: (number | string)[] = [],
       selection: "latest_inserted_rows" | "state_rows" = "latest_inserted_rows",
     ): Promise<HealthSection> => {
@@ -158,13 +180,13 @@ export async function getMailHealth(
       };
     };
     const window = (where: string) =>
-      `WITH observed AS (SELECT s.rowid AS health_row,s.* FROM archive_sources s ${where} ORDER BY s.rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
-      sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT})`;
+      `WITH observed AS (SELECT s.rowid AS health_row,s.* FROM archive_sources s ${where} ORDER BY s.rowid DESC LIMIT ${HEALTH_LIMITS.rows + 1}),
+      sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${HEALTH_LIMITS.rows})`;
     // The catalog section counts every source; the others judge work that only mail has.
     const catalogWindow = window("");
     const mailWindow = window(`WHERE ${MAIL_SOURCE_SQL}`);
     const windowCount =
-      "COUNT(*) AS records,(SELECT COUNT(*) FROM observed)>" + CATALOG_LIMIT + " AS truncated";
+      "COUNT(*) AS records,(SELECT COUNT(*) FROM observed)>" + HEALTH_LIMITS.rows + " AS truncated";
     // One query lists the newest failed forwards and counts recovery over the same window.
     // A failure is recovered when a later forwarded ingress row in the window carries the
     // same Message-ID header in a current extraction and the same envelope sender. Without
@@ -200,14 +222,14 @@ export async function getMailHealth(
               ORDER BY r.received_at,r.external_id LIMIT 1) END AS recovered_by
               FROM keyed f WHERE f.known_receipt=1 AND f.forward_status='failed'),
             totals AS (SELECT (SELECT COUNT(*) FROM sample) AS records,
-              (SELECT COUNT(*) FROM observed)>${CATALOG_LIMIT} AS truncated,COUNT(*) AS failures,
+              (SELECT COUNT(*) FROM observed)>${HEALTH_LIMITS.rows} AS truncated,COUNT(*) AS failures,
               COALESCE(SUM(recovered_by IS NOT NULL),0) AS recovered,
               COALESCE(SUM(message_key IS NOT NULL AND recovered_by IS NULL),0) AS unrecovered,
               COALESCE(SUM(message_key IS NULL),0) AS recovery_unknown FROM failed),
             listed AS (SELECT health_row,external_id,received_at,recovered_by,message_key IS NOT NULL AS keyed,
               json_extract(receipt_snapshot,'$.forward.code') AS code,
               json_extract(receipt_snapshot,'$.forward.smtpStatus') AS smtp_status FROM failed
-              ORDER BY COALESCE(received_at,'') DESC,health_row DESC LIMIT ${FAILED_FORWARD_LIMIT})
+              ORDER BY COALESCE(received_at,'') DESC,health_row DESC LIMIT ${HEALTH_LIMITS.failedForwards})
             SELECT t.*,l.external_id,l.received_at,l.code,l.smtp_status,l.keyed,l.recovered_by
             FROM totals t LEFT JOIN listed l ORDER BY COALESCE(l.received_at,'') DESC,l.health_row DESC`,
             ).all<ForwardFailureRow>(),
@@ -229,13 +251,13 @@ export async function getMailHealth(
       if (
         !totals ||
         fields.some((field) => !Number.isSafeInteger(totals[field]) || totals[field] < 0) ||
-        totals.records > CATALOG_LIMIT ||
+        totals.records > HEALTH_LIMITS.rows ||
         totals.truncated > 1 ||
         totals.recovered + totals.unrecovered + totals.recovery_unknown !== totals.failures
       )
         return invalid;
       const listed = rows.filter((row) => row.external_id !== null);
-      if (listed.length !== Math.min(totals.failures, FAILED_FORWARD_LIMIT)) return invalid;
+      if (listed.length !== Math.min(totals.failures, HEALTH_LIMITS.failedForwards)) return invalid;
       const failedForwards: FailedForward[] = [];
       for (const row of listed) {
         const {
@@ -269,7 +291,7 @@ export async function getMailHealth(
         status: "observed",
         window: {
           records: totals.records,
-          limit: CATALOG_LIMIT,
+          limit: HEALTH_LIMITS.rows,
           truncated: Boolean(totals.truncated),
           selection: "latest_inserted_rows",
         },
@@ -280,7 +302,7 @@ export async function getMailHealth(
           receipt_forward_failures_recovery_unknown: totals.recovery_unknown,
         },
         failed_forwards: failedForwards,
-        failed_forwards_truncated: totals.failures > FAILED_FORWARD_LIMIT,
+        failed_forwards_truncated: totals.failures > HEALTH_LIMITS.failedForwards,
       };
     };
     // The list's own table (docs/archive-catalog.md, "The list table"): marked items wait
@@ -294,22 +316,23 @@ export async function getMailHealth(
         FROM archive_sources s LEFT JOIN mail_list_items i ON i.raw_key=s.raw_key
         WHERE s.source_kind IN ('email_routing','sms')`,
         ["items", "marked", "missing"],
-        LIST_COMPARE_LIMIT,
+        HEALTH_LIMITS.compared,
         [LIST_PROJECTION_VERSION],
       );
       if (counted.status === "unknown") return counted;
       try {
         const { compared, different } = await compareMailListItems(
           env,
-          LIST_COMPARE_LIMIT,
+          HEALTH_LIMITS.compared,
           bounded,
         );
         return {
           ...counted,
           window: {
             records: compared,
-            limit: LIST_COMPARE_LIMIT,
-            truncated: counted.counts["items"]! - counted.counts["marked"]! > LIST_COMPARE_LIMIT,
+            limit: HEALTH_LIMITS.compared,
+            truncated:
+              counted.counts["items"]! - counted.counts["marked"]! > HEALTH_LIMITS.compared,
             selection: "newest_items",
           },
           counts: { ...counted.counts, different: different.length },
@@ -370,8 +393,8 @@ export async function getMailHealth(
         ),
         section(
           ["processing_jobs"],
-          `WITH observed AS (SELECT rowid AS health_row,state FROM processing_jobs ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
-        sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT}) SELECT ${windowCount},
+          `WITH observed AS (SELECT rowid AS health_row,state FROM processing_jobs ORDER BY rowid DESC LIMIT ${HEALTH_LIMITS.rows + 1}),
+        sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${HEALTH_LIMITS.rows}) SELECT ${windowCount},
         COALESCE(SUM(state='pending'),0) AS pending,COALESCE(SUM(state='running'),0) AS running,
         COALESCE(SUM(state='complete'),0) AS complete,COALESCE(SUM(state='failed'),0) AS failed FROM sample`,
           ["pending", "running", "complete", "failed"],
@@ -416,8 +439,8 @@ export async function getMailHealth(
         // dropped copy always has one, because a copy is archived when its row fails.
         section(
           ["gmail_relay_deliveries"],
-          `WITH observed AS (SELECT rowid AS health_row,outcome FROM gmail_relay_deliveries ORDER BY rowid DESC LIMIT ${CATALOG_LIMIT + 1}),
-        sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${CATALOG_LIMIT}) SELECT ${windowCount},
+          `WITH observed AS (SELECT rowid AS health_row,outcome FROM gmail_relay_deliveries ORDER BY rowid DESC LIMIT ${HEALTH_LIMITS.rows + 1}),
+        sample AS (SELECT * FROM observed ORDER BY health_row DESC LIMIT ${HEALTH_LIMITS.rows}) SELECT ${windowCount},
         COUNT(*) AS received,COALESCE(SUM(outcome='archived'),0) AS archived,
         COALESCE(SUM(outcome='archive_failed'),0) AS archive_failed,
         COALESCE(SUM(outcome='duplicate_of_live'),0) AS duplicate_of_live FROM sample`,
@@ -434,19 +457,19 @@ export async function getMailHealth(
             AND NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=s.raw_key)
           UNION ALL SELECT t.received_at FROM sms_messages t WHERE t.received_at>=(SELECT start_at FROM start)
             AND NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=t.raw_key))
-          ORDER BY received_at LIMIT ${CATALOG_LIMIT + 1}),
-        kept AS (SELECT changed_at FROM mail_states WHERE state='kept' ORDER BY changed_at LIMIT ${CATALOG_LIMIT + 1}),
+          ORDER BY received_at LIMIT ${HEALTH_LIMITS.rows + 1}),
+        kept AS (SELECT changed_at FROM mail_states WHERE state='kept' ORDER BY changed_at LIMIT ${HEALTH_LIMITS.rows + 1}),
         sizes AS (SELECT (SELECT COUNT(*) FROM undecided) AS undecided,(SELECT COUNT(*) FROM kept) AS kept)
-        SELECT MIN(undecided,${CATALOG_LIMIT})+MIN(kept,${CATALOG_LIMIT}) AS records,
-        undecided>${CATALOG_LIMIT} OR kept>${CATALOG_LIMIT} AS truncated,
-        (SELECT COUNT(*) FROM start) AS start_set,MIN(undecided,${CATALOG_LIMIT}) AS new,
-        (SELECT COUNT(*) FROM (SELECT 1 FROM undecided WHERE received_at<? LIMIT ${CATALOG_LIMIT})) AS new_over_1_day,
-        MIN(kept,${CATALOG_LIMIT}) AS kept,
-        (SELECT COUNT(*) FROM (SELECT 1 FROM kept WHERE changed_at<? LIMIT ${CATALOG_LIMIT})) AS kept_over_7_days
+        SELECT MIN(undecided,${HEALTH_LIMITS.rows})+MIN(kept,${HEALTH_LIMITS.rows}) AS records,
+        undecided>${HEALTH_LIMITS.rows} OR kept>${HEALTH_LIMITS.rows} AS truncated,
+        (SELECT COUNT(*) FROM start) AS start_set,MIN(undecided,${HEALTH_LIMITS.rows}) AS new,
+        (SELECT COUNT(*) FROM (SELECT 1 FROM undecided WHERE received_at<? LIMIT ${HEALTH_LIMITS.rows})) AS new_over_1_day,
+        MIN(kept,${HEALTH_LIMITS.rows}) AS kept,
+        (SELECT COUNT(*) FROM (SELECT 1 FROM kept WHERE changed_at<? LIMIT ${HEALTH_LIMITS.rows})) AS kept_over_7_days
         FROM sizes`,
           ["start_set", "new", "new_over_1_day", "kept", "kept_over_7_days"],
-          2 * CATALOG_LIMIT,
-          [new Date(now - 86_400_000).toISOString(), now - 7 * 86_400_000],
+          2 * HEALTH_LIMITS.rows,
+          [new Date(now - HEALTH_LIMITS.undecidedMs).toISOString(), now - HEALTH_LIMITS.keptMs],
           "state_rows",
         ),
         listItems(),
@@ -478,7 +501,7 @@ export async function getMailHealth(
         zero_failures_proves_complete: false,
         sections_are_transactionally_consistent: false,
         max_queries: 12,
-        deadline_ms: 5000,
+        deadline_ms: HEALTH_LIMITS.deadlineMs,
         caveat:
           "Uncataloged objects and events without surviving catalog/receipt evidence are not counted. Counts describe bounded catalog windows, not a complete archive or a live R2 audit.",
       },

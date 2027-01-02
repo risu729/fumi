@@ -41,6 +41,16 @@ export async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Pr
   }
 }
 
+const MODEL_INPUT_LIMITS = {
+  /** How long looking up and reading one object may take.
+   * Choice: a small object in the same network; what is late is read again by a later try. */
+  readMs: 5_000,
+  /** Empty chunks read before a body counts as broken. Choice: a stream sends one at most. */
+  emptyReads: 8,
+  /** Bytes the buffer starts with. Choice: most bodies fit, and it grows. */
+  startBytes: 64 * 1024,
+} as const;
+
 /** The object exists but its size, stream or deadline made it unreadable. */
 export class BoundedObjectReadError extends Error {}
 /** The object is over the limit, which reading it again cannot change. */
@@ -49,7 +59,7 @@ export class ObjectTooLargeError extends BoundedObjectReadError {}
 /** Lookup and complete stream share one deadline; late R2 results are discarded. */
 export async function boundedObjectText(bucket: R2Bucket, key: string, limit: number) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), MODEL_INPUT_LIMITS.readMs);
   let finished = false;
   try {
     const pending = bucket.get(key);
@@ -87,9 +97,9 @@ export async function boundedText(
   try {
     bytes = await readStreamBytes(stream, {
       maxBytes: limit,
-      initialCapacity: Math.min(limit, 64 * 1024),
+      initialCapacity: Math.min(limit, MODEL_INPUT_LIMITS.startBytes),
       signal,
-      maxEmptyChunks: 8,
+      maxEmptyChunks: MODEL_INPUT_LIMITS.emptyReads,
     });
   } catch (error) {
     if (error instanceof BoundedReadError) {

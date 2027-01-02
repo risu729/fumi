@@ -9,9 +9,15 @@ export interface ScheduleAlarmEnvironment {
   OUTBOUND_SCHEDULER?: DurableObjectNamespace;
 }
 
-/** The pauses before each try. All of them end well within the seconds to take a send back. */
-const TRIES_MS = [0, 500, 1_500];
-const TRY_TIMEOUT_MS = 2_000;
+const ARM_LIMITS = {
+  /** The pauses before each try.
+   * From: with `tryMs`, all of them end within 8 s, before the seconds to take a send back are
+   * over (`SCHEDULE_LIMITS.undoSeconds`). */
+  pausesMs: [0, 500, 1_500],
+  /** How long one try may take. Choice: a Durable Object that sleeps starts in well under a
+   * second. */
+  tryMs: 2_000,
+} as const;
 
 /**
  * Asks for a wake at `at` or earlier. Never throws. False when no try was answered: the row in
@@ -26,7 +32,7 @@ export async function armScheduledSends(
   // A binding to this Worker's own class has no type of its own in the generated Env.
   const objects = env.OUTBOUND_SCHEDULER as DurableObjectNamespace<OutboundScheduler>;
   let failure: unknown;
-  for (const pause of TRIES_MS) {
+  for (const pause of ARM_LIMITS.pausesMs) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- Each try follows the one that failed.
       if (pause) await wait(pause);
@@ -36,7 +42,7 @@ export async function armScheduledSends(
       // oxlint-disable-next-line no-await-in-loop -- See above.
       await withTimeout(
         Promise.resolve(object.arm(at)),
-        TRY_TIMEOUT_MS,
+        ARM_LIMITS.tryMs,
         () => new Error("Arm deadline"),
       );
       return true;

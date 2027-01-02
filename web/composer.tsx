@@ -1,5 +1,6 @@
 // Writing a mail (ADR 0030, docs/web-client.md "Writing"): a new one, an answer, a forward or
 // a kept draft, as a screen of its own or under the mail it answers.
+import { OUTBOUND_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { useRouter } from "@tanstack/react-router";
 import Clock from "lucide-react/icons/clock";
 import LoaderCircle from "lucide-react/icons/loader-circle";
@@ -33,9 +34,6 @@ import { size } from "./size.ts";
 import { joined, typedAddresses } from "./typed-addresses.ts";
 import { NotLoaded, WaitingText } from "./waiting.tsx";
 import { attachFile, discardDraft, openWriting, saveDraft, sendWritten } from "./writing.ts";
-
-/** What one mail can carry (src/outbound/outbound-input.ts). */
-const FILE_BYTES = 10 * 1024 * 1024;
 
 type Ready = Extract<WriteOpening, { status: "ready" }>;
 
@@ -579,7 +577,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
         name: file.name,
         size: file.size,
         problem:
-          file.size > FILE_BYTES
+          file.size > OUTBOUND_LIMITS.attachmentBytes
             ? "Larger than 10 MB, the most one file can be."
             : file.size === 0
               ? "The file is empty."

@@ -21,15 +21,20 @@ import { safeErrorSummary } from "../shared/error-summary.ts";
  */
 export const LIST_PROJECTION_VERSION = 3;
 
-/** Items brought up to date by one read of the tables that own their values. */
-const REFRESH_ITEMS = 50;
-/** UTF-8 bytes of computed items written by one statement: D1 binds at most 2 MB. */
-const WRITE_BYTES = 1_000_000;
-/** Reads of one scheduled pass: more than a rebuild of the whole table takes (4,449 items on
- * 2027-01-02), because the next pass is an hour later. */
-const REPAIR_ROUNDS = 200;
-/** Reads before a reader of the table continues with what it has. */
-const FRESH_ROUNDS = 4;
+const LIST_ITEM_LIMITS = {
+  /** Items brought up to date by one read of the tables that own their values.
+   * From: one page of the list (`WEB_MAIL_LIMITS.rows`). */
+  refresh: 50,
+  /** UTF-8 bytes of computed items written by one statement.
+   * Platform: D1 binds at most 2 MB. This is half of it. */
+  writeBytes: 1_000_000,
+  /** Reads of one scheduled pass, because the next pass is an hour later.
+   * Measured 2027-01-02: the whole table has 4,451 items, which take 90. */
+  repairRounds: 200,
+  /** Reads before a reader of the table continues with what it has.
+   * Choice: 200 items; a request mostly finds none or one. */
+  freshRounds: 4,
+} as const;
 
 interface ListEnvironment {
   MAIL_CATALOG: Pick<D1Database, "prepare">;
@@ -136,7 +141,7 @@ function computed(row: SourceRow): ListItemValues | null {
   }
 }
 
-/** The items as JSON arrays of at most `WRITE_BYTES`; one item is far smaller. */
+/** The items as JSON arrays of at most `LIST_ITEM_LIMITS.writeBytes`; one item is far smaller. */
 function batches(items: object[]): string[] {
   const made: string[] = [];
   let batch: string[] = [];
@@ -144,7 +149,7 @@ function batches(items: object[]): string[] {
   for (const item of items) {
     const json = JSON.stringify(item);
     const size = new TextEncoder().encode(json).byteLength + 1;
-    if (batch.length > 0 && bytes + size > WRITE_BYTES) {
+    if (batch.length > 0 && bytes + size > LIST_ITEM_LIMITS.writeBytes) {
       made.push(`[${batch.join(",")}]`);
       batch = [];
       bytes = 0;
@@ -157,7 +162,7 @@ function batches(items: object[]): string[] {
 }
 
 /**
- * Brings up to `REFRESH_ITEMS` marked items up to date, the newest first. An item that
+ * Brings up to `LIST_ITEM_LIMITS.refresh` marked items up to date, the newest first. An item that
  * changed since its values were read keeps its mark: its revision moved on.
  */
 async function refreshOnce(env: ListEnvironment, skip: ReadonlySet<string>) {
@@ -167,7 +172,7 @@ async function refreshOnce(env: ListEnvironment, skip: ReadonlySet<string>) {
       WHERE projection_version<? AND raw_key NOT IN (SELECT value FROM json_each(?))
       ORDER BY COALESCE(received_at,'') DESC LIMIT ?`),
   )
-    .bind(LIST_PROJECTION_VERSION, JSON.stringify([...skip]), REFRESH_ITEMS)
+    .bind(LIST_PROJECTION_VERSION, JSON.stringify([...skip]), LIST_ITEM_LIMITS.refresh)
     .all<SourceRow>();
   const failed: string[] = [];
   const items = results.flatMap((row) => {
@@ -204,7 +209,10 @@ async function refreshOnce(env: ListEnvironment, skip: ReadonlySet<string>) {
  * ends when a round finds none, so an item that changed while it was computed is computed
  * again at once.
  */
-export async function repairMailListItems(env: ListEnvironment, rounds = REPAIR_ROUNDS) {
+export async function repairMailListItems(
+  env: ListEnvironment,
+  rounds: number = LIST_ITEM_LIMITS.repairRounds,
+) {
   const failed = new Set<string>();
   let refreshed = 0;
   for (let round = 0; round < rounds; round++) {
@@ -220,7 +228,7 @@ export async function repairMailListItems(env: ListEnvironment, rounds = REPAIR_
 /**
  * Called once before the reads of the table by one request: items marked since the last
  * read are brought up to date, so the reader sees what the other tables hold. Mostly none
- * is marked, which costs one indexed lookup. More than `FRESH_ROUNDS` rounds' worth, as
+ * is marked, which costs one indexed lookup. More than `LIST_ITEM_LIMITS.freshRounds`, as
  * after a new `LIST_PROJECTION_VERSION`, is left to the scheduled pass: the newest come
  * first, and the others still hold their last values.
  *
@@ -229,7 +237,7 @@ export async function repairMailListItems(env: ListEnvironment, rounds = REPAIR_
  */
 export async function freshMailListItems(env: ListEnvironment) {
   try {
-    await repairMailListItems(env, FRESH_ROUNDS);
+    await repairMailListItems(env, LIST_ITEM_LIMITS.freshRounds);
   } catch (error) {
     console.error(
       JSON.stringify({

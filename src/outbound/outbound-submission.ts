@@ -1,4 +1,6 @@
 // Sending: one claimed submission per idempotency key, its receipt, and its status.
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
+import { SUBMISSION_LIMITS, OUTBOUND_LIMITS } from "./outbound-limits.ts";
 import * as v from "valibot";
 import { loadDraft } from "./outbound-drafts.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
@@ -9,7 +11,6 @@ import {
   normalize,
   type NormalizedMail,
   readSentEnvelope,
-  OUTBOUND_LIMITS,
   type OutboundContext,
   scope,
   withinMessageSize,
@@ -20,13 +21,6 @@ import { indexSentBody } from "../search/sent-body-search.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { queueMailTask } from "../shared/mail-tasks.ts";
 import { sha256Hex } from "../shared/sha256.ts";
-
-/** How long a send waits to index its body before answering (ADR 0022). */
-const SEND_INDEX_TIMEOUT_MS = 5000;
-
-/** How long after it is handed over a send is looked at again (src/outbound/outbound-settle.ts):
- * after the provider's 15 seconds and the indexing. */
-export const SEND_SETTLE_MS = 60_000;
 
 /** What fumi writes to R2 when Cloudflare accepted a send. */
 const acceptanceReceipt = v.pipe(
@@ -385,7 +379,7 @@ async function submit(
       return getSendStatus(ctx, principal, operation.operation_id);
     // An unclaimed operation resumes from its archived message and is never recomposed.
     const archived = await ctx.MAIL_ARCHIVE.get(operation.input_key);
-    if (!archived || archived.size > 6 * 1024 * 1024) fail("send_content_unavailable");
+    if (!archived || archived.size > ARCHIVE_LIMITS.sendBytes) fail("send_content_unavailable");
     json = await archived.text();
     hash = operation.input_hash;
     if ((await sha256Hex(json)) !== hash) fail("send_content_unavailable");
@@ -443,7 +437,7 @@ async function submit(
   const archived = await ctx.MAIL_ARCHIVE.get(operation.input_key);
   if (
     !archived ||
-    archived.size > 6 * 1024 * 1024 ||
+    archived.size > ARCHIVE_LIMITS.sendBytes ||
     (await sha256Hex(await archived.text())) !== hash
   )
     fail("send_content_unavailable");
@@ -498,7 +492,11 @@ export async function deliverClaimed(
 ) {
   // Beside the call, which does not wait for it: a Worker that stops from here on leaves a send
   // that only its receipt can settle.
-  const settling = queueMailTask(ctx, { task: "settle_send", operationId }, SEND_SETTLE_MS);
+  const settling = queueMailTask(
+    ctx,
+    { task: "settle_send", operationId },
+    SUBMISSION_LIMITS.settleMs,
+  );
   try {
     await handOver(ctx, session, operationId, message, hash, receiptKey);
   } finally {
@@ -519,10 +517,17 @@ async function handOver(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("submission_timeout")), 15_000);
+      timer = setTimeout(
+        () => reject(new Error("submission_timeout")),
+        SUBMISSION_LIMITS.providerMs,
+      );
     });
     const result = await Promise.race([ctx.EMAIL.send(message), timeout]);
-    if (typeof result.messageId !== "string" || !result.messageId || result.messageId.length > 1024)
+    if (
+      typeof result.messageId !== "string" ||
+      !result.messageId ||
+      result.messageId.length > OUTBOUND_LIMITS.providerIdCharacters
+    )
       throw new Error("invalid_provider_result");
     providerId = result.messageId;
   } catch (error) {
@@ -602,7 +607,7 @@ async function handOver(
   const indexed = await Promise.race([
     indexSentBody(ctx, operationId).catch(() => "deferred" as const),
     new Promise<"timeout">((resolve) => {
-      indexTimer = setTimeout(() => resolve("timeout"), SEND_INDEX_TIMEOUT_MS);
+      indexTimer = setTimeout(() => resolve("timeout"), SUBMISSION_LIMITS.indexMs);
     }),
   ]);
   clearTimeout(indexTimer);
@@ -616,14 +621,14 @@ async function reconcileOutboundReceiptsImpl(ctx: OutboundContext, operationId?:
   const rows = await session
     .prepare(`SELECT * FROM outbound_operations WHERE state IN ('submitting','unknown')
     ${operationId === undefined ? "" : "AND operation_id = ?"}
-    ORDER BY receipt_checked_at,created_at LIMIT 25`)
+    ORDER BY receipt_checked_at,created_at LIMIT ${SUBMISSION_LIMITS.unsettled}`)
     .bind(...(operationId === undefined ? [] : [operationId]))
     .all<Operation>();
   for (const operation of rows.results) {
     // oxlint-disable-next-line no-await-in-loop -- Bounded recovery rotates each durable operation.
     const object = await ctx.MAIL_ARCHIVE.get(operation.receipt_key);
     let accepted: string | null = null;
-    if (object && object.size <= 4096) {
+    if (object && object.size <= OUTBOUND_LIMITS.receiptBytes) {
       // oxlint-disable-next-line no-await-in-loop -- Only this operation's bounded private receipt is read.
       const json = await object.text().catch(() => "");
       const receipt = v.safeParse(acceptanceReceipt, json);

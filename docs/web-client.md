@@ -954,14 +954,13 @@ downloaded there yet.
 ### Scheduled
 
 `/scheduled` is the second list of Sent, behind a tab under its name: at most 50
-sends that were held, with "Not sent", the last first, then at
-most 50 that wait for their time, the next first (`waiting` in
-`src/web/web-write.ts`), an agent's over MCP among them. A held one leaves the
-list when it is sent again or removed on its page, or when its message is gone.
-A row opens the page above. The time is on the clock of the device in hand, as
-it was chosen; the other lists use the zone that Cloudflare derives for the
-request. The message of a held send is kept for 30 days, so that it can be read
-and sent again.
+sends that were held, with "Not sent", the last first, then at most 50 that wait
+for their time, the next first (`waiting` in `src/web/web-write-limits.ts`), an
+agent's over MCP among them. A held one leaves the list when it is sent again or
+removed on its page, or when its message is gone. A row opens the page above.
+The time is on the clock of the device in hand, as it was chosen; the other
+lists use the zone that Cloudflare derives for the request. The message of a
+held send is kept for 30 days, so that it can be read and sent again.
 
 A change to the draft of a mail that waits cancels the send, also when an agent
 makes it ([scheduled sends](agent-mail.md#scheduled-sends)): the mail is a draft
@@ -970,12 +969,12 @@ again, in Drafts, and no push says so.
 ### Drafts
 
 `/drafts` is the third list of Sent, behind a tab under its name: the drafts
-that were not sent, an agent's over MCP among them, the last
-changed first and at most 50 (`drafts` in `src/web/web-write.ts`). A row says
-whom it goes to, its subject and the start of its text, when it was changed, and
-whether it answers or forwards a mail. A draft is left out while a send of it
-waits and once it was sent; written on after that, it is a draft again. A row
-opens `/write?draft=<id>`.
+that were not sent, an agent's over MCP among them, the last changed first and
+at most 50 (`drafts` in `src/web/web-write-limits.ts`). A row says whom it goes
+to, its subject and the start of its text, when it was changed, and whether it
+answers or forwards a mail. A draft is left out while a send of it waits and
+once it was sent; written on after that, it is a draft again. A row opens
+`/write?draft=<id>`.
 
 ## Writing
 

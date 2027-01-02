@@ -1,6 +1,8 @@
 // Writing mail in the web client (ADR 0030, docs/web-client.md "Writing"): drafts and sends
 // are those of the MCP tools (src/outbound/), checked against the request's principal. Nothing a mail
 // says decides who gets an answer without the owner: its addresses only fill the fields.
+import { WEB_WRITE_LIMITS } from "./web-write-limits.ts";
+import { SCHEDULE_LIMITS, OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
 import { htmlToText } from "../extraction/html-text.ts";
 import { mailAddress } from "../shared/mail-address.ts";
@@ -15,7 +17,6 @@ import {
   cancelScheduledSend,
   scheduleSend,
   sendWithUndo,
-  UNDO_SECONDS,
   againDraft,
   DRAFT_WAITS_SQL,
   newerSend,
@@ -60,17 +61,6 @@ import type {
 export type WebWriteEnvironment = MailReadEnvironment &
   MailLiveEnvironment &
   OutboundContext & { MAIL_GRANTS: string };
-
-export const WEB_WRITE_LIMITS = {
-  /** Drafts one list shows. */
-  drafts: 50,
-  /** Mails held, and as many waiting for their time, that one list shows. */
-  waiting: 50,
-  /** Addresses offered to send from. */
-  senders: 20,
-  /** Characters of a draft's text its row shows. */
-  previewCharacters: 160,
-} as const;
 
 const text = v.fallback(v.nullable(v.string()), null);
 const address = v.fallback(
@@ -468,7 +458,7 @@ async function save(
       JSON.stringify(await draftedInput(env, principal, one)) === stored;
     if (await holds(input))
       return { status: "saved", draft: { id: draft.id, revision: there.revision } } as const;
-    for (const one of lost.slice(-LOST_SAVES))
+    for (const one of lost.slice(-WEB_WRITE_LIMITS.lostSaves))
       // oxlint-disable-next-line no-await-in-loop -- Three at most, and rarely any.
       if (await holds(await drafted(env, principal, one))) {
         // oxlint-disable-next-line no-await-in-loop -- See above.
@@ -478,8 +468,6 @@ async function save(
     throw error;
   }
 }
-/** As many as web/draft-keeper.ts remembers. */
-const LOST_SAVES = 3;
 
 async function send(
   env: WebWriteEnvironment,
@@ -493,7 +481,7 @@ async function send(
     : scheduleSend(env, principal, key, at, { draft }));
   if (state === "scheduled") {
     if (at !== null) return { status: "scheduled", operation };
-    return { status: "waiting", operation, seconds: UNDO_SECONDS };
+    return { status: "waiting", operation, seconds: SCHEDULE_LIMITS.undoSeconds };
   }
   // Asked again with the key of one that is over.
   const outcome = OUTCOMES[state] ?? "unknown";
@@ -799,7 +787,10 @@ export function webWrite(
         const type = file.type.split(";")[0]!;
         const stored = await uploadFile(env, principal, {
           filename:
-            truncateBytes(controlFree(file.name, "_").replace(/[/\\]/g, "_"), 200) || "file",
+            truncateBytes(
+              controlFree(file.name, "_").replace(/[/\\]/g, "_"),
+              OUTBOUND_LIMITS.filenameBytes,
+            ) || "file",
           contentType: /^[\w!#$&^.+-]{1,49}\/[\w!#$&^.+-]{1,50}$/.test(type)
             ? type
             : "application/octet-stream",

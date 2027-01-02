@@ -23,6 +23,10 @@ The comment of a limit has one of these words, followed by a colon:
 - A limit that mail reaches in normal use is a fault of the limit until shown
   otherwise: measure before you raise it, and say what was lost at it.
 - One fact has one constant. A second part that needs the same bound imports it.
+  The web client does too: limits it shares stand in files that import nothing,
+  such as [`outbound-limits.ts`](../src/outbound/outbound-limits.ts).
+- Times and sizes that only shape a screen of the web client, such as how long a
+  notice stays, stay beside the component.
 - A bound of one field of a schema, such as `v.maxLength(254)`, stays in the
   schema. Units (`DAY_MS`), character codes and version numbers bound nothing.
 
@@ -77,6 +81,10 @@ requests are from Workers Logs and from the analytics of the last seven days.
 | MIME extraction | 23 attachments of one mail at most, the largest of 14.6 MB; 24,232 characters of stored headers; no limit reached but by the 4 mails over 25 MiB |
 | Attachments converted | 16 parts of one mail at most. 88 results of OCR, the longest of 90,100 characters, from files of 3.1 MB at most; one part refused for its output, one for its size |
 | Checks of senders | BIMI certificates have 25 KB at most, their revocation lists 339 entries (some 12 KB). Those for S/MIME have 16,185 entries (674 KB). Their hosts answer within 1 s at the 99th percentile. All 4,401 mails had a BIMI result by the first try |
+| Notices to open lists | 10 ms at the median, 0.2 s at the 99th percentile, 0.4 s at the 99.9th |
+| Conversations and people | 35 mails in the largest group of replies. 2,785 addresses wrote, 1,389 were written to; 46 mails have 20 To addresses or more |
+| Lists and notes | 4,451 items in the list table, 238 characters in the longest note, 633 in the longest SMS (9 of 50 over 300) |
+| Search index | 31 chunks of one body at most, which is where it is cut |
 | Memory and CPU of the Worker         | 37 MB at the median, 56 MB at the 99th percentile, 65 MB at the 99.9th; at most 1.1 s of CPU at the 99.9th                                                          |
 
 How much memory one original takes is measured in

@@ -5,11 +5,14 @@ import {
   BoundedReadError,
   cancelStream,
   createDeadline,
-  isEmptyBody,
+  isEmptyBody as isEmptyWithin,
   readStreamBytes,
   withFallbackTimeout,
   withTimeout,
 } from "../src/shared/bounded-io.ts";
+
+const isEmptyBody = (request: Request, limits: { timeoutMs?: number; maxReads?: number } = {}) =>
+  isEmptyWithin(request, { timeoutMs: 1000, maxReads: 8, ...limits });
 
 const encode = (text: string) => new TextEncoder().encode(text);
 

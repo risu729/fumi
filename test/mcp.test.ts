@@ -4,7 +4,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import * as v from "valibot";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { MAX_MCP_REQUEST_BYTES, dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
+import { MCP_LIMITS, dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
 import { digest } from "../src/extraction/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http/http.ts";
@@ -1226,8 +1226,8 @@ describe("official MCP HTTP transport", () => {
       method: "tools/call",
       params: { name: "upload_attachment", arguments: { content_base64: "" } },
     });
-    const padded = body.replace('""', `"${"A".repeat(MAX_MCP_REQUEST_BYTES - body.length + 1)}"`);
-    expect(padded.length).toBe(MAX_MCP_REQUEST_BYTES + 1);
+    const padded = body.replace('""', `"${"A".repeat(MCP_LIMITS.requestBytes - body.length + 1)}"`);
+    expect(padded.length).toBe(MCP_LIMITS.requestBytes + 1);
     const response = await handleMcp(
       new Request("https://fumi.example.invalid/mcp", {
         method: "POST",

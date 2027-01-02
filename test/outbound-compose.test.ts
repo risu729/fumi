@@ -1,17 +1,13 @@
+import { SCHEDULE_LIMITS, OUTBOUND_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bindArchivedAttachment } from "../src/outbound/outbound-attachments.ts";
 import { createDraft, updateDraft } from "../src/outbound/outbound-drafts.ts";
-import { OUTBOUND_LIMITS } from "../src/outbound/outbound-input.ts";
 import { previewMail } from "../src/outbound/outbound-message.ts";
 import { getSentMail } from "../src/outbound/outbound-sent.ts";
 import { sendDraft, sendMail } from "../src/outbound/outbound-submission.ts";
-import {
-  dispatchScheduledSends,
-  sendWithUndo,
-  UNDO_SECONDS,
-} from "../src/outbound/outbound-schedule.ts";
+import { dispatchScheduledSends, sendWithUndo } from "../src/outbound/outbound-schedule.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import {
   FORWARD_SEPARATOR,
@@ -633,7 +629,7 @@ describe("Gmail-style reply and forward composition", () => {
     const waiting = await sendWithUndo(ctx, owner, "waiting", { id: own.draft_id, revision: 1 });
     const { id, ...grant } = owner;
     const granted = { ...ctx, MAIL_GRANTS: JSON.stringify({ [id]: grant }) };
-    const seconds = () => Date.now() + UNDO_SECONDS * 1000;
+    const seconds = () => Date.now() + SCHEDULE_LIMITS.undoSeconds * 1000;
     expect(waiting.state).toBe("scheduled");
     expect(await dispatchScheduledSends(granted, seconds)).toMatchObject({ submitted: 1 });
     expect(sent(send, 2)).toEqual(sent(send, 0));

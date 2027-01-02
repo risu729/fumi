@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/server";
 import * as v from "valibot";
 import { OutboundError } from "../outbound/outbound-error.ts";
-import { INLINE_ATTACHMENT_BASE64_CHARACTERS } from "../outbound/outbound-input.ts";
+import { INLINE_ATTACHMENT_LIMITS } from "../outbound/outbound-input.ts";
 import { RuleChangeError } from "../routing/routing-rule-changes.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { type MailPrincipal, meetsPolicy } from "../shared/principal.ts";
@@ -17,8 +17,10 @@ import { mailTools } from "./tools-mail.ts";
 import { outboundTools } from "./tools-outbound.ts";
 import { routingTools } from "./tools-routing.ts";
 
-/** One upload_attachment call at the inline limit, plus room for the JSON-RPC envelope. */
-export const MAX_MCP_REQUEST_BYTES = INLINE_ATTACHMENT_BASE64_CHARACTERS + 512 * 1024;
+export const MCP_LIMITS = {
+  /** From: one upload_attachment call at the inline limit, and room for the JSON-RPC envelope. */
+  requestBytes: INLINE_ATTACHMENT_LIMITS.base64Characters + 512 * 1024,
+} as const;
 
 /** Every tool. The type makes a tool without an entry an error. */
 export const tools: { [Name in ToolName]: Tool<Name> } = {
@@ -236,7 +238,7 @@ export async function handleMcp(
     {
       legacy: "reject",
       responseMode: "json",
-      maxRequestBodySize: MAX_MCP_REQUEST_BYTES,
+      maxRequestBodySize: MCP_LIMITS.requestBytes,
       // Includes header or protocol rejections before tools/call. SDK messages can
       // contain raw caller-supplied values, including headers.
       onerror: () => console.warn(JSON.stringify({ event: "mcp_transport_error" })),

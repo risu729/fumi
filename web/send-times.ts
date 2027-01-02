@@ -1,3 +1,4 @@
+import { SCHEDULE_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { MONTHS } from "./time.ts";
 
 // A time to send at is chosen on the clock of the device in hand.
@@ -7,8 +8,6 @@ const two = (value: number) => String(value).padStart(2, "0");
 const clock = (at: Date) => `${two(at.getHours())}:${two(at.getMinutes())}`;
 /** When a morning is. */
 const MORNING = 8;
-/** How far ahead a mail can wait (src/outbound/outbound-schedule.ts). */
-const DAYS_AHEAD = 30;
 
 /** `Mon 08:00` */
 export const shortTime = (at: Date) => `${DAYS[at.getDay()]} ${clock(at)}`;
@@ -38,6 +37,6 @@ export function pickedFrom(now: Date) {
   const next = new Date(now);
   next.setHours(now.getHours() + 1, 0, 0, 0);
   const last = new Date(now);
-  last.setDate(now.getDate() + DAYS_AHEAD);
+  last.setDate(now.getDate() + SCHEDULE_LIMITS.aheadDays);
   return { first: inputTime(next), last: inputTime(last) };
 }

@@ -1,5 +1,6 @@
 // Outgoing attachments: uploaded, or copied from archived mail. `principal_id` records who
 // stored one; any draft or send of the mailbox can name it (ADR 0008).
+import { OUTBOUND_LIMITS } from "./outbound-limits.ts";
 import { DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -8,8 +9,7 @@ import {
   db,
   digestPattern,
   fail,
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
+  INLINE_ATTACHMENT_LIMITS,
   type OutboundContext,
   scope,
   text,
@@ -27,8 +27,10 @@ export function archivedAttachmentName(original: {
 }) {
   return {
     filename:
-      truncateBytes(controlFree(original.filename ?? "", "_").replace(/[/\\]/g, "_"), 200) ||
-      `attachment-${original.index}`,
+      truncateBytes(
+        controlFree(original.filename ?? "", "_").replace(/[/\\]/g, "_"),
+        OUTBOUND_LIMITS.filenameBytes,
+      ) || `attachment-${original.index}`,
     content_type:
       original.mimeType.length <= 100 &&
       /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(original.mimeType)
@@ -84,7 +86,7 @@ function decodeBase64(encoded: string): Uint8Array {
 
 /** The filename and content type rules for an attachment the caller names. */
 export function attachmentName(filename: unknown, contentType: unknown) {
-  const name = text(filename, 200, true);
+  const name = text(filename, OUTBOUND_LIMITS.filenameBytes, true);
   const type = text(contentType, 100, true);
   if (!name || /[/\\]/.test(name) || !/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(type))
     fail("invalid_attachment");
@@ -100,7 +102,7 @@ async function uploadAttachmentImpl(
   const { filename, contentType } = attachmentName(input.filename, input.content_type);
   if (
     typeof input.content_base64 !== "string" ||
-    input.content_base64.length > INLINE_ATTACHMENT_BASE64_CHARACTERS
+    input.content_base64.length > INLINE_ATTACHMENT_LIMITS.base64Characters
   )
     fail("attachment_limit");
   const bytes = decodeBase64(input.content_base64);

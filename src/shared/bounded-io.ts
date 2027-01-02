@@ -237,12 +237,10 @@ export async function readStreamBytes(
  */
 export async function isEmptyBody(
   request: Request,
-  options: { timeoutMs?: number; maxReads?: number } = {},
+  { timeoutMs, maxReads }: { timeoutMs: number; maxReads: number },
 ): Promise<boolean> {
   if (!request.body) return true;
   if (request.bodyUsed || request.body.locked) return false;
-  const timeoutMs = options.timeoutMs ?? 1000;
-  const maxReads = options.maxReads ?? 8;
   const reader = request.body.getReader();
   const deadline = createDeadline(timeoutMs, () => new BoundedReadError("timeout"));
   let done = false;

@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   buildMailCorrespondents,
-  CORRESPONDENT_TO_LIMIT,
+  CORRESPONDENT_LIMITS,
   readCorrespondents,
   repairMailCorrespondents,
 } from "../src/mail/mail-correspondents.ts";
@@ -83,12 +83,12 @@ describe("mail correspondents", () => {
     expect(await repairMailCorrespondents(env, 2)).toEqual({ selected: 0, full: true });
   });
 
-  it(`keeps the first ${CORRESPONDENT_TO_LIMIT} To addresses of a mail`, async () => {
+  it(`keeps the first ${CORRESPONDENT_LIMITS.to} To addresses of a mail`, async () => {
     const list = await insert("list", {
       to: Array.from({ length: 30 }, (_, n) => ({ name: "", address: `r${n}@example.invalid` })),
     });
     await repairMailCorrespondents(env, 1);
-    expect(await rows(list)).toHaveLength(CORRESPONDENT_TO_LIMIT);
+    expect(await rows(list)).toHaveLength(CORRESPONDENT_LIMITS.to);
   });
 
   it("reads a mail again after a new extraction, and the Workflow step reads one mail", async () => {

@@ -1,9 +1,10 @@
+import { MAIL_READ_LIMITS } from "../mail/mail-read.ts";
+import { SEARCH_LIMITS } from "../search/search-limits.ts";
+import { PAGE_LIMITS } from "../shared/page-token.ts";
+import { OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
-import {
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
-} from "../outbound/outbound-input.ts";
+import { INLINE_ATTACHMENT_LIMITS } from "../outbound/outbound-input.ts";
 import {
   routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,
@@ -32,13 +33,17 @@ const ruleInput = v.strictObject({
 const { expiresAt: senderNoteExpiry, ...senderNoteEntries } = senderNoteFields.entries;
 const senderNoteInput = v.strictObject({ ...senderNoteEntries, expires_at: senderNoteExpiry });
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
+const searchQuery = v.pipe(v.string(), v.maxLength(SEARCH_LIMITS.queryCharacters));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
 const address = v.pipe(v.string(), v.minLength(3), v.maxLength(254));
-const addresses = v.pipe(v.array(address), v.maxLength(50));
+const addresses = v.pipe(v.array(address), v.maxLength(OUTBOUND_LIMITS.recipients));
 const boundedBody = v.pipe(v.string(), v.maxLength(100_000));
 const page = {
-  max_results: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50)), 20),
-  next_page_token: v.optional(v.pipe(v.string(), v.maxLength(8192))),
+  max_results: v.optional(
+    v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(PAGE_LIMITS.rows)),
+    PAGE_LIMITS.defaultRows,
+  ),
+  next_page_token: v.optional(v.pipe(v.string(), v.maxLength(PAGE_LIMITS.tokenCharacters))),
 };
 const sendAt = v.optional(
   v.pipe(
@@ -95,25 +100,36 @@ export const toolSchemas = {
   get_mail_health: v.strictObject({}),
   search_mail_content: v.strictObject({
     ...page,
-    query: v.pipe(v.string(), v.minLength(3), v.maxLength(200)),
-    filters: v.optional(shortText),
+    query: v.pipe(
+      v.string(),
+      v.minLength(SEARCH_LIMITS.phraseLeast),
+      v.maxLength(SEARCH_LIMITS.phraseMost),
+    ),
+    filters: v.optional(searchQuery),
     expand_copies: expandCopies,
   }),
   get_profile: v.strictObject({}),
   search_messages: v.strictObject({
     ...page,
-    query: v.optional(shortText),
+    query: v.optional(searchQuery),
     format: v.optional(v.picklist(["full", "ids"]), "full"),
     archive_source: v.optional(v.picklist(["all", "gmail", "email_routing", "mailbox_export"])),
     label_ids: v.optional(
       v.nullable(
-        v.pipe(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/))), v.maxLength(10)),
+        v.pipe(
+          v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/))),
+          v.maxLength(SEARCH_LIMITS.labels),
+        ),
       ),
     ),
     expand_copies: expandCopies,
   }),
   read_messages: v.strictObject({
-    message_ids: v.pipe(v.array(identifier), v.minLength(1), v.maxLength(10)),
+    message_ids: v.pipe(
+      v.array(identifier),
+      v.minLength(1),
+      v.maxLength(MAIL_READ_LIMITS.messages),
+    ),
     format: v.optional(v.picklist(["full", "metadata", "minimal", "raw"]), "full"),
     conversation: v.optional(v.boolean(), false),
   }),
@@ -160,7 +176,7 @@ export const toolSchemas = {
     // app offer file references (docs/mcp-file-transfer.md), but it is accurate.
     content_base64: v.pipe(
       v.string(),
-      v.maxLength(INLINE_ATTACHMENT_BASE64_CHARACTERS),
+      v.maxLength(INLINE_ATTACHMENT_LIMITS.base64Characters),
       v.metadata({ format: "byte" }),
       v.description("The base64-encoded content of the attachment."),
     ),

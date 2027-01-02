@@ -13,9 +13,12 @@ import { ACTION_STEMS, checkImageUrl, LOGIN_STEMS } from "../extraction/link-pol
 
 /** Limits of one image fetch: smaller than a link download's, as a page waits for it. */
 export const MAIL_IMAGE_LIMITS = {
+  /** Measured 2027-01-02: the largest of 2,989 images has 2.8 MB. */
   maxBytes: 4 * 1024 * 1024,
+  /** Choice: an image that is later than that is missing from the page anyway. */
   timeoutMs: 10_000,
-  /** Remote addresses served for one mail; each one is a fetch from its sender. */
+  /** Remote addresses served for one mail; each one is a fetch from its sender.
+   * Measured 2027-01-02: 32 at most. */
   perMail: 100,
 } as const;
 
@@ -88,7 +91,12 @@ export function remoteImage(value: string, ownHost: string): string | null {
  * Image addresses one frame may load from their senders, and the longest one: each is
  * named in the frame's policy, a response header.
  */
-export const DIRECT_IMAGES = { perFrame: 40, characters: 200 } as const;
+export const DIRECT_IMAGE_LIMITS = {
+  /** From: with `characters`, a header of 8 KB at most. */
+  perFrame: 40,
+  /** Choice: the address of a shared file is shorter; a longer one may name its reader. */
+  characters: 200,
+} as const;
 
 /**
  * One word of a shared file's address: letters, a number of at most 8 digits (a date), or
@@ -117,7 +125,7 @@ export function directImage(address: string): boolean {
   const words = url.pathname.split(/[/._~-]+/).filter((word) => word !== "");
   return (
     url.protocol === "https:" &&
-    address.length <= DIRECT_IMAGES.characters &&
+    address.length <= DIRECT_IMAGE_LIMITS.characters &&
     address === `${url.origin}${url.pathname}` &&
     /^[\w\-.~/]*[\w\-.~]$/.test(url.pathname) &&
     [...url.hostname.split(/[.-]+/), ...words].every((word) => PLAIN_WORD.test(word)) &&

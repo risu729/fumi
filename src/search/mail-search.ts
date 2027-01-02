@@ -1,4 +1,5 @@
 // The metadata search over archived mail, fumi-sent mail and, over MCP, SMS.
+import { SEARCH_LIMITS } from "./search-limits.ts";
 import * as v from "valibot";
 import {
   collapsedSql,
@@ -26,7 +27,7 @@ import {
   SENT_STATES_SQL,
   SENT_TIME_SQL,
 } from "../shared/mail-record.ts";
-import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
+import { PAGE_LIMITS, decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 import type { SearchState } from "../shared/search-values.ts";
 import { SMS_COLUMNS, type SmsRow, smsSummary } from "../sms/sms-read.ts";
@@ -185,8 +186,11 @@ async function searchSmsRows(
   ).results;
 }
 
-/** Walk sizes as multiples of limit + 1. Past the last, one statement collapses everything. */
-const WALK_WINDOWS = [4, 32];
+const WALK_LIMITS = {
+  /** Walk sizes as multiples of limit + 1. Past the last, one statement collapses everything.
+   * Choice: copies of one mail are few, so the first mostly fills a page. */
+  windows: [4, 32],
+} as const;
 
 interface ArchivePage {
   /** The index the walk follows: the page order, or the page order within one source kind. */
@@ -292,7 +296,7 @@ async function archivePage(env: MailReadEnvironment, page: ArchivePage): Promise
         .all<WalkedRow>()
     ).results;
   if (page.direct) return collapse(null, null);
-  for (const factor of WALK_WINDOWS) {
+  for (const factor of WALK_LIMITS.windows) {
     const window = factor * (page.limit + 1);
     // oxlint-disable-next-line no-await-in-loop -- A larger walk runs only when the last fell short.
     const walked = await walk(window);
@@ -360,7 +364,10 @@ async function searchPage(
   if (!["all", "gmail", "email_routing", "mailbox_export"].includes(source))
     throw new MailReadError("unsupported_archive_source");
   const labels = [...new Set(args.label_ids ?? [])].sort();
-  if (labels.length > 10 || labels.some((label) => !/^[A-Za-z0-9_-]{1,128}$/.test(label)))
+  if (
+    labels.length > SEARCH_LIMITS.labels ||
+    labels.some((label) => !/^[A-Za-z0-9_-]{1,128}$/.test(label))
+  )
     throw new MailReadError("unsupported_label");
   const query = args.query ?? "";
   const filters = parseSearchFilters(query, true);
@@ -379,8 +386,9 @@ async function searchPage(
     withSms && args.archive_source === undefined && !labels.length && smsCanMatch(filters)
       ? archiveFilterSql(filters, true)
       : null;
-  const limit = args.max_results ?? 20;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
+  const limit = args.max_results ?? PAGE_LIMITS.defaultRows;
+  if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_LIMITS.rows)
+    throw new MailReadError("invalid_limit");
   const cursor = args.next_page_token ? decodeCursor(args.next_page_token) : null;
   const expand = args.expand_copies ?? false;
   const binding = JSON.stringify([

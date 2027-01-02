@@ -1,5 +1,7 @@
 // The stored parts of a mail: its original, body, attachments and their conversions, the images
 // and PDFs of its page, and the files fetched from its links.
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
+import { MIME_LIMITS } from "../extraction/mime-extraction.ts";
 import { CONVERSION_LIMITS } from "../extraction/attachment-conversion-limits.ts";
 import { ConversionBlocked, readVerified } from "../extraction/attachment-conversion-io.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
@@ -22,17 +24,20 @@ export function resourceUri(base: string, id: string, kind: string) {
   return new URL(`/api/mail/${encodeURIComponent(id)}/${kind}`, base).href;
 }
 
-/** One selected raster image per MCP response, before base64 encoding. */
-const MCP_IMAGE_BYTES = 4 * 1024 * 1024;
+const MCP_RESOURCE_LIMITS = {
+  /** One selected raster image per MCP response, before base64 encoding.
+   * Choice: a model takes an image of some MB at most; a download gives the whole file. */
+  imageBytes: 4 * 1024 * 1024,
+} as const;
 
 async function attachmentImage(env: MailReadEnvironment, item: Attachment) {
-  if (item.size > MCP_IMAGE_BYTES) throw new MailReadError("image_too_large");
+  if (item.size > MCP_RESOURCE_LIMITS.imageBytes) throw new MailReadError("image_too_large");
   if (!imagePart(item)) throw new MailReadError("image_not_supported");
   const bytes = await readVerified(
     env.MAIL_ARCHIVE,
     item.key,
     item.sha256,
-    MCP_IMAGE_BYTES,
+    MCP_RESOURCE_LIMITS.imageBytes,
     item.size,
   ).catch(() => {
     throw new MailReadError("content_unavailable");
@@ -396,14 +401,18 @@ export async function readMailResource(
 
 /** Bytes of a body the web client's mail page reads: the text part, or else the HTML. */
 export const MAIL_PAGE_LIMITS = {
+  /** Choice: some 70 pages of text; the file has all of it. */
   textBytes: 256 * 1024,
+  /** Choice: twice `textBytes`, as HTML also has its markup. */
   htmlBytes: 512 * 1024,
-  /** The HTML shown in the mail page's frame: what the extractor keeps of a body part. */
-  frameBytes: 4 * 1024 * 1024,
-  /** An image part the frame shows in the mail (`cid:`) or the page shows as a preview. */
+  /** The HTML shown in the mail page's frame.
+   * From: what the extractor keeps of a body part. */
+  frameBytes: MIME_LIMITS.decodedBodyBytes,
+  /** An image part the frame shows in the mail (`cid:`) or the page shows as a preview.
+   * Choice: a phone's photo has some 5 MB. */
   inlineBytes: 16 * 1024 * 1024,
-  /** A PDF part the page draws with PDF.js: as large as a received mail can be. */
-  pdfBytes: 25 * 1024 * 1024,
+  /** A PDF part the page draws with PDF.js. From: as large as a received mail can be. */
+  pdfBytes: ARCHIVE_LIMITS.rawBytes,
 } as const;
 
 /** Image types the mail's HTML can show from its own parts, with names mail uses for them. */

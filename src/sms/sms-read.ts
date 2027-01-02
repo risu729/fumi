@@ -18,7 +18,8 @@ export interface SmsReadEnvironment {
 }
 
 export const SMS_READ_LIMITS = {
-  /** Characters of text per search result; read_messages returns the whole text. */
+  /** Characters of text per search result; read_messages returns the whole text.
+   * Measured 2027-01-02: the longest of 50 SMS has 633. */
   searchText: 2000,
 } as const;
 

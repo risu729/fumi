@@ -22,9 +22,11 @@ declare global {
 
 export const SMS_INGEST_PATH = "/api/sms/ingest";
 export const SMS_LIMITS = {
-  /** Largest accepted request body. */
+  /** Largest accepted request body.
+   * Measured 2027-01-02: the longest of 50 SMS has 633 characters. */
   bodyBytes: 16 * 1024,
-  /** Largest distance between X-Timestamp and the Worker clock. */
+  /** Largest distance between X-Timestamp and the Worker clock.
+   * Choice: a phone's clock is right to some seconds, and a caught request is of no use later. */
   clockSkewSeconds: 5 * 60,
 } as const;
 

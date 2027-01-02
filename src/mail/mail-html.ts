@@ -6,7 +6,7 @@
 import { decodeHTMLAttribute } from "entities/decode";
 import {
   DATA_IMAGE,
-  DIRECT_IMAGES,
+  DIRECT_IMAGE_LIMITS,
   directImage,
   imageKey,
   MAIL_IMAGE_LIMITS,
@@ -260,7 +260,7 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
     images.remote === "load" &&
     images.refused.has(key) &&
     directImage(address) &&
-    (images.direct.has(address) || images.direct.size < DIRECT_IMAGES.perFrame)
+    (images.direct.has(address) || images.direct.size < DIRECT_IMAGE_LIMITS.perFrame)
   ) {
     images.direct.add(address);
     return address;

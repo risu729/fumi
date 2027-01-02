@@ -1,3 +1,4 @@
+import { SEARCH_LIMITS } from "../src/search/search-limits.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2568,7 +2569,7 @@ describe("web mail search", () => {
         (reason) => ({ status: "invalid", reason }),
       ),
     );
-    expect(await mail().search("x".repeat(WEB_MAIL_LIMITS.searchCharacters + 1), null)).toEqual({
+    expect(await mail().search("x".repeat(SEARCH_LIMITS.queryCharacters + 1), null)).toEqual({
       status: "invalid",
       reason: "long",
     });

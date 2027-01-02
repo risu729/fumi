@@ -11,7 +11,7 @@ import { MailProcessing } from "../src/processing/mail-processing.ts";
 import { MAIL_PUSH_LIMITS } from "../src/plugins/web-push.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import { repairMailSmime } from "../src/security/smime-check.ts";
-import { REPAIR_LIMIT } from "../src/search/content-search.ts";
+import { CONTENT_INDEX_LIMITS } from "../src/search/content-search.ts";
 import { fillStage, retryStage, STAGE_RETRY_LIMITS } from "../src/processing/mail-stages.ts";
 import { handleMailTasks } from "../src/processing/mail-tasks.ts";
 import { parseMailTask, type MailStage } from "../src/shared/mail-tasks.ts";
@@ -635,7 +635,9 @@ describe("a stage that failed (#776)", () => {
     const key = await putMail();
     await processed(key, accepted);
     // More than one run reads: copies of its rows, since processing each would take seconds.
-    const copies = JSON.stringify(Array.from({ length: REPAIR_LIMIT }, (_, copy) => copy));
+    const copies = JSON.stringify(
+      Array.from({ length: CONTENT_INDEX_LIMITS.repair }, (_, copy) => copy),
+    );
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare(
         `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
@@ -676,7 +678,7 @@ describe("a stage that failed (#776)", () => {
       )
         .bind(key)
         .first("n"),
-    ).toBe(REPAIR_LIMIT + 1);
+    ).toBe(CONTENT_INDEX_LIMITS.repair + 1);
     send.mockClear();
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();

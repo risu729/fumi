@@ -1,6 +1,8 @@
 // The record of what was sent: one operation and its archived message, the list, and the
 // fields copied from it for search and conversations. Sent mail is the mailbox's, whoever
 // sent it: `principal_id` records who did (ADR 0008).
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
+import { SUBMISSION_LIMITS } from "./outbound-limits.ts";
 import { withTimeout } from "../shared/bounded-io.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import { messageIds } from "../shared/message-ids.ts";
@@ -85,9 +87,6 @@ async function sentRecordImpl(ctx: OutboundContext, principal: MailPrincipal, op
   return { operation, input: await sentInput(ctx, operation) };
 }
 
-/** How long the answer to a send waits for the list of its files. */
-const ATTACHMENTS_TIMEOUT_MS = 5000;
-
 /** The name and size of each file that a send carries, or will at its time: null when its
  * message cannot be read in time, since the send itself stands. */
 export async function sentAttachments(ctx: OutboundContext, operationId: string) {
@@ -108,7 +107,7 @@ export async function sentAttachments(ctx: OutboundContext, operationId: string)
     }));
   };
   try {
-    return await withTimeout(list(), ATTACHMENTS_TIMEOUT_MS, () => new Error("timeout"));
+    return await withTimeout(list(), SUBMISSION_LIMITS.filesMs, () => new Error("timeout"));
   } catch (error) {
     console.error(JSON.stringify({ event: "sent_attachments_failed", ...safeErrorSummary(error) }));
     return null;
@@ -130,7 +129,7 @@ export async function sentEnvelope(
 ) {
   const object = await ctx.MAIL_ARCHIVE.get(operation.input_key);
   if (!object) fail("send_content_unavailable");
-  if (object.size > 6 * 1024 * 1024) {
+  if (object.size > ARCHIVE_LIMITS.sendBytes) {
     await object.body.cancel();
     fail("send_content_unavailable");
   }

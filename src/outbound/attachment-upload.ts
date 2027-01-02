@@ -2,10 +2,11 @@
 // name, type, size and SHA-256 and returns a single-use PUT target; the PUT handler
 // streams the bytes to R2, which refuses a body with another digest, and only then
 // turns the pending row into an ordinary staged attachment.
+import { OUTBOUND_LIMITS } from "./outbound-limits.ts";
 import { HttpError } from "../shared/auth.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { attachmentName } from "./outbound-attachments.ts";
-import { COMPOSE_SCOPES, OUTBOUND_LIMITS } from "./outbound-input.ts";
+import { COMPOSE_SCOPES } from "./outbound-input.ts";
 import { OutboundError } from "./outbound-error.ts";
 import { type MailPrincipal, meetsPolicy } from "../shared/principal.ts";
 import {
@@ -16,15 +17,18 @@ import {
 } from "../shared/transfer-target.ts";
 
 export const UPLOAD_LIMITS = {
-  /** Unexpired pending uploads per principal. */
+  /** Unexpired pending uploads per principal. Choice: ADR 0009. */
   pending: 16,
-  /** How long an upload target stays valid. */
+  /** How long an upload target stays valid. Choice: ADR 0009. */
   ttlMs: 15 * 60 * 1000,
-  /** Rejected PUTs (wrong token, size or bytes) before the target stops answering. */
+  /** Rejected PUTs (wrong token, size or bytes) before the target stops answering.
+   * Choice: ADR 0009. */
   failures: 5,
-  /** Cleanup waits this long after expiry, so it never races a PUT still in flight. */
+  /** Cleanup waits this long after expiry, so it never races a PUT still in flight.
+   * Choice: 10 MiB arrive within it at 100 kbit/s. */
   cleanupGraceMs: 15 * 60 * 1000,
-  /** Expired uploads deleted per cleanup. */
+  /** Expired uploads deleted per cleanup.
+   * From: more than `pending` of each of a few principals; the daily one goes on. */
   cleanupBatch: 100,
 } as const;
 
