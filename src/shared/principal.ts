@@ -12,9 +12,8 @@ export const MAIL_SCOPES = [
   "mail:draft",
   "mail:send",
   "mail:import",
+  // Reads and changes the routing rules and the classifier's policy (#789).
   "mail:routing",
-  // Candidate rule changes over MCP. It adds to mail:routing and does not replace it.
-  "mail:routing:write",
   // Setting a mail's or SMS's new/kept/done state (ADR 0017). It adds to mail:read.
   "mail:state",
 ] as const;

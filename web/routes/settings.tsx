@@ -42,8 +42,7 @@ const WORDS: [scope: string, words: string][] = [
   ["mail:state", "mark mail as done or kept"],
   ["mail:draft", "write drafts"],
   ["mail:send", "send mail"],
-  ["mail:routing", "see the routing rules"],
-  ["mail:routing:write", "change the routing rules"],
+  ["mail:routing", "see and change the routing rules"],
   ["mail:import", "import mail"],
 ];
 function allowed(scopes: string[]): string {

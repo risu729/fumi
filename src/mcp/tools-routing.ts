@@ -47,12 +47,11 @@ export const routingTools = {
       return explainRouting(env, input.message_id);
     },
   },
-  // A writer also needs the read scope, so it can list the rule set whose id it passes.
-  // These tools write the live rule set (ADR 0020); the HTTP admin routes, including
-  // activation, still need only mail:routing.
+  // These tools write the live rule set (ADR 0020). They need the same scope as the reads and
+  // the HTTP admin routes; the MCP Portal can turn them off for one client (#789).
   propose_routing_rule: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). ${RULE_PUSH_NOTE} Add one ordinary rule (id, priority, match, outcome: notify, leave, ignore or unresolved for the classifier; optional category and urgent for notify; optional label: a readable name of at most 80 characters that the web client shows in place of the ID, also to mail:read principals; no decision reads it, and it never holds an address or a match term; draft it for the owner's approval; optional push: true requests Web Push for new mail the rule decides, with any outcome. A rule with push: true and no outcome is push-only. It requests a push for matching mail and leaves the decision to the first matching rule with an outcome or the fallback. An ignore fallback suppresses its request. Only a push-only rule may read hasCode (an unexpired verification code the mail list shows) and hasSignInLink (the sign-in link the mail list shows); optional spam: true, only with outcome ignore, marks the mail it decides as spam (read_email routing_outcome.spam, is:spam); optional expires_at, a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z and later than now, else rule_expiry_past: the rule then decides only mail received before it, and mail received at or after it is routed as if the rule were not there, with no cleanup needed; an expired rule stays in the set (list_routing_rules expired: true) until retire_routing_rule removes it) to the live rule set as a new rule set. ${RULE_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). ${RULE_PUSH_NOTE} Add one ordinary rule (id, priority, match, outcome: notify, leave, ignore or unresolved for the classifier; optional category and urgent for notify; optional label: a readable name of at most 80 characters that the web client shows in place of the ID, also to mail:read principals; no decision reads it, and it never holds an address or a match term; draft it for the owner's approval; optional push: true requests Web Push for new mail the rule decides, with any outcome. A rule with push: true and no outcome is push-only. It requests a push for matching mail and leaves the decision to the first matching rule with an outcome or the fallback. An ignore fallback suppresses its request. Only a push-only rule may read hasCode (an unexpired verification code the mail list shows) and hasSignInLink (the sign-in link the mail list shows); optional spam: true, only with outcome ignore, marks the mail it decides as spam (read_email routing_outcome.spam, is:spam); optional expires_at, a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z and later than now, else rule_expiry_past: the rule then decides only mail received before it, and mail received at or after it is routed as if the rule were not there, with no cleanup needed; an expired rule stays in the set (list_routing_rules expired: true) until retire_routing_rule removes it) to the live rule set as a new rule set. ${RULE_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       const { expires_at, ...rule } = a.rule;
@@ -64,8 +63,8 @@ export const routingTools = {
     },
   },
   update_routing_rule: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). ${RULE_PUSH_NOTE} Replace the priority, match, outcome, category, urgent, label, push, spam and expires_at of the live rule rule_id as a new rule set; omitted category, urgent, label, push, spam and expires_at are removed, and an omitted outcome makes it push-only (push: true required). A changed expires_at must be later than now (rule_expiry_past); the rule's current one may be kept even when it has passed. ${RULE_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). ${RULE_PUSH_NOTE} Replace the priority, match, outcome, category, urgent, label, push, spam and expires_at of the live rule rule_id as a new rule set; omitted category, urgent, label, push, spam and expires_at are removed, and an omitted outcome makes it push-only (push: true required). A changed expires_at must be later than now (rule_expiry_past); the rule's current one may be kept even when it has passed. ${RULE_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       const { expires_at, ...rule } = a.rule;
@@ -78,8 +77,8 @@ export const routingTools = {
     },
   },
   retire_routing_rule: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). Remove the live rule rule_id as a new rule set. ${RULE_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). Remove the live rule rule_id as a new rule set. ${RULE_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       return changeRuleSet(env, p, {
@@ -90,8 +89,8 @@ export const routingTools = {
     },
   },
   rollback_routing_rules: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). Store a new rule set whose rules and fallback are copied from to_rule_set_id (an id from list_routing_rules rule_sets); owners, destination, cutoff, enabled and generation stay as they are now. Mail decided in between is not routed again. ${RULE_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). Store a new rule set whose rules and fallback are copied from to_rule_set_id (an id from list_routing_rules rule_sets); owners, destination, cutoff, enabled and generation stay as they are now. Mail decided in between is not routed again. ${RULE_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       return changeRuleSet(env, p, {
@@ -102,8 +101,8 @@ export const routingTools = {
     },
   },
   update_routing_settings: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). Store a new rule set with enabled (false stops dispatch: no offers and no notifications), fallback (the outcome of mail no rule or owner decides, one of notify, leave, ignore or unresolved for the classifier. An ignore fallback suppresses all matching push-only rules) or notify_received_after (mail received before this UTC instant is never notified) changed; omitted fields stay. The destination is not changed here. ${RULE_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). Store a new rule set with enabled (false stops dispatch: no offers and no notifications), fallback (the outcome of mail no rule or owner decides, one of notify, leave, ignore or unresolved for the classifier. An ignore fallback suppresses all matching push-only rules) or notify_received_after (mail received before this UTC instant is never notified) changed; omitted fields stay. The destination is not changed here. ${RULE_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       return changeRuleSet(env, p, {
@@ -126,8 +125,8 @@ export const routingTools = {
     },
   },
   update_routing_policy: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). Store a new classifier policy with the given fields replaced and the rest kept: enabled (false holds mail no rule decided instead of classifying it), model (claude-...), instructions (the prompt, at most 24,000 characters; the whole policy must also fit 64 KiB as UTF-8 JSON, else configuration_too_large), minimum_confidence (0.5 to 1), max_calls_per_day (1 to 1,000), allow_model_ignore (the switch for the classifier's note ignore: off, every classifier ignore but a spam answer under allow_spam_ignore leaves the mail), allow_spam_ignore (the switch for the classifier's spam answer: off, spam is left and flagged; on, it is closed, except that an urgent answer notifies and a low-confidence answer or an SMS is left, flagged; ADR 0021 decision 5), close_check_model (claude-..., or null for none: a second model asked the same question before any classifier ignore closes mail; the mail is closed only when it would close it too, and otherwise left), link_selection_enabled (only a rollback restores it to unset), sender_notes (the whole list, replacing the current one; [] removes all; at most 64). A sender note is {id (a-z, 0-9, -), field (authDomain, from or to), value (lowercase; the authenticated From domain, the From address or an SMS sender, or one To address or the SMS line number), text (one line, at most 500 characters), ignore (reason codes, a-z, 0-9, _, at most 8, none of the built-in ones, none starting with note_), optional expires_at (a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z: the classifier reads the note only for mail received before it; a new or changed one must be later than now, else rule_expiry_past, while a note may keep the one it has)}; an authDomain value is ASCII (punycode). The classifier reads only the notes whose value matches the mail, after the instructions. Apart from the spam answer under allow_spam_ignore, a classifier ignore closes the mail only when allow_model_ignore is on and a matched authDomain note lists its reason code (ADR 0017 item 12); only an authDomain note may list ignore codes, since From and To can be forged, so an SMS is never closed by the classifier. A change that leaves every field as it is returns configuration_unchanged. ${POLICY_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). Store a new classifier policy with the given fields replaced and the rest kept: enabled (false holds mail no rule decided instead of classifying it), model (claude-...), instructions (the prompt, at most 24,000 characters; the whole policy must also fit 64 KiB as UTF-8 JSON, else configuration_too_large), minimum_confidence (0.5 to 1), max_calls_per_day (1 to 1,000), allow_model_ignore (the switch for the classifier's note ignore: off, every classifier ignore but a spam answer under allow_spam_ignore leaves the mail), allow_spam_ignore (the switch for the classifier's spam answer: off, spam is left and flagged; on, it is closed, except that an urgent answer notifies and a low-confidence answer or an SMS is left, flagged; ADR 0021 decision 5), close_check_model (claude-..., or null for none: a second model asked the same question before any classifier ignore closes mail; the mail is closed only when it would close it too, and otherwise left), link_selection_enabled (only a rollback restores it to unset), sender_notes (the whole list, replacing the current one; [] removes all; at most 64). A sender note is {id (a-z, 0-9, -), field (authDomain, from or to), value (lowercase; the authenticated From domain, the From address or an SMS sender, or one To address or the SMS line number), text (one line, at most 500 characters), ignore (reason codes, a-z, 0-9, _, at most 8, none of the built-in ones, none starting with note_), optional expires_at (a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z: the classifier reads the note only for mail received before it; a new or changed one must be later than now, else rule_expiry_past, while a note may keep the one it has)}; an authDomain value is ASCII (punycode). The classifier reads only the notes whose value matches the mail, after the instructions. Apart from the spam answer under allow_spam_ignore, a classifier ignore closes the mail only when allow_model_ignore is on and a matched authDomain note lists its reason code (ADR 0017 item 12); only an authDomain note may list ignore codes, since From and To can be forged, so an SMS is never closed by the classifier. A change that leaves every field as it is returns configuration_unchanged. ${POLICY_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       return changeRoutingPolicy(env.MAIL_CATALOG, p, {
@@ -147,8 +146,8 @@ export const routingTools = {
     },
   },
   rollback_routing_policy: {
-    scopes: { all: ["mail:routing", "mail:routing:write"] },
-    description: `Operator only (mail:routing and mail:routing:write). Store a new classifier policy whose fields are copied from to_policy_id (an id from get_routing_policy policies); policy_not_found for an unknown id, configuration_unchanged when it equals the newest. ${POLICY_CHANGE_NOTE}`,
+    scopes: { all: ["mail:routing"] },
+    description: `Operator only (mail:routing). Store a new classifier policy whose fields are copied from to_policy_id (an id from get_routing_policy policies); policy_not_found for an unknown id, configuration_unchanged when it equals the newest. ${POLICY_CHANGE_NOTE}`,
     invalidInput: (path) => new RuleChangeError("invalid_arguments", path),
     run(a, { env, p }) {
       return changeRoutingPolicy(env.MAIL_CATALOG, p, {

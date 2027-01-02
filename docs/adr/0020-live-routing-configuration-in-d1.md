@@ -22,8 +22,9 @@ Amended on 2026-12-19: a rule set holds at most 128 rules instead of 32
 the rows are compiled directly, once per isolate
 ([amendment](#amendment-2027-01-01-compile-the-rows-directly-and-once)), and a
 rule change neither closes dispatch nor is refused while a row is `uncertain`
-([amendment](#amendment-2027-01-01-rule-changes-never-close-dispatch)). The
-owner's decisions:
+([amendment](#amendment-2027-01-01-rule-changes-never-close-dispatch)). Amended
+on 2027-01-02: `mail:routing` alone reads and changes the configuration
+([amendment](#amendment-2027-01-02-one-routing-scope)). The owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live
   dispatch configuration as a new revision and activate it, instead of the
@@ -204,11 +205,12 @@ Tool names are kept where they exist, so the Portal's aliases
   - A generation change (by hand; no tool makes one) keeps today's handoff:
     close, wait for rows in flight, then move.
 - **Policy writes** are in force for the next classification.
-- **Authorization unchanged.** The tools keep the existing scopes
-  (`mail:routing` to read, plus `mail:routing:write` to write; the owner's
-  principal holds both). No new gate is added, per ADR 0003. The descriptions
-  keep asking for the owner's explicit instruction and keep `destructiveHint`,
-  so a client can confirm.
+- **Authorization unchanged** (until the
+  [amendment of 2027-01-02](#amendment-2027-01-02-one-routing-scope)). The tools
+  keep the existing scopes (`mail:routing` to read, plus `mail:routing:write` to
+  write; the owner's principal holds both). No new gate is added, per ADR 0003.
+  The descriptions keep asking for the owner's explicit instruction and keep
+  `destructiveHint`, so a client can confirm.
 - **The candidate goes.** `config/routing-shadow-v1.json`, its revision records
   under `config/routing-shadow-revisions/`, the shadow repair, the manifest
   pass's candidate sync and, one release later, the empty
@@ -431,3 +433,23 @@ row was `uncertain`, a rule from when such a row kept dispatch closed.
   with a new generation is held back by the observation step itself.
 - Unchanged: once a newer set is stored, no claim is made under the older one. A
   mail whose offer loaded the older set just before is offered by the next pass.
+
+## Amendment 2027-01-02: one routing scope
+
+Owner, 2027-01-02 04:46 UTC, on a decision card: retire `mail:routing:write`
+into `mail:routing`
+([#789](https://github.com/risu729/fumi/issues/789)), and remove it from the
+production `MAIL_GRANTS` together with `sms:read` and `mail:events`
+([#877](https://github.com/risu729/fumi/issues/877)).
+
+- **Why.** The rule and policy tools needed both scopes, while the HTTP admin
+  routes that activate, drain, retry and record a receipt needed only
+  `mail:routing`, so `mail:routing` was never read-only. One principal exists,
+  the owner's sign-in, and it held both. What one client may use is set in the
+  MCP Portal.
+- **What it gives up.** A grant can no longer read the rules over MCP without
+  being able to change them, an `ignore` rule and the classifier's instructions
+  included. The Portal limits only clients that come through it, so a principal
+  that calls `/mcp` directly with `mail:routing` can do both.
+- **Not chosen:** requiring `mail:routing:write` on the changing HTTP routes
+  too, a real split that no principal uses.

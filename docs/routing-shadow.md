@@ -222,9 +222,9 @@ authenticated `mail:routing` principal, whose MCP client then holds them in its
 context. They are never logged: the tools write no log line, their errors are
 fixed codes, and the existing generic configuration errors still exclude
 expressions. Destination URLs, owner adapters, credentials and owner manifest
-bodies are not returned. Give `mail:routing` only to an owner or operator
-principal; a notification receiver that reads mail needs `mail:read`, not
-`mail:routing`.
+bodies are not returned. Give `mail:routing`, which also changes the rules, only
+to an owner or operator principal; a notification receiver that reads mail needs
+`mail:read`, not `mail:routing`.
 
 Rule sets. Each change is a new row in `routing_rule_sets`
 ([rule sets in D1](routing-dispatch.md#rule-sets-in-d1)); the newest is the one
