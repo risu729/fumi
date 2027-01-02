@@ -198,6 +198,9 @@ describe("mail handling", () => {
     );
     expect(offerState(handling!.owners[0]!, true)).toBe("Not sent");
     expect(offerState(handling!.owners[1]!, true)).toBe("Declined by owner");
+    expect(offerState({ ...handling!.owners[1]!, failure: "other_owner_handled" }, true)).toBe(
+      "Not asked again",
+    );
     // The mail fields an owner was offered are never read.
     expect(JSON.stringify(handling)).not.toContain("subject");
 

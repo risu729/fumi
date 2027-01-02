@@ -81,6 +81,8 @@ export function offerState(lane: MailHandlingLane, owner: boolean) {
     lane.failure === "owner_unavailable_timeout"
   )
     return "Not sent";
+  if (lane.failure === "other_owner_handled" || lane.failure === "other_owner_uncertain")
+    return "Not asked again";
   return ownerStates.get(lane.state) ?? lane.state;
 }
 
@@ -146,6 +148,8 @@ const reasons = new Map([
   ["owner_pending", "Waiting for a plugin to handle the message."],
   ["owner_uncertain", "A plugin's result could not be confirmed."],
   ["owner_handled", "A plugin handled the message before the alert was accepted."],
+  ["other_owner_handled", "Another plugin handled the message."],
+  ["other_owner_uncertain", "Another plugin may have handled the message."],
   ["owner_declined", "The plugin did not take this message on arrival."],
   ["owner_revoked", "The plugin is no longer enabled."],
   ["prior_owner_claim", "An earlier plugin request took priority."],

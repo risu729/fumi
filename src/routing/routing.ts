@@ -556,29 +556,3 @@ export async function validateRoutingManifest(json: string) {
     throw new RoutingConfigError();
   }
 }
-
-/** Describe exclusive claim precedence without invoking a handler or dispatching. */
-export function shadowClaimState(
-  decision: ShadowDecision,
-  results: readonly {
-    pluginId: string;
-    result: "handled" | "not_applicable" | "retryable_error" | "rejected" | "uncertain";
-  }[],
-): {
-  state: "suppressed" | "awaiting_claim" | "handled" | "held" | "uncertain" | "fallback";
-  pluginId?: string;
-} {
-  if (decision.status !== "shadow") return { state: "suppressed" };
-  let index = 0;
-  for (const candidate of decision.candidates) {
-    if (candidate.mode !== "exclusive") continue;
-    const receipt = results[index];
-    if (!receipt) return { state: "awaiting_claim", pluginId: candidate.pluginId };
-    if (receipt.pluginId !== candidate.pluginId) return { state: "held" };
-    index++;
-    if (receipt.result === "handled") return { state: "handled", pluginId: candidate.pluginId };
-    if (receipt.result === "uncertain") return { state: "uncertain", pluginId: candidate.pluginId };
-    if (receipt.result !== "not_applicable") return { state: "held", pluginId: candidate.pluginId };
-  }
-  return results.length === index ? { state: "fallback" } : { state: "held" };
-}

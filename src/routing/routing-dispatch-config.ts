@@ -220,6 +220,7 @@ export async function compileRuleSet(stored: StoredRuleSet): Promise<DispatchCon
               offerFields: [...adoption.offerInputFields],
               choosesSignIn: fieldNeeds(adoption.inputFields).signIn,
               readsSms: adoption.inputFields.includes("channel"),
+              priority: adoption.priority,
               retry: adoption.retry,
             },
           ]
@@ -243,6 +244,8 @@ export interface DispatchOwner {
   choosesSignIn: boolean;
   /** Its manifest reads `channel`, so it is evaluated for an SMS too. */
   readsSms: boolean;
+  /** Owners of one priority are asked at once, before those of a higher number. */
+  priority: number;
   retry: RetryPolicy;
 }
 /** A rule set as dispatch runs it. */

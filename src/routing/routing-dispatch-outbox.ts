@@ -144,7 +144,7 @@ export async function saveReceipt(
             ? "owner_settle_timeout"
             : "outcome_uncertain"
           : null;
-  const result = await db
+  const save = db
     .prepare(`UPDATE routing_dispatch_outbox SET state=?,receipt_json=?,failure_code=?,
     next_attempt_at=?,lease_token=NULL,lease_until=0,updated_at=?,
     payload_json=CASE WHEN ?=1 THEN ${SCRUBBED_PAYLOAD_SQL} ELSE payload_json END
@@ -162,10 +162,14 @@ export async function saveReceipt(
       scrub ? 1 : 0,
       row.operation_id,
       ...(token ? [token] : []),
-    )
-    .run();
+    );
+  // A late answer may leave a retry that nobody makes any more.
+  const [result] = await db.batch(
+    state === "retry" ? [save, endPassedOver(db, row.raw_key, now)] : [save],
+  );
+  const saved = (result?.meta.changes ?? 0) > 0;
   if (
-    result.meta.changes > 0 &&
+    saved &&
     (state === "rejected" ||
       state === "dead" ||
       (state === "uncertain" && row.state !== "uncertain"))
@@ -177,7 +181,7 @@ export async function saveReceipt(
       state,
       attempts: row.attempts,
     });
-  return result.meta.changes > 0;
+  return saved;
 }
 
 /**
@@ -316,17 +320,27 @@ export async function markOwnerSettleTimeout(
     });
 }
 
-/** The earliest due time of a retryable offer of this source (or of one operation), or
- * null. */
-export async function dueRetry(
-  db: D1DatabaseSession,
-  rawKey: string,
-  operationId?: string,
-): Promise<number | null> {
+/** Ends the lanes that no offer is under way in once their owners are not asked again: another
+ * one has handled the source, or its answer was given up, after which routing asks no owner. */
+export const endPassedOver = (db: D1DatabaseSession, rawKey: string, now: number) =>
+  db
+    .prepare(`UPDATE routing_dispatch_outbox SET state='not_applicable',failure_code=
+        CASE WHEN EXISTS(SELECT 1 FROM routing_dispatch_outbox h WHERE h.raw_key=?2 AND h.state='handled')
+        THEN 'other_owner_handled' ELSE 'other_owner_uncertain' END,
+      payload_json=CASE WHEN ${SIGN_IN_ROW_SQL} THEN ${SCRUBBED_PAYLOAD_SQL} ELSE payload_json END,
+      next_attempt_at=?1,updated_at=?1
+      WHERE raw_key=?2 AND lane LIKE 'owner:%' AND state IN ('ready','retry','revoked')
+      AND EXISTS(SELECT 1 FROM routing_dispatch_outbox h WHERE h.raw_key=?2 AND (h.state='handled'
+        OR (h.state IN ('sending','uncertain')
+          AND h.failure_code IN ('reconciliation_exhausted','owner_settle_timeout'))))`)
+    .bind(now, rawKey);
+
+/** The earliest due time of a retryable offer of this source, or null. */
+export async function dueRetry(db: D1DatabaseSession, rawKey: string): Promise<number | null> {
   const row = await db
     .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
-    AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
-    .bind(rawKey, MAX_ATTEMPTS, operationId ?? null, operationId ?? null)
+    AND state='retry' AND attempts<?`)
+    .bind(rawKey, MAX_ATTEMPTS)
     .first<{ due: number | null }>();
   return row?.due ?? null;
 }

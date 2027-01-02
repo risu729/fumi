@@ -138,6 +138,42 @@ message with fumi. The waits and their ends are fumi's:
 - Nothing granted `signIn` is sent later than 15 minutes after its row was
   made.
 
+### Owners of one priority
+
+An adoption gives each exclusive owner a `priority`. Owners are asked from the
+lowest number up, and those of **one priority at once**
+([#809](https://github.com/risu729/fumi/issues/809)), so that owners of
+unrelated senders do not wait for each other. Give two owners different numbers
+only when one has to be asked before the other.
+
+- Each has its own row, retries and receipts
+  ([routing dispatch](routing-dispatch.md#runtime-and-ownership)).
+- `handled` by any of them ends the routing. Another one that was to be asked
+  again is not (`not_applicable`, `other_owner_handled`), and neither is one
+  when the answer of another was given up (`other_owner_uncertain`).
+- An owner whose offer cannot be made, such as for an original that cannot be
+  read now, is asked later and does not hold back the others.
+- While the answer of one is unknown, no other owner is asked, nor one of them
+  again. The next priority is asked once all have declined or failed without
+  effect.
+
+**What every exclusive owner must do** (owner, 2026-12-31). More than one owner
+can be given the same code or link, which works once. Before its `offer()` uses
+or claims one, an exclusive owner:
+
+1. checks the sender, domain or recipient it expects, whatever its `match` says;
+2. checks that a challenge or session of its own is waiting for a code or link
+   now, and claims that session in one step, so that a second offer cannot claim
+   it too;
+3. otherwise answers `not_applicable`, without using the code, opening the link
+   or keeping either.
+
+An owner's own tests have to show that it declines without a waiting session,
+for another sender, and once the session is used. fumi's
+`test/owners-of-one-priority.test.ts` runs owners that follow this contract
+against its dispatch. fumi cannot check it in an owner: read its tests before
+adopting it at a priority that another one has.
+
 ## Deliveries
 
 Every observer, built in or external, has one row per message in D1
@@ -228,11 +264,12 @@ observers. A manifest with `mode: "observer"` is given a copy of each new mail
 it matches, in the same request; the results then end the copy or have it sent
 again, and never change what fumi does with the mail
 ([observers](routing-dispatch.md#observers),
-[ADR 0031](adr/0031-give-observers-a-copy-of-mail.md)). Use deterministic
-priority; do not broadcast authentication codes to every plugin. Limit the
-number of offers, hop count, evaluation cost and overall time. fumi retains
-ownership of normal fallback; plugins do not recursively forward mail back to
-fumi. Revoking an adoption immediately blocks further data disclosure.
+[ADR 0031](adr/0031-give-observers-a-copy-of-mail.md)). Ask owners in the order
+of their priority, and [at once](#owners-of-one-priority) only those that each
+guard what they claim; do not broadcast authentication codes to every plugin.
+Limit the number of offers, hop count, evaluation cost and overall time. fumi
+retains ownership of normal fallback; plugins do not recursively forward mail
+back to fumi. Revoking an adoption immediately blocks further data disclosure.
 
 Gmail forwarding and archival are independent delivery lanes. A plugin's
 `handled` result suppresses the ordinary notification for that lane; it does not

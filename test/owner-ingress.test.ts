@@ -56,7 +56,8 @@ function message(bytes: Uint8Array) {
   } satisfies ForwardableEmailMessage;
 }
 
-async function configure(fields: Record<string, unknown> = {}) {
+/** Adopts the owner, and with `second` another one of the same priority. */
+async function configure(fields: Record<string, unknown> = {}, second?: Record<string, unknown>) {
   const manifest = {
     schemaVersion: 1,
     pluginId: "synthetic-owner",
@@ -69,7 +70,10 @@ async function configure(fields: Record<string, unknown> = {}) {
     match: `subject == ${JSON.stringify(SUBJECT)}`,
     ...fields,
   };
-  const json = JSON.stringify(manifest);
+  const manifests = [
+    manifest,
+    ...(second ? [{ ...manifest, pluginId: "zz-owner", ...second }] : []),
+  ];
   await storeRuleSet({
     revision: 1,
     generation: 1,
@@ -77,11 +81,16 @@ async function configure(fields: Record<string, unknown> = {}) {
     routing: {
       configJson: JSON.stringify({
         schemaVersion: 1,
-        adoptions: [{ pluginId: "synthetic-owner", ref: "owner", priority: 1, enabled: true }],
+        adoptions: manifests.map(({ pluginId }, index) => ({
+          pluginId,
+          ref: ["owner", "second"][index],
+          priority: 1,
+          enabled: true,
+        })),
         rules: [],
         fallback: "unresolved",
       }),
-      manifests: [{ json }],
+      manifests: manifests.map((one) => ({ json: JSON.stringify(one) })),
     },
   });
 }
@@ -106,7 +115,7 @@ function owner(answer: () => Promise<"handled" | "not_applicable">) {
 
 /** Runs the email event and the head start (ADR 0029) with an owner binding and a Workflow
  * that is never started, so only the offer at ingress can reach the owner. */
-async function run(bytes: Uint8Array, service: RoutingOfferService) {
+async function run(bytes: Uint8Array, service: RoutingOfferService, second = service) {
   const createBatch = vi.fn().mockResolvedValue({ created: [], errors: [] });
   // What open lists can show when each notice is sent (ADR 0026).
   const notices: { catalogued: boolean; answer: string | null }[] = [];
@@ -121,8 +130,12 @@ async function run(bytes: Uint8Array, service: RoutingOfferService) {
   const bindings = {
     ...env,
     MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
-    ROUTING_RPC_OWNERS: JSON.stringify([{ ref: "owner", identity: "synthetic" }]),
+    ROUTING_RPC_OWNERS: JSON.stringify([
+      { ref: "owner", identity: "synthetic" },
+      { ref: "second", identity: "synthetic" },
+    ]),
     ROUTING_OWNER_RPC_0: service,
+    ROUTING_OWNER_RPC_1: second,
     MAIL_PROCESSING: { createBatch, get: vi.fn() } as unknown as Env["MAIL_PROCESSING"],
   };
   const incoming = message(bytes);
@@ -251,6 +264,15 @@ describe("exclusive owner offer at receipt (ADR 0012)", () => {
     const { createBatch } = await run(mime(SUBJECT, html, "text/html"), target.service);
     expect(target.requests).toHaveLength(0);
     expect(createBatch).toHaveBeenCalledOnce();
+  });
+
+  it("offers it at once to an owner that needs no text when another of its priority does (#809)", async () => {
+    await configure({}, { offerInputFields: ["subject"] });
+    const target = owner(async () => "handled"),
+      second = owner(async () => "handled");
+    await run(mime(SUBJECT, "a".repeat(17 * 1024)), target.service, second.service);
+    expect(target.requests).toHaveLength(0);
+    expect(second.requests.map(({ input }) => input)).toEqual([{ subject: SUBJECT }]);
   });
 
   it("never changes the email result when the owner fails", async () => {

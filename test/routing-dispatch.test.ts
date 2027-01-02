@@ -648,6 +648,7 @@ describe("durable routing dispatch in workerd", () => {
         offerFields: ["subject", "envelope"],
         choosesSignIn: false,
         readsSms: false,
+        priority: 1,
         retry: "short",
       },
     ]);
@@ -4328,6 +4329,34 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     expect(first.requests).toHaveLength(1);
     expect(next.requests).toHaveLength(1);
     expect(next.requests[0]!.pluginId).toBe("second-owner");
+  });
+
+  it("asks at ingress those of one priority whose grant is there, and leaves the next to the later pass (#809)", async () => {
+    const config = withRankedOwners(artifact(), ["needs-sender", "plain", "later"]);
+    const routing = JSON.parse(config.routing.configJson) as { adoptions: { priority: number }[] };
+    routing.adoptions[1]!.priority = 1;
+    config.routing.configJson = JSON.stringify(routing);
+    const granted = JSON.parse(config.routing.manifests[0]!.json) as Record<string, unknown>;
+    config.routing.manifests[0]!.json = JSON.stringify({
+      ...granted,
+      offerInputFields: ["subject", "authenticatedDomain"],
+    });
+    await configure(config);
+    const item = await unextracted();
+    const sender = service("not_applicable"),
+      plain = service("not_applicable"),
+      later = service();
+    const run = runtime({
+      "needs-sender": sender.binding,
+      plain: plain.binding,
+      later: later.binding,
+    });
+    // This caller has no original, so the sender cannot be checked here.
+    expect(await offer(item.rawKey, run)).toMatchObject({ result: "not_applicable", sends: 1 });
+    expect([sender, plain, later].map(({ requests }) => requests.length)).toEqual([0, 1, 0]);
+    await item.extract();
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect([sender, plain, later].map(({ requests }) => requests.length)).toEqual([1, 1, 1]);
   });
 
   it("retries an owner from the Workflow hook within seconds instead of waiting for Cron", async () => {

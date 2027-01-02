@@ -380,7 +380,10 @@ agents
   exclusive owner and then ordinary CEL rules and the classifier, while
   timed-out or reconciliation-exhausted `uncertain` lanes skip subsequent
   exclusive owners (to avoid double-consuming single-use tokens) and still fall
-  through to ordinary CEL rules and the classifier
+  through to ordinary CEL rules and the classifier. Owners of one priority are
+  asked at once, so an exclusive owner must claim a code or link only for a
+  waiting session of its own, and answer `not_applicable` otherwise
+  ([plugins: owners of one priority](docs/plugins.md#owners-of-one-priority))
   ([ADR 0014](docs/adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
   [#807](https://github.com/risu729/fumi/issues/807)).
 - Use [`src/shared/bounded-io.ts`](src/shared/bounded-io.ts) (`readStreamBytes`,
