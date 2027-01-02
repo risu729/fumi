@@ -316,6 +316,11 @@ agents
   the one full-text index (`mail_search_chunks`) and its one statement. Never
   add search tables, an order or a schedule for one channel or one direction
   ([content search](docs/content-search.md#one-index)).
+- Configuration in D1 that keeps its history stores each content once, with the
+  first and the last version it is part of, never a copy of every unchanged row
+  per version. Of a stored row only the last version may change
+  ([rule sets in D1](docs/routing-dispatch.md#rule-sets-in-d1),
+  [#808](https://github.com/risu729/fumi/issues/808)).
 - Binary data goes in R2 (`MAIL_ARCHIVE`), never in a `BLOB` column: what fumi
   derives from a mail under a key with its SHA-256, written before the D1 row
   that names it ([what D1 holds](docs/archive-catalog.md#what-d1-holds)).

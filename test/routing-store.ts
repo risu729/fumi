@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import {
   policyStatements,
+  readPolicy,
+  readRuleSet,
   ruleSetStatements,
   type StoredPolicy,
   type StoredRule,
@@ -20,7 +22,15 @@ interface RuleSetFixture {
   notifyReceivedAfter?: string | undefined;
 }
 
-const TABLES = ["routing_rules", "routing_owners", "routing_rule_sets"] as const;
+/** The tables of the configuration, in the order in which rows may be deleted. */
+export const ROUTING_CONFIGURATION_TABLES = [
+  "routing_rule_versions",
+  "routing_owner_versions",
+  "routing_rule_sets",
+  "routing_sender_note_version_ignores",
+  "routing_sender_note_versions",
+  "routing_policies",
+] as const;
 
 const byPriority = (a: { priority: number }, b: { priority: number }, idA: string, idB: string) =>
   a.priority - b.priority || (idA < idB ? -1 : idA > idB ? 1 : 0);
@@ -100,19 +110,17 @@ export async function storeUncheckedRuleSet(
 
 async function insertRuleSet(set: StoredRuleSet, database: D1Database): Promise<StoredRuleSet> {
   const db = database.withSession("first-primary");
-  await db.batch(
-    TABLES.map((table) =>
+  const older = "(SELECT max(id) FROM routing_rule_sets WHERE id<?1)";
+  await db.batch([
+    ...["routing_rule_versions", "routing_owner_versions"].flatMap((table) => [
+      db.prepare(`DELETE FROM ${table} WHERE first_rule_set_id>=?`).bind(set.id),
       db
-        .prepare(
-          `DELETE FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}>=?`,
-        )
+        .prepare(`UPDATE ${table} SET last_rule_set_id=NULL WHERE last_rule_set_id>=${older}`)
         .bind(set.id),
-    ),
-  );
-  const newest = await db
-    .prepare("SELECT max(id) AS id FROM routing_rule_sets")
-    .first<{ id: number | null }>();
-  await db.batch(ruleSetStatements(db, set, newest?.id ?? null));
+    ]),
+    db.prepare("DELETE FROM routing_rule_sets WHERE id>=?").bind(set.id),
+  ]);
+  await db.batch(ruleSetStatements(db, set, await readRuleSet(database)));
   return set;
 }
 
@@ -123,15 +131,13 @@ export async function storePolicy(
   database: D1Database = env.MAIL_CATALOG,
 ): Promise<StoredPolicy> {
   const db = database.withSession("first-primary");
-  const newest = await db
-    .prepare("SELECT max(id) AS id FROM routing_policies")
-    .first<{ id: number | null }>();
+  const newest = await readPolicy(database);
   const linkSelection = config["linkSelection"] as { enabled: boolean } | undefined;
   const policy: StoredPolicy = {
     id: (newest?.id ?? 0) + 1,
     createdAt: Date.now(),
     createdBy,
-    operation: newest?.id ? "update" : "import",
+    operation: newest ? "update" : "import",
     rolledBackTo: null,
     enabled: config["enabled"] as boolean,
     provider: config["provider"] as "anthropic",
@@ -153,15 +159,13 @@ export async function storePolicy(
       ...(expiresAt !== undefined ? { expiresAt: Date.parse(expiresAt) } : {}),
     })),
   };
-  await db.batch(policyStatements(db, policy, newest?.id ?? null));
+  await db.batch(policyStatements(db, policy, newest));
   return policy;
 }
 
 /** Remove every stored rule set and policy. */
 export async function clearRoutingConfiguration(database: D1Database = env.MAIL_CATALOG) {
   await database.batch(
-    [...TABLES, "routing_sender_note_ignores", "routing_sender_notes", "routing_policies"].map(
-      (table) => database.prepare(`DELETE FROM ${table}`),
-    ),
+    ROUTING_CONFIGURATION_TABLES.map((table) => database.prepare(`DELETE FROM ${table}`)),
   );
 }

@@ -257,7 +257,7 @@ export async function changeRuleSet(
     throw new RuleChangeError("configuration_invalid");
   }
   try {
-    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, current.id));
+    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, current));
   } catch {
     await failedInsert(env.MAIL_CATALOG, current, next);
   }

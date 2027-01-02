@@ -2,11 +2,23 @@ import { LEGACY_DESTINATION } from "./builtin-plugins.ts";
 import type { RuleOutcome } from "./routing.ts";
 
 /**
- * The routing configuration and the classifier policy as D1 rows (ADR 0020, migration
- * 0044). Every write inserts a new rule set or policy and never changes an old one; the
- * newest is in force. The tables check their structure only: `compileRuleSet` and
+ * The routing configuration and the classifier policy as D1 rows (ADR 0020). Every write
+ * adds a rule set or policy, and the newest is in force. A rule, a plugin adoption and a
+ * sender note is stored once per content, with the first and the last set or policy it is
+ * part of (migration 0097): a write touches only what it changes, and what an older set
+ * holds never changes. The tables check their structure only: `compileRuleSet` and
  * `routingPolicyConfigSchema` check the values whenever they are read or written.
  */
+
+/** The rows that are part of the rule set or policy given by its ID, which is bound twice,
+ * or without one of the newest. */
+const partOf = (unit: "rule_set" | "policy", id: number | undefined) =>
+  id === undefined
+    ? { sql: `last_${unit}_id IS NULL`, binds: [] }
+    : {
+        sql: `first_${unit}_id<=? AND (last_${unit}_id IS NULL OR last_${unit}_id>=?)`,
+        binds: [id, id],
+      };
 
 export interface StoredRule {
   id: string;
@@ -78,12 +90,9 @@ interface RuleRow {
   category: string | null;
   urgent: number | null;
   label: string | null;
-  /** Migration 0047; absent (undefined) before it is applied. */
-  push?: number | null;
-  /** Migration 0054; absent (undefined) before it is applied. */
-  spam?: number | null;
-  /** Migration 0060; absent (undefined) before it is applied. */
-  expires_at?: number | null;
+  push: number | null;
+  spam: number | null;
+  expires_at: number | null;
   added_at: number | null;
   changed_at: number | null;
 }
@@ -102,24 +111,22 @@ export async function readRuleSet(
   id?: number,
 ): Promise<StoredRuleSet | null> {
   const db = database.withSession("first-primary");
-  const which = id === undefined ? "(SELECT max(id) FROM routing_rule_sets)" : "?";
-  const bind = id === undefined ? [] : [id];
+  const part = partOf("rule_set", id);
   const [sets, rules, owners] = await db.batch([
     db
       .prepare(
         `SELECT id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,
         fallback,notify_received_after
-        FROM routing_rule_sets WHERE id=${which}`,
+        FROM routing_rule_sets
+        WHERE id=${id === undefined ? "(SELECT max(id) FROM routing_rule_sets)" : "?"}`,
       )
-      .bind(...bind),
+      .bind(...(id === undefined ? [] : [id])),
     db
-      .prepare(`SELECT * FROM routing_rules WHERE rule_set_id=${which} ORDER BY priority,rule_id`)
-      .bind(...bind),
+      .prepare(`SELECT * FROM routing_rule_versions WHERE ${part.sql} ORDER BY priority,rule_id`)
+      .bind(...part.binds),
     db
-      .prepare(
-        `SELECT * FROM routing_owners WHERE rule_set_id=${which} ORDER BY priority,plugin_id`,
-      )
-      .bind(...bind),
+      .prepare(`SELECT * FROM routing_owner_versions WHERE ${part.sql} ORDER BY priority,plugin_id`)
+      .bind(...part.binds),
   ]);
   const row = (sets?.results as RuleSetRow[] | undefined)?.[0];
   if (!row) return null;
@@ -142,11 +149,9 @@ export async function readRuleSet(
       ...(rule.category !== null ? { category: rule.category } : {}),
       ...(rule.urgent !== null ? { urgent: rule.urgent === 1 } : {}),
       ...(rule.label !== null ? { label: rule.label } : {}),
-      ...(rule.push !== null && rule.push !== undefined ? { push: rule.push === 1 } : {}),
-      ...(rule.spam !== null && rule.spam !== undefined ? { spam: rule.spam === 1 } : {}),
-      ...(rule.expires_at !== null && rule.expires_at !== undefined
-        ? { expiresAt: rule.expires_at }
-        : {}),
+      ...(rule.push !== null ? { push: rule.push === 1 } : {}),
+      ...(rule.spam !== null ? { spam: rule.spam === 1 } : {}),
+      ...(rule.expires_at !== null ? { expiresAt: rule.expires_at } : {}),
       addedAt: rule.added_at,
       changedAt: rule.changed_at,
     })),
@@ -194,16 +199,120 @@ export async function listRuleSets(database: D1Database, limit: number) {
   }));
 }
 
+/** A table that keeps one row per content, and what its rows are of. */
+interface VersionedTable {
+  name: "routing_rule_versions" | "routing_owner_versions" | "routing_sender_note_versions";
+  unit: "rule_set" | "policy";
+  /** The column that names the rule, plugin or note. */
+  key: string;
+  /** Its content, in the order of `VersionedRow.content`. */
+  columns: readonly string[];
+}
+interface VersionedRow {
+  key: string;
+  content: readonly (string | number | null)[];
+  /** Content kept in rows of their own, to compare. */
+  more?: readonly string[];
+}
+
 /**
- * The statements that insert `set`, to run as one batch. `after` is the id the writer
- * read as newest (null: no rule set may exist yet); the rule set row's `created_at` is
- * NULL unless the newest stored id is still `after`, so the NOT NULL constraint aborts
- * the whole batch, as does the primary key when another writer took `set.id`.
+ * The statements that make `after` the rows of the set or policy `id`, where `before` are
+ * those of the newest one: what changed or went away ends with the ID before, and what
+ * changed or is new starts with `id`. `started` are the keys of the latter.
+ */
+function versionStatements(
+  database: D1Database | D1DatabaseSession,
+  { name, unit, key, columns }: VersionedTable,
+  id: number,
+  before: readonly VersionedRow[],
+  after: readonly VersionedRow[],
+): { statements: D1PreparedStatement[]; started: Set<string> } {
+  const text = (row: VersionedRow) => JSON.stringify([row.content, row.more]);
+  const was = new Map(before.map((row) => [row.key, text(row)]));
+  const fresh = after.filter((row) => was.get(row.key) !== text(row));
+  const started = new Set(fresh.map((row) => row.key));
+  const kept = new Set(after.filter((row) => !started.has(row.key)).map((row) => row.key));
+  const ended = before.map((row) => row.key).filter((value) => !kept.has(value));
+  const [first, last] = [`first_${unit}_id`, `last_${unit}_id`];
+  const among = `${key} IN (SELECT value FROM json_each(?))`;
+  return {
+    started,
+    statements: [
+      // The triggers of migration 0097, there for the Worker of before it, have just ended
+      // every row. Goes with them: https://github.com/risu729/fumi/issues/808.
+      database
+        .prepare(`UPDATE ${name} SET ${last}=NULL WHERE ${last}=? AND ${among}`)
+        .bind(id - 1, JSON.stringify([...kept])),
+      database
+        .prepare(`UPDATE ${name} SET ${last}=? WHERE ${last} IS NULL AND ${among}`)
+        .bind(id - 1, JSON.stringify(ended)),
+      ...fresh.map((row) =>
+        database
+          .prepare(`INSERT INTO ${name}(${[key, first, ...columns].join(",")})
+          VALUES(${["?", "?", ...columns.map(() => "?")].join(",")})`)
+          .bind(row.key, id, ...row.content),
+      ),
+    ],
+  };
+}
+
+const flag = (value: boolean | undefined) => (value === undefined ? null : value ? 1 : 0);
+
+const RULES: VersionedTable = {
+  name: "routing_rule_versions",
+  unit: "rule_set",
+  key: "rule_id",
+  columns: [
+    "priority",
+    "match",
+    "outcome",
+    "category",
+    "urgent",
+    "label",
+    "push",
+    "spam",
+    "expires_at",
+    "added_at",
+    "changed_at",
+  ],
+};
+const ruleRow = (rule: StoredRule): VersionedRow => ({
+  key: rule.id,
+  content: [
+    rule.priority,
+    rule.match,
+    rule.outcome ?? null,
+    rule.category ?? null,
+    flag(rule.urgent),
+    rule.label ?? null,
+    flag(rule.push),
+    flag(rule.spam),
+    rule.expiresAt ?? null,
+    rule.addedAt,
+    rule.changedAt,
+  ],
+});
+const OWNERS: VersionedTable = {
+  name: "routing_owner_versions",
+  unit: "rule_set",
+  key: "plugin_id",
+  columns: ["ref", "priority", "enabled", "manifest_json"],
+};
+const ownerRow = (owner: StoredOwner): VersionedRow => ({
+  key: owner.pluginId,
+  content: [owner.ref, owner.priority, owner.enabled ? 1 : 0, owner.manifestJson],
+});
+
+/**
+ * The statements that store `set`, to run as one batch. `newest` is the rule set the writer
+ * read as the newest (null: none may exist yet); the rule set row's `created_at` is NULL
+ * unless the newest stored ID is still that one's, so the NOT NULL constraint aborts the
+ * whole batch, as does the primary key when another writer took `set.id`.
  */
 export function ruleSetStatements(
   database: D1Database | D1DatabaseSession,
   set: StoredRuleSet,
-  after: number | null,
+  newest: StoredRuleSet | null,
 ): D1PreparedStatement[] {
   // Only a Worker from before the receiver was part of the code reads these columns, which
   // go with https://github.com/risu729/fumi/issues/902.
@@ -216,7 +325,7 @@ export function ruleSetStatements(
       VALUES(?,CASE WHEN (SELECT max(id) FROM routing_rule_sets) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         set.id,
-        after,
+        newest?.id ?? null,
         set.createdAt,
         set.createdBy,
         set.operation,
@@ -232,39 +341,20 @@ export function ruleSetStatements(
         receiver && receiver.authRef,
         receiver && receiver.timeoutMs,
       ),
-    ...set.rules.map((rule) =>
-      database
-        .prepare(`INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,
-        push,spam,expires_at,added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(
-          set.id,
-          rule.id,
-          rule.priority,
-          rule.match,
-          rule.outcome ?? null,
-          rule.category ?? null,
-          rule.urgent === undefined ? null : rule.urgent ? 1 : 0,
-          rule.label ?? null,
-          rule.push === undefined ? null : rule.push ? 1 : 0,
-          rule.spam === undefined ? null : rule.spam ? 1 : 0,
-          rule.expiresAt ?? null,
-          rule.addedAt,
-          rule.changedAt,
-        ),
-    ),
-    ...set.owners.map((owner) =>
-      database
-        .prepare(`INSERT INTO routing_owners(rule_set_id,plugin_id,ref,priority,enabled,manifest_json)
-        VALUES(?,?,?,?,?,?)`)
-        .bind(
-          set.id,
-          owner.pluginId,
-          owner.ref,
-          owner.priority,
-          owner.enabled ? 1 : 0,
-          owner.manifestJson,
-        ),
-    ),
+    ...versionStatements(
+      database,
+      RULES,
+      set.id,
+      (newest?.rules ?? []).map(ruleRow),
+      set.rules.map(ruleRow),
+    ).statements,
+    ...versionStatements(
+      database,
+      OWNERS,
+      set.id,
+      (newest?.owners ?? []).map(ownerRow),
+      set.owners.map(ownerRow),
+    ).statements,
   ];
 }
 
@@ -332,7 +422,8 @@ interface PolicyRow {
 }
 
 /** The policy with this id, or the newest one, with its sender notes; null when none is
- * stored. Notes are written in the policy's own insert batch and never change. */
+ * stored. Notes are written in the policy's own batch, and those of a stored one never
+ * change. */
 export async function readPolicy(database: D1Database, id?: number): Promise<StoredPolicy | null> {
   const db = database.withSession("first-primary");
   const row = await db
@@ -344,12 +435,16 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
     .bind(...(id === undefined ? [] : [id]))
     .first<PolicyRow>();
   if (!row) return null;
+  // By the ID of the row just read, as a newer policy may have been stored since.
+  const part = partOf("policy", row.id);
   const notes = await db
     .prepare(`SELECT n.note_id,n.match_field,n.match_value,n.text,n.expires_at,
-      (SELECT json_group_array(reason_code) FROM (SELECT reason_code FROM routing_sender_note_ignores i
-        WHERE i.policy_id=n.policy_id AND i.note_id=n.note_id ORDER BY i.position)) AS ignore_json
-      FROM routing_sender_notes n WHERE n.policy_id=? ORDER BY n.position`)
-    .bind(row.id)
+      (SELECT json_group_array(reason_code) FROM (SELECT reason_code
+        FROM routing_sender_note_version_ignores i
+        WHERE i.note_id=n.note_id AND i.first_policy_id=n.first_policy_id
+        ORDER BY i.position)) AS ignore_json
+      FROM routing_sender_note_versions n WHERE ${part.sql} ORDER BY n.position`)
+    .bind(...part.binds)
     .all<NoteRow>();
   return {
     id: row.id,
@@ -440,13 +535,32 @@ export function policyJson(policy: StoredPolicy): string {
   });
 }
 
-/** The statements that insert `policy`, with the same newest-id fence as a rule set,
- * and then its sender notes. */
+const NOTES: VersionedTable = {
+  name: "routing_sender_note_versions",
+  unit: "policy",
+  key: "note_id",
+  columns: ["position", "match_field", "match_value", "text", "expires_at"],
+};
+const noteRow = (note: SenderNote, position: number): VersionedRow => ({
+  key: note.id,
+  content: [position, note.field, note.value, note.text, note.expiresAt ?? null],
+  more: note.ignore,
+});
+
+/** The statements that store `policy`, with the same fence on the newest ID as a rule set,
+ * and then what changes in its sender notes. */
 export function policyStatements(
   database: D1Database | D1DatabaseSession,
   policy: StoredPolicy,
-  after: number | null,
+  newest: StoredPolicy | null,
 ): D1PreparedStatement[] {
+  const notes = versionStatements(
+    database,
+    NOTES,
+    policy.id,
+    (newest?.senderNotes ?? []).map(noteRow),
+    policy.senderNotes.map(noteRow),
+  );
   return [
     database
       .prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,rolled_back_to,enabled,provider,
@@ -455,7 +569,7 @@ export function policyStatements(
     VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         policy.id,
-        after,
+        newest?.id ?? null,
         policy.createdAt,
         policy.createdBy,
         policy.operation,
@@ -472,25 +586,16 @@ export function policyStatements(
         policy.closeCheckModel,
         policy.linkSelectionEnabled === null ? null : policy.linkSelectionEnabled ? 1 : 0,
       ),
-    ...policy.senderNotes.flatMap((note, position) => [
-      database
-        .prepare(`INSERT INTO routing_sender_notes(policy_id,position,note_id,match_field,match_value,text,
-        expires_at) VALUES(?,?,?,?,?,?,?)`)
-        .bind(
-          policy.id,
-          position,
-          note.id,
-          note.field,
-          note.value,
-          note.text,
-          note.expiresAt ?? null,
+    ...notes.statements,
+    ...policy.senderNotes
+      .filter((note) => notes.started.has(note.id))
+      .flatMap((note) =>
+        note.ignore.map((code, index) =>
+          database
+            .prepare(`INSERT INTO routing_sender_note_version_ignores(note_id,first_policy_id,position,
+            reason_code) VALUES(?,?,?,?)`)
+            .bind(note.id, policy.id, index, code),
         ),
-      ...note.ignore.map((code, index) =>
-        database
-          .prepare(`INSERT INTO routing_sender_note_ignores(policy_id,note_id,position,reason_code)
-          VALUES(?,?,?,?)`)
-          .bind(policy.id, note.id, index, code),
       ),
-    ]),
   ];
 }

@@ -243,7 +243,7 @@ export async function changeRoutingPolicy(
   if (!policySha256) throw new RuleChangeError("configuration_invalid");
   const db = database.withSession("first-primary");
   try {
-    await db.batch(policyStatements(db, next, current.id));
+    await db.batch(policyStatements(db, next, current));
   } catch {
     await failedInsert(database, current, next);
   }

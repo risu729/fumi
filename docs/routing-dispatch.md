@@ -464,22 +464,28 @@ removed with the R2 readers afterwards.
   [#799](https://github.com/risu729/fumi/issues/799) were dropped by migration
   0082, so a rollback cannot go past
   [#862](https://github.com/risu729/fumi/pull/862).
-- `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
-  `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`,
-  `label`, `push` (migration 0047), `spam` (migration 0054), `expires_at`
-  (milliseconds, migration 0060), `added_at`, `changed_at`), and
-  `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`,
-  `ref`, `priority`, `enabled`, `manifest_json`).
+- `routing_rule_versions` holds the rules (`rule_id`, `priority`, `match`,
+  `outcome` (NULL for a push-only rule), `category`, `urgent`, `label`, `push`,
+  `spam`, `expires_at` (milliseconds), `added_at`, `changed_at`), and
+  `routing_owner_versions` the adopted plugins with the pinned manifest bytes
+  (`plugin_id`, `ref`, `priority`, `enabled`, `manifest_json`).
+- Each content of a rule or plugin is **one row**, with the first and the last
+  set it is part of (`first_rule_set_id`, `last_rule_set_id`, migration 0097,
+  [ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2027-01-02-each-rule-once-per-content)).
+  `last_rule_set_id` is NULL while it is part of the newest set. The rules of
+  set 50 are the rows with `first_rule_set_id <= 50` and a `last_rule_set_id`
+  that is NULL or at least 50.
 - The tables check structure only. The decision-relevant values (outcomes,
   fallback, priorities, labels, policy ranges) are
   checked by the same validator as the R2 objects were, whenever they are read,
   so renaming a value later needs no table rebuild. `operation` and the times
   are records only and decide nothing.
-- A write inserts a new set and never changes an old one; the set with the
-  largest `id` is in force. The insert puts `created_at` behind a condition that
-  the largest stored `id` is still the one the writer read, so a lost race fails
-  the whole batch on the NOT NULL constraint (or on the primary key) and writes
-  nothing.
+- A write adds a set and never changes what an older one holds: it ends the rows
+  that it changes or removes at the set before, and inserts the changed and new
+  ones. The set with the largest `id` is in force. The insert puts `created_at`
+  behind a condition that the largest stored `id` is still the one the writer
+  read, so a lost race fails the whole batch on the NOT NULL constraint (or on
+  the primary key) and writes nothing.
 - Dispatch, owner offers, rule labels and the manifest pass read only D1.
   Without any rule set, nothing is dispatched and the rule tools refuse with
   `configuration_absent`; there is no tool that creates the first set, so a new
@@ -758,9 +764,11 @@ pass at once and returns the same object.
 
 An administrator who changes the configuration by hand inserts the next rule set
 with SQL, as a copy of the newest with the change, behind the same condition on
-the newest `id`; the next mail or the hourly sweep takes it up. Never change the
-rows of a stored set: an isolate that compiled it keeps the old rules, and
-another one runs the new ones.
+the newest `id`; the next mail or the hourly sweep takes it up. Until the
+clean-up of [#808](https://github.com/risu729/fumi/issues/808), the copy goes
+into the views `routing_rules` and `routing_owners`, whose triggers store only
+what differs. Never change the content of a stored row: an isolate that compiled
+it keeps the old rules, and another one runs the new ones.
 
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID
 of the static rule that decided the ordinary routing (a `notify`, `leave` or

@@ -24,7 +24,10 @@ the rows are compiled directly, once per isolate
 rule change neither closes dispatch nor is refused while a row is `uncertain`
 ([amendment](#amendment-2027-01-01-rule-changes-never-close-dispatch)). Amended
 on 2027-01-02: `mail:routing` alone reads and changes the configuration
-([amendment](#amendment-2027-01-02-one-routing-scope)). The owner's decisions:
+([amendment](#amendment-2027-01-02-one-routing-scope)), and each rule is stored
+once per content instead of once per rule set
+([amendment](#amendment-2027-01-02-each-rule-once-per-content)). The owner's
+decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live
   dispatch configuration as a new revision and activate it, instead of the
@@ -466,3 +469,56 @@ production `MAIL_GRANTS` together with `sms:read` and `mail:events`
   that calls `/mcp` directly with `mail:routing` can do both.
 - **Not chosen:** requiring `mail:routing:write` on the changing HTTP routes
   too, a real split that no principal uses.
+
+## Amendment 2027-01-02: each rule once per content
+
+Status: chosen by the owner on 2027-01-02 at 08:58 UTC ("I see. Do that"), after
+asking which shape is the best one when the work of changing the code does not
+count ([#808](https://github.com/risu729/fumi/issues/808)). The table and column
+names and the order of the migration are the agent's.
+
+**Context.** Every change copied all unchanged rules and adopted plugins to the
+new rule set, and every policy change all sender notes. Measured in production
+on 2027-01-02: 82 rule sets held 2,184 rule rows and 269 plugin rows with 77 and
+10 different contents, and 13 policies held 117 note rows with 15. It cost
+little, about 735 KB of a 917 MB database, so the reason for the change is the
+shape of the data and not its size: a copy does not say what changed.
+
+**Decision.**
+
+- `routing_rule_versions`, `routing_owner_versions` and
+  `routing_sender_note_versions` replace `routing_rules`, `routing_owners` and
+  `routing_sender_notes`. A row is one content of one rule, plugin or note, with
+  the first and the last rule set (or policy) it is part of. The last one is
+  NULL while the row is part of the newest. For example `gaishi-scout` had three
+  contents: one in the rule sets 22 to 39, one in 40 to 77 and one since 78.
+- A change stores the new rule set's own row, sets the last ID of the rows that
+  it changes or removes, and inserts what it changes or adds. Nothing else of a
+  stored row ever changes, so an older rule set always reads as it was stored,
+  which decision 1, the configuration kept per isolate and `explain_routing`
+  rely on.
+- `routing_rule_sets` and `routing_policies` keep one row per write: they record
+  who changed what and when, and their newest ID is still the fence of every
+  write and dispatch.
+- Old rule sets are kept without a limit, as before.
+
+**Consequences.** Any rule set is one query, and the history of a rule is its
+own rows. Nothing in the schema stops two rows of one rule from overlapping in
+older rule sets; a unique index allows only one in the newest, and one function
+(`versionStatements`) writes them all.
+
+**Migration.** Migration 0097 fills the new tables from the copies and stops if
+any rule set or policy would read differently. Views with the old names, and
+triggers behind them, let the Worker of before it keep writing copies, so it can
+run while the migration applies and can be rolled back to. A later migration
+drops these and the old tables; then no Worker from before 0097 can run.
+
+**Alternatives.**
+
+- **The newest state and a log of changes**, as #808 first proposed. An older
+  rule set has to be computed by undoing one change after another, and the log
+  and the newest state can disagree.
+- **Keep the copies.** Simplest to write, and the size does not matter for
+  years.
+- **Keep the copies and delete old rule sets.** Loses rollback targets and the
+  record of what decided a mail.

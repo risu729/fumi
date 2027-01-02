@@ -398,7 +398,7 @@ describe("live classifier policy changes", () => {
     );
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT count(*) AS n FROM routing_sender_notes WHERE policy_id=6",
+        "SELECT count(*) AS n FROM routing_sender_note_versions WHERE last_policy_id IS NULL",
       ).first("n"),
     ).toBe(0);
   });
@@ -457,7 +457,7 @@ describe("live classifier policy changes", () => {
     await update(1, [{ ...note, expires_at: future }]);
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT expires_at FROM routing_sender_notes WHERE policy_id=2",
+        "SELECT expires_at FROM routing_sender_note_versions WHERE last_policy_id IS NULL",
       ).first("expires_at"),
     ).toBe(Date.parse(future));
     expect(JSON.parse((await loadRoutingPolicy(env))!.input.text).senderNotes).toEqual([

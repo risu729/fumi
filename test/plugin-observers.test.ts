@@ -1017,7 +1017,7 @@ describe("looking at one message again (#775)", () => {
   it("is tried again when the configuration cannot be read", async () => {
     await adopt([OBSERVER]);
     const { rawKey } = await mail();
-    await env.MAIL_CATALOG.exec("UPDATE routing_owners SET manifest_json='{}'");
+    await env.MAIL_CATALOG.exec("UPDATE routing_owner_versions SET manifest_json='{}'");
     await env.MAIL_CATALOG.exec("UPDATE routing_rule_sets SET created_at=created_at+1");
     await expect(look(rawKey, clock, runtime({}))).rejects.toThrow("could not be read");
   });
@@ -1106,7 +1106,7 @@ describe("turning an observer off", () => {
     await adopt([OBSERVER]);
     const { rawKey } = await mail();
     await givePostRouting(env, rawKey, runtime({ [OBSERVER.pluginId]: plugin("lost") }));
-    await env.MAIL_CATALOG.exec("UPDATE routing_owners SET manifest_json='{}'");
+    await env.MAIL_CATALOG.exec("UPDATE routing_owner_versions SET manifest_json='{}'");
     await env.MAIL_CATALOG.exec("UPDATE routing_rule_sets SET created_at=created_at+1");
     clock += DELIVERIES.keepMs;
     expect(await repairPluginDeliveries(env, runtime({}))).toEqual({

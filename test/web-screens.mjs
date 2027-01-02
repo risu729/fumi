@@ -349,9 +349,10 @@ await catalog.batch([
   ),
   catalog
     .prepare(
-      `INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label)
-       VALUES(1,'synthetic-sign-in',10,'true','notify','security',1,'Previous label'),
-             (2,'synthetic-sign-in',10,?,'notify','security',1,'Device sign-in')`,
+      `INSERT INTO routing_rule_versions(first_rule_set_id,last_rule_set_id,rule_id,priority,match,
+         outcome,category,urgent,label)
+       VALUES(1,1,'synthetic-sign-in',10,'true','notify','security',1,'Previous label'),
+             (2,NULL,'synthetic-sign-in',10,?,'notify','security',1,'Device sign-in')`,
     )
     .bind('from.endsWith("@example.invalid") && subject.contains("verify")'),
 ]);

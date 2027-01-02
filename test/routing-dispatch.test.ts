@@ -483,8 +483,8 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
     env.MAIL_CATALOG.prepare("DELETE FROM sms_messages"),
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_versions"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_owner_versions"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_states"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_state_changes"),
@@ -2026,7 +2026,7 @@ describe("durable routing dispatch in workerd", () => {
       operation: "update" as const,
       rules: stored.rules.map((rule) => ({ ...rule, outcome: "ignore" as const })),
     };
-    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, 1));
+    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, stored));
     const third = await source(3, { subject: "Drop" });
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(2);

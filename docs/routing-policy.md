@@ -34,14 +34,16 @@ R2 object (copied into policy 1 on 2026-12-12 at 07:47 UTC) is no longer read.
 Each row has the fields above as columns (`enabled`, `provider`, `model`,
 `instructions`, `minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`,
 `allow_spam_ignore` (migration 0054; NULL while off), `close_check_model`
-(migration 0065; NULL when there is none), `link_selection_enabled`)
-plus `id`, `created_at`, `created_by`, `operation` (`import`, `update` or
-`rollback`) and `rolled_back_to`; its sender notes are rows of
-`routing_sender_notes` and `routing_sender_note_ignores` (migration 0052) keyed
-by the policy id. fumi turns the rows back into the object above, so the cache
-key is a hash over those columns: the import itself started a new key once. A
-policy without notes leaves `senderNotes` out and keeps the hash it had before
-notes existed, and one with `allowSpamIgnore` off leaves it out likewise.
+(migration 0065; NULL when there is none), `link_selection_enabled`) plus `id`,
+`created_at`, `created_by`, `operation` (`import`, `update` or `rollback`) and
+`rolled_back_to`. Its sender notes are rows of `routing_sender_note_versions`
+and `routing_sender_note_version_ignores` (migration 0097): each content of a
+note is one row with the first and the last policy it is part of, as for
+[the rules](routing-dispatch.md#rule-sets-in-d1). fumi turns the rows back into
+the object above, so the cache key is a hash over those columns: the import
+itself started a new key once. A policy without notes leaves `senderNotes` out
+and keeps the hash it had before notes existed, and one with `allowSpamIgnore`
+off leaves it out likewise.
 
 No account, endpoint, password or private policy belongs in the repository.
 Operators choose the model and budget before activation; the implementation does
@@ -407,7 +409,7 @@ mail matching no note costs no extra tokens:
   still the newest (classifications name a policy only by its hash). A new or
   changed expiry must be later than the change (`rule_expiry_past`, path
   `sender_notes`); a note may keep the expiry it has, passed or not. Stored as
-  `routing_sender_notes.expires_at` (milliseconds, migration 0061); a note
+  `routing_sender_note_versions.expires_at` (milliseconds); a note
   without one keeps the policy's hash. A Worker older than migration 0061 reads
   an expiring note as one that never expires and drops the expiry from any
   policy it writes: remove such notes before rolling back past it. The details
