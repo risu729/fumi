@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  type BimiResult,
   type BimiRuntime,
   BIMI_USER_AGENT,
+  bimiHasLogo,
   checkMailBimi,
   repairMailBimi,
 } from "../src/security/bimi.ts";
@@ -100,6 +102,15 @@ beforeEach(async () => {
 });
 
 describe("checkMailBimi", () => {
+  // What tells an open list that a logo came (#777) agrees with what the list shows.
+  afterEach(async () => {
+    const { results } = await env.MAIL_CATALOG.prepare(
+      "SELECT result,logo_sha256 FROM mail_bimi",
+    ).all<{ result: BimiResult; logo_sha256: string | null }>();
+    for (const { result, logo_sha256 } of results)
+      expect(bimiHasLogo(result), result).toBe(logo_sha256 !== null);
+  });
+
   it("shows a VMC's logo and keeps what held at receipt", async () => {
     const authority = await createAuthority({ caCrl: "http://crl.example.com/root.crl" });
     const leaf = await createLeaf(authority, { crl: "http://crl.example.com/ca.crl" });

@@ -29,8 +29,10 @@ decision.
 - **A new writer** of anything the list shows calls `notifyMailLive` after its
   write; in a Workflow, inside the step. A stage that wrote nothing answers
   `changed: false` and sends none, most often a Workflow step whose work the
-  head start had done ([#773](https://github.com/risu729/fumi/issues/773)). It
-  never throws and gives up after 2 seconds, logging
+  head start had done ([#773](https://github.com/risu729/fumi/issues/773)). So
+  does a BIMI check that found no logo, which is all the list shows of it
+  ([#777](https://github.com/risu729/fumi/issues/777)). `notifyMailLive` never
+  throws and gives up after 2 seconds, logging
   `{"event":"mail_live","status":"not_notified"}`. The scheduled repairs send
   nothing, nor does a `set_mail_state` call that fails after some of its
   changes.
@@ -61,6 +63,29 @@ Checked on 2026-12-23 with real mail, after the deployment of
   after a notice, when none of its timers was due (from the Worker's telemetry).
 - Not observed: the new row appearing on the screen. `test/web-screens.mjs`
   covers it in Chromium with synthetic mail.
+
+### How many notices a mail causes
+
+Measured for [#777](https://github.com/risu729/fumi/issues/777) from the
+Worker's telemetry, with the few notices of other writers counted too. The reads
+are those that one list open all the time would make, calculated from the times
+of the notices with the one-second limit above.
+
+| Per live mail | 2027-01-01, 68 mails | 2027-01-02 05:20 to 08:53 UTC, 13 mails |
+| --- | --- | --- |
+| Notices | 11.9 | 6.8 |
+| Reads of an open list | 7.1 | 4.7 |
+
+- [#773](https://github.com/risu729/fumi/issues/773) came between the two. The
+  notices left come at receipt, about 5 seconds later (routing) and about 12
+  seconds later (BIMI). 55% of the 541 BIMI checks since 2026-12-26 found no
+  logo; such a check now sends no notice.
+- Most notices reach nobody, because no list is open: 0, 26 and 21 messages went
+  out on 2026-12-30, 2026-12-31 and 2027-01-01, for about 800 calls of the
+  object a day.
+- Not done, as chosen by the owner at 2027-01-02 08:56 UTC: gathering notices in
+  the object for half a second, which would leave 4.0 of the 4.7 reads and save
+  no call, and a word for the kind of change. Both would change ADR 0026.
 
 ## Evaluation
 

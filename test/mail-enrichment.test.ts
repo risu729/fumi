@@ -4,6 +4,7 @@ import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { enrichmentInstanceId, startEnrichment } from "../src/processing/enrichment-start.ts";
 import type { EnrichmentParams } from "../src/processing/enrichment-start.ts";
+import * as bimi from "../src/security/bimi.ts";
 import * as messageLook from "../src/processing/message-look.ts";
 import { MailEnrichment } from "../src/processing/enrichment-workflow.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
@@ -194,7 +195,8 @@ describe("enrichment after processing (#773)", () => {
     expect(await instance.waitForStepResult({ name: "select-links-v1" })).toMatchObject({
       indexes: [],
     });
-    expect(await instance.waitForStepResult({ name: "check-bimi-v1" })).toEqual({ changed: true });
+    // It has no logo, so no open list is told (#777).
+    expect(await instance.waitForStepResult({ name: "check-bimi-v1" })).toEqual({ changed: false });
     // Does nothing without its private opt-in (ADR 0022).
     expect(await instance.waitForStepResult({ name: "convert-attachments-v1" })).toMatchObject({
       processed: 0,
@@ -387,6 +389,30 @@ describe("enrichment after processing (#773)", () => {
       "mail_smime",
       "attachment_conversion",
     ]);
+  });
+
+  it("tells open lists of a BIMI check only when it found a logo (#777)", async () => {
+    const key = await putMail();
+    const notices = vi.spyOn(env.MAIL_LIVE, "getByName");
+    const check = vi.spyOn(bimi, "checkMailBimi");
+    for (const [result, told] of [
+      ["vmc", 1],
+      ["cmc", 1],
+      ["self_asserted", 1],
+      ["no_record", 0],
+      ["check_failed", 0],
+      [null, 0],
+    ] as const) {
+      check.mockResolvedValue(result);
+      notices.mockClear();
+      // oxlint-disable-next-line no-await-in-loop -- One check at a time.
+      await enrich(live(key));
+      expect(notices, String(result)).toHaveBeenCalledTimes(told);
+      notices.mockClear();
+      // oxlint-disable-next-line no-await-in-loop -- The same check, tried again by its task.
+      await retryStage(env, { task: "retry_stage", stage: "mail_bimi", rawKey: key, since: 0 });
+      expect(notices, `${result} again`).toHaveBeenCalledTimes(told);
+    }
   });
 
   it("indexes again after a downloaded file", async () => {

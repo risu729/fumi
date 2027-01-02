@@ -85,6 +85,11 @@ export type BimiResult =
   | "logo_unavailable"
   | "check_failed";
 
+/** Whether a check found a logo: all that the mail list shows of it, so a list is told only
+ * of such a result (#777). `null` is a mail that was not checked. */
+export const bimiHasLogo = (result: BimiResult | null): boolean =>
+  result === "vmc" || result === "cmc" || result === "self_asserted";
+
 /** What one From domain's DNS and fetches gave, cached for a day. */
 interface DomainResult {
   result: BimiResult;
