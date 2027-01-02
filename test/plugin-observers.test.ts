@@ -1,11 +1,15 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELIVERIES, expireSignInDeliveries, insertDelivery } from "../src/plugins/deliveries.ts";
-import { PLUGIN_RETRIES } from "../src/plugins/plugin.ts";
+import {
+  DELIVERY_LIMITS,
+  expireSignInDeliveries,
+  insertDelivery,
+} from "../src/plugins/deliveries.ts";
+import { PLUGIN_RETRY_LIMITS } from "../src/plugins/plugin.ts";
 import {
   givePostRouting,
-  POST_ROUTING,
+  POST_ROUTING_LIMITS,
   repairPluginDeliveries,
 } from "../src/plugins/post-routing.ts";
 import { BUILTIN_PLUGINS } from "../src/plugins/registry.ts";
@@ -409,7 +413,7 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     const observer = plugin(answer);
     const run = runtime({ [OBSERVER.pluginId]: observer });
     await givePostRouting(env, rawKey, run);
-    for (const [index, delay] of [...PLUGIN_RETRIES.long, 3 * HOUR].entries()) {
+    for (const [index, delay] of [...PLUGIN_RETRY_LIMITS.long, 3 * HOUR].entries()) {
       // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
       expect(await copies()).toEqual([
         expect.objectContaining({
@@ -447,7 +451,7 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await givePostRouting(env, rawKey, run);
-      clock += DELIVERIES.keepMs;
+      clock += DELIVERY_LIMITS.keepMs;
       expect(await repairPluginDeliveries(env, run)).toMatchObject({ expired: 1, retried: 0 });
       expect(observer.requests).toHaveLength(1);
       expect(await copies()).toEqual([
@@ -489,13 +493,15 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     await adopt([OBSERVER, second]);
     const observer = plugin("lost");
     const run = runtime({ [second.pluginId]: observer });
-    for (let index = 0; index < POST_ROUTING.batch; index++)
+    for (let index = 0; index < POST_ROUTING_LIMITS.batch; index++)
       // oxlint-disable-next-line no-await-in-loop -- Each mail on its own.
       await givePostRouting(env, (await mail()).rawKey, run);
-    expect(observer.requests).toHaveLength(POST_ROUTING.batch);
+    expect(observer.requests).toHaveLength(POST_ROUTING_LIMITS.batch);
     clock += MINUTE;
     observer.answer = "handled";
-    expect(await repairPluginDeliveries(env, run)).toMatchObject({ retried: POST_ROUTING.batch });
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({
+      retried: POST_ROUTING_LIMITS.batch,
+    });
   });
 
   it("makes a copy that never left again from the manifest that is pinned now", async () => {
@@ -551,12 +557,12 @@ describe("an observer's retries (#809)", () => {
     expect(await copies()).toEqual([expect.objectContaining({ state: "pending", attempts: 0 })]);
     // A Worker that claimed the try and stopped.
     await env.MAIL_CATALOG.prepare("UPDATE plugin_deliveries SET attempts=1,next_attempt_at=?")
-      .bind(clock + DELIVERIES.lostMs)
+      .bind(clock + DELIVERY_LIMITS.lostMs)
       .run();
     const observer = plugin();
     const run = runtime({ [OBSERVER.pluginId]: observer });
     await repairPluginDeliveries(env, run);
-    clock += DELIVERIES.lostMs;
+    clock += DELIVERY_LIMITS.lostMs;
     await givePostRouting(env, rawKey, run);
     expect(await repairPluginDeliveries(env, run)).toMatchObject({ expired: 1, retried: 0 });
     expect(observer.requests).toHaveLength(0);
@@ -571,7 +577,7 @@ describe("an observer's retries (#809)", () => {
     const observer = plugin("lost");
     const run = runtime({ [OBSERVER.pluginId]: observer });
     await givePostRouting(env, rawKey, run);
-    for (const delay of PLUGIN_RETRIES.short) {
+    for (const delay of PLUGIN_RETRY_LIMITS.short) {
       clock += delay;
       // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
       expect((await repairPluginDeliveries(env, run)).retried).toBe(1);
@@ -790,7 +796,7 @@ describe("what an observer is not given", () => {
       expect(await givePostRouting(env, rawKey, run)).toEqual({ status: "none" });
     expect(await repairPluginDeliveries(env, run)).toMatchObject({ status: "complete", given: 0 });
     const late = await mail();
-    clock += DELIVERIES.keepMs;
+    clock += DELIVERY_LIMITS.keepMs;
     expect(await givePostRouting(env, late.rawKey, run)).toEqual({ status: "none" });
     expect(observer.requests).toHaveLength(0);
     expect(await copies()).toEqual([]);
@@ -1168,7 +1174,7 @@ describe("turning an observer off", () => {
     await givePostRouting(env, rawKey, runtime({ [OBSERVER.pluginId]: plugin("lost") }));
     await env.MAIL_CATALOG.exec("UPDATE routing_owner_versions SET manifest_json='{}'");
     await env.MAIL_CATALOG.exec("UPDATE routing_rule_sets SET created_at=created_at+1");
-    clock += DELIVERIES.keepMs;
+    clock += DELIVERY_LIMITS.keepMs;
     expect(await repairPluginDeliveries(env, runtime({}))).toEqual({
       status: "invalid_config",
       expired: 1,
@@ -1246,12 +1252,14 @@ describe("the scheduled look for mail without a copy", () => {
   it("gives a few mails each pass, the newest first, until none is left", async () => {
     await adopt([OBSERVER]);
     const made = [];
-    for (let index = 0; index < POST_ROUTING.batch + 2; index++)
+    for (let index = 0; index < POST_ROUTING_LIMITS.batch + 2; index++)
       // oxlint-disable-next-line no-await-in-loop -- Each mail on its own.
       made.push(await mail());
     const observer = plugin();
     const run = runtime({ [OBSERVER.pluginId]: observer });
-    expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: POST_ROUTING.batch });
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({
+      given: POST_ROUTING_LIMITS.batch,
+    });
     expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 2 });
     expect(new Set(observer.requests.map((request) => request.source.rawSha256)).size).toBe(1);
     expect(new Set(observer.requests.map((request) => request.operationId)).size).toBe(made.length);
@@ -1276,7 +1284,7 @@ describe("the scheduled look for mail without a copy", () => {
       now: clock,
     }).run();
     const run = runtime({ [OBSERVER.pluginId]: plugin() });
-    clock += DELIVERIES.lostMs - 1;
+    clock += DELIVERY_LIMITS.lostMs - 1;
     await repairPluginDeliveries(env, run);
     const state = () =>
       env.MAIL_CATALOG.prepare(

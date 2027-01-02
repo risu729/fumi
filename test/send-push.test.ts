@@ -3,7 +3,7 @@ import { applyD1Migrations, createScheduledController } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { MailPushEnvironment } from "../src/push/mail-text.ts";
-import { pushFailedSends, SEND_PUSH } from "../src/push/send-push.ts";
+import { pushFailedSends, SEND_PUSH_LIMITS } from "../src/push/send-push.ts";
 import { HOURLY_CRON } from "../worker-runtime.ts";
 import { openPush, pushDevice, vapidPair } from "./push-device.ts";
 
@@ -149,10 +149,12 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     const start = Date.now();
     await pushFailedSends(configured, () => start);
     await deliver("send_a", "b@example.invalid", "suppressed");
-    expect(await pushFailedSends(configured, () => start + SEND_PUSH.againMs - 1)).toMatchObject({
+    expect(
+      await pushFailedSends(configured, () => start + SEND_PUSH_LIMITS.againMs - 1),
+    ).toMatchObject({
       failed: 0,
     });
-    expect(await pushFailedSends(configured, () => start + SEND_PUSH.againMs)).toEqual({
+    expect(await pushFailedSends(configured, () => start + SEND_PUSH_LIMITS.againMs)).toEqual({
       failed: 1,
       pushed: 1,
       accepted: 1,
@@ -226,7 +228,7 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     pushService();
     await Promise.all(["a", "b"].map((id) => send(id, { "a@example.invalid": "bounced" })));
     let time = Date.now();
-    const slow = () => (time += SEND_PUSH.passMs / 2);
+    const slow = () => (time += SEND_PUSH_LIMITS.passMs / 2);
     expect(await pushFailedSends(configured, slow)).toMatchObject({ failed: 2, pushed: 1 });
     expect(await pushFailedSends(configured)).toMatchObject({ failed: 1, pushed: 1 });
   });
@@ -247,7 +249,7 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     const [, options] = queue.send.mock.calls[0] as unknown as [unknown, QueueSendOptions];
     expect(options.delaySeconds).toBeGreaterThan(230);
     expect(options.delaySeconds).toBeLessThanOrEqual(240);
-    const later = () => Date.now() + SEND_PUSH.againMs;
+    const later = () => Date.now() + SEND_PUSH_LIMITS.againMs;
     expect(await pushFailedSends(queued, later)).toMatchObject({ pushed: 1 });
     expect(queue.send).toHaveBeenCalledOnce();
 
@@ -255,7 +257,7 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     queue.send.mockClear();
     await Promise.all(["b", "c"].map((id) => send(id, { "a@example.invalid": "bounced" })));
     let time = Date.now();
-    await pushFailedSends(queued, () => (time += SEND_PUSH.passMs / 2));
+    await pushFailedSends(queued, () => (time += SEND_PUSH_LIMITS.passMs / 2));
     expect(queue.send).toHaveBeenCalledExactlyOnceWith(task, { delaySeconds: 0 });
   });
 

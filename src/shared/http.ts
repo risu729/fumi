@@ -15,6 +15,14 @@ export type SignedIn = { Variables: { principal: MailPrincipal } };
 /** A route of the API behind `accessJwt`. */
 export type Authenticated = { Bindings: Env } & SignedIn;
 
+const HTTP_LIMITS = {
+  /** How long the body of a request may take to arrive.
+   * Choice: a JSON body of some KB comes with its headers. Uploads have a limit of their own. */
+  bodyReadMs: 1_000,
+  /** Empty chunks read before a body counts as broken. Choice: a client sends one at most. */
+  emptyReads: 8,
+} as const;
+
 /**
  * Everything under a prefix: "/x/" and longer, slashes included, but not "/x" (Hono's "/x/*"
  * also matches "/x").
@@ -136,7 +144,12 @@ export const noQueryParams: MiddlewareHandler = async (c, next) => {
 
 /** An HTTP POST can expose a stream containing no bytes instead of a null body. */
 export const emptyBody: MiddlewareHandler = async (c, next) => {
-  if (!(await isEmptyBody(c.req.raw, { timeoutMs: 1000, maxReads: 8 })))
+  if (
+    !(await isEmptyBody(c.req.raw, {
+      timeoutMs: HTTP_LIMITS.bodyReadMs,
+      maxReads: HTTP_LIMITS.emptyReads,
+    }))
+  )
     throw new HttpError(400, "invalid_request");
   await next();
 };
@@ -158,7 +171,11 @@ export async function jsonBody<Body>(
     throw invalid();
   let text: string;
   try {
-    const bytes = await readStreamBytes(body, { maxBytes, timeoutMs: 1000, maxEmptyChunks: 8 });
+    const bytes = await readStreamBytes(body, {
+      maxBytes,
+      timeoutMs: HTTP_LIMITS.bodyReadMs,
+      maxEmptyChunks: HTTP_LIMITS.emptyReads,
+    });
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   } catch {
     throw invalid();

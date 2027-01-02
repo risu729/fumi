@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUDIT_GRACE_MS, auditPage } from "../src/catalog/archive-audit.ts";
+import { AUDIT_LIMITS, auditPage } from "../src/catalog/archive-audit.ts";
 import { readCheckpoint } from "../src/catalog/catalog.ts";
 import {
-  ARCHIVE_AUDIT,
+  ARCHIVE_AUDIT_LIMITS,
   auditRecentArchive,
   auditWholeArchive,
   recoverSource,
@@ -25,7 +25,7 @@ import {
 // What the audits of the archive find and bring in (#778). Synthetic mail and SMS only.
 const DAY_MS = 24 * 60 * 60_000;
 /** Objects carry the time of their upload, so an audit at this time has passed the grace. */
-const later = () => Date.now() + AUDIT_GRACE_MS + 1000;
+const later = () => Date.now() + AUDIT_LIMITS.graceMs + 1000;
 const dayAt = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 const logged = (spy: { mock: { calls: unknown[][] } }, event: string) =>
@@ -142,7 +142,9 @@ describe("the hourly audit", () => {
   it("brings in at most its share, and the next audit the rest", async () => {
     const day = dayAt(later());
     await Promise.all(Array.from({ length: 5 }, () => putMail(day)));
-    vi.spyOn(ARCHIVE_AUDIT as { recoveries: number }, "recoveries", "get").mockReturnValue(3);
+    vi.spyOn(ARCHIVE_AUDIT_LIMITS as { recoveries: number }, "recoveries", "get").mockReturnValue(
+      3,
+    );
     expect(await auditRecentArchive(bindings, later())).toMatchObject({ recovered: 3, left: 2 });
     expect(await auditRecentArchive(bindings, later())).toMatchObject({ recovered: 2, left: 0 });
   });
@@ -252,8 +254,8 @@ describe("the full audit", () => {
     // One page a run.
     const start = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValueOnce(start).mockReturnValueOnce(start);
-    clock.mockReturnValue(start + ARCHIVE_AUDIT.runMs);
-    await auditWholeArchive(bindings, start + AUDIT_GRACE_MS * 2);
+    clock.mockReturnValue(start + ARCHIVE_AUDIT_LIMITS.runMs);
+    await auditWholeArchive(bindings, start + AUDIT_LIMITS.graceMs * 2);
     expect(await checkpoint()).toMatchObject({ cursor: "sms/", pass: 0 });
     expect(queued).toHaveBeenCalledExactlyOnceWith(task, { delaySeconds: 0 });
     clock.mockRestore();

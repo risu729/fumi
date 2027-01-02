@@ -58,7 +58,7 @@ export const routingInstantSchema = v.pipe(
 export const ruleOutcomeSchema = v.picklist(["notify", "leave", "ignore", "unresolved"]);
 export type RuleOutcome = v.InferOutput<typeof ruleOutcomeSchema>;
 /** How often a try without a final answer is made again. The waits of each are fumi's own, by
- * the plugin's role: `OWNER_RETRIES` and `PLUGIN_RETRIES`. */
+ * the plugin's role: `OWNER_RETRIES` and `PLUGIN_RETRY_LIMITS`. */
 export const RETRY_POLICIES = ["none", "short", "long"] as const;
 export type RetryPolicy = (typeof RETRY_POLICIES)[number];
 

@@ -38,12 +38,17 @@ import {
   recordAnswer,
   type PluginDelivery,
 } from "./deliveries.ts";
-import { PLUGIN_TRIES, type RoutingPlugin } from "./plugin.ts";
+import { PLUGIN_TRY_LIMITS, type RoutingPlugin } from "./plugin.ts";
 
-/** How long tayori may take to answer. */
-const TIMEOUT_MS = 5000;
-/** Notifications one sweep of messages tries again. */
-const RETRY_BATCH = 5;
+const WEBHOOK_LIMITS = {
+  /** How long tayori may take to answer.
+   * Choice: the same as for an owner (`OWNER_TIMEOUT_MS`). A try that is cut off is repeated,
+   * and tayori drops one it already has. */
+  timeoutMs: 5_000,
+  /** Notifications one sweep of messages tries again.
+   * From: `POST_ROUTING_LIMITS.batch`, so that a full run of either kind has another soon. */
+  retryBatch: 5,
+} as const;
 
 type Runtime = Pick<RoutingDispatchRuntime, "transport" | "now">;
 type Session = D1DatabaseSession;
@@ -66,7 +71,7 @@ export const tayoriWebhookPlugin: RoutingPlugin<WebhookContext> = {
     try {
       const forwarded = await boundedCallback(
         receiver.notify(delivery.operation_id, delivery.payload_json!),
-        TIMEOUT_MS,
+        WEBHOOK_LIMITS.timeoutMs,
       );
       return { result: forwarded === true ? "handled" : "retryable_error" };
     } catch (error) {
@@ -142,9 +147,9 @@ export async function retryNotifications(
     .bind(
       TAYORI_WEBHOOK_PLUGIN,
       clock(runtime),
-      PLUGIN_TRIES.short,
+      PLUGIN_TRY_LIMITS.short,
       ...(rawKey === undefined ? [] : [rawKey]),
-      RETRY_BATCH,
+      WEBHOOK_LIMITS.retryBatch,
     )
     .all<PluginDelivery>();
   const tried = await Promise.all(

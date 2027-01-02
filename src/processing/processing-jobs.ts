@@ -10,17 +10,32 @@ export type PipelineVersion = typeof PIPELINE_VERSION;
 function isPipelineVersion(value: unknown): value is PipelineVersion {
   return value === PIPELINE_VERSION;
 }
-export const PROCESSING_REPAIR_LIMIT = 100;
-/** A repair starts on no further job after this long: a slow platform must not use up the time of
- * the stages behind it. */
-const PROCESSING_REPAIR_MS = 2 * 60 * 1000;
-export const PROCESSING_CHECK_INTERVAL_MS = 5 * 60 * 1000;
-/** How long the claim of a caller that has not started a job yet holds it. Its own call has
- * ended by then, and a second start of the same instance does nothing. */
-const START_CLAIM_MS = 50 * 1000;
-// Stop uncertain creation retries before the configured three-day retention can
-// expire. An old unacknowledged attempt requires investigation, not a fresh run.
-export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const PROCESSING_LIMITS = {
+  /** Jobs that one hourly repair looks at, and mails that it gives a job.
+   * Measured 2027-01-02: no job of a week was left after a minute. After an outage, half a day
+   * of mail (205 on the busiest day) is taken up within the hour. */
+  repair: 100,
+  /** A repair starts on no further job after this long: a slow platform must not use up the time
+   * of the stages behind it.
+   * Platform: a cron run is stopped after 15 minutes. All stages took 78 s on 2027-01-02. */
+  repairMs: 2 * 60 * 1000,
+  /** How long a job that somebody looked at is left alone.
+   * From: the retries of a Workflow step that fails take as long (`retry` in `mail-steps.ts`). */
+  checkMs: 5 * 60 * 1000,
+  /** How long the claim of a caller that has not started a job yet holds it. Its own call has
+   * ended by then, and a second start of the same instance does nothing.
+   * From: below the minute after which the event of the receipt looks at it
+   * (`archive-events.ts`), so that it can start the job. */
+  startClaimMs: 50 * 1000,
+  /** A start that is not known to have worked is tried again for this long. An older attempt
+   * needs a person to look at it, not a new run.
+   * From: below the three days that Workflows keeps an instance (`cloudflare.config.ts`):
+   * after them a second start would run again. */
+  dispatchWindowMs: 24 * 60 * 60 * 1000,
+  /** Most sources one `dispatchProcessingJobs` call takes.
+   * Platform: the most instances that one `createBatch` takes. */
+  dispatchBatch: 100,
+} as const;
 
 /**
  * Where each processing instance is asked to run. The catalog's D1 primary (HKG) and the
@@ -153,9 +168,6 @@ export async function startProcessingAtReceipt(
   return result.meta.changes > 0 ? instanceId : null;
 }
 
-/** Most sources one dispatchProcessingJobs call takes: one `createBatch`. */
-export const PROCESSING_DISPATCH_BATCH = 100;
-
 /**
  * Starts the never-dispatched pending jobs of up to 100 sources with one `createBatch`,
  * for a caller that created their job rows in its own committed batch. It claims the
@@ -171,7 +183,7 @@ export async function dispatchProcessingJobs(
   now = Date.now(),
 ): Promise<{ claimed: number; acknowledged: number }> {
   if (rawKeys.length === 0) return { claimed: 0, acknowledged: 0 };
-  if (rawKeys.length > PROCESSING_DISPATCH_BATCH) throw new Error("Too many processing jobs");
+  if (rawKeys.length > PROCESSING_LIMITS.dispatchBatch) throw new Error("Too many processing jobs");
   const session = db.withSession("first-primary");
   const claimed = await session
     .prepare(`UPDATE processing_jobs SET next_check_at = ?
@@ -180,10 +192,10 @@ export async function dispatchProcessingJobs(
       AND raw_key IN (SELECT value FROM json_each(?))
     RETURNING raw_key, instance_id, attempt`)
     .bind(
-      now + PROCESSING_CHECK_INTERVAL_MS,
+      now + PROCESSING_LIMITS.checkMs,
       PIPELINE_VERSION,
       now,
-      now - DISPATCH_WINDOW_MS,
+      now - PROCESSING_LIMITS.dispatchWindowMs,
       JSON.stringify(rawKeys),
     )
     .all<{ raw_key: string; instance_id: string; attempt: number }>();
@@ -239,7 +251,12 @@ export async function dispatchDueProcessingJobs(
     WHERE state = 'pending' AND next_check_at <= ? AND dispatched_at IS NULL
       AND pipeline_version = ? AND created_at > ?
     ORDER BY next_check_at, raw_key LIMIT ?`)
-    .bind(now, PIPELINE_VERSION, now - DISPATCH_WINDOW_MS, PROCESSING_DISPATCH_BATCH)
+    .bind(
+      now,
+      PIPELINE_VERSION,
+      now - PROCESSING_LIMITS.dispatchWindowMs,
+      PROCESSING_LIMITS.dispatchBatch,
+    )
     .all<{ raw_key: string }>();
   return dispatchProcessingJobs(
     db,
@@ -343,18 +360,18 @@ async function dispatchJob(
       AND state IN ('pending', 'running')
       AND (next_check_at <= ? OR (dispatched_at IS NULL AND next_check_at <= ?))`)
     .bind(
-      now + PROCESSING_CHECK_INTERVAL_MS,
+      now + PROCESSING_LIMITS.checkMs,
       rawKey,
       pipelineVersion,
       job.instance_id,
       now,
-      now + PROCESSING_CHECK_INTERVAL_MS - START_CLAIM_MS,
+      now + PROCESSING_LIMITS.checkMs - PROCESSING_LIMITS.startClaimMs,
     )
     .run();
   if (!claim.meta.changes) return "deferred";
 
   if (job.dispatched_at === null) {
-    if (now - job.created_at >= DISPATCH_WINDOW_MS) {
+    if (now - job.created_at >= PROCESSING_LIMITS.dispatchWindowMs) {
       // A `running` job without a dispatch is one the head start marked (ADR 0029).
       const expired = await db
         .prepare(`UPDATE processing_jobs SET state = 'failed',
@@ -450,24 +467,24 @@ export async function repairProcessing(
     .prepare(`SELECT s.raw_key FROM archive_sources s
     LEFT JOIN processing_jobs j ON j.raw_key = s.raw_key AND j.pipeline_version = ?
     WHERE j.raw_key IS NULL AND ${MAIL_SOURCE_SQL} AND s.rowid > ? AND s.rowid <= ? ORDER BY s.rowid LIMIT ?`)
-    .bind(PIPELINE_VERSION, window.after, window.through, PROCESSING_REPAIR_LIMIT)
+    .bind(PIPELINE_VERSION, window.after, window.through, PROCESSING_LIMITS.repair)
     .all<{ raw_key: string }>();
   for (const source of missing.results) {
     // oxlint-disable-next-line no-await-in-loop -- Bound ledger creation per scheduled run.
     await ensureProcessingJob(session, source.raw_key, now, PIPELINE_VERSION);
   }
   // Every source in the window now has a job: none was missing past the limit.
-  if (scheduled && missing.results.length < PROCESSING_REPAIR_LIMIT)
+  if (scheduled && missing.results.length < PROCESSING_LIMITS.repair)
     await closeScan(session, "processing_ledger", PIPELINE_VERSION, window, now);
   const pending = await session
     .prepare(`SELECT raw_key, pipeline_version FROM processing_jobs
     WHERE pipeline_version = ? AND state IN ('pending', 'running') AND next_check_at <= ?
     ORDER BY next_check_at, raw_key LIMIT ?`)
-    .bind(PIPELINE_VERSION, now, PROCESSING_REPAIR_LIMIT)
+    .bind(PIPELINE_VERSION, now, PROCESSING_LIMITS.repair)
     .all<{ raw_key: string; pipeline_version: PipelineVersion }>();
   let checked = 0;
   let deferred = 0;
-  const until = Date.now() + PROCESSING_REPAIR_MS;
+  const until = Date.now() + PROCESSING_LIMITS.repairMs;
   for (const job of pending.results) {
     if (Date.now() >= until) break;
     // oxlint-disable-next-line no-await-in-loop -- Avoid burst creation and bound repair fanout.

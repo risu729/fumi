@@ -7,7 +7,7 @@ import {
   readCorrespondents,
   repairMailCorrespondents,
 } from "../src/mail/mail-correspondents.ts";
-import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import { SCAN_LIMITS } from "../src/shared/scan-schedule.ts";
 
 // Synthetic addresses only.
 async function insert(
@@ -136,7 +136,7 @@ describe("mail correspondents", () => {
     expect(await repairMailCorrespondents(env, 1, true)).toEqual({ selected: 1, full: true });
     await insert("second", { from: { name: "", address: "second@example.invalid" } });
     expect(await repairMailCorrespondents(env, 2, true)).toEqual({ selected: 1, full: false });
-    expect(await repairMailCorrespondents(env, 3 + FULL_SCAN_INTERVAL, true)).toEqual({
+    expect(await repairMailCorrespondents(env, 3 + SCAN_LIMITS.fullIntervalMs, true)).toEqual({
       selected: 0,
       full: true,
     });

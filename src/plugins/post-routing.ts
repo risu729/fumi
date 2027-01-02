@@ -46,7 +46,7 @@ import type { RoutingMetadata, ShadowCandidate } from "../routing/routing.ts";
 import { closeScan, openScan, requestFullScan } from "../shared/scan-schedule.ts";
 import {
   claimDelivery,
-  DELIVERIES,
+  DELIVERY_LIMITS,
   DELIVERY_COLUMNS,
   endDelivery,
   expireDeliveries,
@@ -61,12 +61,16 @@ import { adoptedPlugins, BUILTIN_PLUGINS } from "./registry.ts";
 import { observerPayload, type RpcObserver } from "./rpc-observer.ts";
 import { retryNotifications } from "./tayori-webhook.ts";
 
-export const POST_ROUTING = {
-  /** Deliveries one sweep retries, and mails it gives for the first time. */
+export const POST_ROUTING_LIMITS = {
+  /** Deliveries one sweep retries, and mails it gives for the first time.
+   * From: at 5 s for an answer, with the retries at once and the mails one by one, 30 s at
+   * most. A full run has another 15 s later. */
   batch: 5,
-  /** Mails one sweep looks at in full, each some ten D1 queries. */
+  /** Mails one sweep looks at in full.
+   * From: each makes some ten D1 queries of about 0.1 s, so 20 s. */
   lookLimit: 20,
-  /** Live mails the hourly look reads, newest first. */
+  /** Live mails the hourly look reads, newest first.
+   * Measured 2027-01-02: the busiest day had 205, and the look goes back one day. */
   scanRows: 1000,
 } as const;
 
@@ -147,7 +151,7 @@ export async function givePostRouting(
   const item = await givenSource(db, rawKey);
   const received = item?.receivedAt ? Date.parse(item.receivedAt) : Number.NaN;
   const now = clock(runtime);
-  if (!item || !(received > now - DELIVERIES.keepMs)) return { status: "none" };
+  if (!item || !(received > now - DELIVERY_LIMITS.keepMs)) return { status: "none" };
   let metadata: RoutingMetadata;
   try {
     metadata = await neededMetadata(env, item, matchNeeds(config), now);
@@ -379,7 +383,12 @@ export async function repairPluginDeliveries(
     .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
       WHERE state='pending' AND next_attempt_at<=? AND ${external}
       ${ofMessage} ORDER BY next_attempt_at LIMIT ?`)
-    .bind(now, JSON.stringify(bound.map((plugin) => plugin.id)), ...message, POST_ROUTING.batch)
+    .bind(
+      now,
+      JSON.stringify(bound.map((plugin) => plugin.id)),
+      ...message,
+      POST_ROUTING_LIMITS.batch,
+    )
     .all<PluginDelivery>();
   // At once, so that plugins that do not answer cost the pass one timeout, not five.
   const results = await Promise.all(
@@ -403,9 +412,9 @@ export async function repairPluginDeliveries(
   const window = await openScan(db, "mail_observers", fingerprint, now);
   if (!window.full) return { status: "complete", ...counts };
   const mails = await ungiven(db, config, now);
-  let left = mails.length > POST_ROUTING.lookLimit;
-  for (const key of mails.slice(0, POST_ROUTING.lookLimit)) {
-    if (counts.given >= POST_ROUTING.batch) {
+  let left = mails.length > POST_ROUTING_LIMITS.lookLimit;
+  for (const key of mails.slice(0, POST_ROUTING_LIMITS.lookLimit)) {
+    if (counts.given >= POST_ROUTING_LIMITS.batch) {
       left = true;
       break;
     }
@@ -426,7 +435,7 @@ export async function repairPluginDeliveries(
 /** Live mail and SMS of the last day that a plugin adopted by then wants and has not got, and
  * that no exclusive owner took, newest first. */
 async function ungiven(db: Session, config: DispatchConfiguration, now: number) {
-  const since = new Date(now - DELIVERIES.keepMs).toISOString();
+  const since = new Date(now - DELIVERY_LIMITS.keepMs).toISOString();
   // Keys are `ingest/<UTC day>/<uuid>/raw.eml`; '0' follows '/'.
   const needs = matchNeeds(config);
   const range = [`ingest/${since.slice(0, 10)}/`, "ingest0"];
@@ -442,12 +451,15 @@ async function ungiven(db: Session, config: DispatchConfiguration, now: number) 
         AND s.raw_state='present' AND s.received_at>? AND e.status='complete'
         AND e.raw_sha256=s.raw_sha256 AND NOT ${ownerLaneSql("s.raw_key", TAKEN_SQL)}
         ORDER BY s.received_at DESC LIMIT ?`)
-      .bind(Number(needs.recipient), ...range, since, POST_ROUTING.scanRows),
+      .bind(Number(needs.recipient), ...range, since, POST_ROUTING_LIMITS.scanRows),
     db
       .prepare(`SELECT ${SMS_SOURCE_COLUMNS} FROM sms_messages m WHERE m.received_at>?
         AND m.line_number IS NOT NULL AND NOT ${ownerLaneSql("m.raw_key", TAKEN_SQL)}
         ORDER BY m.received_at DESC LIMIT ?`)
-      .bind(since, config.observers.some(({ readsSms }) => readsSms) ? POST_ROUTING.scanRows : 0),
+      .bind(
+        since,
+        config.observers.some(({ readsSms }) => readsSms) ? POST_ROUTING_LIMITS.scanRows : 0,
+      ),
     db
       .prepare(`SELECT raw_key,plugin_id FROM plugin_deliveries
         WHERE (raw_key>=? AND raw_key<?) OR (raw_key>=? AND raw_key<?)`)

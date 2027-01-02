@@ -19,15 +19,25 @@ import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail
 import { objectPrefix } from "../shared/object-prefix.ts";
 import { mayFetchAtReceipt } from "../mail/remote-image-gate.ts";
 
-export const LINK_DOWNLOADS = {
-  /** Handled only this soon after receipt; later runs of the Workflow do nothing. */
-  maxAgeMs: 30 * 60_000,
-  /** Body parts read for extraction, as the mail page reads them. */
-  partBytes: 1024 * 1024,
-  /** One file: conversion's source limit, so every download can be converted. */
-  fileBytes: CONVERSION_LIMITS.sourceBytes,
-  /** One link's whole redirect chain and body. */
+export const LINK_TRANSFER_LIMITS = {
+  /** One link's whole redirect chain and body.
+   * From: 25 MiB at 3.5 Mbit/s. The largest of 5 files had 13 MB (2027-01-02). */
   timeoutMs: 60_000,
+} as const;
+
+export const LINK_DOWNLOAD_LIMITS = {
+  /** Handled only this soon after receipt; later runs of the Workflow do nothing.
+   * Choice: ADR 0023 wants it at receipt, as a link may expire or tell its sender of a later
+   * visit. Half an hour outlasts a short outage. */
+  maxAgeMs: 30 * 60_000,
+  /** Bytes of a body part read for extraction.
+   * Choice: the links of a mail stand in its first megabyte; only its images make it larger. */
+  partBytes: 1024 * 1024,
+  /** One file. From: conversion's source limit, so every download can be converted. */
+  fileBytes: CONVERSION_LIMITS.sourceBytes,
+  /** A claim older than this is another attempt's that stopped.
+   * From: `timeoutMs` and 30 s to store the file. */
+  claimStaleMs: LINK_TRANSFER_LIMITS.timeoutMs + 30_000,
 } as const;
 
 export type LinkDownloadEnvironment = MailReadEnvironment & ClaudeEnvironment;
@@ -62,13 +72,13 @@ async function receiptRefusal(
   now: number,
 ): Promise<"late" | "held" | null> {
   const received = Date.parse(source.received_at ?? "");
-  if (!Number.isFinite(received) || now - received > LINK_DOWNLOADS.maxAgeMs) return "late";
+  if (!Number.isFinite(received) || now - received > LINK_DOWNLOAD_LIMITS.maxAgeMs) return "late";
   return (await mayFetchAtReceipt(env, `mail_${source.external_id}`)) ? null : "held";
 }
 
 async function part(bucket: R2Bucket, key: string | null) {
   if (!key) return null;
-  return (await objectPrefix(bucket, key, LINK_DOWNLOADS.partBytes))?.text ?? null;
+  return (await objectPrefix(bucket, key, LINK_DOWNLOAD_LIMITS.partBytes))?.text ?? null;
 }
 
 /** Selection failures that may pass: thrown so the step retries, never recorded. */
@@ -197,9 +207,6 @@ function urlFilename(url: string): string | null {
   return safeFilename(segment);
 }
 
-/** A claim older than this was left by an attempt that ended; it can be taken over. */
-const CLAIM_STALE_MS = LINK_DOWNLOADS.timeoutMs + 30_000;
-
 /** Close a link that will not be fetched, unless an attempt already settled it. */
 async function settle(
   env: MailReadEnvironment,
@@ -259,7 +266,7 @@ export async function downloadMailLink(
       WHERE raw_key=? AND link_index=?
         AND (state='pending' OR (state='fetching' AND fetched_at<?)) RETURNING url`,
   )
-    .bind(claimedAt, rawKey, index, claimedAt - CLAIM_STALE_MS)
+    .bind(claimedAt, rawKey, index, claimedAt - LINK_DOWNLOAD_LIMITS.claimStaleMs)
     .first<{ url: string }>();
   if (!claim) {
     const current = await env.MAIL_CATALOG.prepare(
@@ -274,7 +281,7 @@ export async function downloadMailLink(
   const result = await fetchLinkFile(claim.url, {
     ...(options.fetch ? { fetch: options.fetch } : {}),
     now,
-    limits: { maxBytes: LINK_DOWNLOADS.fileBytes, timeoutMs: LINK_DOWNLOADS.timeoutMs },
+    limits: { maxBytes: LINK_DOWNLOAD_LIMITS.fileBytes, timeoutMs: LINK_TRANSFER_LIMITS.timeoutMs },
   });
   if (!result.ok) {
     const state = outcomeState(result.outcome);

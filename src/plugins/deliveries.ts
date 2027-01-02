@@ -3,14 +3,22 @@
 import type { SafeErrorSummary } from "../shared/error-summary.ts";
 import { SIGN_IN_KEEP_MS, SIGN_IN_ROW_SQL } from "../routing/routing-dispatch-outbox.ts";
 import type { SqlCondition } from "../routing/routing-notification.ts";
-import { PLUGIN_RETRIES, PLUGIN_TRIES, type PluginAnswer, type RoutingPlugin } from "./plugin.ts";
+import {
+  PLUGIN_RETRY_LIMITS,
+  PLUGIN_TRY_LIMITS,
+  type PluginAnswer,
+  type RoutingPlugin,
+} from "./plugin.ts";
 
-export const DELIVERIES = {
-  /** A delivery is given up this long after it was made, and its body is dropped. */
+export const DELIVERY_LIMITS = {
+  /** A delivery is given up this long after it was made, and its body is dropped.
+   * Choice: ADR 0031. It is the longest that text of a mail stays in D1 for a plugin. */
   keepMs: 24 * 60 * 60_000,
-  /** A try that is never repeated counts as lost when it has not ended after this. */
+  /** A try that is never repeated counts as lost when it has not ended after this.
+   * From: a push takes `WEB_PUSH_LIMITS.requestMs` (10 s) at most, for devices at once. */
   lostMs: 5 * 60_000,
-  /** A try under way keeps its body this long: an answer takes seconds. */
+  /** A try under way keeps its body this long.
+   * From: well above the 5 s that a plugin has to answer (`OWNER_TIMEOUT_MS`). */
   tryMs: 60_000,
 } as const;
 
@@ -75,7 +83,7 @@ export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDeliver
       delivery.ended?.state ?? "pending",
       delivery.ended?.failureCode ?? null,
       claimed ? 1 : 0,
-      claimed ? now + DELIVERIES.lostMs : now,
+      claimed ? now + DELIVERY_LIMITS.lostMs : now,
       delivery.facts ? JSON.stringify(delivery.facts) : null,
       now,
       now,
@@ -94,10 +102,10 @@ export async function claimDelivery(
   guard: SqlCondition,
 ): Promise<boolean> {
   // The last try was made: `expireDeliveries` ends the delivery when its answer is overdue.
-  if (delivery.attempts >= PLUGIN_TRIES[plugin.retry]) return false;
-  const delays = PLUGIN_RETRIES[plugin.retry];
+  if (delivery.attempts >= PLUGIN_TRY_LIMITS[plugin.retry]) return false;
+  const delays = PLUGIN_RETRY_LIMITS[plugin.retry];
   const attempts = delivery.attempts + 1;
-  const delay = delays[Math.min(attempts, delays.length) - 1] ?? DELIVERIES.lostMs;
+  const delay = delays[Math.min(attempts, delays.length) - 1] ?? DELIVERY_LIMITS.lostMs;
   const due = "operation_id=? AND state='pending' AND attempts=? AND next_attempt_at<=?";
   const claimed = await db
     .prepare(`UPDATE plugin_deliveries SET attempts=attempts+1,failure_code=NULL,
@@ -109,7 +117,12 @@ export async function claimDelivery(
   // Behind the other due deliveries, unless another Worker has made this try.
   await db
     .prepare(`UPDATE plugin_deliveries SET next_attempt_at=? WHERE ${due}`)
-    .bind(now + (delays[0] ?? DELIVERIES.lostMs), delivery.operation_id, delivery.attempts, now)
+    .bind(
+      now + (delays[0] ?? DELIVERY_LIMITS.lostMs),
+      delivery.operation_id,
+      delivery.attempts,
+      now,
+    )
     .run();
   return false;
 }
@@ -143,11 +156,11 @@ export async function recordAnswer(
     return "ended";
   }
   const failureCode = result === "retryable_error" ? "retryable_error" : "outcome_uncertain";
-  if (!PLUGIN_RETRIES[plugin.retry].length) {
+  if (!PLUGIN_RETRY_LIMITS[plugin.retry].length) {
     await endDelivery(db, delivery, "dead", failureCode, now, facts);
     return "ended";
   }
-  if (delivery.attempts + 1 >= PLUGIN_TRIES[plugin.retry]) {
+  if (delivery.attempts + 1 >= PLUGIN_TRY_LIMITS[plugin.retry]) {
     await endDelivery(db, delivery, "dead", "retry_exhausted", now, facts);
     return "exhausted";
   }
@@ -166,7 +179,7 @@ export async function expireSignInDeliveries(db: Session, now: number): Promise<
       payload_json=NULL,updated_at=? WHERE state='pending' AND ${STALE_SIGN_IN_SQL}
         AND NOT (attempts>0 AND failure_code IS NULL AND updated_at>?)
       RETURNING raw_key,plugin_id,attempts`)
-    .bind(now, now - SIGN_IN_KEEP_MS, now - DELIVERIES.tryMs)
+    .bind(now, now - SIGN_IN_KEEP_MS, now - DELIVERY_LIMITS.tryMs)
     .all<Pick<PluginDelivery, "raw_key" | "plugin_id" | "attempts">>();
   for (const row of results)
     logDelivery(row.raw_key, row.plugin_id, "sign_in_expired", row.attempts);
@@ -199,10 +212,15 @@ export async function expireDeliveries(
       "retry_exhausted",
       `next_attempt_at<=? AND attempts>=? AND ${listed}`,
       now,
-      PLUGIN_TRIES.short,
+      PLUGIN_TRY_LIMITS.short,
       ids("short"),
     ),
-    end("retry_expired", `created_at<=? AND NOT ${listed}`, now - DELIVERIES.keepMs, ids("short")),
+    end(
+      "retry_expired",
+      `created_at<=? AND NOT ${listed}`,
+      now - DELIVERY_LIMITS.keepMs,
+      ids("short"),
+    ),
   ]);
   for (const row of lost!.results)
     logDelivery(row.raw_key, row.plugin_id, "uncertain", row.attempts);

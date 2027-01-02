@@ -2,7 +2,12 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { lookAtMessage, lookStep, MESSAGE_LOOK, nextLook } from "../src/processing/message-look.ts";
+import {
+  lookAtMessage,
+  lookStep,
+  MESSAGE_LOOK_LIMITS,
+  nextLook,
+} from "../src/processing/message-look.ts";
 import { parseMailTask } from "../src/shared/mail-tasks.ts";
 
 // Synthetic rows only. What a look does is tested in plugin-observers.test.ts.
@@ -126,12 +131,12 @@ describe("when a message is looked at again", () => {
 
   it("comes further apart as the message ages, and then leaves it to the scheduled pass", async () => {
     await job("waiting", -MINUTE);
-    expect(await next()).toBe(MESSAGE_LOOK.gapMs);
+    expect(await next()).toBe(MESSAGE_LOOK_LIMITS.gapMs);
     expect(await next(50 * MINUTE)).toBe(5 * MINUTE);
     expect(await next(60 * MINUTE)).toBeNull();
     await delivery("synthetic-observer", -MINUTE);
     expect(await next(60 * MINUTE)).toBe(6 * MINUTE);
-    expect(await next(MESSAGE_LOOK.endMs)).toBeNull();
+    expect(await next(MESSAGE_LOOK_LIMITS.endMs)).toBeNull();
   });
 
   it("waits longer for a message that routing holds", async () => {
@@ -166,7 +171,7 @@ describe("when a message is looked at again", () => {
     await code("sending", 14 * MINUTE, 3 * MINUTE);
     expect(await next(0, "disabled")).toBe(3 * MINUTE);
     await code("retry", 20 * MINUTE);
-    expect(await next(MESSAGE_LOOK.endMs, "disabled")).toBe(MESSAGE_LOOK.gapMs);
+    expect(await next(MESSAGE_LOOK_LIMITS.endMs, "disabled")).toBe(MESSAGE_LOOK_LIMITS.gapMs);
   });
 
   it("leaves the code of a try under way to its answer, for a minute", async () => {

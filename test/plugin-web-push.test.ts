@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIL_PUSH, pushMail } from "../src/plugins/web-push.ts";
+import { MAIL_PUSH_LIMITS, pushMail } from "../src/plugins/web-push.ts";
 import type { MailPushEnvironment } from "../src/push/mail-text.ts";
 import { compileShadowRouter } from "../src/routing/routing.ts";
 import { countTrips } from "./count-trips.ts";
@@ -306,7 +306,7 @@ describe("mail push (ADR 0017 item 15)", () => {
   it("pushes nothing for old mail, expired codes, or mail without a code or link", async () => {
     const fetched = pushService();
     const old = await mail("old", {
-      ago: MAIL_PUSH.maxAgeMs + 1,
+      ago: MAIL_PUSH_LIMITS.maxAgeMs + 1,
       code: { value: "482913", display: "482913", expiresAt: NOW + MINUTE },
     });
     const expired = await mail("expired", {
@@ -727,7 +727,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     const plain = await mail("plain-rule", { subject: "Noise only" });
     const old = await mail("old-family", {
       from: "family@example.invalid",
-      ago: MAIL_PUSH.maxAgeMs + 1,
+      ago: MAIL_PUSH_LIMITS.maxAgeMs + 1,
     });
     expect((await push(family)).status).toBe("pushed");
     expect((await push(muted)).status).toBe("pushed");
@@ -752,7 +752,7 @@ describe("mail push (ADR 0017 item 15)", () => {
       },
     ]);
     expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("ttl")).toBe(
-      String(MAIL_PUSH.subjectTtlSeconds),
+      String(MAIL_PUSH_LIMITS.subjectTtlSeconds),
     );
     expect(
       await env.MAIL_CATALOG.prepare(

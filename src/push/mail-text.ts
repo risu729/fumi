@@ -9,10 +9,11 @@ export interface MailPushEnvironment extends WebPushEnvironment {
   MAIL_GRANTS: string;
 }
 
-export const PUSH_TEXT = {
-  /** Characters of an address in the title. */
+export const PUSH_TEXT_LIMITS = {
+  /** Characters of an address in the title.
+   * Choice: a phone shows some 40. What the service encrypts has to stay below its 4 KB. */
   titleCharacters: 120,
-  /** Characters of the subject in the text. */
+  /** Characters of the subject in the text. Choice: three lines, as for the title. */
   subjectCharacters: 120,
 } as const;
 

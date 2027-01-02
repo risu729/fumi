@@ -2,13 +2,9 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import { MAX_RAW_BYTES } from "../src/catalog/limits.ts";
+import { ARCHIVE_LIMITS } from "../src/catalog/limits.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
-import {
-  isGmailRelay,
-  RELAY_LOOKUP_TIMEOUT_MS,
-  relayedCopyOf,
-} from "../src/ingress/gmail-relay.ts";
+import { isGmailRelay, RELAY_LIMITS, relayedCopyOf } from "../src/ingress/gmail-relay.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { readMail } from "../src/mail/mail-read.ts";
 import { searchMail } from "../src/search/mail-search.ts";
@@ -457,7 +453,7 @@ describe("Gmail relay ingress in workerd", () => {
     const original = mime("stalled@example.invalid");
     const copy = message(relayed(original, [crypto.randomUUID()]));
     const completed = run(copy);
-    await vi.advanceTimersByTimeAsync(RELAY_LOOKUP_TIMEOUT_MS + 1);
+    await vi.advanceTimersByTimeAsync(RELAY_LIMITS.lookupMs + 1);
     await completed;
     vi.useRealTimers();
     expect(copy.forward).not.toHaveBeenCalled();
@@ -469,7 +465,7 @@ describe("Gmail relay ingress in workerd", () => {
 
   it("does not ask for a retry of a relay too large to store", async () => {
     const incoming = message(mime("oversize@example.invalid"));
-    await run({ ...incoming, rawSize: MAX_RAW_BYTES + 1 });
+    await run({ ...incoming, rawSize: ARCHIVE_LIMITS.rawBytes + 1 });
     expect((await receipts())[0]).toMatchObject({
       schemaVersion: 4,
       archive: { status: "failed", code: "oversize" },

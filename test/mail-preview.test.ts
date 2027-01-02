@@ -3,13 +3,13 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   buildMailPreview,
-  PREVIEW_CHARACTERS,
+  PREVIEW_LIMITS,
   repairMailPreviews,
 } from "../src/processing/mail-preview.ts";
 import { VERIFICATION_CODE_VERSION } from "../src/extraction/verification-code.ts";
 import { objectPrefix } from "../src/shared/object-prefix.ts";
 import { previewText } from "../src/shared/preview-text.ts";
-import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import { SCAN_LIMITS } from "../src/shared/scan-schedule.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic live mail only.
@@ -193,10 +193,12 @@ describe("mail previews", () => {
       selected: 0,
       full: false,
     });
-    expect(await repairMailPreviews(env, now + FULL_SCAN_INTERVAL + 3, true)).toMatchObject({
-      selected: 0,
-      full: true,
-    });
+    expect(await repairMailPreviews(env, now + SCAN_LIMITS.fullIntervalMs + 3, true)).toMatchObject(
+      {
+        selected: 0,
+        full: true,
+      },
+    );
   });
 
   it("stores a missing body object as a row without a preview and closes the scan", async () => {
@@ -302,7 +304,7 @@ describe("mail previews", () => {
     // An SMS's row shows two lines, more than a mail's.
     expect(await row(older!.rawKey)).toMatchObject({ preview: "あ".repeat(300), code_value: null });
     // The rows are current, so neither kind of pass writes them again.
-    for (const at of [now + 1, now + FULL_SCAN_INTERVAL + 2])
+    for (const at of [now + 1, now + SCAN_LIMITS.fullIntervalMs + 2])
       // oxlint-disable-next-line no-await-in-loop -- One pass after the other.
       expect(await repairMailPreviews(env, at, true)).toMatchObject({ built: 0, sms: 0 });
     await env.MAIL_CATALOG.exec(
@@ -421,7 +423,7 @@ describe("mail previews", () => {
   });
 
   it("cuts the preview by characters, not UTF-16 units", () => {
-    expect(previewText("😀".repeat(200), PREVIEW_CHARACTERS)).toBe("😀".repeat(160));
-    expect(previewText("  a\n\n b\t c ", PREVIEW_CHARACTERS)).toBe("a b c");
+    expect(previewText("😀".repeat(200), PREVIEW_LIMITS.characters)).toBe("😀".repeat(160));
+    expect(previewText("  a\n\n b\t c ", PREVIEW_LIMITS.characters)).toBe("a b c");
   });
 });

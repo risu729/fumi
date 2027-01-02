@@ -10,7 +10,7 @@ import {
   activateRoutingDispatch,
   drainRoutingDispatch,
 } from "../src/routing/routing-dispatch-control.ts";
-import { parseMailTask, SWEEP_MS, type MailTask } from "../src/shared/mail-tasks.ts";
+import { parseMailTask, MAIL_TASK_LIMITS, type MailTask } from "../src/shared/mail-tasks.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertSms } from "./synthetic-live-mail.ts";
 import { mounted } from "./mounted-routes.ts";
@@ -68,7 +68,7 @@ afterEach(() => vi.restoreAllMocks());
 
 it("goes on in tasks while messages are left, until the next hourly sweep", async () => {
   await messages(4);
-  const until = Date.now() + SWEEP_MS;
+  const until = Date.now() + MAIL_TASK_LIMITS.sweepMs;
   expect(await sweepMessages(bindings, until)).toMatchObject({ routing: "complete", processed: 3 });
   const task = { task: "sweep_messages", until };
   expect(queue.send.mock.calls).toEqual([[task, { delaySeconds: 15 }]]);
@@ -99,7 +99,7 @@ it("is tried again when the rules could not be read", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   await env.MAIL_CATALOG.prepare("UPDATE routing_rule_versions SET match='not CEL ('").run();
   await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET created_at=created_at+1").run();
-  const body = { task: "sweep_messages", until: Date.now() + SWEEP_MS };
+  const body = { task: "sweep_messages", until: Date.now() + MAIL_TASK_LIMITS.sweepMs };
   const message = { body, attempts: 1, ack: vi.fn(), retry: vi.fn() };
   await handleMailTasks({ messages: [message] } as unknown as MessageBatch, bindings);
   expect(message.retry).toHaveBeenCalledOnce();

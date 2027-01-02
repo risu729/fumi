@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMITS } from "./limits.ts";
 import * as v from "valibot";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 
@@ -20,8 +21,11 @@ export const pstObjectKey = (value: unknown): value is string =>
   /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(value) &&
   !value.split("/").some((part) => part === "." || part === "..");
 
-/** UTF-8 bytes of the folder path's JSON, so a receipt stays far below 16 KiB. */
-export const PST_FOLDER_LIMIT = 4 * 1024;
+export const PST_PROVENANCE_LIMITS = {
+  /** UTF-8 bytes of the folder path's JSON.
+   * From: a quarter of `ARCHIVE_LIMITS.receiptBytes`. The longest imported one has 14. */
+  folderBytes: ARCHIVE_LIMITS.receiptBytes / 4,
+} as const;
 const utf8 = new TextEncoder();
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const isoTime = v.pipe(
@@ -35,7 +39,9 @@ const isoTime = v.pipe(
  */
 export const pstFolder = v.pipe(
   v.array(v.string()),
-  v.check((folder) => utf8.encode(JSON.stringify(folder)).length <= PST_FOLDER_LIMIT),
+  v.check(
+    (folder) => utf8.encode(JSON.stringify(folder)).length <= PST_PROVENANCE_LIMITS.folderBytes,
+  ),
 );
 export const pstItemKind = v.picklist(["note", "schedule", "report"]);
 export const pstHeaders = v.picklist(["transport", "synthesized"]);

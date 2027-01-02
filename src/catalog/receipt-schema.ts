@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { MAX_RAW_BYTES } from "./limits.ts";
+import { ARCHIVE_LIMITS } from "./limits.ts";
 
 const safeInteger = v.pipe(v.number(), v.safeInteger());
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
@@ -7,7 +7,7 @@ const archive = v.variant("status", [
   v.strictObject({
     status: v.literal("stored"),
     key: v.string(),
-    size: v.pipe(safeInteger, v.minValue(0), v.maxValue(MAX_RAW_BYTES)),
+    size: v.pipe(safeInteger, v.minValue(0), v.maxValue(ARCHIVE_LIMITS.rawBytes)),
     sha256,
   }),
   v.strictObject({

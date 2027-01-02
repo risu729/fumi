@@ -32,7 +32,7 @@ import { allNeeds, fieldNeeds } from "../routing/routing-fields.ts";
 import type { ShadowRouter } from "../routing/routing.ts";
 import {
   clip,
-  PUSH_TEXT,
+  PUSH_TEXT_LIMITS,
   readRecipients,
   subjectText,
   type MailPushEnvironment,
@@ -42,24 +42,35 @@ import { pushToDevices, type PushNotification } from "../push/web-push.ts";
 import { insertDelivery, logDelivery, recordAnswer } from "./deliveries.ts";
 import type { RoutingPlugin } from "./plugin.ts";
 
-export const MAIL_PUSH = {
-  /** Only mail received at most this long before the step runs is pushed (ADR 0011). */
+export const MAIL_PUSH_LIMITS = {
+  /** Only mail received at most this long before the step runs is pushed.
+   * Choice: ADR 0011. Measured 2027-01-02: 194 mails were 4.5 s old at most, so this only
+   * keeps an outage from ending in a burst of codes that are of no use. */
   maxAgeMs: 10 * 60_000,
+  /** A receipt time may be this far ahead of the clock of the Worker that pushes.
+   * Choice: clocks of one platform differ by far less, and a later time is a broken one. */
+  clockSkewMs: 60_000,
   /**
-   * Waits for an owner lane that has not answered yet, in order (about a minute in all).
-   * After the last one the rules decide as if no owner held the mail (ADR 0011
-   * decision 4).
+   * Waits for an owner lane that has not answered yet, in order.
+   * After the last one the rules decide as if no owner held the mail.
+   * Choice: about a minute in all, after which ADR 0011 (decision 4) pushes anyway. An owner
+   * has 5 s for an answer (`OWNER_TIMEOUT_MS`), so most are settled after the second.
    */
   ownerWaitsMs: [3_000, 5_000, 10_000, 15_000, 30_000],
-  /** The push service keeps a notification for an offline device at most this long… */
+  /** The push service keeps a notification for an offline device at most this long…
+   * From: half of what a code is taken to be valid when its mail does not say. */
   ttlMaxSeconds: 15 * 60,
-  /** …and at least this long, even for a code that expires sooner. */
+  /** …and at least this long, even for a code that expires sooner.
+   * Choice: a phone that sleeps may take some seconds to connect. */
   ttlMinSeconds: 60,
-  /** Characters of the sender address in the tag that replaces its older notification. */
+  /** Characters of the sender address in the tag that replaces its older notification.
+   * Standard: an address has at most 254 (RFC 3696, erratum 1690). */
   tagCharacters: 254,
-  /** Characters of the link's host in the text. */
+  /** Characters of the link's host in the text.
+   * Choice: a notification shows about 40 in a line; the end of a longer host is cut. */
   hostCharacters: 100,
-  /** How long the push service keeps a push that carries the subject (no code or link). */
+  /** How long the push service keeps a push that carries the subject (no code or link).
+   * Choice: what is an hour old is seen in the list as well. */
   subjectTtlSeconds: 60 * 60,
 } as const;
 
@@ -354,7 +365,11 @@ function readPush(db: D1DatabaseSession, rawKey: string): Promise<PushSource | n
 function pushable(row: PushSource, now: number) {
   const received = Date.parse(row.received_at ?? "");
   // A mail without a receipt time cannot be shown to be new.
-  if (!Number.isFinite(received) || now - received > MAIL_PUSH.maxAgeMs || received > now + 60_000)
+  if (
+    !Number.isFinite(received) ||
+    now - received > MAIL_PUSH_LIMITS.maxAgeMs ||
+    received > now + MAIL_PUSH_LIMITS.clockSkewMs
+  )
     return null;
   const code =
     row.code_value === null || row.code_display === null
@@ -414,7 +429,7 @@ async function deliver(
     ? Date.parse(pushCode.expires_at)
     : pushLink
       ? Date.parse(pushLink.expires_at)
-      : now + MAIL_PUSH.subjectTtlSeconds * 1000;
+      : now + MAIL_PUSH_LIMITS.subjectTtlSeconds * 1000;
   // A copy of the same message (the same Message-ID) delivered to another address, or
   // relayed from Gmail, carries the same code or link and is not pushed again. The key
   // includes the code or link (else the subject), so another mail reusing a Message-ID
@@ -437,7 +452,7 @@ async function deliver(
   // fail.
   const tag =
     from && (pushCode || pushLink) && (await authenticatedSender(env, db, rawKey, from, authDomain))
-      ? `from:${clip(from.toLowerCase(), MAIL_PUSH.tagCharacters)}`
+      ? `from:${clip(from.toLowerCase(), MAIL_PUSH_LIMITS.tagCharacters)}`
       : null;
   const operationId = await routingOperationId(rawKey, `observer:${webPushPlugin.id}`);
   const [claimed, recipients] = await Promise.all([
@@ -458,12 +473,12 @@ async function deliver(
 
   const page = `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`;
   const notification: PushNotification = {
-    title: clip(from ?? "fumi", PUSH_TEXT.titleCharacters),
+    title: clip(from ?? "fumi", PUSH_TEXT_LIMITS.titleCharacters),
     body: pushCode
       ? `Code ${pushCode.display}`
       : pushLink
-        ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH.hostCharacters)}`
-        : clip(subjectText(row.subject) || "(no subject)", PUSH_TEXT.subjectCharacters),
+        ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH_LIMITS.hostCharacters)}`
+        : clip(subjectText(row.subject) || "(no subject)", PUSH_TEXT_LIMITS.subjectCharacters),
     // A tap on a code opens the mail page, which copies the code as it opens: a service
     // worker cannot write the clipboard (docs/web-client.md#notifications).
     path: pushCode ? `${page}?copy=code` : page,
@@ -471,8 +486,8 @@ async function deliver(
     ...(pushCode ? { copy: "code" as const } : {}),
   };
   const ttl = Math.min(
-    pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,
-    Math.max(MAIL_PUSH.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
+    pushCode || pushLink ? MAIL_PUSH_LIMITS.ttlMaxSeconds : MAIL_PUSH_LIMITS.subjectTtlSeconds,
+    Math.max(MAIL_PUSH_LIMITS.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
   );
   const started = Date.now();
   const { result, facts } = await webPushPlugin.deliver({ env, recipients, notification, ttl });

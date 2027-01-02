@@ -12,16 +12,28 @@ import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 export const IDENTITY_VERSION = "identity-v2";
 /** Reads use only rows of the current version; older rows are replaced by the backfill. */
 export const CURRENT_IDENTITY_SQL = `i.identity_version='${IDENTITY_VERSION}'`;
-/** The same header budget as MIME extraction. Only this prefix of an original is read. */
-export const IDENTITY_HEADER_BYTES = 64 * 1024;
-/** Originals indexed per scheduled run: one ranged R2 read each, D1 writes in batches. */
-export const IDENTITY_BATCH = 200;
-const READ_CONCURRENCY = 8;
-/** Originals per D1 batch: up to two statements each. */
-const WRITE_BATCH = 25;
-const MAX_BODY_HASHES = 16;
-const MAX_RECIPIENTS = 100;
-const MAX_VALUE = 4096;
+export const IDENTITY_LIMITS = {
+  /** Only this prefix of an original is read.
+   * From: the header budget of the MIME extraction (`MIME_LIMITS.headersBytes`). None of 55,719
+   * originals was over it on 2027-01-02. */
+  headerBytes: 64 * 1024,
+  /** Originals indexed per scheduled run, one ranged R2 read each.
+   * Choice: an import indexes its own mail, so a run seldom finds any. The next run goes on. */
+  batch: 200,
+  /** Platform: at most six connections of a Worker wait for an answer at once. */
+  readConcurrency: 6,
+  /** Originals per D1 batch, up to two statements each.
+   * Choice: a batch holds the single-threaded database for all of its statements. */
+  writeBatch: 25,
+  /** DKIM body hashes kept. Measured 2027-01-02: at most 3 in a mail. */
+  bodyHashes: 16,
+  /** To addresses kept. Measured 2027-01-02: 28 of 55,719 mails have as many. Copies of one
+   * mail keep the same ones, so they still match. */
+  recipients: 100,
+  /** Characters of one value.
+   * From: `MIME_LIMITS.fieldBytes`, which the same fields have when they are shown. */
+  valueCharacters: 4096,
+} as const;
 
 export type IdentityFailure =
   | "source_missing"
@@ -56,7 +68,8 @@ function headerBlock(bytes: Uint8Array, complete: boolean): string | IdentityFai
   }
   // A message may be headers only, ending without a blank line; then the read holds it all.
   if (end < 0 && complete && bytes.length) end = bytes.length;
-  if (end < 0) return bytes.length >= IDENTITY_HEADER_BYTES ? "header_limit" : "invalid_header";
+  if (end < 0)
+    return bytes.length >= IDENTITY_LIMITS.headerBytes ? "header_limit" : "invalid_header";
   // Non-UTF-8 header bytes decode to U+FFFD: lossy, but the same bytes give the same text.
   const text = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(
     bytes.subarray(0, end),
@@ -79,7 +92,10 @@ function headers(block: string): { name: string; value: string }[] {
 }
 
 const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
-const bounded = (value: string) => (value.length > MAX_VALUE ? value.slice(0, MAX_VALUE) : value);
+const bounded = (value: string) =>
+  value.length > IDENTITY_LIMITS.valueCharacters
+    ? value.slice(0, IDENTITY_LIMITS.valueCharacters)
+    : value;
 
 /** Gmail adds these Message-IDs when the original had none or a broken one; they differ per account. */
 const GMAIL_ADDED_MESSAGE_ID = /SMTPIN_ADDED_(?:MISSING|BROKEN)@mx\.google\.com$/i;
@@ -173,14 +189,14 @@ export function parseHeaderIdentity(
     ),
   ]
     .sort()
-    .slice(0, MAX_BODY_HASHES);
+    .slice(0, IDENTITY_LIMITS.bodyHashes);
   const from = first("from");
   const subject = first("subject");
   return {
     messageId: normalizeMessageId(first("message-id")),
     bodyHashes,
     from: from === undefined ? null : (addresses(from)[0] ?? null),
-    to: [...new Set(all("to").flatMap(addresses))].sort().slice(0, MAX_RECIPIENTS),
+    to: [...new Set(all("to").flatMap(addresses))].sort().slice(0, IDENTITY_LIMITS.recipients),
     subject: subject === undefined ? null : bounded(collapse(subject)),
     date: headerDate(first("date")),
   };
@@ -357,7 +373,7 @@ async function readIdentity(
   rawSha256: string,
 ): Promise<HeaderIdentity | IdentityFailure> {
   const object = await bucket.get(rawKey, {
-    range: { offset: 0, length: IDENTITY_HEADER_BYTES },
+    range: { offset: 0, length: IDENTITY_LIMITS.headerBytes },
   });
   if (!object) return "source_missing";
   const bytes = new Uint8Array(await object.arrayBuffer());
@@ -415,14 +431,14 @@ export async function indexMailIdentity(
 }
 
 /**
- * Bounded backfill: indexes up to IDENTITY_BATCH present originals that have no row yet,
+ * Bounded backfill: indexes up to IDENTITY_LIMITS.batch present originals that have no row yet,
  * newest first: what the receipt workflow's step missed, and older originals. A scheduled run
  * looks among sources added since its last clean pass, and across the whole catalog at
  * the cadence in scan-schedule.ts.
  */
 export async function repairMailIdentity(
   env: MailIdentityEnvironment,
-  limit = IDENTITY_BATCH,
+  limit: number = IDENTITY_LIMITS.batch,
   now = new Date(),
   scheduled = false,
 ) {
@@ -443,7 +459,7 @@ export async function repairMailIdentity(
   });
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(READ_CONCURRENCY, pending.length) }, async () => {
+    Array.from({ length: Math.min(IDENTITY_LIMITS.readConcurrency, pending.length) }, async () => {
       while (next < pending.length) {
         const index = next++;
         const row = pending[index]!;
@@ -485,9 +501,11 @@ export async function repairMailIdentity(
   );
   // Batches run in order, so a later original sees the rows of earlier ones. An
   // original's DELETE and INSERT always share one atomic batch.
-  for (let start = 0; start < statements.length; start += WRITE_BATCH)
+  for (let start = 0; start < statements.length; start += IDENTITY_LIMITS.writeBatch)
     // oxlint-disable-next-line no-await-in-loop -- Ordered writes keep group assignment deterministic.
-    await env.MAIL_CATALOG.batch(statements.slice(start, start + WRITE_BATCH).flat());
+    await env.MAIL_CATALOG.batch(
+      statements.slice(start, start + IDENTITY_LIMITS.writeBatch).flat(),
+    );
   const blocked = written.filter(({ result }) => typeof result === "string").length;
   // A deferred read keeps its window open, so the next run reads that original again.
   if (scheduled && pending.length < limit && written.length === pending.length)

@@ -16,7 +16,7 @@ import { transferPath, transferRequest } from "../shared/transfer-target.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "../sms/sms-ingest.ts";
 import { offerStoredSms } from "../sms/sms-owner.ts";
 import { startSmsProcessing } from "../processing/sms-processing.ts";
-import { queueMessageLook } from "../shared/mail-tasks.ts";
+import { MAIL_TASK_LIMITS, queueMessageLook } from "../shared/mail-tasks.ts";
 import { archiveAuditRoutes, archiveRepairRoutes } from "./archive-repair-http.ts";
 import { mailRoutes } from "./mail-http.ts";
 import { processingRetryRoutes } from "./processing-retry-http.ts";
@@ -81,7 +81,7 @@ app.all(SMS_INGEST_PATH, origin, (c) => {
       ? (rawKey, receivedAt) => {
           ctx.waitUntil(notifyMailLive(c.env));
           // Routes the SMS when this request ends before it has started the Workflow.
-          ctx.waitUntil(queueMessageLook(c.env, rawKey, 60_000));
+          ctx.waitUntil(queueMessageLook(c.env, rawKey, MAIL_TASK_LIMITS.againMs));
           // An owner's answer is the outcome the list shows.
           ctx.waitUntil(
             offerStoredSms(c.env, rawKey, receivedAt).then(() =>

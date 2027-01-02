@@ -1,14 +1,9 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROCESSING_REPAIR_LIMIT, repairProcessing } from "../src/processing/processing-jobs.ts";
+import { PROCESSING_LIMITS, repairProcessing } from "../src/processing/processing-jobs.ts";
 import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
-import {
-  closeScan,
-  FULL_SCAN_INTERVAL,
-  openScan,
-  requestFullScan,
-} from "../src/shared/scan-schedule.ts";
+import { closeScan, SCAN_LIMITS, openScan, requestFullScan } from "../src/shared/scan-schedule.ts";
 
 const t0 = Date.parse("2026-11-23T00:00:00.000Z");
 
@@ -51,7 +46,7 @@ describe("scheduled scan cadence", () => {
     expect(first.full).toBe(true);
     await closeScan(env.MAIL_CATALOG, "processing_ledger", "v1", first, t0);
     expect(await scanState("processing_ledger")).toEqual({
-      next_full_at: t0 + FULL_SCAN_INTERVAL,
+      next_full_at: t0 + SCAN_LIMITS.fullIntervalMs,
       scanned_rowid: first.through,
       fingerprint: "v1",
     });
@@ -61,16 +56,17 @@ describe("scheduled scan cadence", () => {
       full: false,
       after: first.through,
       through: first.through + 1,
-      due: t0 + FULL_SCAN_INTERVAL,
+      due: t0 + SCAN_LIMITS.fullIntervalMs,
     });
     await closeScan(env.MAIL_CATALOG, "processing_ledger", "v1", next, t0 + 1);
     // An incremental pass moves the mark but keeps the full pass schedule.
     expect(await scanState("processing_ledger")).toMatchObject({
-      next_full_at: t0 + FULL_SCAN_INTERVAL,
+      next_full_at: t0 + SCAN_LIMITS.fullIntervalMs,
       scanned_rowid: first.through + 1,
     });
     expect(
-      (await openScan(env.MAIL_CATALOG, "processing_ledger", "v1", t0 + FULL_SCAN_INTERVAL)).full,
+      (await openScan(env.MAIL_CATALOG, "processing_ledger", "v1", t0 + SCAN_LIMITS.fullIntervalMs))
+        .full,
     ).toBe(true);
     // A new version of the derived rows needs every source again.
     expect((await openScan(env.MAIL_CATALOG, "processing_ledger", "v2", t0 + 1)).full).toBe(true);
@@ -97,7 +93,7 @@ describe("scheduled scan cadence", () => {
       await env.MAIL_CATALOG.prepare("SELECT raw_key FROM processing_jobs").all(),
     ).toMatchObject({ results: [{ raw_key: fresh }] });
     expect(
-      await repairProcessing(env.MAIL_CATALOG, workflow, t0 + FULL_SCAN_INTERVAL, true),
+      await repairProcessing(env.MAIL_CATALOG, workflow, t0 + SCAN_LIMITS.fullIntervalMs, true),
     ).toMatchObject({ discovered: 1 });
     // An operator repair always reads every source.
     await env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs WHERE raw_key=?").bind(old).run();
@@ -108,18 +104,18 @@ describe("scheduled scan cadence", () => {
 
   it("keeps the ledger window open while a run hits its limit", async () => {
     const workflow = { createBatch: vi.fn().mockRejectedValue(new Error("offline")), get: vi.fn() };
-    for (let index = 0; index <= PROCESSING_REPAIR_LIMIT; index++)
+    for (let index = 0; index <= PROCESSING_LIMITS.repair; index++)
       // oxlint-disable-next-line no-await-in-loop -- Synthetic rows in rowid order.
       await catalogSource();
     expect(await repairProcessing(env.MAIL_CATALOG, workflow, t0, true)).toMatchObject({
-      discovered: PROCESSING_REPAIR_LIMIT,
+      discovered: PROCESSING_LIMITS.repair,
     });
     expect(await scanState("processing_ledger")).toBeNull();
     expect(await repairProcessing(env.MAIL_CATALOG, workflow, t0 + 1, true)).toMatchObject({
       discovered: 1,
     });
     expect(await scanState("processing_ledger")).toMatchObject({
-      next_full_at: t0 + 1 + FULL_SCAN_INTERVAL,
+      next_full_at: t0 + 1 + SCAN_LIMITS.fullIntervalMs,
     });
   });
 
@@ -181,11 +177,17 @@ describe("scheduled scan cadence", () => {
       env.MAIL_CATALOG,
       "routing_dispatch",
       "1",
-      t0 + FULL_SCAN_INTERVAL,
+      t0 + SCAN_LIMITS.fullIntervalMs,
     );
     expect(running.full).toBe(true);
     await requestFullScan(env.MAIL_CATALOG, "routing_dispatch");
-    await closeScan(env.MAIL_CATALOG, "routing_dispatch", "1", running, t0 + FULL_SCAN_INTERVAL);
+    await closeScan(
+      env.MAIL_CATALOG,
+      "routing_dispatch",
+      "1",
+      running,
+      t0 + SCAN_LIMITS.fullIntervalMs,
+    );
     expect(await scanState("routing_dispatch")).toMatchObject({ next_full_at: -1 });
     // A pass that started because of a request does not cancel a later one either.
     const requested = await openScan(env.MAIL_CATALOG, "routing_dispatch", "1", t0 + 1);
@@ -193,7 +195,14 @@ describe("scheduled scan cadence", () => {
     await closeScan(env.MAIL_CATALOG, "routing_dispatch", "1", requested, t0 + 1);
     expect(await scanState("routing_dispatch")).toMatchObject({ next_full_at: -2 });
     expect(
-      (await openScan(env.MAIL_CATALOG, "routing_dispatch", "1", t0 + FULL_SCAN_INTERVAL + 1)).full,
+      (
+        await openScan(
+          env.MAIL_CATALOG,
+          "routing_dispatch",
+          "1",
+          t0 + SCAN_LIMITS.fullIntervalMs + 1,
+        )
+      ).full,
     ).toBe(true);
   });
 
@@ -206,13 +215,13 @@ describe("scheduled scan cadence", () => {
     expect(await run(1, t0 + 1)).toMatchObject({ blocked: 1, more: true });
     expect(await run(1, t0 + 2)).toMatchObject({ blocked: 0, more: false });
     expect(await scanState("mail_identity")).toMatchObject({
-      next_full_at: t0 + 2 + FULL_SCAN_INTERVAL,
+      next_full_at: t0 + 2 + SCAN_LIMITS.fullIntervalMs,
     });
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_identity WHERE raw_key=?").bind(older).run();
     expect(await run(10, t0 + 3)).toMatchObject({ blocked: 0 });
     await catalogSource();
     expect(await run(10, t0 + 4)).toMatchObject({ blocked: 1, more: false });
-    expect(await run(10, t0 + 2 + FULL_SCAN_INTERVAL)).toMatchObject({ blocked: 1 });
+    expect(await run(10, t0 + 2 + SCAN_LIMITS.fullIntervalMs)).toMatchObject({ blocked: 1 });
     expect(
       (
         await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM mail_identity").first<{

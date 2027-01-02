@@ -78,10 +78,19 @@ export interface MailTaskEnvironment {
   MAIL_TASKS?: Pick<Queue<MailTask>, "send">;
 }
 
-/** The longest delay that Queues takes. */
-const MOST_DELAY_SECONDS = 24 * 60 * 60;
-/** How long a Queue that does not answer may hold up what queues the task. */
-const SEND_TIMEOUT_MS = 5000;
+export const MAIL_TASK_LIMITS = {
+  /** Platform: the longest delay that Queues takes. */
+  delaySeconds: 24 * 60 * 60,
+  /** How long a Queue that does not answer may hold up what queues the task.
+   * Choice: the hourly sweep finds what a lost message leaves undone. */
+  sendMs: 5_000,
+  /** The wait before a task takes up what failed in a request or a Workflow.
+   * Choice: what failed a moment ago mostly fails again at once. */
+  againMs: 60_000,
+  /** How long the tasks that go on with a sweep do so.
+   * From: they end before the next hourly one. */
+  sweepMs: 50 * 60_000,
+} as const;
 
 export function parseMailTask(value: unknown): MailTask | null {
   const task = v.safeParse(mailTaskSchema, value);
@@ -100,10 +109,13 @@ export async function queueMailTask(
 ): Promise<boolean> {
   if (!env.MAIL_TASKS) return false;
   // Rounded up: a task that comes before its row is due finds nothing to do.
-  const delaySeconds = Math.min(Math.max(Math.ceil(delayMs / 1000), 0), MOST_DELAY_SECONDS);
+  const delaySeconds = Math.min(
+    Math.max(Math.ceil(delayMs / 1000), 0),
+    MAIL_TASK_LIMITS.delaySeconds,
+  );
   try {
     const sent = env.MAIL_TASKS.send(task, { delaySeconds }).then(() => true);
-    if (await withFallbackTimeout(sent, SEND_TIMEOUT_MS, () => false)) return true;
+    if (await withFallbackTimeout(sent, MAIL_TASK_LIMITS.sendMs, () => false)) return true;
     throw new Error("The Queue did not answer in time");
   } catch (error) {
     logStageError("mail_task_send", "deferred", error, { task: task.task });
@@ -111,13 +123,10 @@ export async function queueMailTask(
   }
 }
 
-/** How long the tasks that go on with a sweep do so: they end before the next hourly one. */
-export const SWEEP_MS = 50 * 60_000;
-
 /** Looks for messages to route or to give to plugins now, after a change that may affect many:
  * a new rule set, or dispatch that is active again. */
 export const queueMessageSweep = (env: MailTaskEnvironment): Promise<boolean> =>
-  queueMailTask(env, { task: "sweep_messages", until: Date.now() + SWEEP_MS });
+  queueMailTask(env, { task: "sweep_messages", until: Date.now() + MAIL_TASK_LIMITS.sweepMs });
 
 /** Looks at one live message now (src/processing/message-look.ts). */
 export const queueMessageLook = (

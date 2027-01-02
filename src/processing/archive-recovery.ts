@@ -4,6 +4,7 @@
  * sends or forwards mail.
  */
 import { auditPage, recordForeignKeys } from "../catalog/archive-audit.ts";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import { indexArchiveSourceAgain } from "../catalog/reconcile.ts";
 import { readCheckpoint } from "../catalog/catalog.ts";
 import { logStageError, safeRawKeyContext } from "../shared/error-summary.ts";
@@ -15,16 +16,22 @@ import { startSmsProcessing } from "./sms-processing.ts";
 const PREFIXES = ["ingest/", "sms/"] as const;
 const DAY_MS = 24 * 60 * 60_000;
 
-export const ARCHIVE_AUDIT = {
-  /** UTC days that the hourly audit covers, today included. */
+export const ARCHIVE_AUDIT_LIMITS = {
+  /** UTC days that the hourly audit covers, today included.
+   * Choice: the Queue of R2's events finds a gap within a minute or two; this finds one while
+   * that Queue is broken. Older mail needs the full audit. */
   days: 3,
-  /** Messages that one hourly audit brings in. The next one goes on. */
+  /** Messages that one hourly audit brings in. The next one goes on.
+   * From: each makes some ten calls of about 0.1 s, so about two of the cron's 15 minutes. */
   recoveries: 100,
-  /** A run of the full audit starts no further page after this long, or after bringing in this
-   * many messages, each some ten calls: it goes on in a task of its own. */
+  /** A run of the full audit starts no further page after this long, or after bringing in
+   * `runRecoveries` messages: it goes on in a task of its own.
+   * Platform: a consumer is stopped after 15 minutes, which it shares with its batch. */
   runMs: 60_000,
+  /** From: about a minute at some ten calls for each. */
   runRecoveries: 50,
-  /** Objects in one of its pages, so about half as many messages: a page is never cut short. */
+  /** Objects in one of its pages, so about half as many messages: a page is never cut short.
+   * From: twice `runRecoveries` messages, should all of them be missing. */
   runPage: 200,
 } as const;
 
@@ -49,7 +56,7 @@ export async function recoverSource(
     env.MAIL_ARCHIVE,
     env.MAIL_CATALOG,
     rawKey,
-    { tries: 3 },
+    { tries: ARCHIVE_LIMITS.commitTries },
   );
   if (!indexed) return "settled";
   const started = await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey);
@@ -81,13 +88,13 @@ const none = () => ({ listed: 0, recovered: 0, failed: 0, settled: 0, waiting: 0
 export async function auditRecentArchive(env: Env, now = Date.now()) {
   const total = { ...none(), left: 0 };
   for (const prefix of PREFIXES)
-    for (let back = 0; back < ARCHIVE_AUDIT.days; back++) {
+    for (let back = 0; back < ARCHIVE_AUDIT_LIMITS.days; back++) {
       const day = `${prefix}${new Date(now - back * DAY_MS).toISOString().slice(0, 10)}/`;
       let after: string | null = null;
       do {
         // oxlint-disable-next-line no-await-in-loop -- Pages follow each other.
         const page = await auditPage(env, day, after, now);
-        const room = ARCHIVE_AUDIT.recoveries - total.recovered - total.failed;
+        const room = ARCHIVE_AUDIT_LIMITS.recoveries - total.recovered - total.failed;
         // oxlint-disable-next-line no-await-in-loop -- As above.
         const done = await recoverAll(env, page.differing, room);
         // oxlint-disable-next-line no-await-in-loop -- As above.
@@ -127,15 +134,21 @@ export async function auditWholeArchive(env: Env, now = Date.now()): Promise<voi
   while (
     cursor !== null &&
     status === "running" &&
-    Date.now() - start < ARCHIVE_AUDIT.runMs &&
-    total.recovered + total.failed < ARCHIVE_AUDIT.runRecoveries
+    Date.now() - start < ARCHIVE_AUDIT_LIMITS.runMs &&
+    total.recovered + total.failed < ARCHIVE_AUDIT_LIMITS.runRecoveries
   ) {
     const at = cursor;
     const index = PREFIXES.findIndex((prefix) => at.startsWith(prefix));
     // A place that an older Worker left: from the beginning.
     const prefix = PREFIXES[index] ?? PREFIXES[0];
     // oxlint-disable-next-line no-await-in-loop -- Pages follow each other.
-    const page = await auditPage(env, prefix, index < 0 ? null : at, now, ARCHIVE_AUDIT.runPage);
+    const page = await auditPage(
+      env,
+      prefix,
+      index < 0 ? null : at,
+      now,
+      ARCHIVE_AUDIT_LIMITS.runPage,
+    );
     // oxlint-disable-next-line no-await-in-loop -- As above.
     const done = await recoverAll(env, page.differing, Infinity);
     // oxlint-disable-next-line no-await-in-loop -- As above.

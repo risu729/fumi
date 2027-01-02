@@ -12,7 +12,7 @@ classification, and outbound MCP sending remain future work.
 | Feature | Decision and purpose | Availability and constraints |
 | --- | --- | --- |
 | Workers Issues | Enable built-in failure grouping. Keep diagnostic fields fixed and sanitized. Do not configure external automations as part of enablement. | Open beta, available to all Workers accounts and free during beta. It processes new traffic, not historical failures. |
-| Workflow instance concurrency | Set the catalog Workflow's concurrent-instance limit to **5**, allowing bursts to queue instead of overwhelming catalog work. This is an initial operating limit, not a measured throughput optimum. | Supported by the pinned native `exports.workflow({ concurrency: { limit: 5 } })` configuration. It does not provide per-message locking or exactly-once external effects. |
+| Workflow instance concurrency | Cap the running instances of each Workflow, so that an import queues instead of overwhelming the catalog. The numbers and their reasons are in [`cloudflare.config.ts`](../cloudflare.config.ts). | Supported by the pinned native `exports.workflow({ concurrency: { limit } })` configuration. It does not provide per-message locking or exactly-once external effects. |
 | Explicit Workflow retention | Preserve the existing three-day success/error retention and the durable D1 ledger. | Paid defaults changed to seven days for newer Workflows; explicit configuration avoids relying on a changing default. |
 
 [Issues documentation](https://developers.cloudflare.com/workers/observability/issues/)

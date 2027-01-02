@@ -7,9 +7,7 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PIPELINE_VERSION,
-  PROCESSING_CHECK_INTERVAL_MS,
-  PROCESSING_REPAIR_LIMIT,
-  DISPATCH_WINDOW_MS,
+  PROCESSING_LIMITS,
   processingInstanceId,
   readProcessingJob,
   repairProcessing,
@@ -88,7 +86,7 @@ async function ledgerRow(key: string, attempt: number, state: "running" | "faile
       state,
       now,
       now,
-      now + PROCESSING_CHECK_INTERVAL_MS,
+      now + PROCESSING_LIMITS.checkMs,
       now,
       state === "failed" ? "workflow_failed" : null,
     )
@@ -179,7 +177,7 @@ describe("mail processing Workflows in workerd", () => {
   it("bounds repair and moves unavailable jobs behind other due work", async () => {
     const now = Date.now();
     const keys = Array.from(
-      { length: PROCESSING_REPAIR_LIMIT + 1 },
+      { length: PROCESSING_LIMITS.repair + 1 },
       () => `ingest/2026-11-10/${crypto.randomUUID()}/raw.eml`,
     );
     await env.MAIL_CATALOG.batch(
@@ -192,7 +190,7 @@ describe("mail processing Workflows in workerd", () => {
     );
     const binding = { createBatch: vi.fn().mockRejectedValue(new Error("offline")), get: vi.fn() };
     expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({
-      deferred: PROCESSING_REPAIR_LIMIT,
+      deferred: PROCESSING_LIMITS.repair,
     });
     expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({ deferred: 1 });
     // Each source: one call with the location hint, one without after the first threw.
@@ -352,12 +350,7 @@ describe("mail processing Workflows in workerd", () => {
       createBatch: vi.fn().mockResolvedValue({ created: [{ id: source.instanceId }], errors: [] }),
       get: vi.fn().mockResolvedValue({ status: async () => ({ status: "queued" }) }),
     };
-    await requestProcessing(
-      env.MAIL_CATALOG,
-      binding,
-      source.key,
-      now - PROCESSING_CHECK_INTERVAL_MS,
-    );
+    await requestProcessing(env.MAIL_CATALOG, binding, source.key, now - PROCESSING_LIMITS.checkMs);
     binding.get.mockClear();
     await env.MAIL_CATALOG.exec("ALTER TABLE mail_list_items RENAME TO mail_list_items_away");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -383,7 +376,7 @@ describe("mail processing Workflows in workerd", () => {
     await env.MAIL_CATALOG.prepare(`CREATE TRIGGER acknowledge_dispatch AFTER UPDATE OF next_check_at ON processing_jobs
       BEGIN UPDATE processing_jobs SET state = 'running', dispatched_at = 1 WHERE raw_key = NEW.raw_key; END`).run();
     try {
-      await repairProcessing(env.MAIL_CATALOG, binding, now + DISPATCH_WINDOW_MS);
+      await repairProcessing(env.MAIL_CATALOG, binding, now + PROCESSING_LIMITS.dispatchWindowMs);
       expect(await job(source.key)).toMatchObject({ state: "running", dispatched_at: 1 });
     } finally {
       await env.MAIL_CATALOG.exec("DROP TRIGGER acknowledge_dispatch");
@@ -873,11 +866,7 @@ describe("mail processing Workflows in workerd", () => {
       .mockRejectedValueOnce(new Error("Synthetic lost response"));
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, now);
     await instance.waitForStatus("complete");
-    await repairProcessing(
-      env.MAIL_CATALOG,
-      env.MAIL_PROCESSING,
-      now + PROCESSING_CHECK_INTERVAL_MS,
-    );
+    await repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, now + PROCESSING_LIMITS.checkMs);
     expect(spy).toHaveBeenCalledTimes(2);
     expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
   });
@@ -920,11 +909,7 @@ describe("mail processing Workflows in workerd", () => {
       dispatched_at: null,
       failure_code: "dispatch_unavailable",
     });
-    await repairProcessing(
-      env.MAIL_CATALOG,
-      env.MAIL_PROCESSING,
-      now + PROCESSING_CHECK_INTERVAL_MS,
-    );
+    await repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, now + PROCESSING_LIMITS.checkMs);
     await instance.waitForStatus("complete");
     expect(await job(source.key)).toMatchObject({ state: "complete", attempt: 0 });
   });
@@ -937,7 +922,11 @@ describe("mail processing Workflows in workerd", () => {
       get: vi.fn().mockRejectedValue(new Error("Synthetic unavailable status")),
     };
     await requestProcessing(env.MAIL_CATALOG, binding, source.key, now);
-    await repairProcessing(env.MAIL_CATALOG, binding, now + DISPATCH_WINDOW_MS * 10);
+    await repairProcessing(
+      env.MAIL_CATALOG,
+      binding,
+      now + PROCESSING_LIMITS.dispatchWindowMs * 10,
+    );
     expect(binding.createBatch).toHaveBeenCalledTimes(1);
     expect(await job(source.key)).toMatchObject({
       state: "pending",
@@ -963,7 +952,7 @@ describe("mail processing Workflows in workerd", () => {
     });
     // No Workflow routes the failure, so the caller queues a look at the mail.
     const failed: string[] = [];
-    const later = now + DISPATCH_WINDOW_MS;
+    const later = now + PROCESSING_LIMITS.dispatchWindowMs;
     for (let pass = 0; pass < 2; pass++)
       // oxlint-disable-next-line no-await-in-loop -- One pass after the other.
       await repairProcessing(env.MAIL_CATALOG, binding, later, false, async (rawKey) =>
@@ -1029,7 +1018,7 @@ describe("mail processing Workflows in workerd", () => {
       get: vi.fn(),
     };
     await requestProcessing(env.MAIL_CATALOG, binding, source.key, now);
-    await repairProcessing(env.MAIL_CATALOG, binding, now + DISPATCH_WINDOW_MS);
+    await repairProcessing(env.MAIL_CATALOG, binding, now + PROCESSING_LIMITS.dispatchWindowMs);
     // Only the dispatch at ingress: with and without the location hint.
     expect(binding.createBatch).toHaveBeenCalledTimes(2);
     expect(binding.get).not.toHaveBeenCalled();

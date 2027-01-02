@@ -1,7 +1,7 @@
 // When a browser is subscribed to notifications, and when it stays off. What it asks of the
 // browser and of fumi is handed in, so that test/push-switch.test.ts can try every order.
 import {
-  WEB_PUSH_DEVICES,
+  PUSH_DEVICE_LIMITS,
   type PushSaveResult,
   type PushSubscriptionInput,
   type WebPush,
@@ -113,7 +113,8 @@ export function pushSwitch(
         if (known !== "missing") return false;
         const state = await fumi.state();
         // Full: subscribing again would be refused on every open.
-        if (state.status !== "ready" || state.devices.length >= WEB_PUSH_DEVICES) return false;
+        if (state.status !== "ready" || state.devices.length >= PUSH_DEVICE_LIMITS.devices)
+          return false;
         // A subscription the push service refused is dead: a new one gets a new endpoint.
         await current?.unsubscribe();
         return (await store(await browser.subscribe(state.publicKey))).saved;

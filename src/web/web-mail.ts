@@ -30,7 +30,7 @@ import {
   readSentConversation,
   sentSummaries,
 } from "../mail/mail-conversation.ts";
-import { PREVIEW_CHARACTERS } from "../processing/mail-preview.ts";
+import { PREVIEW_LIMITS } from "../processing/mail-preview.ts";
 import { previewText } from "../shared/preview-text.ts";
 import type { NormalizedMail } from "../outbound/outbound-input.ts";
 import { sentMessageId, sentRecord } from "../outbound/outbound-sent.ts";
@@ -815,7 +815,7 @@ async function sentDetails(
   const previews = new Map(
     (chunks!.results as { operation_id: string; text: string }[]).map((row) => [
       row.operation_id,
-      previewText(row.text, PREVIEW_CHARACTERS),
+      previewText(row.text, PREVIEW_LIMITS.characters),
     ]),
   );
   const deliveries = new Map(

@@ -3,7 +3,7 @@ import { commitSource, readCheckpoint } from "./catalog.ts";
 import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 import type { ArchiveCandidate as Candidate } from "./archive-key.ts";
-import { MAX_RAW_BYTES } from "./limits.ts";
+import { ARCHIVE_LIMITS } from "./limits.ts";
 import { readRawMetadata } from "./raw-metadata.ts";
 import { canonicalReceipt, parseReceipt, unsupportedReceipt } from "./receipt-schema.ts";
 import type { CatalogIssue, IssueCode, SourceObservation } from "./catalog.ts";
@@ -16,9 +16,6 @@ import {
   pstRawMatches,
   type PstProvenance,
 } from "./pst-provenance.ts";
-
-export const MAX_RECEIPT_BYTES = 16 * 1024;
-const RECEIPT_READ_TIMEOUT_MS = 5_000;
 
 interface RawEvidence {
   receivedAt: string;
@@ -33,7 +30,7 @@ const envelopeSchema = v.object({ envelopeFrom: v.string(), envelopeTo: v.string
 function rawEvidence(raw: R2Object, candidate: Candidate): RawEvidence | null {
   const metadata = readRawMetadata(raw, candidate);
   const envelope = v.safeParse(envelopeSchema, raw.customMetadata);
-  if (!metadata || !envelope.success || raw.size > MAX_RAW_BYTES) return null;
+  if (!metadata || !envelope.success || raw.size > ARCHIVE_LIMITS.rawBytes) return null;
   return {
     receivedAt: metadata.receivedAt,
     from: envelope.output.envelopeFrom,
@@ -51,16 +48,16 @@ type ReceiptRead =
 async function readReceipt(bucket: R2Bucket, candidate: Candidate): Promise<ReceiptRead> {
   const object = await bucket.get(`${candidate.prefix}/receipt.json`);
   if (!object) return { state: "missing" };
-  if (object.size > MAX_RECEIPT_BYTES) {
+  if (object.size > ARCHIVE_LIMITS.receiptBytes) {
     await cancelStream(object.body);
     return { state: "invalid", code: "receipt_too_large" };
   }
   let bytes: Uint8Array;
   try {
     bytes = await readStreamBytes(object.body, {
-      maxBytes: MAX_RECEIPT_BYTES,
-      initialCapacity: object.size || MAX_RECEIPT_BYTES,
-      timeoutMs: RECEIPT_READ_TIMEOUT_MS,
+      maxBytes: ARCHIVE_LIMITS.receiptBytes,
+      initialCapacity: object.size || ARCHIVE_LIMITS.receiptBytes,
+      timeoutMs: ARCHIVE_LIMITS.receiptReadMs,
     });
   } catch (error) {
     if (error instanceof BoundedReadError && error.code === "too_large")
@@ -161,7 +158,7 @@ async function observe(
   if (rawKind === "gmail" || rawKind === "mailbox_export" || !raw) {
     const object = await bucket.get(receiptKey);
     let value: unknown = null;
-    if (object && object.size <= MAX_RECEIPT_BYTES) {
+    if (object && object.size <= ARCHIVE_LIMITS.receiptBytes) {
       try {
         value = await object.json();
       } catch {

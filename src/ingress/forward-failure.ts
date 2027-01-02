@@ -5,8 +5,11 @@ export interface ForwardErrorReason {
   smtpStatus?: string;
 }
 
-/** Only this prefix of the error text is inspected. Nothing from it is kept but the codes. */
-const INSPECTED_CHARACTERS = 512;
+const FORWARD_FAILURE_LIMITS = {
+  /** Only this prefix of the error text is inspected. Nothing from it is kept but the codes.
+   * Standard: a line of an SMTP reply has at most 512 octets (RFC 5321, section 4.5.3.1.5). */
+  inspectedCharacters: 512,
+} as const;
 // The only SMTP form that classifies: a 4xx/5xx reply code followed by an enhanced status
 // of the same class, "550 5.7.1" or "550-5.7.1". Neither may sit inside an address, path,
 // hostname or version number. A reply code alone ("404 Not Found", "500 Internal Server
@@ -56,7 +59,7 @@ function mentionsTimeout(text: string): boolean {
  */
 export function classifyForwardError(error: unknown): ForwardErrorReason {
   const { name, message } = errorText(error);
-  const text = message.slice(0, INSPECTED_CHARACTERS);
+  const text = message.slice(0, FORWARD_FAILURE_LIMITS.inspectedCharacters);
   const paired = PAIRED_REPLY.exec(text);
   if (paired) {
     return {

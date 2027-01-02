@@ -26,29 +26,30 @@ interface PreviewEnvironment {
   MAIL_ARCHIVE: R2Bucket;
 }
 
-/** Characters of the list preview. */
-export const PREVIEW_CHARACTERS = 160;
-/**
- * Bytes read from the start of a text part. The extractor reads at most twice its
- * 3,500 characters in UTF-16 units before normalizing, and a UTF-16 unit takes at most
- * 3 bytes of UTF-8.
- */
-const TEXT_BYTES = VERIFICATION_CODE_BODY_CHARACTERS * 2 * 3;
-/**
- * Bytes read from the start of an HTML part. The routing classifier rejects HTML above
- * this size; the preview reads its first 512 KiB instead.
- */
-const HTML_BYTES = 512 * 1024;
+export const PREVIEW_LIMITS = {
+  /** Characters of the list preview. Choice: a row shows one or two lines. */
+  characters: 160,
+  /** Bytes read from the start of a text part.
+   * From: the extractor reads at most twice its 3,500 characters in UTF-16 units before
+   * normalizing, and a UTF-16 unit takes at most 3 bytes of UTF-8. */
+  textBytes: VERIFICATION_CODE_BODY_CHARACTERS * 2 * 3,
+  /** Bytes read from the start of an HTML part.
+   * From: the largest HTML part that the classifier reads. It refuses a larger one; the preview
+   * reads its beginning. */
+  htmlBytes: 512 * 1024,
+  /** Rows whose patterns are out of date are rebuilt only for mail of the last days.
+   * Choice: a code is of no use after minutes, and the rest of the row stays the same. */
+  rebuildMs: 7 * 24 * 60 * 60 * 1000,
+  /** Rows a scheduled pass builds.
+   * Choice: one R2 read and one write each, some seconds in all. A task goes on after 15 s. */
+  fill: 50,
+} as const;
 /**
  * Live mail before this time gets no row from the scheduled fill: the owner approved
  * the backfill of live mail since 2026-11-11 (2026-12-11 03:34 UTC). The Workflow step
  * still builds a row for any live mail it processes.
  */
 export const PREVIEW_FILL_FROM = "2026-11-11T00:00:00.000Z";
-/** Rows whose patterns are out of date are rebuilt only for mail of the last 7 days. */
-const REBUILD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-/** Rows a scheduled pass builds. */
-export const FILL_LIMIT = 50;
 
 interface PreviewSource {
   raw_key: string;
@@ -80,7 +81,9 @@ async function storedReading(
 ): Promise<SignInReading | null> {
   const html = source.body_text_key ? null : source.body_html_key;
   const key = source.body_text_key ?? html;
-  const part = key && (await objectPrefix(bucket, key, html ? HTML_BYTES : TEXT_BYTES));
+  const part =
+    key &&
+    (await objectPrefix(bucket, key, html ? PREVIEW_LIMITS.htmlBytes : PREVIEW_LIMITS.textBytes));
   if (key && !part) return null;
   const start = part ? part.text : "";
   return readSignIn({
@@ -127,7 +130,7 @@ async function build(
       source.raw_key,
       source.manifest_key,
       VERIFICATION_CODE_VERSION,
-      text === null ? null : previewText(text, PREVIEW_CHARACTERS),
+      text === null ? null : previewText(text, PREVIEW_LIMITS.characters),
       code?.value ?? null,
       code?.display ?? null,
       expiresAt,
@@ -182,8 +185,8 @@ async function fillSmsPreviews(db: D1Database, window: ScanWindow, now: number) 
       window.after,
       window.through,
       VERIFICATION_CODE_VERSION,
-      new Date(now - REBUILD_WINDOW_MS).toISOString(),
-      FILL_LIMIT,
+      new Date(now - PREVIEW_LIMITS.rebuildMs).toISOString(),
+      PREVIEW_LIMITS.fill,
     )
     .all<PreviewedSms>();
   if (results.length === 0) return { selected: 0, built: 0 };
@@ -198,7 +201,7 @@ async function fillSmsPreviews(db: D1Database, window: ScanWindow, now: number) 
  * Scheduled fill: rows missing since PREVIEW_FILL_FROM, rows built from another
  * extraction, and rows of the last 7 days built by older patterns; those of SMS too. A full pass
  * (scan-schedule.ts) reads all live mail and SMS; between full passes only sources added since
- * the last clean pass. Newest mail first, at most FILL_LIMIT rows a run.
+ * the last clean pass. Newest mail first, at most PREVIEW_LIMITS.fill rows a run.
  */
 export async function repairMailPreviews(
   env: PreviewEnvironment,
@@ -228,8 +231,8 @@ export async function repairMailPreviews(
         window.through,
         PREVIEW_FILL_FROM,
         VERIFICATION_CODE_VERSION,
-        new Date(now - REBUILD_WINDOW_MS).toISOString(),
-        FILL_LIMIT,
+        new Date(now - PREVIEW_LIMITS.rebuildMs).toISOString(),
+        PREVIEW_LIMITS.fill,
       )
       .all<PreviewSource>()
   ).results;
@@ -248,7 +251,7 @@ export async function repairMailPreviews(
     }
   }
   const sms = await fillSmsPreviews(db, window, now);
-  if (scheduled && Math.max(rows.length, sms.selected) < FILL_LIMIT && deferred === 0)
+  if (scheduled && Math.max(rows.length, sms.selected) < PREVIEW_LIMITS.fill && deferred === 0)
     await closeScan(db, "mail_previews", fingerprint, window, now);
   return { selected: rows.length, built, missing, deferred, sms: sms.built, full: window.full };
 }
