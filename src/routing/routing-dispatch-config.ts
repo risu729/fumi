@@ -107,8 +107,8 @@ const RULE_LABELS_WAIT_MS = 1000;
 async function readLabels(env: DispatchConfigurationSource): Promise<Map<string, string>> {
   try {
     const { results } = await env.MAIL_CATALOG.withSession("first-primary")
-      .prepare(`SELECT rule_id,label FROM routing_rules
-        WHERE rule_set_id=(SELECT max(id) FROM routing_rule_sets) AND label IS NOT NULL`)
+      .prepare(`SELECT rule_id,label FROM routing_rule_versions
+        WHERE last_rule_set_id IS NULL AND label IS NOT NULL`)
       .all<{ rule_id: string; label: string }>();
     return new Map(
       results.flatMap((rule) =>

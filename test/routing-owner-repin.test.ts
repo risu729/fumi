@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
-import { readRuleSet } from "../src/routing/routing-config-store.ts";
+import { readRuleSet, ruleSetStatements } from "../src/routing/routing-config-store.ts";
 import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
@@ -89,8 +89,8 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_versions"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_owner_versions"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
   ]);
 });
@@ -193,17 +193,14 @@ describe("owner manifest re-pin", () => {
                 if (armed) {
                   armed = false;
                   // A settings change that keeps set 4's content, owners included.
-                  await target.batch([
-                    target.prepare(
-                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
-                    ),
-                    target.prepare(
-                      "INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at) SELECT 6,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at FROM routing_rules WHERE rule_set_id=4",
-                    ),
-                    target.prepare(
-                      "INSERT INTO routing_owners(rule_set_id,plugin_id,ref,priority,enabled,manifest_json) SELECT 6,plugin_id,ref,priority,enabled,manifest_json FROM routing_owners WHERE rule_set_id=4",
-                    ),
-                  ]);
+                  const four = (await readRuleSet(target))!;
+                  const six = {
+                    ...four,
+                    id: 6,
+                    createdBy: "synthetic",
+                    operation: "settings",
+                  } as const;
+                  await target.batch(ruleSetStatements(target, six, four));
                 }
                 return inner.batch(statements);
               };
@@ -219,12 +216,12 @@ describe("owner manifest re-pin", () => {
     const set = (await readRuleSet(env.MAIL_CATALOG))!;
     expect(set).toMatchObject({ id: 6, operation: "settings" });
     expect(set.owners.map((entry) => entry.manifestJson)).toEqual([PINNED]);
-    // The failed batch left no child rows of id 5 behind.
-    for (const table of ["routing_rule_sets", "routing_rules", "routing_owners"])
+    // The failed batch left nothing of id 5 behind.
+    for (const table of ["routing_rule_sets", "routing_rule_versions", "routing_owner_versions"])
       expect(
         // oxlint-disable-next-line no-await-in-loop -- Each table is checked independently.
         await env.MAIL_CATALOG.prepare(
-          `SELECT count(*) AS n FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}=5`,
+          `SELECT count(*) AS n FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "first_rule_set_id"}=5`,
         ).first(),
       ).toEqual({ n: 0 });
     // Once dispatch runs set 6, the next pass pins on it.

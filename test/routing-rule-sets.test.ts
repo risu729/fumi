@@ -139,8 +139,8 @@ beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.batch(
     [
-      "routing_rules",
-      "routing_owners",
+      "routing_rule_versions",
+      "routing_owner_versions",
       "routing_rule_sets",
       "routing_policies",
       "routing_dispatch_outbox",
@@ -828,7 +828,7 @@ describe("live rule set change validation", () => {
     // The stored row holds it, and the router built from the stored set reports it.
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT push FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-secret'",
+        "SELECT push FROM routing_rule_versions WHERE last_rule_set_id IS NULL AND rule_id='synthetic-secret'",
       ).first(),
     ).toEqual({ push: 1 });
     const config = await loadDispatchConfiguration(env);
@@ -843,7 +843,7 @@ describe("live rule set change validation", () => {
     // Rules without it keep the hash they had: an unset push is not written as false.
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM routing_rules WHERE rule_set_id=4 AND push IS NOT NULL",
+        "SELECT COUNT(*) AS n FROM routing_rule_versions WHERE last_rule_set_id IS NULL AND push IS NOT NULL",
       ).first(),
     ).toEqual({ n: 1 });
     const { id: _id, push: _push, ...fields } = pushed;
@@ -887,7 +887,7 @@ describe("live rule set change validation", () => {
     });
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT spam FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-secret'",
+        "SELECT spam FROM routing_rule_versions WHERE last_rule_set_id IS NULL AND rule_id='synthetic-secret'",
       ).first(),
     ).toEqual({ spam: 1 });
     const config = await loadDispatchConfiguration(env);
@@ -901,7 +901,7 @@ describe("live rule set change validation", () => {
     // Rules without it keep their hash: an unset flag is stored as NULL.
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM routing_rules WHERE rule_set_id=4 AND spam IS NOT NULL",
+        "SELECT COUNT(*) AS n FROM routing_rule_versions WHERE last_rule_set_id IS NULL AND spam IS NOT NULL",
       ).first(),
     ).toEqual({ n: 1 });
     expect((await listRoutingRules(env)).rule_set.rules[0]).toMatchObject({ spam: null });
@@ -980,7 +980,7 @@ describe("live rule set change validation", () => {
     ).toMatchObject({ code: "rule_unchanged" });
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT rule_id,expires_at FROM routing_rules WHERE rule_set_id=4 AND expires_at IS NOT NULL ORDER BY rule_id",
+        "SELECT rule_id,expires_at FROM routing_rule_versions WHERE last_rule_set_id IS NULL AND expires_at IS NOT NULL ORDER BY rule_id",
       ).all(),
     ).toMatchObject({
       results: [
@@ -1103,7 +1103,7 @@ describe("live rule set change validation", () => {
     await call("propose_routing_rule", { expected_rule_set_id: 3, rule: pushOnly });
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT outcome,push FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-code'",
+        "SELECT outcome,push FROM routing_rule_versions WHERE last_rule_set_id IS NULL AND rule_id='synthetic-code'",
       ).first(),
     ).toEqual({ outcome: null, push: 1 });
     expect((await listRoutingRules(env)).rule_set.rules[0]).toMatchObject({
@@ -1193,7 +1193,7 @@ describe("live rule set change validation", () => {
       expect(await rejected(change)).toMatchObject({ code: "invalid_arguments" });
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare(
-        "UPDATE routing_rules SET outcome='review' WHERE rule_id='synthetic-alpha'",
+        "UPDATE routing_rule_versions SET outcome='review' WHERE rule_id='synthetic-alpha'",
       ),
       // A set is compiled once per isolate; its `created_at` tells another one apart.
       env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET created_at=created_at+1"),

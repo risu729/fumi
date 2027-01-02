@@ -125,8 +125,9 @@ const ACTIVE_SQL = `(SELECT max(id) FROM routing_rule_sets)=?
  * past mail. */
 const ADOPTED_SINCE_SQL = `SELECT MIN(created_at) AS since FROM routing_rule_sets
   WHERE id>COALESCE((SELECT MAX(s.id) FROM routing_rule_sets s WHERE s.enabled=0
-    OR NOT EXISTS(SELECT 1 FROM routing_owners o
-      WHERE o.rule_set_id=s.id AND o.plugin_id=? AND o.enabled=1
+    OR NOT EXISTS(SELECT 1 FROM routing_owner_versions o
+      WHERE o.plugin_id=? AND o.first_rule_set_id<=s.id
+      AND (o.last_rule_set_id IS NULL OR o.last_rule_set_id>=s.id) AND o.enabled=1
       AND json_extract(o.manifest_json,'$.mode')='observer')),0)`;
 
 const adoptedSince = (row: Record<string, unknown> | undefined) =>

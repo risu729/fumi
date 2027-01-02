@@ -155,8 +155,8 @@ interface Gate {
 /** Whether the newest rule set has a rule with `push` (one indexed read). */
 async function rulePushStored(db: D1DatabaseSession): Promise<boolean> {
   const row = await db
-    .prepare(`SELECT 1 FROM routing_rules WHERE push=1
-      AND rule_set_id=(SELECT max(id) FROM routing_rule_sets) LIMIT 1`)
+    .prepare(`SELECT 1 FROM routing_rule_versions
+      WHERE last_rule_set_id IS NULL AND push=1 LIMIT 1`)
     .first();
   return row !== null;
 }

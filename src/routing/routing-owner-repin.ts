@@ -107,7 +107,7 @@ async function writeNext(
   next: StoredRuleSet,
 ): Promise<boolean> {
   try {
-    await db.batch(ruleSetStatements(db, next, config.stored.id));
+    await db.batch(ruleSetStatements(db, next, config.stored));
     return true;
   } catch {
     return false;

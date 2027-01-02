@@ -97,9 +97,7 @@ it("comes less often while no message of a run can be decided", async () => {
 
 it("is tried again when the rules could not be read", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  await env.MAIL_CATALOG.prepare(
-    "UPDATE routing_rules SET match='not CEL (' WHERE rule_set_id=1",
-  ).run();
+  await env.MAIL_CATALOG.prepare("UPDATE routing_rule_versions SET match='not CEL ('").run();
   await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET created_at=created_at+1").run();
   const body = { task: "sweep_messages", until: Date.now() + SWEEP_MS };
   const message = { body, attempts: 1, ack: vi.fn(), retry: vi.fn() };

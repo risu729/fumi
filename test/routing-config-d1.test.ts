@@ -241,7 +241,7 @@ describe("rule sets in D1", () => {
       }).toThrow(TypeError);
     const { stored } = first;
     const next = { ...stored, id: 8, createdAt: stored.createdAt + 1, fallback: "leave" as const };
-    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, 7));
+    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, stored));
     const second = (await loadDispatchConfiguration(env))!;
     expect(second).not.toBe(first);
     expect(second.stored).toMatchObject({ id: 8, fallback: "leave" });
@@ -292,7 +292,7 @@ describe("rule sets in D1", () => {
   it("shows no label that the validator refuses", async () => {
     await activate();
     await env.MAIL_CATALOG.prepare(
-      "UPDATE routing_rules SET label=? WHERE rule_id='synthetic-secret'",
+      "UPDATE routing_rule_versions SET label=? WHERE rule_id='synthetic-secret'",
     )
       .bind("bad\u202elabel")
       .run();

@@ -856,7 +856,7 @@ describe("web mail list", () => {
                 counted((inner as D1Database).withSession(constraint as never));
             if (key === "prepare")
               return (query: string) => {
-                if (query.includes("label FROM routing_rules")) reads += 1;
+                if (query.includes("label FROM routing_rule_versions")) reads += 1;
                 return inner.prepare(query);
               };
             return typeof member === "function" ? member.bind(inner) : member;
@@ -884,7 +884,9 @@ describe("web mail list", () => {
         routing_outcome: { rule: "synthetic-removed", label: null },
       });
       // A label the pattern refuses is not shown; the list still shows.
-      await env.MAIL_CATALOG.prepare("UPDATE routing_rules SET label='bad\u202elabel'").run();
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE routing_rule_versions SET label='bad\u202elabel'",
+      ).run();
       expect(ready(await mail().list(null)).rows.map((row) => row.outcome?.label ?? null)).toEqual([
         null,
         null,
