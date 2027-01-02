@@ -328,6 +328,47 @@ The first real notices:
 - Slack is not confirmed. In the same trial Pateat signed in to a Slack
   workspace at 05:19 UTC, and Slack had mailed no notice five minutes later.
 
+## Slack's sign-in codes
+
+Decision (owner, 2027-01-02 04:45 UTC, on a card): the code that Slack mails
+during a sign-in that the owner's sign-in Worker started is given to that
+Worker, without a notification. Every other Slack code is told as before.
+
+The owner `slack-sign-in` is the Worker `aikagi` of
+[infra](https://github.com/risu729/infra/blob/main/docs/chat-sign-in.md)
+(entrypoint `FumiOffer`, ref `slack-sign-in`), which signs the chat bridges in.
+It is offered mail from Slack whose subject starts as Slack's confirmation-code
+mail does in English or Japanese, with `to`, `signIn` and `authenticatedDomain`.
+It answers `handled` only while one of its sign-ins waits for a code, for the
+address of that sign-in, for a mail received after the sign-in began and with
+Slack's authenticated domain, and `not_applicable` otherwise. It has priority 6,
+the last, so a code that Pateat waits for stays Pateat's.
+
+It uses a code's `display`, such as `ABC-123`. The `value` of that code is `123`,
+because Slack's codes contain letters.
+
+Known limits, told to the owner before the approval:
+
+- A real Slack code that someone else requests for the same address during such
+  a sign-in is taken in its place, and the sign-in fails. Nobody gains a code.
+  The mail stays in the archive.
+- While the Worker does not answer, the push of a Slack code comes up to about a
+  minute late, and the mail goes to the rules as an
+  [owner failure](routing-dispatch.md#owner-failures).
+
+Adopted on 2027-01-02 at 05:11 UTC as rule set 91, a copy of 90 with this owner
+added, written to D1 because the rule tools cannot add an owner. fumi names the
+owner in `FUMI_ROUTING_RPC_OWNERS` since
+[infra#968](https://github.com/risu729/infra/pull/968), deployed at 05:08 UTC.
+The manifest (version 1.0.0) was compared with the deployed Worker's code before
+the adoption, and the first scheduled pass after it (05:16 UTC) read the same
+bytes through the binding (`unchanged`). No real code has been offered yet.
+
+[#814](https://github.com/risu729/fumi/issues/814) drops the token and the
+hashes from the offers. The Worker of the adoption refuses such offers, so
+[infra#967](https://github.com/risu729/infra/pull/967), which takes both forms,
+has to be deployed before #814.
+
 ## Acceptance cases
 
 Requested OTP is handled once; unrelated OTP falls through; expired request is
