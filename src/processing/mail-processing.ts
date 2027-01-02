@@ -321,7 +321,7 @@ export class MailProcessing extends WorkflowEntrypoint<
         redacted("record-mime-failure-v1", params.rawKey, () => failProcessing(session, params)),
       );
       // A failed outcome is notified too (ADR 0007). Routing reads the failed job itself,
-      // so this step only spares the wait for the next scheduled pass. A failed
+      // so this step only spares the wait for the next sweep. A failed
       // re-extraction left the complete extraction in place, and an imported mail is never
       // routed: nothing to notify.
       if (failed && !attempt.keepRouting && !attempt.imported) {

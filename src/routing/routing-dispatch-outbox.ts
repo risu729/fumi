@@ -174,7 +174,7 @@ export async function saveReceipt(
  * may still be sent ends `dead`, with its codes, links and text removed from the frozen
  * payload, and an `uncertain` one loses them too while its receipt is still looked up by
  * its operation ID. A row being sent is left to its attempt, which scrubs it with the
- * receipt. Only `operationId`'s row when given. These are the statements; the caller
+ * receipt, until its lease has expired. Only `operationId`'s row when given. These are the statements; the caller
  * runs them, alone or in a larger batch.
  */
 export function signInExpiry(db: D1DatabaseSession, now: number, operationId?: string) {
@@ -189,10 +189,10 @@ export function signInExpiry(db: D1DatabaseSession, now: number, operationId?: s
       .bind(now, now, now - SIGN_IN_KEEP_MS, one, one),
     db
       .prepare(`UPDATE routing_dispatch_outbox SET payload_json=${SCRUBBED_PAYLOAD_SQL},updated_at=?
-      WHERE state='uncertain' AND created_at<=? AND ${SIGN_IN_ROW_SQL}
+      WHERE (state='uncertain' OR (state='sending' AND lease_until<=?)) AND created_at<=? AND ${SIGN_IN_ROW_SQL}
       AND (json_type(payload_json,'$.input.signIn') IS NOT NULL OR json_type(payload_json,'$.input.text') IS NOT NULL)
       AND (? IS NULL OR operation_id=?)`)
-      .bind(now, now - SIGN_IN_KEEP_MS, one, one),
+      .bind(now, now, now - SIGN_IN_KEEP_MS, one, one),
   ];
 }
 

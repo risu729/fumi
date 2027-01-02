@@ -326,7 +326,7 @@ async function dispatchJob(
   rawKey: string,
   now: number,
   pipelineVersion: PipelineVersion,
-): Promise<"terminal" | "deferred" | "checked"> {
+): Promise<"terminal" | "failed" | "deferred" | "checked"> {
   const job = await readProcessingJob(db, rawKey, pipelineVersion);
   if (!job) throw new Error("Processing job is missing");
   if (job.state === "complete" || job.state === "failed") return "terminal";
@@ -349,7 +349,7 @@ async function dispatchJob(
           AND state IN ('pending', 'running') AND dispatched_at IS NULL`)
         .bind(now, rawKey, pipelineVersion, job.instance_id)
         .run();
-      return expired.meta.changes ? "terminal" : "deferred";
+      return expired.meta.changes ? "failed" : "deferred";
     }
     try {
       const batch = await createInstances(workflow, [
@@ -379,11 +379,11 @@ async function dispatchJob(
     const instance = await workflow.get(job.instance_id);
     const status = await instance.status();
     if (status.status === "errored" || status.status === "terminated") {
-      await recordProblem(db, job, "workflow_failed", true, now);
+      if (await recordProblem(db, job, "workflow_failed", true, now)) return "failed";
     } else if (status.status === "complete") {
       // The Workflow must commit its own completion; platform status is not proof
       // of a successful catalog write, especially after a code/version mismatch.
-      await recordProblem(db, job, "incomplete_result", true, now);
+      if (await recordProblem(db, job, "incomplete_result", true, now)) return "failed";
     } else if (status.status === "unknown") {
       await recordProblem(db, job, "status_unavailable", false, now);
     } else {
@@ -425,6 +425,8 @@ export async function repairProcessing(
   workflow: WorkflowBinding,
   now = Date.now(),
   scheduled = false,
+  /** Told of each mail whose processing this pass gave up: its own Workflow does not route it. */
+  onFailed: (rawKey: string) => Promise<unknown> = async () => undefined,
 ) {
   const session = db.withSession("first-primary");
   const window = scheduled
@@ -456,6 +458,8 @@ export async function repairProcessing(
     const outcome = await dispatchJob(session, workflow, job.raw_key, now, job.pipeline_version);
     if (outcome === "deferred") deferred++;
     else checked++;
+    // oxlint-disable-next-line no-await-in-loop -- As above.
+    if (outcome === "failed") await onFailed(job.raw_key);
   }
   return { discovered: missing.results.length, checked, deferred };
 }

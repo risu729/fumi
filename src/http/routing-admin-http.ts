@@ -24,6 +24,7 @@ import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import { readRoutingOwnerManifest } from "../routing/routing-owner-manifest.ts";
 import { routingRpcOwnerBindings } from "../routing/routing-rpc-owners.ts";
 import { repinOwnerManifests } from "../routing/routing-owner-repin.ts";
+import { queueMessageSweep } from "../shared/mail-tasks.ts";
 
 const receiptSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -74,6 +75,7 @@ routingAdminRoutes.all("/receipt", allowMethods("POST"), async (c) => {
   } catch {
     throw new HttpError(409, "receipt_conflict");
   }
+  await queueMessageSweep(c.env);
   return Response.json({ recorded: true });
 });
 routingAdminRoutes.all("/drain", allowMethods("POST"), emptyBody, async (c) => {
@@ -82,6 +84,7 @@ routingAdminRoutes.all("/drain", allowMethods("POST"), emptyBody, async (c) => {
 });
 routingAdminRoutes.all("/activate", allowMethods("POST"), emptyBody, async (c) => {
   const status = await activateRoutingDispatch(c.env);
+  if (status === "active") await queueMessageSweep(c.env);
   const { mode } = await routingDispatchStatus(c.env.MAIL_CATALOG);
   return Response.json({ status, mode });
 });
@@ -89,9 +92,11 @@ routingAdminRoutes.all("/activate", allowMethods("POST"), emptyBody, async (c) =
 routingAdminRoutes.all("/repin", allowMethods("POST"), emptyBody, async (c) =>
   Response.json(await repinOwnerManifests(c.env)),
 );
-routingAdminRoutes.all("/reconcile", allowMethods("POST"), emptyBody, async (c) =>
-  Response.json(await reconcileRoutingDispatch(c.env, routingRuntime(c.env))),
-);
+routingAdminRoutes.all("/reconcile", allowMethods("POST"), emptyBody, async (c) => {
+  const reconciled = await reconcileRoutingDispatch(c.env, routingRuntime(c.env));
+  await queueMessageSweep(c.env);
+  return Response.json(reconciled);
+});
 routingAdminRoutes.all(
   "/retry/:mail{mail_[a-zA-Z0-9-]{1,128}}",
   allowMethods("POST"),

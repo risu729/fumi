@@ -7,8 +7,8 @@
  * routing and the mail state never read, so no answer changes either.
  *
  * Runs as a Workflow step beside routing. A mail an exclusive owner may still take is
- * asked about again later, and one an owner handled is never given. The scheduled pass
- * retries what is due and looks once an hour for mail the step left. Only fixed states,
+ * asked about again later, and one an owner handled is never given. The sweep of
+ * messages retries what is due and looks once an hour for mail the step left. Only fixed states,
  * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
 import { BUILTIN_PLUGIN_IDS, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
@@ -51,9 +51,9 @@ import { observerPayload, type RpcObserver } from "./rpc-observer.ts";
 import { retryNotifications } from "./tayori-webhook.ts";
 
 export const POST_ROUTING = {
-  /** Deliveries one scheduled pass retries, and mails it gives for the first time. */
+  /** Deliveries one sweep retries, and mails it gives for the first time. */
   batch: 5,
-  /** Mails one scheduled pass looks at in full, each some ten D1 queries. */
+  /** Mails one sweep looks at in full, each some ten D1 queries. */
   lookLimit: 20,
   /** Live mails the hourly look reads, newest first. */
   scanRows: 1000,
@@ -237,7 +237,7 @@ async function send(
 }
 
 /**
- * The scheduled pass: retries the notifications that are due, ends deliveries that are too
+ * Part of the sweep of messages: retries the notifications that are due, ends deliveries that are too
  * old, whose plugin is no longer adopted or whose mail an exclusive owner took, retries the
  * other due ones, and once an hour (or at once after a new rule set, a pause or an unsettled
  * owner) looks for mail of the last day that a plugin wants and has not got.

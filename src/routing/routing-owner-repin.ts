@@ -6,21 +6,22 @@ import {
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
 import { ruleSetStatements, type StoredRuleSet } from "./routing-config-store.ts";
 import { type RoutingAdoption, validateRoutingManifest } from "./routing.ts";
+import { type MailTaskEnvironment, queueMessageSweep } from "../shared/mail-tasks.ts";
 
 /**
  * fumi applies an owner's manifest update by itself (ADR 0015, amendment 2027-01-02).
  *
- * Each scheduled pass reads every enabled owner's `manifest()` through the binding its
+ * The five-minute cron reads every enabled owner's `manifest()` through the binding its
  * adoption names, and pins bytes that differ from the pinned copy the first time it reads
  * them: never with another `pluginId` or another mode than the pinned one, never when the
  * loader would refuse them, and only while dispatch is active on the stored revision and not
  * paused. The next rule set is the newest with only these manifests replaced, passes the
  * loader's full check before it is written, and is stored behind the newest-id fence
  * (ADR 0020).
- * It is never activated here: the next repair moves to it as for any revision. An unreadable
- * owner keeps its pinned copy.
+ * It is never activated here: the sweep that is queued moves to it as for any revision. An
+ * unreadable owner keeps its pinned copy.
  */
-export interface OwnerRepinEnvironment {
+export interface OwnerRepinEnvironment extends MailTaskEnvironment {
   MAIL_CATALOG: D1Database;
 }
 
@@ -95,6 +96,7 @@ export async function repinOwnerManifests(
   }
   if (!(await writeNext(db, config, next))) return { status: "held", hold: "conflict", owners };
   for (const owner of owners) if (updates.has(owner.pluginId)) owner.outcome = "pinned";
+  await queueMessageSweep(env);
   return { status: "pinned", owners };
 }
 

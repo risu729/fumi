@@ -25,7 +25,7 @@ export const MESSAGE_LOOK = {
    * change of the rules, is seldom back at once. It does not grow, because the classifier's
    * tries, 15 minutes apart, and the notification after the last one wait for a look. */
   heldGapMs: 5 * MINUTE,
-  /** Routing is left to the scheduled pass this long after the first look. */
+  /** Routing is left to the hourly sweep this long after the first look. */
   routingMs: 60 * MINUTE,
   /** So is everything else: a delivery is given up after a day (`DELIVERIES.keepMs`). */
   endMs: 24 * 60 * MINUTE,
@@ -57,7 +57,7 @@ type Due = Record<"asked" | "offer" | "delivery" | "waiting" | "held", number | 
 type RoutingStatus = Awaited<ReturnType<typeof dispatchRoutingSource>>["status"];
 
 /** Milliseconds until something of the message is due; null when nothing is, or when it is left
- * to the scheduled pass. */
+ * to the hourly sweep. */
 export async function nextLook(
   db: D1Database,
   rawKey: string,
@@ -131,7 +131,7 @@ export async function lookAtMessage(
 }
 
 /** The last step of a new message: queues its first look when something of it is due later, or
- * when a step failed. Never fails the Workflow: the scheduled pass finds the message. */
+ * when a step failed. Never fails the Workflow: the hourly sweep finds the message. */
 export async function lookStep(
   env: Pick<Env, "MAIL_CATALOG"> & MailTaskEnvironment,
   step: WorkflowStep,

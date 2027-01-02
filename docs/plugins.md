@@ -41,13 +41,14 @@ Every observer, built in or external, has one row per message in D1
 `plugin_deliveries` (migration 0085): `pending`, then `handled`,
 `not_applicable`, `rejected` or `dead` with a `failure_code`.
 
-- **Retries.** `none`: the insert is the claim of the only try, and the
-  scheduled pass records one that has not ended after 5 minutes as `dead`
+- **Retries.** `none`: the insert is the claim of the only try, and the next
+  sweep or look records one that has not ended after 5 minutes as `dead`
   (`outcome_uncertain`). `short`: after 1, 4, 16 and 60 minutes, then
-  `retry_exhausted`. `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour
-  and then every 3 hours, for 24 hours (`retry_expired`).
+  `retry_exhausted`. `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour and
+  then every 3 hours, for 24 hours (`retry_expired`).
   [A look at the message](mail-tasks.md#a-look-at-one-message) makes each retry
-  when it is due; the scheduled pass makes those that no look was queued for.
+  when it is due; the [sweep of messages](mail-tasks.md#the-sweep-of-messages)
+  makes those that no look was queued for.
 - **Body.** `payload_json` is there only while the same body may be sent again.
   A plugin that is never retried stores none.
 - **Facts.** `result_json`: what a push reached, or why a notification was sent
@@ -73,9 +74,9 @@ the reference of its deploy-time Service Binding, priority and enabled state.
 The binding authenticates the owner, and the pinned manifest is trusted for
 everything else: its version, input fields and the fields it is offered.
 Credentials and private configuration are not part of the public repository. A
-new manifest is pinned by fumi's scheduled pass, never fetched per message: the
-first read of other bytes with the same `pluginId` and the same `mode` becomes a
-new rule set, once the loader accepts it
+new manifest is pinned by fumi's five-minute cron, never fetched per message:
+the first read of other bytes with the same `pluginId` and the same `mode`
+becomes a new rule set, once the loader accepts it
 ([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
 The manifest can contain declarative CEL expressions for cheap static matching,
@@ -237,7 +238,7 @@ changed at 21:41 to 21:42 UTC (rule sets 58 to 62):
 SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is
 offered only to owners whose manifest reads `channel`, from the ingest request
 itself right after fumi stores it, so a mail backlog does not delay it. Its
-[Workflow](processing-workflows.md#sms) and the five-minute scheduled pass offer
+[Workflow](processing-workflows.md#sms) and the looks and sweeps after it offer
 it again only when that request did not finish. Its receive-to-answer time is
 logged as `sms_owner`. Measured in production from that log for the 12 SMS
 offered to `pateat` between 2026-12-15 09:26 and 12-17 15:19 UTC (Pateat had no

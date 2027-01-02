@@ -98,7 +98,7 @@ const namedSms = async (db: D1DatabaseSession, again: string, binds: unknown[]) 
   ).results;
 
 /** The one source that a hook names, when it may be routed again. With `undecided`, as for a
- * scheduled pass, a decided source keeps its outcome and a held one waits until it is due. */
+ * sweep, a decided source keeps its outcome and a held one waits until it is due. */
 export async function namedSource(
   { db, revision, now }: Selection,
   rawKey: string,
