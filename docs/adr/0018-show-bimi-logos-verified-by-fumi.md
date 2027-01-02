@@ -220,7 +220,7 @@ it, and the logo route reads it there, with the same checks and headers. D1 had
 They are content-addressed and never change, so there is no reading from both
 places. The stored ones are copied before the version that reads R2 goes live,
 and once more after it for those drawn in between. Migration
-`0088_drop_bimi_logos.sql` then drops `bimi_logos`. A logo that is missing in
+`0089_drop_bimi_logos.sql` then drops `bimi_logos`. A logo that is missing in
 between shows as no picture, and nothing else depends on it. A version from
 before this needs that table. After going back to one, no logo shows, and a
 check that has to draw a logo ends as `check_failed`. Making the table again
