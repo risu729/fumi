@@ -8,7 +8,8 @@ import type {
   RoutingDispatchRuntime,
 } from "../src/routing/routing-dispatch-transport.ts";
 import { dispatchRoutingSource, repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
-import { gateRoutingNotification } from "../src/routing/routing-policy.ts";
+import { repairPluginDeliveries } from "../src/plugins/post-routing.ts";
+import { tayoriNotifications } from "../src/plugins/tayori-webhook.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 /**
@@ -28,6 +29,7 @@ const CRON_MS = 5 * 60_000;
 const SHA = "a".repeat(64);
 const SECRET = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
 const TABLES = [
+  "plugin_deliveries",
   "routing_dispatch_outbox",
   "routing_dispatch_jobs",
   "routing_dispatch_control",
@@ -144,7 +146,6 @@ const silentOwner = (steps: Steps): RoutingOfferService => ({
   receipt: () => steps.take("owner receipt", () => Promise.reject(new Error("No answer"))),
 });
 function runtime(steps: Steps, reply: Reply): RoutingDispatchRuntime {
-  const gated = { ...env, ...environment(steps) };
   return {
     now: () => clock,
     sleep: async (ms) => {
@@ -157,7 +158,7 @@ function runtime(steps: Steps, reply: Reply): RoutingDispatchRuntime {
         urgent: false,
         evidenceCode: "model_action_required",
       })),
-    gateNotification: (source) => gateRoutingNotification(gated, source),
+    notification: tayoriNotifications,
     transport: {
       auth: { synthetic: SECRET },
       rpcServices: { silent: silentOwner(steps) },
@@ -178,6 +179,12 @@ function runtime(steps: Steps, reply: Reply): RoutingDispatchRuntime {
   };
 }
 
+/** Routing and then the retries, each in its own right as the scheduled pass runs them. */
+async function scheduled(...[target, run]: Parameters<typeof repairPluginDeliveries>) {
+  await repairRoutingDispatch(target, run, undefined, true).catch(() => "failed");
+  await repairPluginDeliveries(target, run);
+}
+
 /** One Worker invocation: the Workflow hook of one mail, or a scheduled pass. */
 async function invoke(
   kind: "hook" | "scheduled",
@@ -188,9 +195,7 @@ async function invoke(
   const steps = new Steps(fault);
   const [target, run] = [environment(steps), runtime(steps, reply)];
   const pass =
-    kind === "hook"
-      ? dispatchRoutingSource(target, rawKey(index), run)
-      : repairRoutingDispatch(target, run, undefined, true);
+    kind === "hook" ? dispatchRoutingSource(target, rawKey(index), run) : scheduled(target, run);
   // A pass may throw, as when D1 fails outside a source: the next one goes on.
   await Promise.race([pass.catch(() => "failed"), steps.stopped]);
   return steps.labels;
@@ -312,29 +317,29 @@ async function reset(rule: Rule, basis: Basis) {
 
 interface Settled {
   job: string | undefined;
-  lane: string | undefined;
+  delivery: string | undefined;
   attempts: number;
-  code: string | null | undefined;
 }
 async function state(index = 1): Promise<Settled> {
-  const row = await env.MAIL_CATALOG.prepare(`SELECT j.state AS job,o.state AS lane,o.attempts,
-    o.failure_code AS code FROM routing_dispatch_jobs j LEFT JOIN routing_dispatch_outbox o
-    ON o.raw_key=j.raw_key AND o.lane='action' WHERE j.raw_key=?`)
+  const row = await env.MAIL_CATALOG.prepare(`SELECT j.state AS job,d.state AS delivery,d.attempts
+    FROM routing_dispatch_jobs j LEFT JOIN plugin_deliveries d
+    ON d.raw_key=j.raw_key AND d.plugin_id='tayori-webhook' WHERE j.raw_key=?`)
     .bind(rawKey(index))
-    .first<{ job: string; lane: string | null; attempts: number | null; code: string | null }>();
+    .first<{ job: string; delivery: string | null; attempts: number | null }>();
   return {
     job: row?.job,
-    lane: row?.lane ?? undefined,
+    delivery: row?.delivery ?? undefined,
     attempts: row?.attempts ?? 0,
-    code: row?.code,
   };
 }
-/** Undisturbed scheduled passes until the mail's job is decided, at most `limit`. */
+/** Undisturbed scheduled passes until the mail is decided and its notification ended, at
+ * most `limit`. */
 async function settle(index = 1, limit = 8) {
   let now = await state(index);
   for (
     let pass = 0;
-    pass < limit && !["complete", "ignored", "dead"].includes(now.job ?? "");
+    pass < limit &&
+    (now.delivery === "pending" || !["complete", "ignored"].includes(now.job ?? ""));
     pass++
   ) {
     clock += CRON_MS;
@@ -346,22 +351,20 @@ async function settle(index = 1, limit = 8) {
   return now;
 }
 
-/** What is wrong with a settled mail, or null. `mayIgnore`: the rules changed to ones that
- * do not notify it. */
-function problem(settled: Settled, mayIgnore = false): string | null {
+/** What is wrong with a mail that settled after `event`, or null. */
+function problem(settled: Settled, event = ""): string | null {
   const distinct = (field: "id" | "body" | "url") =>
     new Set(deliveries.map((delivery) => delivery[field])).size;
   // The receiver deduplicates by `webhook-id`, so a resend is no second notification as
-  // long as it repeats the same ID and body, to the same receiver.
+  // long as it repeats the same ID and body, to the same receiver. A retry goes to the
+  // destination that is configured by then, which has its own view of what is a repeat.
   if (distinct("id") > 1 || distinct("body") > 1) return "sent as two notifications";
-  if (distinct("url") > 1) return "sent to two receivers";
+  if (distinct("url") > 1 && event !== "a new destination") return "sent to two receivers";
   const accepted = deliveries.findIndex((delivery) => delivery.accepted);
-  if (settled.job === "complete" && settled.lane === "accepted" && accepted !== -1) return null;
+  if (settled.job === "complete" && settled.delivery === "handled" && accepted !== -1) return null;
   // Never attempted, so the rules in force by then decide.
-  if (mayIgnore && settled.job === "ignored" && !settled.attempts && !deliveries.length)
+  if (MAY_IGNORE.has(event) && settled.job === "ignored" && !settled.attempts && !deliveries.length)
     return null;
-  // Attempted, then the owner moved notifications to another receiver (ADR 0003).
-  if (settled.job === "dead" && settled.code === "destination_changed") return null;
   return `not settled: ${JSON.stringify(settled)}, ${deliveries.length} sent`;
 }
 
@@ -456,7 +459,7 @@ describe("a disturbance at every step of a dispatch pass", () => {
             // oxlint-disable-next-line no-await-in-loop -- As above.
             await invoke(kind, reply, fault);
             // oxlint-disable-next-line no-await-in-loop -- As above.
-            const wrong = problem(await settle(), MAY_IGNORE.has(name));
+            const wrong = problem(await settle(), name);
             if (wrong) found.push(`${name} at step ${at} (${step}): ${wrong}`);
           }
         }

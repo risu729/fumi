@@ -291,7 +291,7 @@ async function holdReason(db: D1DatabaseSession, config: DispatchConfiguration):
     return "not_active";
   const busy = await db
     .prepare(
-      "SELECT 1 AS busy FROM routing_dispatch_outbox WHERE state IN ('sending','uncertain') LIMIT 1",
+      "SELECT 1 AS busy FROM routing_dispatch_outbox WHERE lane!='action' AND state IN ('sending','uncertain') LIMIT 1",
     )
     .first<{ busy: number }>();
   return busy ? "in_flight" : null;

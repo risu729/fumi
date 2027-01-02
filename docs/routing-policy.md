@@ -454,7 +454,7 @@ scopes as the rule tools (no new gate, per
 - Each write logs `event: "routing_policy_change"` with the operation, principal
   and the two policy ids; the instructions are never logged.
 
-## Operator status and the notification gate
+## Operator status
 
 Only an authenticated `mail:routing` operator can read classification status.
 The parent HTTP handler enforces origin and JWT authentication before this
@@ -463,9 +463,6 @@ route:
 | Method | Path | Behavior |
 | --- | --- | --- |
 | GET | `/api/admin/routing/policy/status` | Counts by classification state/error and today's reserved model calls |
-
-The notification gate holds a notification whose mail original changed after it
-was resolved (`source_changed`) and otherwise allows it (`current_source`).
 
 Case and acknowledgement context was removed on 2026-12-12 at 02:33 UTC (risu's
 decision). Migration 0012 had added a `routing_context` table, written through

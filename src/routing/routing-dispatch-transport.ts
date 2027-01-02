@@ -7,6 +7,7 @@ import { validSigningSecret } from "./webhook-signature.ts";
 import type { OfferAdapter, OfferTransport, RoutingOfferService } from "./plugin-offer.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
+import type { NotificationSink } from "./routing-notification.ts";
 import type { RoutingOutcome } from "./routing-outcome.ts";
 import type { ShadowDecision } from "./routing.ts";
 
@@ -26,11 +27,8 @@ export interface RoutingDispatchRuntime {
     source: RoutingDispatchSource,
     decision: ShadowDecision,
   ): Promise<RoutingFallback>;
-  gateNotification?(
-    source: RoutingDispatchSource,
-    resolution: RoutingFallback,
-    operationId: string,
-  ): Promise<{ outcome: "allow" | "ignore" | "hold"; evidenceCode: string }>;
+  /** What carries notifications. Without it, as with no destination, none is made. */
+  notification?: NotificationSink;
   transport?: OfferTransport;
   now?: () => number;
   /** Waits before an owner retry; tests advance their clock instead. */

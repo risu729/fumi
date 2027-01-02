@@ -15,10 +15,7 @@ Whatever acts on a message is a plugin
 | Role | May end routing | Called by | Today |
 | --- | --- | --- | --- |
 | `exclusive` | Yes, with `handled` | routing, before the rules and the classifier | external owners |
-| `observer` | No: its failure changes neither the outcome nor the mail's state | `src/plugins/` | `web-push`, external observers |
-
-The notification webhook
-([routing dispatch](routing-dispatch.md#runtime-and-ownership)) is not one yet.
+| `observer` | No: its failure changes neither the outcome nor the mail's state | `src/plugins/` | `tayori-webhook`, `web-push`, external observers |
 
 ## Built-in plugins
 
@@ -29,10 +26,14 @@ its `retry`; `wants`, the trigger; and `deliver`, one try.
 
 - `web-push` (`fast`, `retry: "none"`): pushes a mail that a rule with `push`
   asks for ([push](verification-codes.md#push)).
+- `tayori-webhook` (`post-routing`, `retry: "short"`): notifies a mail or an SMS
+  that routing decided `notify`
+  ([notifications](routing-dispatch.md#notifications)).
 
 A `fast` plugin may act before the classifier has answered; a `post-routing` one
 only once no exclusive owner can take the message. Both learn that from
-`src/routing/owner-standing.ts`.
+`src/routing/owner-standing.ts`, except `tayori-webhook`, which routing calls
+after its owners.
 
 ## Deliveries
 
@@ -42,10 +43,13 @@ Every observer, built in or external, has one row per message in D1
 
 - **Retries.** `none`: the insert is the claim of the only try, and the
   scheduled pass records one that has not ended after 5 minutes as `dead`
-  (`outcome_uncertain`). `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour
+  (`outcome_uncertain`). `short`: after 1, 4, 16 and 60 minutes, then
+  `retry_exhausted`. `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour
   and then every 3 hours, for 24 hours (`retry_expired`).
 - **Body.** `payload_json` is there only while the same body may be sent again.
   A plugin that is never retried stores none.
+- **Facts.** `result_json`: what a push reached, or why a notification was sent
+  (category, urgency, evidence code and rule).
 - **Once for several messages.** `dedupe_key`, a hash, is unique for each
   plugin.
 - **Logs.** One `plugin_delivery` line for each try, with the plugin's ID. Any

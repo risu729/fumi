@@ -22,7 +22,7 @@ import { repairAttachmentConversions } from "./extraction/attachment-conversion.
 import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
 import { repairRoutingDispatch } from "./routing/routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing/routing-owner-repin.ts";
-import { routingRuntime } from "./routing/routing-runtime.ts";
+import { routingRuntime } from "./plugins/routing-runtime.ts";
 import { resumeImports } from "./importers/imports.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";

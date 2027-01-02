@@ -1,7 +1,8 @@
 /** The one table of what plugins are given, `plugin_deliveries` (migration 0085), and the
  * log line of each try. */
 import type { SafeErrorSummary } from "../shared/error-summary.ts";
-import { PLUGIN_RETRIES, type PluginAnswer, type RoutingPlugin } from "./plugin.ts";
+import type { SqlCondition } from "../routing/routing-notification.ts";
+import { PLUGIN_RETRIES, PLUGIN_TRIES, type PluginAnswer, type RoutingPlugin } from "./plugin.ts";
 
 export const DELIVERIES = {
   /** A delivery is given up this long after it was made, and its body is dropped. */
@@ -39,6 +40,8 @@ interface NewDelivery {
   /** Why there is nothing to deliver; the row then only records that. */
   deadCode?: string | undefined;
   now: number;
+  /** Inserts only while this holds too. */
+  condition?: SqlCondition;
 }
 
 /**
@@ -52,7 +55,8 @@ export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDeliver
   return db
     .prepare(`INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,
       grant_fields_json,payload_json,request_sha256,dedupe_key,state,failure_code,attempts,
-      next_attempt_at,result_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      next_attempt_at,result_json,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+      WHERE ${delivery.condition?.sql ?? "TRUE"}
       ON CONFLICT DO NOTHING`)
     .bind(
       delivery.operationId,
@@ -71,26 +75,29 @@ export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDeliver
       delivery.facts ? JSON.stringify(delivery.facts) : null,
       now,
       now,
+      ...(delivery.condition?.binds ?? []),
     );
 }
 
 /** Takes the next try of a delivery that is due, when `guard` holds too; it may name the
- * row as `plugin_deliveries`. The claim makes this try the only one until the next is due. */
+ * row as `plugin_deliveries`. The claim makes this try the only one until the next is due.
+ * `failure_code` is NULL while a try is under way. */
 export async function claimDelivery(
   db: Session,
   plugin: Plugin,
   delivery: PluginDelivery,
   now: number,
-  guard: { sql: string; values: unknown[] },
+  guard: SqlCondition,
 ): Promise<boolean> {
   const delays = PLUGIN_RETRIES[plugin.retry];
   const attempts = delivery.attempts + 1;
   const delay = delays[Math.min(attempts, delays.length) - 1] ?? DELIVERIES.lostMs;
   const due = "operation_id=? AND state='pending' AND attempts=? AND next_attempt_at<=?";
   const claimed = await db
-    .prepare(`UPDATE plugin_deliveries SET attempts=attempts+1,next_attempt_at=?,updated_at=?
+    .prepare(`UPDATE plugin_deliveries SET attempts=attempts+1,failure_code=NULL,
+      next_attempt_at=?,updated_at=?
       WHERE ${due} AND ${guard.sql}`)
-    .bind(now + delay, now, delivery.operation_id, delivery.attempts, now, ...guard.values)
+    .bind(now + delay, now, delivery.operation_id, delivery.attempts, now, ...guard.binds)
     .run();
   if (claimed.meta.changes > 0) return true;
   // Behind the other due deliveries, unless another Worker has made this try.
@@ -117,14 +124,14 @@ export const endDelivery = (
     .run();
 
 /** Records the answer to a claimed try: a final one ends the delivery, and another leaves it
- * to its next try, if the plugin has one. */
+ * to its next try, if the plugin has one. `attempts` are the tries made before this one. */
 export async function recordAnswer(
   db: Session,
   plugin: Plugin,
-  delivery: Pick<PluginDelivery, "operation_id">,
+  delivery: Pick<PluginDelivery, "operation_id" | "attempts">,
   { result, facts }: PluginAnswer,
   now: number,
-): Promise<"ended" | "retry"> {
+): Promise<"ended" | "exhausted" | "retry"> {
   if (result === "handled" || result === "not_applicable" || result === "rejected") {
     await endDelivery(db, delivery, result, null, now, facts);
     return "ended";
@@ -134,6 +141,10 @@ export async function recordAnswer(
     await endDelivery(db, delivery, "dead", failureCode, now, facts);
     return "ended";
   }
+  if (delivery.attempts + 1 >= PLUGIN_TRIES[plugin.retry]) {
+    await endDelivery(db, delivery, "dead", "retry_exhausted", now, facts);
+    return "exhausted";
+  }
   await db
     .prepare("UPDATE plugin_deliveries SET failure_code=? WHERE operation_id=? AND state='pending'")
     .bind(failureCode, delivery.operation_id)
@@ -141,34 +152,41 @@ export async function recordAnswer(
   return "retry";
 }
 
-/** Ends what is too old, and what a Worker that stopped left of a try that is never
- * repeated. Mail text leaves D1 after a day even while the configuration cannot be read. */
+/** Ends what is too old, and what a Worker that stopped left of a last try. Mail text leaves D1
+ * after a day even while the configuration cannot be read. */
 export async function expireDeliveries(
   db: Session,
-  onceOnly: readonly string[],
+  builtin: readonly Plugin[],
   now: number,
 ): Promise<number> {
+  const ids = (retry: Plugin["retry"]) =>
+    JSON.stringify(builtin.filter((plugin) => plugin.retry === retry).map(({ id }) => id));
   const end = (failureCode: string, condition: string, ...values: unknown[]) =>
     db
       .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code=?,payload_json=NULL,
         updated_at=? WHERE state='pending' AND ${condition} RETURNING raw_key,plugin_id,attempts`)
       .bind(failureCode, now, ...values);
-  const [lost, expired] = await db.batch<
+  const listed = "plugin_id IN (SELECT value FROM json_each(?))";
+  const [lost, exhausted, expired] = await db.batch<
     Pick<PluginDelivery, "raw_key" | "plugin_id" | "attempts">
   >([
+    end("outcome_uncertain", `next_attempt_at<=? AND ${listed}`, now, ids("none")),
     end(
-      "outcome_uncertain",
-      "next_attempt_at<=? AND plugin_id IN (SELECT value FROM json_each(?))",
+      "retry_exhausted",
+      `next_attempt_at<=? AND attempts>=? AND ${listed}`,
       now,
-      JSON.stringify(onceOnly),
+      PLUGIN_TRIES.short,
+      ids("short"),
     ),
-    end("retry_expired", "created_at<=?", now - DELIVERIES.keepMs),
+    end("retry_expired", `created_at<=? AND NOT ${listed}`, now - DELIVERIES.keepMs, ids("short")),
   ]);
   for (const row of lost!.results)
     logDelivery(row.raw_key, row.plugin_id, "uncertain", row.attempts);
+  for (const row of exhausted!.results)
+    logDelivery(row.raw_key, row.plugin_id, "retry_exhausted", row.attempts);
   for (const row of expired!.results)
     logDelivery(row.raw_key, row.plugin_id, "retry_expired", row.attempts);
-  return lost!.results.length + expired!.results.length;
+  return lost!.results.length + exhausted!.results.length + expired!.results.length;
 }
 
 /** One line for each answer. The key's third part is the ingest ID, not mail content. */

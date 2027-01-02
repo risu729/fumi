@@ -11,7 +11,7 @@ import {
 import { catalogued, indexArchiveSourceAgain } from "../catalog/reconcile.ts";
 import { extractArchiveMail } from "../extraction/mime-extraction.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
-import { routingRuntime } from "../routing/routing-runtime.ts";
+import { routingRuntime } from "../plugins/routing-runtime.ts";
 import { indexContentSearchSource } from "../search/content-search.ts";
 import { convertMailAttachments } from "../extraction/attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "../extraction/attachment-passwords.ts";

@@ -773,13 +773,3 @@ export async function resolveRoutingPolicy(
     ? CLASSIFICATION_FAILED
     : resolution;
 }
-
-/**
- * Holds a notification whose original changed after it was resolved. Case and
- * acknowledgement context was removed: no system ever wrote it (2026-12-12).
- */
-export async function gateRoutingNotification(env: PolicyEnvironment, source: PolicySource) {
-  if (!(await currentSource(env, source)))
-    return { outcome: "hold" as const, evidenceCode: "source_changed" };
-  return { outcome: "allow" as const, evidenceCode: "current_source" };
-}

@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 import { routingAdminRoutes } from "../src/http/routing-admin-http.ts";
 import { handleHttp } from "../src/http/http.ts";
-import { routingRuntime } from "../src/routing/routing-runtime.ts";
+import { routingRuntime } from "../src/plugins/routing-runtime.ts";
 import { mounted } from "./mounted-routes.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
@@ -211,13 +211,6 @@ describe("authenticated routing controls", () => {
       outcome: "unknown",
       evidenceCode: "policy_not_configured",
     });
-    expect(
-      await runtime.gateNotification!(
-        source,
-        { outcome: "notify", category: null, urgent: false, evidenceCode: "synthetic" },
-        "operation",
-      ),
-    ).toEqual({ outcome: "hold", evidenceCode: "source_changed" });
   });
   it("exposes explicit owner-only mode in activation and status without a placeholder receiver", async () => {
     await storeRuleSet({

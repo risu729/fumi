@@ -1,5 +1,6 @@
-// The rows of `routing_dispatch_outbox`, one per source and lane (`action` or
-// `owner:<pluginId>`): their receipts, retries and ends.
+// The rows of `routing_dispatch_outbox`, one per source and owner (`owner:<pluginId>`): their
+// receipts, retries and ends. The rows of the lane `action`, the notification's until
+// migration 0086, are only read by what runs beside the Worker of before.
 import { dispatchDigest } from "./plugin-offer.ts";
 import { INGRESS_MANIFEST } from "./routing-dispatch-source.ts";
 import type { OfferReceipt } from "./plugin-offer.ts";
@@ -27,7 +28,6 @@ export interface Outbox {
     | "retry"
     | "uncertain"
     | "handled"
-    | "accepted"
     | "not_applicable"
     | "rejected"
     | "revoked"
@@ -98,11 +98,6 @@ export function grantsSignIn(row: Pick<Outbox, "grant_fields_json">) {
 
 export const MAX_ATTEMPTS = 5;
 
-/** A generic webhook row that has been sent at least once stays with the
- * destination generation that received it (ADR 0003): its receiver holds the
- * `webhook-id` deduplication state, a new destination would not. */
-export const ATTEMPTED_WEBHOOK = "attempts>0 AND json_extract(adapter_json,'$.kind')='webhook'";
-
 export async function routingOperationId(rawKey: string, lane: string): Promise<string> {
   return dispatchDigest(JSON.stringify(["fumi-routing-v1", rawKey, lane]));
 }
@@ -113,7 +108,6 @@ export async function saveReceipt(
   receipt: OfferReceipt,
   now: number,
   token?: string,
-  httpAcceptance = false,
 ) {
   if (receipt.operationId !== row.operation_id || receipt.requestSha256 !== row.request_sha256)
     throw new Error("Receipt identity mismatch");
@@ -121,7 +115,6 @@ export async function saveReceipt(
     receipt.result === "not_found" || receipt.result === "retryable_error"
       ? "retry"
       : receipt.result;
-  if (httpAcceptance && state === "handled") state = "accepted";
   if (state === "retry" && row.attempts >= MAX_ATTEMPTS) state = "dead";
   // A row granted `signIn` is not sent again once 15 minutes old (ADR 0014 decision 9).
   const signIn = grantsSignIn(row);
@@ -141,9 +134,7 @@ export async function saveReceipt(
           ? row.failure_code === "owner_settle_timeout"
             ? "owner_settle_timeout"
             : "outcome_uncertain"
-          : state === "accepted"
-            ? "http_acceptance_only"
-            : null;
+          : null;
   const result = await db
     .prepare(`UPDATE routing_dispatch_outbox SET state=?,receipt_json=?,failure_code=?,
     next_attempt_at=?,lease_token=NULL,lease_until=0,updated_at=?,
@@ -155,7 +146,7 @@ export async function saveReceipt(
       failure,
       state === "uncertain"
         ? Math.max(row.attempt_expires_at + 1, now + Math.min(3_600_000, 1000 * 2 ** row.attempts))
-        : state === "retry" && row.lane !== "action"
+        : state === "retry"
           ? now + ownerRetryDelay(row.attempts)
           : now + Math.min(3_600_000, 1000 * 2 ** row.attempts),
       now,
@@ -167,7 +158,6 @@ export async function saveReceipt(
     .run();
   if (
     result.meta.changes > 0 &&
-    row.lane.startsWith("owner:") &&
     (state === "rejected" ||
       state === "dead" ||
       (state === "uncertain" && row.state !== "uncertain"))
@@ -217,14 +207,13 @@ export function logExpiredSignInRows(result: D1Result<unknown> | undefined) {
     attempts: number;
   }[];
   for (const row of rows) {
-    if (row.lane.startsWith("owner:"))
-      logPluginError({
-        rawKey: row.raw_key,
-        pluginId: row.target_id,
-        failureCode: "sign_in_expired",
-        state: "dead",
-        attempts: row.attempts,
-      });
+    logPluginError({
+      rawKey: row.raw_key,
+      pluginId: row.target_id,
+      failureCode: "sign_in_expired",
+      state: "dead",
+      attempts: row.attempts,
+    });
   }
 }
 
@@ -331,7 +320,7 @@ export async function dueRetry(
 ): Promise<number | null> {
   const row = await db
     .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
-    AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
+    AND lane!='action' AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
     .bind(rawKey, MAX_ATTEMPTS, operationId ?? null, operationId ?? null)
     .first<{ due: number | null }>();
   return row?.due ?? null;

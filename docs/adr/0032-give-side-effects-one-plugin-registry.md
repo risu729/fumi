@@ -3,8 +3,9 @@
 Status: accepted by the owner, as recorded in
 [#806](https://github.com/risu729/fumi/issues/806) ("Approval gate: Approved by
 owner"). The details marked below are an agent's. Implemented in steps: the
-registry, the shared table, Web Push and the external observers are in it; the
-notification webhook still is not
+registry, the shared table, Web Push, the external observers and the
+notification webhook are in it; the rule set's destination columns are still
+there
 ([roadmap](../roadmap.md#phase-2b-routing-and-selective-model-use-parallel-with-2a)).
 
 Date: 2027-01-02
@@ -59,6 +60,8 @@ Added by an agent and not confirmed by the owner:
    `routing_dispatch_outbox`. None is built in today.
 8. **Retries are policies with a name.** `none`: the row is claimed as it is
    inserted, and a try that did not end is recorded as lost, never repeated.
+   `short`: the times the notification webhook already had (1, 4, 16 and 60
+   minutes).
    `long`: the times of ADR 0031. The five-minute pass makes the retries until
    the `fumi-mail-tasks` queue does
    ([#775](https://github.com/risu729/fumi/issues/775)).
@@ -67,6 +70,18 @@ Added by an agent and not confirmed by the owner:
 10. **Each row holds as little as its plugin needs.** A body is stored only
     while it may be sent again; Web Push stores none, so no code or sender is in
     the table, only the hash that recognizes a copy of the same message.
+11. **The notification is added with the decision.** Routing and
+    `plugin_deliveries` change in one transaction, so no source is decided
+    `notify` without a delivery. From then on the job is complete: a
+    notification that is refused, given up or still waiting is the plugin's,
+    and the job no longer waits for it or ends `dead`.
+12. **An untried notification still belongs to the decision**, and goes with it
+    when the source is decided again. One that left fumi at least once is not
+    decided again, except when an owner, a copy or the cutoff settles the
+    message first.
+13. **No separate check before a notification.** The gate that asked whether the
+    original had changed is now part of the statements that add and claim the
+    delivery.
 
 ## Consequences
 
@@ -77,6 +92,16 @@ Added by an agent and not confirmed by the owner:
   them ([#902](https://github.com/risu729/fumi/issues/902)), writes each side's
   rows to the other. A Worker from before this change therefore neither repeats
   nor loses a delivery, and can be rolled back to.
+- Migration 0086 copies the notifications that left fumi, and a trigger keeps
+  copying what a Worker from before it writes while the new one takes over. The
+  other way is not covered: after a rollback the older Worker does not see what
+  this one sent. It would route only mail it has no decision for, and tayori
+  drops a second notification with the same `webhook-id` for 7 days. It also
+  sends none that still waits for a try, and ends those as `retry_expired` a day
+  after they were made. After a rollback, go forward again within a day, or
+  notify the owner of what is pending in another way.
+- `explain_routing` and `routing_rule_usage` show what plugins were given apart
+  from the owners' offers.
 
 ## Alternatives
 

@@ -6,11 +6,12 @@ import { NOTE_IGNORE_PREFIX } from "../routing/routing-outcome.ts";
 import type { MailOutcome } from "../shared/mail-facts.ts";
 
 /**
- * What the routing dispatch recorded for an original: its job, its notification's lane
+ * What the routing dispatch recorded for an original: its job, its notification's delivery
  * and the owner plugin that took it.
  */
 export interface RoutingRecord {
-  /** The job: `waiting`, `complete`, `ignored`, `held` or `dead`, and why. */
+  /** The job: `waiting`, `complete`, `ignored` or `held`, and why. One whose notification was
+   * given up before migration 0086 is `dead`. */
   state: string;
   job_failure_code: string | null;
   /** The static rule that ended the routing without a notification, when one did. */
@@ -19,11 +20,13 @@ export interface RoutingRecord {
   job_outcome: string | null;
   /** The spam flag of the decision (ADR 0021 decision 4): 1, 0, or null. */
   job_spam: number | null;
-  /** The notification's lane, the rule that sent it and its payload's classification. */
-  action_state: string | null;
-  action_rule_id: string | null;
-  action_category: string | null;
-  action_evidence: string | null;
+  /** The notification's delivery (`plugin_deliveries`), the rule that asked for it and its
+   * classification. */
+  notification_state: string | null;
+  notification_failure_code: string | null;
+  notification_rule_id: string | null;
+  notification_category: string | null;
+  notification_evidence: string | null;
   /** The owner plugin whose lane is `handled`. */
   owner: string | null;
 }
@@ -55,11 +58,11 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
     reason: null,
     spam: row.job_spam === 1,
   } as const;
-  // The lanes say what left fumi, whatever the job says meanwhile: a job is restated
-  // only on the next routing pass after a receipt settles a lane.
-  if (row.action_state === "accepted" || row.action_state === "handled") {
-    const decided = decidedBy(row.action_evidence, row.action_rule_id);
-    const category = symbol(row.action_category);
+  // The notification and the lanes say what left fumi, whatever the job says meanwhile: a job
+  // is restated only on the next routing pass after a receipt settles a lane.
+  if (row.notification_state === "handled") {
+    const decided = decidedBy(row.notification_evidence, row.notification_rule_id);
+    const category = symbol(row.notification_category);
     return {
       ...none,
       result: "notified",
@@ -77,6 +80,15 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
       result: outcome === "leave" ? "left" : outcome === "ignore" ? "ignored" : "unknown",
       ...decidedBy(row.job_failure_code, row.job_rule_id),
     };
+  switch (row.notification_state) {
+    case "pending":
+      return { ...none, result: "pending", reason: "notification_pending" };
+    case "dead":
+      return { ...none, result: "failed", reason: null };
+    case "not_applicable":
+      // It had left fumi without being accepted when something else settled the message.
+      return { ...none, result: "left", reason: symbol(row.notification_failure_code) };
+  }
   switch (row.state) {
     case "waiting":
     // `held` with `notify`: a later pass found the notification still on its way.
@@ -91,7 +103,7 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
           row.job_failure_code === "notification_pending" ? null : symbol(row.job_failure_code),
       };
     default:
-      // `complete` with neither lane, or a state this code does not know.
+      // `complete` with neither, or a state this code does not know.
       return null;
   }
 }

@@ -22,7 +22,10 @@ with `mode: "observer"` can be adopted in the same shape; decision 3 now refuses
 a manifest whose mode differs from the pinned one. Since 2027-01-01
 ([#799](https://github.com/risu729/fumi/issues/799)) every `ref`, Kogane's
 included, names an entry of `FUMI_ROUTING_RPC_OWNERS`; `default` and its
-`ROUTING_DISPATCH_RPC` binding are removed.
+`ROUTING_DISPATCH_RPC` binding are removed. Since
+[ADR 0032](0032-give-side-effects-one-plugin-registry.md) (2027-01-02) owners
+are the exclusive plugins of one registry, whose built-in plugins have no
+adoption and no manifest.
 
 Date: 2026-12-11
 

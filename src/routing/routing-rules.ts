@@ -8,6 +8,7 @@ import {
   routingRuleSchema,
   suppressesPushOnlyRules,
 } from "./routing.ts";
+import { TAYORI_WEBHOOK_PLUGIN } from "./builtin-plugins.ts";
 import { jobOutcome, ROUTING_OUTCOMES, type RoutingOutcome } from "./routing-outcome.ts";
 import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
 import {
@@ -283,6 +284,8 @@ export const USAGE_SQL = {
   jobs: `SELECT state,failure_code FROM routing_dispatch_jobs
     WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
   offers: `SELECT lane,state FROM routing_dispatch_outbox
+    WHERE raw_key>=? AND raw_key<? AND lane!='action' ORDER BY raw_key DESC LIMIT ?`,
+  deliveries: `SELECT plugin_id,state FROM plugin_deliveries
     WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
 } as const;
 
@@ -329,6 +332,11 @@ function readUsageRows(db: D1Database, lower: string, cap: number, evaluated: bo
       .bind(lower, INGEST_END, cap + 1)
       .all<{ lane: string; state: string }>()
       .then((rows) => rows.results),
+    db
+      .prepare(USAGE_SQL.deliveries)
+      .bind(lower, INGEST_END, cap + 1)
+      .all<{ plugin_id: string; state: string }>()
+      .then((rows) => rows.results),
   ]);
 }
 
@@ -374,7 +382,7 @@ export async function routingRuleUsage(
   const startDay = new Date(now - (input.window_days - 1) * DAY_MS).toISOString().slice(0, 10);
   const lower = `ingest/${startDay}/`;
   const cap = input.max_decisions;
-  const [sources, classifications, jobs, offers] = await readUsageRows(
+  const [sources, classifications, jobs, offers, deliveries] = await readUsageRows(
     env.MAIL_CATALOG,
     lower,
     cap,
@@ -492,6 +500,11 @@ export async function routingRuleUsage(
     JSON.stringify([value.lane, value.state]),
   );
   for (const row of offers.slice(0, cap)) lanes.add({ lane: row.lane, state: row.state });
+  const given = counter<{ plugin_id: string; state: string }>((value) =>
+    JSON.stringify([value.plugin_id, value.state]),
+  );
+  for (const row of deliveries.slice(0, cap))
+    given.add({ plugin_id: row.plugin_id, state: row.state });
 
   return {
     rule_set_id: set.stored?.id ?? null,
@@ -542,6 +555,9 @@ export async function routingRuleUsage(
       scanned_offers: Math.min(offers.length, cap),
       offers_truncated: offers.length > cap,
       offers: lanes.list(),
+      scanned_deliveries: Math.min(deliveries.length, cap),
+      deliveries_truncated: deliveries.length > cap,
+      deliveries: given.list(),
     },
   };
 }
@@ -552,14 +568,25 @@ interface OfferEvidence {
   failure_code: string | null;
   revision: number;
   generation: number;
+  attempts: number;
+  /** The owner's manifest version the offer was built under. */
+  manifest_version: string | null;
+  updated_at: string;
+}
+/** What a plugin that is not an exclusive owner was given: a notification, a push or a
+ * copy (ADR 0032). */
+interface DeliveryEvidence {
+  plugin_id: string;
+  state: string;
+  failure_code: string | null;
+  attempts: number;
+  /** The rule set it was made under. */
+  revision: number | null;
+  /** Why a notification was sent, and the rule that decided it; null for another plugin. */
   category: string | null;
   urgent: boolean | null;
   evidence_code: string | null;
-  /** The rule that sent a notification (migration 0035); null on owner lanes. */
   rule_id: string | null;
-  attempts: number;
-  /** The owner's manifest version the offer was built under; null on the action lane. */
-  manifest_version: string | null;
   updated_at: string;
 }
 interface ClassificationEvidence {
@@ -647,7 +674,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
   const db = env.MAIL_CATALOG;
   const source = await explainedSource(db, messageId);
   const limit = ROUTING_USAGE_LIMITS.explainRows;
-  const [job, offerRows, classificationRows] = await Promise.all([
+  const [job, offerRows, deliveryRows, classificationRows] = await Promise.all([
     db
       .prepare(`SELECT state,failure_code,rule_id,outcome,revision,updated_at
         FROM routing_dispatch_jobs WHERE raw_key=?`)
@@ -660,29 +687,42 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
         revision: number;
         updated_at: number;
       }>(),
-    // Only the symbolic classification is read from a frozen payload; granted
-    // mail input in owner payloads is never selected.
+    // Granted mail input in a frozen payload is never selected.
     db
-      .prepare(`SELECT lane,state,failure_code,rule_id,attempts,revision,generation,updated_at,
-        json_extract(payload_json,'$.classification.category') AS category,
-        json_extract(payload_json,'$.classification.urgent') AS urgent,
-        json_extract(payload_json,'$.classification.evidenceCode') AS evidence_code,
+      .prepare(`SELECT lane,state,failure_code,attempts,revision,generation,updated_at,
         json_extract(payload_json,'$.manifestVersion') AS manifest_version
-        FROM routing_dispatch_outbox WHERE raw_key=? ORDER BY lane LIMIT ?`)
+        FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action' ORDER BY lane LIMIT ?`)
       .bind(source.raw_key, limit + 1)
       .all<{
         lane: string;
         state: string;
         failure_code: string | null;
-        rule_id: string | null;
         attempts: number;
         revision: number;
         generation: number;
         updated_at: number;
+        manifest_version: unknown;
+      }>()
+      .then((rows) => rows.results),
+    db
+      .prepare(`SELECT plugin_id,state,failure_code,attempts,rule_set_id,updated_at,
+        json_extract(result_json,'$.category') AS category,
+        json_extract(result_json,'$.urgent') AS urgent,
+        json_extract(result_json,'$.evidenceCode') AS evidence_code,
+        json_extract(result_json,'$.ruleId') AS rule_id
+        FROM plugin_deliveries WHERE raw_key=? ORDER BY plugin_id LIMIT ?`)
+      .bind(source.raw_key, limit + 1)
+      .all<{
+        plugin_id: string;
+        state: string;
+        failure_code: string | null;
+        attempts: number;
+        rule_set_id: number | null;
+        updated_at: number;
         category: string | null;
         urgent: number | null;
         evidence_code: string | null;
-        manifest_version: unknown;
+        rule_id: string | null;
       }>()
       .then((rows) => rows.results),
     db
@@ -704,15 +744,21 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     failure_code: evidence(row.failure_code),
     revision: row.revision,
     generation: row.generation,
+    attempts: row.attempts,
+    manifest_version:
+      typeof row.manifest_version === "string" ? row.manifest_version.slice(0, 128) : null,
+    updated_at: new Date(row.updated_at).toISOString(),
+  }));
+  const deliveries = deliveryRows.slice(0, limit).map((row): DeliveryEvidence => ({
+    plugin_id: row.plugin_id,
+    state: row.state,
+    failure_code: evidence(row.failure_code),
+    attempts: row.attempts,
+    revision: row.rule_set_id,
     category: row.category !== null && v.is(categorySchema, row.category) ? row.category : null,
     urgent: row.urgent === null ? null : row.urgent === 1,
     evidence_code: evidence(row.evidence_code),
     rule_id: ruleId(row.rule_id),
-    attempts: row.attempts,
-    manifest_version:
-      row.lane !== "action" && typeof row.manifest_version === "string"
-        ? row.manifest_version.slice(0, 128)
-        : null,
     updated_at: new Date(row.updated_at).toISOString(),
   }));
   const classifications = classificationRows.slice(0, limit).map((row): ClassificationEvidence => {
@@ -793,8 +839,14 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     message_id: source.message_id,
     received_at: source.received_at,
     provenance: source.provenance,
-    decided_by: decidedBy(dispatchJob, offers, classifications),
-    dispatch: { job: dispatchJob, offers, offers_truncated: offerRows.length > limit },
+    decided_by: decidedBy(dispatchJob, offers, deliveries, classifications),
+    dispatch: {
+      job: dispatchJob,
+      offers,
+      offers_truncated: offerRows.length > limit,
+      deliveries,
+      deliveries_truncated: deliveryRows.length > limit,
+    },
     classifications,
     classifications_truncated: classificationRows.length > limit,
     expiring_rules: expiringRules,
@@ -805,7 +857,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
 
 /** Exported for the MCP tool's description. */
 export const RULE_ID_NOTE =
-  "Dispatch stores the deciding rule ID since 2026-12-11 (dispatch.job.rule_id for an outcome without a notification, the action offer's rule_id for one with); an older decision by a rule is rule_or_default. The revision is the id of the rule set the decision was made under (list_routing_rules with rule_set_id shows it, for rule sets stored since ADR 0020).";
+  "Dispatch stores the deciding rule ID since 2026-12-11 (dispatch.job.rule_id for an outcome without a notification, the rule_id of the tayori-webhook delivery for one with); an older decision by a rule is rule_or_default. The revision is the id of the rule set the decision was made under (list_routing_rules with rule_set_id shows it, for rule sets stored since ADR 0020).";
 
 export interface DecidedBy {
   kind: "plugin" | "rule" | "rule_or_default" | "classifier" | "unresolved" | "not_evaluated";
@@ -820,6 +872,7 @@ export interface DecidedBy {
 function decidedBy(
   job: JobEvidence | null,
   offers: OfferEvidence[],
+  deliveries: DeliveryEvidence[],
   classifications: ClassificationEvidence[],
 ): DecidedBy {
   const none: DecidedBy = {
@@ -837,21 +890,21 @@ function decidedBy(
     (offer) => offer.lane.startsWith("owner:") && offer.state === "handled",
   );
   if (handled) return { ...base, kind: "plugin", plugin_id: handled.lane.slice("owner:".length) };
-  // A job that ended without a notification may keep the withdrawn offer of one it had
-  // started: the gate, the cutoff or a copy of the message then decided, not that offer.
-  const action =
-    job.state === "ignored" ? undefined : offers.find((offer) => offer.lane === "action");
-  const code = action?.evidence_code ?? job.reason;
-  const outcome: DecidedBy["outcome"] = action ? "notify" : job.outcome;
+  const notified =
+    job.state === "ignored"
+      ? undefined
+      : deliveries.find((delivery) => delivery.plugin_id === TAYORI_WEBHOOK_PLUGIN);
+  const code = notified?.evidence_code ?? job.reason;
+  const outcome: DecidedBy["outcome"] = notified ? "notify" : job.outcome;
   if (code === "static_rule") {
     // The rule dispatch recorded beside its decision (migration 0035).
-    const stored = action ? action.rule_id : job.rule_id;
+    const stored = notified ? notified.rule_id : job.rule_id;
     return {
       ...base,
       kind: stored ? "rule" : "rule_or_default",
       rule_id: stored,
       outcome,
-      category: action?.category ?? null,
+      category: notified?.category ?? null,
       evidence_code: code,
     };
   }
@@ -861,7 +914,7 @@ function decidedBy(
       ...base,
       kind: "classifier",
       outcome: result?.outcome ?? outcome,
-      category: action?.category ?? result?.category ?? null,
+      category: notified?.category ?? result?.category ?? null,
       evidence_code: code,
     };
   }

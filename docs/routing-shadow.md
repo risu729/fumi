@@ -279,10 +279,12 @@ any mail counts as `extraction_pending` or `auth_domain_unread`, since that mail
 may match a rule later. A test checks `EXPLAIN QUERY PLAN` for every scan.
 
 Explanation. Since migration 0035 (2026-12-11) dispatch stores the rule that
-decided a source: on the job for an outcome without a notification, on the
-`action` lane for one with it. `explain_routing` reports such a decision as
-`rule` with that ID, and lists each lane's `rule_id`, `attempts` and, for an
-owner lane, the `manifest_version` of its offer. `revision` is the id of the
+decided a source: on the job for an outcome without a notification, with the
+notification's delivery for one with it. `explain_routing` reports such a
+decision as `rule` with that ID. It lists the owners' offers with their
+`attempts` and `manifest_version`, and under `dispatch.deliveries` what each
+[plugin](plugins.md#deliveries) that is no exclusive owner was given: the
+notification with its `rule_id`, a push, a copy. `revision` is the id of the
 rule set the decision was made under; `list_routing_rules` with that
 `rule_set_id` shows that set's rules, for sets stored since ADR 0020 (rule set
 10 on). A static-rule decision without a stored rule, made before migration

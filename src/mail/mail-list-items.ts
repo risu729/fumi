@@ -19,7 +19,7 @@ import { safeErrorSummary } from "../shared/error-summary.ts";
  * also one in a function or an SQL condition this file uses, such as `mailOutcome` or the
  * S/MIME results that hide a signature: the scheduled pass then computes every item again.
  */
-export const LIST_PROJECTION_VERSION = 1;
+export const LIST_PROJECTION_VERSION = 2;
 
 /** Items brought up to date by one read of the tables that own their values. */
 const REFRESH_ITEMS = 50;

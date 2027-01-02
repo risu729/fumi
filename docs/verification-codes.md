@@ -233,24 +233,24 @@ pushes.
   already.
 - **Routing.** The step reads the owner lanes routing has written and evaluates
   the current rule set for the mail itself, in routing's order: an owner lane
-  that answered `handled` (or `accepted`; under any configuration, at ingress
-  too) stops the push; an exclusive owner of the mail that has not answered yet
-  (no lane, or `ready`, `sending`, `retry`, `uncertain` or `revoked`, which
-  routing offers again) makes the step wait (3, 5, 10, 15 and 30 seconds) and
-  ask again while a rule would push, unless routing has already decided the mail
-  without it, and after the last wait the rules decide as if no owner held it;
-  so does an offer still in flight to an owner the configuration no longer
-  names; an owner that answered `not_applicable` or failed (`rejected` or
-  `dead`, [owner failures](routing-dispatch.md#owner-failures)) passes the mail
-  on. Then the deciding rule's `push`, or a matching push-only rule unless
-  `ignore` without `push` decided the mail, pushes. The classifier is never
-  consulted or waited for. Dispatch switched off routes nothing, so no owner
-  holds the mail and the rules still decide; a configuration, metadata or
-  authenticated domain that cannot be read or evaluated pushes nothing. Push
-  never changes the mail's state. The step starts only once the sign-in-link
-  step has ended, so a link step that keeps failing (up to about two and a half
-  minutes of retries) delays the push of a code too, and nothing else in the
-  Workflow waits for the push until its end.
+  that answered `handled` (under any configuration, at ingress too) stops the
+  push; an exclusive owner of the mail that has not answered yet (no lane, or
+  `ready`, `sending`, `retry`, `uncertain` or `revoked`, which routing offers
+  again) makes the step wait (3, 5, 10, 15 and 30 seconds) and ask again while a
+  rule would push, unless routing has already decided the mail without it, and
+  after the last wait the rules decide as if no owner held it; so does an offer
+  still in flight to an owner the configuration no longer names; an owner that
+  answered `not_applicable` or failed (`rejected` or `dead`,
+  [owner failures](routing-dispatch.md#owner-failures)) passes the mail on. Then
+  the deciding rule's `push`, or a matching push-only rule unless `ignore`
+  without `push` decided the mail, pushes. The classifier is never consulted or
+  waited for. Dispatch switched off routes nothing, so no owner holds the mail
+  and the rules still decide; a configuration, metadata or authenticated domain
+  that cannot be read or evaluated pushes nothing. Push never changes the mail's
+  state. The step starts only once the sign-in-link step has ended, so a link
+  step that keeps failing (up to about two and a half minutes of retries) delays
+  the push of a code too, and nothing else in the Workflow waits for the push
+  until its end.
 - **Once.** The step claims the mail with its row in `plugin_deliveries` before
   sending, so a retry, a later round or a new processing attempt never pushes it
   again; then it records in `result_json` what it pushed (`reason`: `code`,
