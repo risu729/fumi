@@ -528,9 +528,11 @@ could run while the migration applied and could be rolled back to. Migration
 
 ## Amendment 2027-01-02: no limits in the MCP Portal
 
-Owner, 2027-01-02 10:12 UTC: tools are never turned on or off in the MCP Portal.
-A permission that needs a limit is limited upstream, here in fumi, and at
-present no single client is limited. The rule for every project is in the
+Owner, 2027-01-02 10:12 and 10:32 UTC: for the MCP servers we build, such as
+fumi, tools are not turned on or off in the MCP Portal, and a server is not
+designed around that. A permission that needs a limit is limited upstream, here
+in fumi, and at present no single client is limited. The rule for every project,
+with the one for third-party servers, is in the
 [handbook](https://github.com/risu729/handbook/blob/main/development/mcp-permissions.md).
 
 This replaces what this ADR says about the Portal: that restrictions belong
