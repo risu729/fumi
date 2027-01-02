@@ -15,7 +15,7 @@ export const EXPIRY_LIMITS = {
    * Choice: who asked for a code uses it the same day. */
   longestMinutes: 24 * 60,
   /** How long an expired code or link stays as an expired line.
-   * Choice: half a day, so that the evening shows what came in the morning. */
+   * Choice: the owner's, 2026-12-12 (docs/verification-codes.md). */
   shownMs: 12 * 60 * 60_000,
 } as const;
 

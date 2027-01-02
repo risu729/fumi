@@ -36,7 +36,10 @@ export const ACTION_STEMS = [
 /** Login stems. A match means the link needs a login, so it is `pending_login`. */
 export const LOGIN_STEMS = ["login", "logon"] as const;
 
-const maxDecodeRounds = 4;
+const DECODE_LIMITS = {
+  /** Times a value is percent-decoded. Choice: a link in a link in a tracking link has three. */
+  rounds: 4,
+} as const;
 const utf8 = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
 /** Decode every `%XX` as a byte, leaving malformed escapes literal, then read the
@@ -62,7 +65,7 @@ function percentDecode(value: string): string {
 /** Percent-decode up to four times, until the value stops changing; malformed escapes
  * stay literal. */
 export function percentDecodeRepeatedly(value: string): string {
-  for (let round = 0; round < maxDecodeRounds; round++) {
+  for (let round = 0; round < DECODE_LIMITS.rounds; round++) {
     const decoded = percentDecode(value);
     if (decoded === value) break;
     value = decoded;

@@ -522,7 +522,7 @@ async function processRow(
   // before any candidate is tried, so a lookup failure is an ordinary transient retry while a
   // crash during decryption still uses a round. At most eight rounds per policy.
   const lookupPasswords = async () => {
-    if (row.password_checks >= PASSWORD_LIMITS.candidates)
+    if (row.password_checks >= PASSWORD_LIMITS.rounds)
       throw new ConversionBlocked("password_attempt_budget");
     const found = await candidates(env, row);
     const counted = await update("password_checks=password_checks+1");
@@ -1055,7 +1055,7 @@ async function run(
       )
         .bind(
           partToken,
-          claimTime + CONVERSION_LIMITS.partLeaseMs,
+          claimTime + CONVERSION_LIMITS.leaseMs,
           row.raw_key,
           row.part_index,
           policy,

@@ -98,8 +98,8 @@ export const TAKEOUT_CHUNK_LIMITS = {
    * minutes. */
   entries: 100,
   /** Stream bytes one chunk reads, after its first entry.
-   * From: 16 reads of `TAKEOUT_READ_LIMITS.readBytes`. */
-  bytes: 128 * 1024 * 1024,
+   * From: 16 reads. */
+  bytes: 16 * TAKEOUT_READ_LIMITS.readBytes,
 } as const;
 
 /** Reads the stream from `offset` to `until` (default: its end) in ranged reads. */

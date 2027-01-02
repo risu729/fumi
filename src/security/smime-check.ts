@@ -42,7 +42,7 @@ export const SMIME_CHECK_LIMITS = {
   /** One fetch of a CRL. From: `crlBytes` at 2.3 Mbit/s. */
   fetchMs: 15_000,
   /** Entries written per statement, as one JSON parameter.
-   * Platform: a D1 value has at most 2 MB. These take some 400 KB. */
+   * Platform: a D1 value has at most 2 MB. At up to 80 bytes each, these take some 300 KB. */
   entriesPerStatement: 4000,
   /** Mail received before the check started that one scheduled pass checks.
    * Choice: each reads a whole original, one after the other. */

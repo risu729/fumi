@@ -36,6 +36,7 @@
  */
 
 import * as v from "valibot";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import { cloudflareSenderResults } from "./mail-auth.ts";
 import type { MailAuthResult } from "./mail-auth.ts";
 
@@ -53,7 +54,7 @@ export const DKIM_LIMITS = {
   /** The header block must end within this many bytes.
    * From: four times what other readers of it take (`ARCHIVE_LIMITS.headerBytes`), because a
    * signature can only be checked over the whole. */
-  headerBytes: 256 * 1024,
+  headerBytes: 4 * ARCHIVE_LIMITS.headerBytes,
   /** Most names in a signature's `h=`.
    * Choice: senders sign some 10 to 20, each once more than it occurs. */
   signedHeaders: 100,
@@ -582,7 +583,7 @@ const DOH_LIMITS = {
   /** How long a missing record is cached, in seconds.
    * Choice: who just made the record is not kept waiting. */
   missingTtl: 60,
-  /** Characters of one answer. Standard: a DNS message has at most 64 KiB (RFC 1035, 4.2.2). */
+  /** Characters of one answer. Choice: a key or a policy is one record of a few hundred. */
   responseCharacters: 64 * 1024,
 } as const;
 const TXT = 16;

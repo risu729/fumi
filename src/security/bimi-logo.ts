@@ -208,7 +208,7 @@ function parseXml(source: string): Element {
         break;
       }
       const attribute = /^([A-Za-z_][\w.:-]*)\s*=\s*("([^"<]*)"|'([^'<]*)')/.exec(
-        source.slice(index, index + 64 * 1024),
+        source.slice(index),
       );
       if (!attribute) throw new Rejected("logo_not_svg");
       const name = attribute[1]!;

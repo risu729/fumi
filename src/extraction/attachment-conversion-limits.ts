@@ -7,13 +7,13 @@ export const CONVERSION_LIMITS = {
    * From: MIME extraction's attachment limit (ADR 0022, ADR 0023). */
   sourceBytes: ARCHIVE_LIMITS.rawBytes,
   /** How long reading such a source from R2 may take.
-   * Choice: R2 is in the same network. A source that is late is read again by the retry. */
+   * Choice: half of `MIME_LIMITS.readMs`, as `leaseMs` runs. A late source is read again by the retry. */
   sourceReadMs: 5_000,
-  /** Workers AI Markdown conversion.
-   * From: `ocrPdfBytes`, so that a PDF that gives no text can go on to OCR. */
+  /** Workers AI Markdown conversion of a document that is not a PDF.
+   * Choice: what one call of `rpcMs` can upload and convert. */
   documentBytes: 10 * 1024 * 1024,
   /** Local depth-1 message/rfc822 (.eml) parsing.
-   * From: postal-mime takes about 3.25 times its input, 33 MB beside the mail that holds it. */
+   * From: postal-mime takes about 3.25 times its input, some 33 MiB. */
   rfc822Bytes: 10 * 1024 * 1024,
   /** Platform: AI Search takes a PDF with OCR up to this size. */
   ocrPdfBytes: 10 * 1024 * 1024,
@@ -23,7 +23,9 @@ export const CONVERSION_LIMITS = {
    * From: `outputCharacters` at some 2.6 bytes each; Japanese text has up to 3. */
   outputBytes: 256 * 1024,
   /** Characters of the text kept of one part. A longer one is refused, not cut.
-   * Measured 2027-01-02: the longest of 88 results has 90,100, and one part was refused. */
+   * Choice: its file is still in the mail; only its text is not searched. One part was refused
+   * beside 88 results of up to 90,100 characters (2027-01-02), so measure what a higher value
+   * costs the search index before you raise it. */
   outputCharacters: 100_000,
   /** Entries of one ZIP. Choice: a mail's archive holds a few documents. */
   entries: 8,
@@ -43,13 +45,13 @@ export const CONVERSION_LIMITS = {
    * Choice: long enough to upload or convert 10 MiB. */
   rpcMs: 30_000,
   /** The parts that one run of the scheduled repair takes.
-   * From: at two provider calls of `rpcMs` each, two minutes of the hourly sweep. */
+   * From: some 145 s each at worst (`leaseMs`), five minutes of the hourly sweep's 15. */
   repair: 2,
   /** The mails that one look for such parts reads.
-   * From: one for each of `repair`, and one more whose parts another run may hold. */
+   * Choice: one for each of `repair`, and a spare, as one with a broken list is passed over. */
   mails: 3,
   /** The parts that one try of a mail takes outside its Workflow.
-   * From: at two provider calls of `rpcMs` each, four minutes of a consumer's 15. */
+   * From: some 145 s each at worst (`leaseMs`), ten minutes of a consumer's 15. */
   retry: 4,
   /** The parts that one run of a mail's Workflow takes, and that are read of one mail.
    * From: the attachments of a mail (`MIME_LIMITS.attachmentCount`). At most 16 parts were
@@ -58,9 +60,10 @@ export const CONVERSION_LIMITS = {
   /** Downloaded files that one run discovers.
    * From: the files of a mail (`LINK_SELECTION_LIMITS.maxSelected`). */
   downloads: 16,
-  /** The shared conversion lease, from its start or its renewal before a part.
-   * From: one part takes at most a password lookup, a PDF unlock and two calls of `rpcMs`, some
-   * 75 s, so this leaves as much again. */
+  /** The shared conversion lease, from its start or its renewal before a part, and the claim of
+   * that part.
+   * From: an encrypted PDF takes the longest, some 145 s: four calls of `rpcMs`, and reading,
+   * probing, looking up a password and unlocking, 25 s together. The rest is to write. */
   leaseMs: 180_000,
   /** How long the provider may take for a part that it has accepted.
    * Choice: OCR ends within minutes. After a day its item is not coming any more. */
@@ -71,8 +74,6 @@ export const CONVERSION_LIMITS = {
   /** The same for a part that waits for a password.
    * Choice: the password comes in a later mail, and the lookup reads several mails. */
   passwordAgainMs: 60 * 60_000,
-  /** The claim of one part. From: the same 75 s, and time to write the result. */
-  partLeaseMs: 120_000,
   /** Text chunks that OCR may give for one part, and that are asked for at once.
    * Choice: one page of them. What needs more is mostly over `outputCharacters` as well. */
   ocrChunks: 32,
@@ -106,7 +107,8 @@ export const PDF_LIMITS = {
   /** Objects, which are what makes a small file slow to parse. From: 20 for each page. */
   objects: 2000,
   /** CPU time of the child Worker.
-   * Choice: it contains a file made to be slow. Some encrypted PDFs over a few MiB end here. */
+   * Choice: it contains a file made to be slow. Most encrypted PDFs over a few MiB end here or
+   * at `bytes` (docs/attachment-conversion.md). */
   cpuMs: 2_000,
   /** How long one call of the child Worker may take. From: `cpuMs`, and its start. */
   callMs: 5_000,
@@ -116,9 +118,12 @@ export const PDF_LIMITS = {
 } as const;
 
 export const PASSWORD_LIMITS = {
-  /** Passwords tried for one file, and the rounds of looking for one.
+  /** Passwords tried for one file.
    * Choice: a file that none of them opens is not opened by more guesses. */
   candidates: 8,
+  /** Times that passwords are looked up for one file, an hour apart.
+   * Choice: the mail with the password comes the same day. The column's CHECK has it too. */
+  rounds: 8,
   /** Characters of one password. Standard: a PDF takes 127 bytes (ISO 32000-2, 7.6.4). */
   characters: 128,
   /** Characters of the private dictionary of passwords.

@@ -13,7 +13,13 @@
  * link that approves another device's sign-in looks exactly like a magic link. Mail
  * only: an SMS sender is unauthenticated, so there is no domain to check a link against.
  */
-import { htmlAnchors, htmlText, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
+import {
+  htmlAnchors,
+  htmlText,
+  LINK_EXTRACTION_LIMITS,
+  normalizeLinkUrl,
+  textLinks,
+} from "./link-extraction.ts";
 import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link-policy.ts";
 
 export interface SignInLink {
@@ -31,11 +37,11 @@ export const SIGN_IN_LINK_LIMITS = {
   links: 3,
   /** URL occurrences examined per mail. A mail with more offers no link: an occurrence
    * left unread could be one that refuses a URL.
-   * From: twice the distinct links that are read of any mail (`LINK_EXTRACTION_LIMITS`). */
-  candidates: 128,
+   * From: twice the distinct links that are read of any mail. */
+  candidates: 2 * LINK_EXTRACTION_LIMITS.candidates,
   /** Longest URL, in UTF-16 code units, after normalization.
-   * From: the same as for any link (`LINK_EXTRACTION_LIMITS`). */
-  urlLength: 2048,
+   * From: the same as for any link. */
+  urlLength: LINK_EXTRACTION_LIMITS.urlLength,
   /** Shortest run of letters, digits, `-` and `_` that counts as a token.
    * Choice: 16 hexadecimal digits are 64 bits, the least that a secret link can do with. */
   tokenLength: 16,

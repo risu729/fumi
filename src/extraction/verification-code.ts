@@ -44,6 +44,14 @@ export const VERIFICATION_CODE_LIMITS = {
   sentenceAfter: 120,
   /** The same for a code before the word. Choice: "123456 is your code", some words. */
   sentenceBefore: 40,
+  /** Characters before a number that say what it is. Choice: the words just before it. */
+  before: 30,
+  /** Most characters between a label such as "Code:" and its code.
+   * Choice: white space and a colon or a word. */
+  labelGap: 12,
+  /** Most characters between a code at the start of a subject and the code word.
+   * Choice: "is your" and a short name. */
+  subjectGap: 25,
 } as const;
 
 // Words that name a code to type. `\bcode\b` alone only locates candidates; it never
@@ -163,13 +171,16 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
           : wordStart - end > VERIFICATION_CODE_LIMITS.ownLineBefore
       )
         continue;
-      const before = text.slice(Math.max(0, start - 30), start);
+      const before = text.slice(Math.max(0, start - VERIFICATION_CODE_LIMITS.before), start);
       if (OTHER_NUMBER.test(before.split("\n").at(-1) ?? "") || !plausible(token, before)) continue;
       let rank = 0;
       if (start >= wordEnd) {
         const gap = text.slice(wordEnd, start);
         if (OTHER_NUMBER.test(gap)) continue;
-        if ((LABEL_GAP.test(gap) && gap.length <= 12) || /^[^\n]{0,20}[:：]\s*$/.test(gap))
+        if (
+          (LABEL_GAP.test(gap) && gap.length <= VERIFICATION_CODE_LIMITS.labelGap) ||
+          /^[^\n]{0,20}[:：]\s*$/.test(gap)
+        )
           rank = inSubject ? 1 : 2;
         else if (ownLine(text, start, end)) rank = 3;
         else if (gap.length <= VERIFICATION_CODE_LIMITS.sentenceAfter && !gap.includes("\n\n"))
@@ -177,7 +188,12 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
       } else {
         const gap = text.slice(end, wordStart);
         // "123456 is your Example code": a verb links the code to the code word.
-        if (inSubject && gap.length <= 25 && /^\s*(?:is\b|は|が)[^.;!?。]*$/i.test(gap)) rank = 1;
+        if (
+          inSubject &&
+          gap.length <= VERIFICATION_CODE_LIMITS.subjectGap &&
+          /^\s*(?:is\b|は|が)[^.;!?。]*$/i.test(gap)
+        )
+          rank = 1;
         else if (ownLine(text, start, end)) rank = 3;
         else if (
           !inSubject &&

@@ -1,10 +1,10 @@
 /** The limits of one original. What reads an original whole takes its bound from here. */
 export const ARCHIVE_LIMITS = {
-  /** The largest original that is received, and that is ever held in memory.
+  /** The largest original that is received, and that is ever parsed.
    * Platform: Email Routing refuses a message above 25 MiB. */
   rawBytes: 25 * 1024 * 1024,
-  /** The header section of an original, for everything that reads it: MIME extraction, identity
-   * and the sender checks.
+  /** The header section of an original, for everything that reads it but the checks of DKIM and
+   * S/MIME signatures (`DKIM_LIMITS.headerBytes`).
    * Measured 2027-01-02: none of 55,719 originals has a longer one. */
   headerBytes: 64 * 1024,
   /** How long reading an original from Email Routing may take.

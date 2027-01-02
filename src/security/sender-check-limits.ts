@@ -6,11 +6,12 @@ export const SENDER_CHECK_LIMITS = {
   /** Checks of one mail; a mail still failing after them stays `check_failed`.
    * Choice: at `retryMs` apart and more, the last comes after most of an hour. */
   attempts: 5,
-  /** A temporary failure is retried for this long after receipt.
+  /** A temporary failure of a BIMI check, or of a revocation list for S/MIME, is retried for this
+   * long after receipt.
    * Choice: an older mail has been read by then. */
   repairWindowMs: 2 * 24 * 60 * 60 * 1000,
   /** Mails the scheduled pass checks or retries at once.
-   * Measured 2027-01-02: 4,401 mails were all checked by the first try, so few are left. */
+   * Measured 2027-01-02: 4,401 mails all had a BIMI result by the first try, so few are left. */
   repair: 5,
   /** The scheduled pass starts no further mail after this long.
    * Platform: a cron run has 15 minutes for all of its stages. */

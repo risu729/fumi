@@ -16,7 +16,7 @@ export const MIME_LIMITS = {
    * times the original for one large base64 attachment. */
   rawBytes: ARCHIVE_LIMITS.rawBytes,
   /** How long reading an original from R2 may take.
-   * Choice: 25 MiB at 20 Mbit/s. What is late is read again by the step's retry. */
+   * Choice: 25 MiB at 21 Mbit/s. What is late is read again by the step's retry. */
   readMs: 10_000,
   /** From: the budget of every reader of a header section. */
   headersBytes: ARCHIVE_LIMITS.headerBytes,
@@ -46,7 +46,7 @@ export const MIME_LIMITS = {
   largeInputTextBytes: 1024 * 1024,
   /** Measured 2026-11-28: base64 lines of this size took 7.6 s of the 30 s of CPU at worst. */
   largeInputLineBytes: 1024 * 1024,
-  /** The JSON of a body. From: twice `decodedBodyBytes`, as JSON escapes line ends. */
+  /** The JSON of a body. From: a text and an HTML body, each of `decodedBodyBytes`. */
   bodyJsonBytes: 8 * 1024 * 1024,
   /** Each metadata value in D1.
    * Measured 2027-01-02: 24,232 characters at most, for a mail with 100 recipients. */

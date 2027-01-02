@@ -20,7 +20,7 @@ export const LINK_EXTRACTION_LIMITS = {
    * Choice: a label is some words; the rest is the markup around them. */
   labelWindow: 4096,
   /** Characters of visible text kept before each hyperlink.
-   * From: five times `contextCharacters`, as whitespace in it is collapsed later. */
+   * Choice: some five times `contextCharacters`, which is what is used of it. */
   recentText: 1024,
   /** Characters of text kept before and after a hyperlink. Choice: a sentence or two. */
   contextCharacters: 200,

@@ -30,6 +30,8 @@ import {
   type RunRow,
   withRun,
 } from "./import-run.ts";
+import { TAKEOUT_CHUNK_LIMITS } from "./gmail-takeout-import.ts";
+import { TAKEOUT_READ_LIMITS } from "./gmail-takeout-mbox.ts";
 import { storePstSource } from "./pst-archive-store.ts";
 import {
   lineValue,
@@ -95,13 +97,13 @@ export const PST_LIMITS = {
   chunkItems: 50,
   /** Item bytes one chunk reads.
    * From: the same as for the Gmail import. */
-  chunkBytes: 128 * 1024 * 1024,
+  chunkBytes: TAKEOUT_CHUNK_LIMITS.bytes,
   /** Items up to this size are read whole; larger ones are streamed twice (hash, then store).
    * From: an item is not parsed here, so one and its hash fit beside the rest in 128 MB. */
   bufferBytes: 32 * 1024 * 1024,
   /** One ranged read of a larger one.
    * From: the same as for the Gmail import. */
-  readBytes: 8 * 1024 * 1024,
+  readBytes: TAKEOUT_READ_LIMITS.readBytes,
 } as const;
 
 /** Ranged reads of one object, so a large item is never held whole. */

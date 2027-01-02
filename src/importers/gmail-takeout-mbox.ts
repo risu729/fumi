@@ -21,7 +21,7 @@ import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 
 export const TAKEOUT_READ_LIMITS = {
   /** The largest chunk the runner pushes: one ranged R2 read.
-   * From: with `bufferBytes` and the entry being written, some 60 MiB of the isolate's 128. */
+   * From: with `bufferBytes` and an unescaped copy, 66 MiB of the isolate's 128 (docs/gmail-import.md). */
   readBytes: 8 * 1024 * 1024,
   /**
    * The largest entry returned with its bytes. A larger one is returned as `large`, and the
