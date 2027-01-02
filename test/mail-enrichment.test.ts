@@ -606,14 +606,22 @@ describe("a stage that failed (#776)", () => {
   it("is found by the hourly sweep, which goes on in tasks until the next one", async () => {
     quiet();
     const send = sending();
-    const keys: string[] = [];
-    for (let mail = 0; mail <= REPAIR_LIMIT; mail++) {
-      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
-      const key = await putMail(`Subject: Synthetic ${mail}\r\n\r\nBody\r\n`);
-      // oxlint-disable-next-line no-await-in-loop -- As above.
-      await processed(key, accepted);
-      keys.push(key);
-    }
+    const key = await putMail();
+    await processed(key, accepted);
+    // More than one run reads: copies of its rows, since processing each would take seconds.
+    const copies = JSON.stringify(Array.from({ length: REPAIR_LIMIT }, (_, copy) => copy));
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
+         SELECT source_kind,source_namespace,'copy-'||n.value,'synthetic/copy/'||n.value,'synthetic/receipt/'||n.value,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision
+         FROM archive_sources s,json_each(?) n WHERE s.raw_key=?`,
+      ).bind(copies, key),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
+         SELECT 'synthetic/copy/'||n.value,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at
+         FROM mail_extractions e,json_each(?) n WHERE e.raw_key=?`,
+      ).bind(copies, key),
+    ]);
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents"),
       env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans"),
@@ -636,9 +644,13 @@ describe("a stage that failed (#776)", () => {
     expect(message.ack).toHaveBeenCalledTimes(20);
     // The last runs found nothing more and queued nothing.
     expect(send.mock.calls.length).toBeLessThan(20);
-    for (const key of keys)
-      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
-      expect(await stored("mail_search_documents", key)).toMatchObject({ status: "ready" });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM mail_search_documents WHERE status='ready' AND (raw_key=? OR raw_key LIKE 'synthetic/copy/%')",
+      )
+        .bind(key)
+        .first("n"),
+    ).toBe(REPAIR_LIMIT + 1);
     send.mockClear();
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
