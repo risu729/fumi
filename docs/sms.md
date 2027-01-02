@@ -76,8 +76,9 @@ New SMS go through the same routing rules, classifier and notification webhook
 as live mail, with an `sms_` message ID
 ([routing dispatch](routing-dispatch.md#sms)). Before that, an SMS whose line
 number is known is offered at once to exclusive owners whose manifest reads
-`channel`
-([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
+`channel` ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). The
+rest of its routing follows at once in the
+[processing Workflow](processing-workflows.md#sms).
 
 ## Ingest contract
 
@@ -149,6 +150,10 @@ errors, because a real SMS may be waiting on them: `sms_config_invalid`,
   `status` is `stored`, `duplicate` (with `duplicateOf`, the stored row's id) or
   `malformed` (with `reason`: `invalid_json`, `invalid_envelope`,
   `invalid_payload` or `event_not_accepted`).
+
+- D1 `mail_previews`: the start of the text and its verification code for the
+  web client, written in the same batch as the next row
+  ([verification codes](verification-codes.md)).
 
 - D1 `sms_messages` (migration `0030_sms_messages.sql`): `sms_id` (`sms_<uuid>`,
   the same uuid as the R2 prefix), `device_id`, `envelope_id`, `message_id`,

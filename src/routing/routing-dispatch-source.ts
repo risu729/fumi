@@ -2,7 +2,7 @@
 // D1 as one shape, and the condition that it is still the current one.
 import * as v from "valibot";
 import { parseReceipt } from "../catalog/receipt-schema.ts";
-import { inboundMessageId } from "../shared/mail-record.ts";
+import { inboundMessageId, SMS_MANIFEST } from "../shared/mail-record.ts";
 import { routingSignals } from "./routing-auth.ts";
 import { FAILED_MANIFEST } from "./routing-outcome.ts";
 import { ROUTING_LIMITS, routingReceivedAt } from "./routing.ts";
@@ -79,11 +79,8 @@ const COMPLETE_EXTRACTION_SQL = `EXISTS(SELECT 1 FROM mail_extractions x WHERE x
 export const FAILED_SOURCE_SQL = `p.pipeline_version='mime-v1' AND p.state='failed' AND ${LIVE_SOURCE_SQL}
       AND s.raw_sha256 IS NOT NULL AND NOT ${COMPLETE_EXTRACTION_SQL}`;
 
-/** The `manifest_key` of an SMS's rows: an SMS has no MIME manifest. */
-const SMS_MANIFEST = "sms-v1";
-
 /** Every R2 key of an SMS original starts with this (`src/sms/sms-ingest.ts`). */
-const SMS_PREFIX = "sms/";
+export const SMS_PREFIX = "sms/";
 
 /** The `manifest_key` of an owner row built at ingress (ADR 0012): there is no MIME
  * manifest yet. Its `extraction_updated_at` is 0. */

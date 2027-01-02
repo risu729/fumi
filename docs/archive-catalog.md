@@ -65,15 +65,25 @@ the processing and identity repairs and the operator retries. In
 `get_mail_health`, `sections.catalog` counts SMS as `sms_sources`; the MIME,
 copy and forwarding sections sample mail only.
 
+### What D1 holds
+
+D1 holds rows that are looked up, joined or sorted. Bytes that are only read
+whole go in the private bucket: an original under its ingest key, and what fumi
+makes or takes out of one (an attachment, an image, a drawn logo) under a key
+with its own SHA-256, written before the row that names it
+([#774](https://github.com/risu729/fumi/issues/774)).
+[`test/migration-blobs.test.ts`](../test/migration-blobs.test.ts) fails for a
+migration that adds a `BLOB` column.
+
 ### The list table
 
 `mail_list_items` (migration `0083_mail_list_items.sql`,
 [#769](https://github.com/risu729/fumi/issues/769), approved by the owner
 2027-01-01 17:53 UTC) holds one row per live mail and SMS with what the inbox
 list shows of it: subject, sender, first recipient, preview, code, number of
-files, routing outcome, stored state, note and logo. Of an SMS it holds the
-outcome, the state and the note; its text stays in `sms_messages`. Imported mail
-is in no inbox list and has no row.
+files, routing outcome, stored state, note and logo. An SMS has no subject: its
+sender is in `from_address` and the owner's line in `to_address`; its full text
+stays in `sms_messages`. Imported mail is in no inbox list and has no row.
 
 It is derived data and never a source of truth:
 

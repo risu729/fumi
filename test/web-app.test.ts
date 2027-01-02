@@ -2043,11 +2043,7 @@ describe("web client", () => {
   it("serves a BIMI logo only as an image of fumi's own pages, cached by its hash", async () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
     const sha = "b".repeat(64);
-    await env.MAIL_CATALOG.prepare(
-      "INSERT OR REPLACE INTO bimi_logos (sha256,png,created_at) VALUES (?,?,0)",
-    )
-      .bind(sha, png)
-      .run();
+    await env.MAIL_ARCHIVE.put(`derived/bimi-v1/logo/${sha}.png`, png);
     const path = `/api/web/bimi/${sha}.png`;
     const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
     const { response } = await send(path, { as: "reader", headers: asImage });
@@ -2063,6 +2059,13 @@ describe("web client", () => {
     });
     const head = await send(path, { method: "HEAD", as: "reader", headers: asImage });
     expect([head.response.status, head.text]).toEqual([200, ""]);
+    expect(head.response.headers.get("content-length")).toBe(String(png.byteLength));
+    for (const method of ["GET", "HEAD"]) {
+      const missing = `/api/web/bimi/${"c".repeat(64)}.png`;
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const { response: none } = await send(missing, { method, as: "reader", headers: asImage });
+      expect([method, none.status]).toEqual([method, 404]);
+    }
     for (const headers of [
       {},
       { "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" },

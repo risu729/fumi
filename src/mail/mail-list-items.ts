@@ -1,5 +1,5 @@
 // The inbox list's own table, `mail_list_items` (#769, docs/archive-catalog.md, "The list
-// table"): what the list shows of each live mail, and the outcome and state of each SMS.
+// table"): what the list shows of each live mail and SMS.
 //
 // The values are computed here alone, from the tables that own them. Triggers mark an item
 // as out of date whenever one of those tables changes, whoever wrote; this file brings
@@ -19,7 +19,7 @@ import { safeErrorSummary } from "../shared/error-summary.ts";
  * also one in a function or an SQL condition this file uses, such as `mailOutcome` or the
  * S/MIME results that hide a signature: the scheduled pass then computes every item again.
  */
-export const LIST_PROJECTION_VERSION = 2;
+export const LIST_PROJECTION_VERSION = 3;
 
 /** Items brought up to date by one read of the tables that own their values. */
 const REFRESH_ITEMS = 50;
@@ -89,6 +89,8 @@ type SourceRow = WebRow & {
   extracting: 0 | 1;
   stored_state: string | null;
   stored_note: string | null;
+  sms_sender: string | null;
+  sms_line: string | null;
 };
 
 /** Reads what the items `i` of the subquery are computed from, in one snapshot. */
@@ -96,9 +98,11 @@ const sourceSql = (items: string) =>
   `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS},i.revision AS item_revision,
      s.raw_state AS source_state,s.raw_sha256 AS source_sha256,
      CASE WHEN s.source_kind='email_routing' AND ${UNEXTRACTED_LIVE_MAIL_SQL} THEN 1 ELSE 0 END AS extracting,
-     st.state AS stored_state,st.note AS stored_note
+     st.state AS stored_state,st.note AS stored_note,
+     sms.sender AS sms_sender,sms.line_number AS sms_line
    FROM (${items}) i JOIN archive_sources s ON s.raw_key=i.raw_key ${MAIL_JOINS} ${WEB_JOINS}
-   LEFT JOIN mail_states st ON st.raw_key=s.raw_key`;
+   LEFT JOIN mail_states st ON st.raw_key=s.raw_key
+   LEFT JOIN sms_messages sms ON sms.raw_key=s.raw_key AND s.source_kind='sms'`;
 
 const valuesOf = (row: SourceRow): ListItemValues => ({
   ...listedValues(row),
@@ -107,6 +111,11 @@ const valuesOf = (row: SourceRow): ListItemValues => ({
   extracting: row.extracting,
   stored_state: row.stored_state,
   note: row.stored_note,
+  // Who sent an SMS, and the owner's line it came to, in the columns of a mail's addresses.
+  ...(row.sms_sender !== null && {
+    from_address: row.sms_sender.toWellFormed(),
+    to_address: row.sms_line,
+  }),
 });
 
 /** One bad row must not keep the others out of date: it is logged and left marked. */
@@ -152,7 +161,8 @@ function batches(items: object[]): string[] {
  */
 async function refreshOnce(env: ListEnvironment, skip: ReadonlySet<string>) {
   const { results } = await env.MAIL_CATALOG.prepare(
-    sourceSql(`SELECT raw_key,revision FROM mail_list_items
+    // Named, or an index in the order of time could make SQLite walk every item to find none.
+    sourceSql(`SELECT raw_key,revision FROM mail_list_items INDEXED BY mail_list_items_projection
       WHERE projection_version<? AND raw_key NOT IN (SELECT value FROM json_each(?))
       ORDER BY COALESCE(received_at,'') DESC LIMIT ?`),
   )

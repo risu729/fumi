@@ -26,6 +26,10 @@ export type MailSourceKind = (typeof MAIL_SOURCE_KINDS)[number];
  */
 export const MAIL_SOURCE_SQL = `+s.source_kind IN (${MAIL_SOURCE_KINDS.map((kind) => `'${kind}'`).join(",")})`;
 
+/** The `manifest_key` of an SMS's rows in the tables it shares with mail: an SMS has no MIME
+ * manifest. Also the namespace of its source. */
+export const SMS_MANIFEST = "sms-v1";
+
 export const inboundMessageId = (id: string) => `mail_${id}`;
 
 /** A public sent-record ID. Its suffix names an outbound operation. */

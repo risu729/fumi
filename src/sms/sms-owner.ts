@@ -3,7 +3,7 @@ import { offerSmsOwners } from "../routing/routing-dispatch-ingress.ts";
 /**
  * Offers a newly stored SMS to its exclusive owners in the ingest request's `waitUntil`
  * (ADR 0014). Logs fixed states and milliseconds since receipt only, never the SMS.
- * Anything that fails here is left to the scheduled pass.
+ * Routing takes the SMS next either way, in its Workflow (src/processing/sms-processing.ts).
  */
 export async function offerStoredSms(env: Env, rawKey: string, receivedAt: string) {
   const received = Date.parse(receivedAt);

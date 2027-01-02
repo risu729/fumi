@@ -109,6 +109,16 @@ async function rowsFor(envelopeId: string) {
   return results;
 }
 
+/** The stored previews of the SMS of one UTC day. */
+async function previewsOf(date: string) {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    "SELECT raw_key,preview,code_value,code_expires_at FROM mail_previews WHERE raw_key LIKE ? ORDER BY raw_key",
+  )
+    .bind(`sms/${date}/%`)
+    .all();
+  return results;
+}
+
 /** The catalog's SMS sources under a UTC day. */
 async function sourcesOf(date: string) {
   const { results } = await env.MAIL_CATALOG.prepare(
@@ -257,6 +267,16 @@ describe("SMS ingest", () => {
       }),
     ];
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
+    // So is its preview, for the list.
+    const previews = [
+      {
+        raw_key: keys[0],
+        preview: "Synthetic code 000000",
+        code_value: null,
+        code_expires_at: null,
+      },
+    ];
+    expect(await previewsOf("2026-01-01")).toEqual(previews);
 
     // The app regenerates X-Timestamp and the signature on every attempt.
     // The stored SMS, and only it, is handed on to the owner offer (ADR 0014).
@@ -271,6 +291,7 @@ describe("SMS ingest", () => {
     expect(stored).toHaveBeenCalledTimes(1);
     expect(await rowsFor(envelopeId)).toHaveLength(1);
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
+    expect(await previewsOf("2026-01-01")).toEqual(previews);
     expect(await objects("2026-01-01")).toHaveLength(2);
   });
 
@@ -475,6 +496,7 @@ describe("SMS ingest", () => {
     ).first<{ n: number }>();
     expect(row?.n).toBe(0);
     expect(await sourcesOf("2026-01-05")).toEqual([]);
+    expect(await previewsOf("2026-01-05")).toEqual([]);
   });
 
   it("refuses bodies above 16 KiB, other methods and an unconfigured or invalid configuration", async () => {
@@ -654,11 +676,16 @@ describe("SMS ingest", () => {
   it("is the only /api/sms path served without Access, and keeps the origin check", async () => {
     const now = Date.now();
     const changed = vi.fn<() => Promise<number>>(async () => 1);
+    const createBatch = vi.fn(async ({ instances }: { instances: { id: string }[] }) => ({
+      created: instances,
+      errors: [],
+    }));
     const httpEnv = {
       ...env,
       ...signingKeys,
       SMS_INGEST_CONFIG: JSON.stringify(config),
       MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
+      MAIL_PROCESSING: { createBatch } as unknown as Env["MAIL_PROCESSING"],
     } as Env;
     const unsigned = await handleHttp(new Request(url, { method: "POST", body: "{}" }), httpEnv);
     expect(unsigned.status).toBe(401);
@@ -666,7 +693,8 @@ describe("SMS ingest", () => {
     expect(await json(unsigned)).toEqual({ error: { code: "signature_invalid" } });
     expect(changed).not.toHaveBeenCalled();
     // The stored SMS is offered to owners after the answer, in the request's waitUntil; open
-    // lists are told of the SMS and then of the owner's answer (ADR 0026).
+    // lists are told of the SMS and then of the owner's answer (ADR 0026). Its Workflow
+    // starts after the offer (#788).
     const waits: Promise<unknown>[] = [];
     const stored = await handleHttp(await signed(webhook(), now), httpEnv, {
       waitUntil: (promise: Promise<unknown>) => void waits.push(promise),
@@ -676,6 +704,16 @@ describe("SMS ingest", () => {
     expect(waits).toHaveLength(2);
     await Promise.all(waits);
     expect(changed).toHaveBeenCalledTimes(2);
+    expect(createBatch).toHaveBeenCalledTimes(1);
+    expect(createBatch.mock.calls[0]![0].instances).toEqual([
+      expect.objectContaining({
+        id: expect.stringMatching(/^sms-v1-\d{4}-\d{2}-\d{2}-[0-9a-f-]{36}$/),
+        params: {
+          rawKey: expect.stringMatching(/^sms\/.*\/raw\.json$/),
+          pipelineVersion: "sms-v1",
+        },
+      }),
+    ]);
 
     for (const path of ["/api/smsX", "/api/sms/ingest/", "/api/sms/other", "/api/sms"]) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
@@ -728,8 +766,10 @@ describe("SMS reconcile", () => {
       ...config,
       lines: [{ deviceId: device, simNumber: 2, number: "+817000000001" }],
     };
-    const result = await reconcileSms(smsEnv(lines), afterGrace());
+    const stored = vi.fn(async () => {});
+    const result = await reconcileSms(smsEnv(lines), afterGrace(), stored);
     expect(result.repaired).toBe(1);
+    expect(stored).toHaveBeenCalledExactlyOnceWith(`${prefix}/raw.json`);
     expect(await rowsFor(envelopeId)).toEqual([
       expect.objectContaining({
         sms_id: `sms_${prefix.split("/")[2]}`,
@@ -764,6 +804,10 @@ describe("SMS reconcile", () => {
     );
     expect(received).toContain(row!["raw_key"]);
     expect(received).not.toContain(`${orphan}/raw.json`);
+    const previewed = (await previewsOf(orphan.split("/")[1]!)).map(
+      (preview) => preview["raw_key"],
+    );
+    expect(previewed).not.toContain(`${orphan}/raw.json`);
   });
 
   it("keeps a request's own row as stored when only its receipt is missing", async () => {

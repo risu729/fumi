@@ -80,8 +80,11 @@ start evaluates.
 A dynamic import saves evaluation alone. workerd still parses every chunk of the
 bundle and compiles its WebAssembly when it starts, used or not (checked with
 workerd 1.20261217.1: an invalid module that only an `import()` names stops the
-Worker from starting). Only a second Worker would save that, which is not
-decided (stage 2 of [#768](https://github.com/risu729/fumi/issues/768)).
+Worker from starting). Only a second Worker would save that. The owner
+decided against one on 2027-01-02 05:52 UTC (stage 2 of
+[#768](https://github.com/risu729/fumi/issues/768)): it would save about 48 ms
+more per cold start in the measurement below, and cost a second deploy, its own
+bindings and a contract between the two.
 
 Measured on 2027-01-02, before and after the modules above became dynamic, on
 one cloud machine with that workerd, from the start of its process to its first
@@ -92,7 +95,16 @@ answer (median of 21 runs, taking turns):
 | JavaScript evaluated at a start | 5,118 kB | 1,176 kB | 1,176 kB |
 | First answer | 232 ms | 184 ms | 136 ms |
 
-The process with an almost empty Worker takes 34 ms of each.
+The process with an almost empty Worker takes 34 ms of each. In production, the
+`Worker Startup Time` that a deploy prints was 69 to 116 ms in the four deploys
+before the first of these changes, 28 ms after it, and 13 ms with all of the
+above
+([run](https://github.com/risu729/fumi/actions/runs/53256198347)).
+
+Memory has not been a reason to split either. The Workers analytics, which are
+partly sampled, have no invocation that exceeded the 128 MB of an isolate since
+their first data, on 2026-11-07. The most used was 93.5 MB, in the week from
+2026-11-21, when bulk imports ran, and 68 MB in the two weeks before 2027-01-02.
 
 ## Capture and recovery
 

@@ -26,6 +26,7 @@ import {
   CURRENT_EXTRACTION_SQL,
   inboundMessageId,
   MAIL_SOURCE_SQL,
+  SMS_MANIFEST,
   type MailReadEnvironment,
 } from "../shared/mail-record.ts";
 import type { MailOutcome } from "../shared/mail-facts.ts";
@@ -44,8 +45,9 @@ export const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_cod
        CASE WHEN s.source_kind='email_routing' THEN ${listNoteSql("s")} END AS list_note,
        ${bimiLogoSql("s")} AS list_logo`;
 
-export const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
-       AND ${CURRENT_EXTRACTION_SQL}
+export const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=s.raw_key
+       AND CASE WHEN s.source_kind='sms' THEN pv.manifest_key='${SMS_MANIFEST}'
+         ELSE pv.manifest_key=e.manifest_key AND ${CURRENT_EXTRACTION_SQL} END
      ${ROUTING_JOINS}
      ${signInLinkJoin("s")}`;
 
