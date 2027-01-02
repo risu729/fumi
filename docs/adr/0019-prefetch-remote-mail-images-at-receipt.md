@@ -151,10 +151,9 @@ The owner decided on 2026-12-31 that stored images end after 90 to 180 days
 through an R2 lifecycle rule
 ([#783](https://github.com/risu729/fumi/issues/783)), which replaces decision 4.
 The same issue narrows decision 2: mail that routing ignored is not fetched at
-receipt. From 2026-12-12 to 2027-01-02
-fumi stored 2,989 images of 675 mails, 122 MB, or about 2 GB a year. Routing
-had ignored 56 mails with images, 13 MB of it. The points below were chosen by
-agents.
+receipt. From 2026-12-12 to 2027-01-02 fumi stored 2,989 images of 675 mails,
+122 MB, or about 2 GB a year. Routing had ignored 56 mails with images, 13 MB of
+it. Agents chose the points below, except where they name the owner.
 
 - **180 days**, the longest the owner named, because the storage is small and a
   deleted image may be gone from its sender too. The rule is on `mail-images/`
