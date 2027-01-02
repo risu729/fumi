@@ -21,7 +21,6 @@
     {
       "files": [
         "src/catalog/catalog.ts",
-        "src/index.ts",
         "src/search/content-search.ts",
         "web/all-mail.tsx",
         "web/files.tsx",

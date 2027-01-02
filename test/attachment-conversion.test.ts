@@ -923,12 +923,12 @@ describe("private bounded attachment conversion", () => {
     await repairContentSearch(env);
     const result = (await searchMailContent(env, reader, { query: "44,321" }, base)).matches[0]!;
     const response = await readAttachmentConversion(
-      new Request(result.citation.file_uri),
+      new Request(result.citation.file_uri!),
       env,
       reader,
       `mail_${id}`,
       "part_0",
-      result.citation.sha256,
+      result.citation.sha256!,
     );
     expect(await digest(await response.arrayBuffer())).toBe(result.citation.sha256);
     expect(await digest(await (await env.MAIL_ARCHIVE.get(raw))!.arrayBuffer())).toBe(sha256);
@@ -971,12 +971,12 @@ describe("private bounded attachment conversion", () => {
       original_file_uri: `${base}/api/mail/mail_conversion/attachments/part_0`,
     });
     const response = await readAttachmentConversion(
-      new Request(citation.file_uri),
+      new Request(citation.file_uri!),
       env,
       reader,
       "mail_conversion",
       "part_0",
-      citation.sha256,
+      citation.sha256!,
     );
     expect(await digest(await response.arrayBuffer())).toBe(citation.sha256);
     expect(response.headers.get("X-Fumi-Original-SHA256")).toBe(original.sha256);
@@ -992,12 +992,12 @@ describe("private bounded attachment conversion", () => {
     ).toMatchObject({ state: "complete", sha256: citation.sha256 });
     await expect(
       readAttachmentConversion(
-        new Request(citation.file_uri),
+        new Request(citation.file_uri!),
         env,
         { ...reader, scopes: [] },
         "mail_conversion",
         "part_0",
-        citation.sha256,
+        citation.sha256!,
       ),
     ).rejects.toThrow();
   });

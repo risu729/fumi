@@ -159,7 +159,7 @@ an archive CC/BCC.
 | --- | --- |
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `mail:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
-| `search_mail_content` | Bounded literal body/text-attachment search with source citations |
+| `search_mail_content` | Bounded literal body/text-attachment search with source citations, over SMS too |
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `envelope_to`, `routing_outcome`, `downloads`), without `conversation` |
 | `read_attachment` | Parent message plus attachment ID (`part_<n>`, or `link_<n>` for a downloaded file); authenticated download and [opt-in image content](#reading-an-attached-image) |
@@ -238,7 +238,9 @@ indexing/representation coverage. See [content search](content-search.md) for
 limits, phrase syntax and activation. Metadata search semantics are unchanged.
 It also searches the plain-text bodies of fumi-sent mail, and
 its `filters` accept `in:sent` and `in:inbox`
-([sent mail body search](sent-body-search.md)).
+([sent mail body search](sent-body-search.md)). Without `in:`, it searches the
+text of SMS too and returns their `sms_` IDs
+([SMS](content-search.md#sms)).
 
 ## Diagnosing an unavailable MCP tool
 
@@ -365,12 +367,11 @@ principal in `0077`), and a partial index of unprojected rows. The subject and
 attachment count were only in each operation's R2 `input.json`; recipients and
 the sender were already in D1. The Worker writes both columns with each new
 operation. Rows stored before the migration, or by the running Worker while the
-deploy job applies it, stay `NULL` until the scheduled `sent_search_projection`
-step copies them from their SHA-256-verified `input.json`, at most 20 rows per
-five-minute run. An input that is missing or fails its digest gets
-`attachment_count` -1 and is not read again. Until then such a row is still
-found without `subject:` and `has:attachment`, which it never matches, and
-`metadata_unavailable` counts the searchable rows in this state.
+deploy job applied it, were filled from their SHA-256-verified `input.json` by a
+scheduled step, which was removed on 2027-01-02 when no such row was left. An
+input that was missing or failed its digest got `attachment_count` -1. Such a
+row is still found without `subject:` and `has:attachment`, which it never
+matches, and `metadata_unavailable` counts the searchable rows in this state.
 
 Known gaps:
 
@@ -985,9 +986,10 @@ mixed recipient outcomes remain separate. Failed processing retries through the
 Queue after a delay of 30 seconds doubled per attempt, at most 15 minutes, so
 the five retries span about 15 minutes before the message moves to
 `fumi-delivery-events-dlq`, which has no consumer. Provider-event reconciliation
-updates evidence and never sends mail. It runs separately from
-[scheduled sends](#scheduled-sends). A failure in either stage marks the run
-failed without skipping later stages in that run.
+updates evidence and never sends mail. It runs with each event, 60 seconds after
+each send as a [mail task](mail-tasks.md), and in the
+[hourly sweep](mail-tasks.md#the-hourly-sweep), separately from
+[scheduled sends](#scheduled-sends).
 `get_send_status` reads the submission and its recipients in one D1 batch, so a
 recipient outcome never appears beside a submission state from before it was
 projected.

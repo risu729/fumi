@@ -472,6 +472,25 @@ describe("scheduled submission in workerd", () => {
     );
   });
 
+  it("queues the push of what it held, also when it stops halfway", async () => {
+    const MAIL_TASKS = { send: vi.fn(async () => ({}) as QueueSendResponse) };
+    const ctx = { ...context().ctx, MAIL_TASKS };
+    const push = [{ task: "push_failed_sends" }, { delaySeconds: 0 }];
+    await scheduleSend(ctx, owner, "late", at, schedule());
+    await dispatchScheduledSends(ctx, () => due + 3_600_000);
+    expect(MAIL_TASKS.send.mock.calls).toEqual([push]);
+
+    await scheduleSend(ctx, owner, "later", at, schedule());
+    let reads = 0;
+    const clock = () => {
+      // After the bulk expiry, before the first page is read.
+      if (++reads > 1) throw new Error("synthetic interruption");
+      return due + 3_600_000;
+    };
+    await expect(dispatchScheduledSends(ctx, clock)).rejects.toThrow("synthetic interruption");
+    expect(MAIL_TASKS.send.mock.calls).toEqual([push, push]);
+  });
+
   it("shares concurrent retries and never submits beyond the grace period", async () => {
     const { ctx, send } = context();
     const [first, second] = await Promise.all([
@@ -846,6 +865,23 @@ describe("scheduled submission in workerd", () => {
         state: "needs_review",
         failure_code: "draft_changed",
       });
+    });
+
+    it.each(["edited", "deleted"])("queues its push when its draft is %s", async (change) => {
+      const MAIL_TASKS = { send: vi.fn(async () => ({}) as QueueSendResponse) };
+      const ctx = { ...context().ctx, MAIL_TASKS };
+      const draft = await createDraft(ctx, owner, mail);
+      const id = draft.draft_id;
+      await updateDraft(ctx, owner, id, 1, { ...mail, subject: "Not sent yet" });
+      expect(MAIL_TASKS.send).not.toHaveBeenCalled();
+      await sendWithUndo(ctx, owner, "undo", { id, revision: 2 });
+      await (change === "edited"
+        ? updateDraft(ctx, owner, id, 2, mail)
+        : deleteDraft(ctx, owner, id));
+      expect(MAIL_TASKS.send).toHaveBeenCalledExactlyOnceWith(
+        { task: "push_failed_sends" },
+        { delaySeconds: 0 },
+      );
     });
 
     it("can be sent again once the provider has refused it, but not when it may have gone", async () => {

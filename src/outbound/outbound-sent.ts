@@ -155,103 +155,11 @@ async function listSentMailImpl(
   };
 }
 
-/** Operations projected per scheduled run; each reads one input.json of at most 6 MiB. */
-const SENT_PROJECTION_BATCH = 20;
-
-/**
- * Copy the subject and attachment count of operations stored without them (before
- * migration 0021, or by a Worker without those columns) from their verified input.json.
- * An input that is missing or fails its digest is marked -1 and not read again.
- */
-export async function projectSentSearch(
-  ctx: Pick<OutboundContext, "MAIL_CATALOG" | "MAIL_ARCHIVE">,
-) {
-  const session = ctx.MAIL_CATALOG.withSession("first-primary");
-  const rows = await session
-    .prepare(
-      "SELECT operation_id,input_key,input_hash FROM outbound_operations WHERE attachment_count IS NULL ORDER BY created_at LIMIT ?",
-    )
-    .bind(SENT_PROJECTION_BATCH)
-    .all<{ operation_id: string; input_key: string; input_hash: string }>();
-  let projected = 0;
-  let unavailable = 0;
-  for (const row of rows.results) {
-    // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
-    const fields = await sentSearchFields(ctx.MAIL_ARCHIVE, row.input_key, row.input_hash);
-    if (fields) projected++;
-    else unavailable++;
-    // oxlint-disable-next-line no-await-in-loop -- One small update per projected operation.
-    await session
-      .prepare(
-        "UPDATE outbound_operations SET subject=?,attachment_count=? WHERE operation_id=? AND attachment_count IS NULL",
-      )
-      .bind(fields?.subject ?? null, fields?.attachments ?? -1, row.operation_id)
-      .run();
-  }
-  return { projected, unavailable };
-}
-
 /** The Message-ID a composed mail answers: its In-Reply-To, or '' when it is not a reply. */
 export function replyParent(input: Partial<NormalizedMail> | undefined): string {
   const value = input?.headers?.["In-Reply-To"];
   const id = messageIds(value)[0];
   return id !== undefined && id === value ? id : "";
-}
-
-/**
- * Copy the reply parent of operations stored without it (before migration 0037, or by a
- * Worker without the column) from their verified input.json. An input that is missing or
- * fails its digest gets '' (no known parent) and is not read again.
- */
-export async function projectSentReplyParents(
-  ctx: Pick<OutboundContext, "MAIL_CATALOG" | "MAIL_ARCHIVE">,
-) {
-  const session = ctx.MAIL_CATALOG.withSession("first-primary");
-  const rows = await session
-    .prepare(
-      "SELECT operation_id,input_key,input_hash FROM outbound_operations WHERE reply_parent_message_id IS NULL ORDER BY created_at LIMIT ?",
-    )
-    .bind(SENT_PROJECTION_BATCH)
-    .all<{ operation_id: string; input_key: string; input_hash: string }>();
-  let replies = 0;
-  let unavailable = 0;
-  for (const row of rows.results) {
-    // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
-    const input = await verifiedInput(ctx.MAIL_ARCHIVE, row.input_key, row.input_hash);
-    if (input === null) unavailable++;
-    const parent = replyParent(input ?? undefined);
-    if (parent) replies++;
-    // oxlint-disable-next-line no-await-in-loop -- One small update per projected operation.
-    await session
-      .prepare(
-        "UPDATE outbound_operations SET reply_parent_message_id=? WHERE operation_id=? AND reply_parent_message_id IS NULL",
-      )
-      .bind(parent, row.operation_id)
-      .run();
-  }
-  return { projected: rows.results.length, replies, unavailable };
-}
-
-/** The composed mail of an operation's input.json, or null when it is missing or altered. */
-async function verifiedInput(
-  archive: R2Bucket,
-  key: string,
-  hash: string,
-): Promise<NormalizedMail | null> {
-  const object = await archive.get(key);
-  if (!object) return null;
-  if (object.size > 6 * 1024 * 1024) {
-    await object.body.cancel();
-    return null;
-  }
-  const json = await object.text();
-  if ((await sha256Hex(json)) !== hash) return null;
-  return readSentEnvelope(json)?.input ?? null;
-}
-
-async function sentSearchFields(archive: R2Bucket, key: string, hash: string) {
-  const input = await verifiedInput(archive, key, hash);
-  return input && { subject: input.subject, attachments: input.payload.attachments.length };
 }
 
 export const getSentMail = withOutboundErrors(getSentMailImpl);

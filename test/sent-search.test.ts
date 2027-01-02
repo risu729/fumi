@@ -6,7 +6,6 @@ import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
 import { createDraft } from "../src/outbound/outbound-drafts.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
-import { projectSentSearch } from "../src/outbound/outbound-sent.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -562,26 +561,17 @@ describe("metadata search over fumi-sent mail", () => {
     });
   });
 
-  it("projects the subject and attachment count of operations stored without them", async () => {
-    const earlier = await sent(owner, "earlier", "2026-11-02T00:00:00.000Z", {
-      subject: "Projected later",
-    });
+  it("counts the sends stored without a subject and attachment count", async () => {
+    const earlier = await sent(owner, "earlier", "2026-11-02T00:00:00.000Z", { subject: "Known" });
     const lost = await sent(owner, "lost", "2026-11-01T00:00:00.000Z");
-    // Rows a Worker without the search columns inserted, and one whose input is gone.
     await env.MAIL_CATALOG.prepare(
-      "UPDATE outbound_operations SET subject=NULL,attachment_count=NULL",
-    ).run();
-    await env.MAIL_ARCHIVE.delete(`outbound/sent/${lost.slice(5)}/input.json`);
-    expect(await ids(owner, { query: "in:sent" })).toEqual([earlier, lost]);
-    expect(await ids(owner, { query: "subject:projected" })).toEqual([]);
-    expect(await ids(owner, { query: 'subject:""' })).toEqual([]);
-    expect(
-      (await searchMail(env, owner, { query: "in:sent" })).coverage["sent_operations"],
-    ).toMatchObject({ metadata_unavailable: 2 });
-    expect(await projectSentSearch(env)).toEqual({ projected: 1, unavailable: 1 });
-    expect(await projectSentSearch(env)).toEqual({ projected: 0, unavailable: 0 });
-    expect(await ids(owner, { query: "subject:projected" })).toEqual([earlier]);
+      "UPDATE outbound_operations SET subject=NULL,attachment_count=NULL WHERE operation_id=?",
+    )
+      .bind(lost.slice(5))
+      .run();
+    expect(await ids(owner, { query: "subject:known" })).toEqual([earlier]);
     const page = await searchMail(env, owner, { query: "in:sent" });
+    expect(page.emails.map((mail) => mail.id)).toEqual([earlier, lost]);
     expect(page.coverage["sent_operations"]).toMatchObject({ metadata_unavailable: 1 });
     expect(page.emails[1]).toMatchObject({ id: lost, metadata: { subject: null } });
   });

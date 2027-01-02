@@ -60,14 +60,13 @@ Every scheduled invocation also discovers up to 10 catalog sources without jobs
 (among sources added since the last clean pass, and across the whole catalog at
 the [scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A
 failed scan does not suppress repair of known jobs. More generally, every stage
-of the scheduled handler, from the archive sweep through outbound delivery-event
-reconciliation, is isolated: a failed stage logs only its event name and a fixed
-status, later stages still run, and the run is reported failed. Failed
-dispatches move behind other due jobs before remote calls, with a five-minute
-check interval. These bounds are for the small live archive, not bulk import:
-the [Takeout import](gmail-import.md#google-takeout-transport) starts its own
-jobs in batches of up to 100 (`dispatchProcessingJobs`), and each of its steps
-first starts up to 100 due jobs that were never started
+of the scheduled handler is isolated: a failed stage logs only its event name
+and a fixed status, later stages still run, and the run is reported failed.
+Failed dispatches move behind other due jobs before remote calls, with a
+five-minute check interval. These bounds are for the small live archive, not
+bulk import: the [Takeout import](gmail-import.md#google-takeout-transport)
+starts its own jobs in batches of up to 100 (`dispatchProcessingJobs`), and each
+of its steps first starts up to 100 due jobs that were never started
 (`dispatchDueProcessingJobs`), so leftovers do not wait for these ten per run.
 That query reads only the partial index `processing_jobs_undispatched`
 (migration 0025), not the started jobs that wait for a Workflow slot.

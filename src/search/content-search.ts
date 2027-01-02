@@ -2,7 +2,11 @@ import { NonRetryableError } from "cloudflare:workflows";
 import * as v from "valibot";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { parseContentSearch } from "./query-parser.ts";
-import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
+import {
+  CURRENT_EXTRACTION_SQL,
+  SMS_MANIFEST,
+  type MailReadEnvironment,
+} from "../shared/mail-record.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
@@ -531,6 +535,7 @@ function writePageToken(token: Omit<PageToken, "version">) {
 }
 interface ArchiveChunkRow {
   id: number;
+  source_kind: string;
   external_id: string;
   part: string;
   ordinal: number;
@@ -543,13 +548,53 @@ interface ArchiveChunkRow {
   coverage_json: string;
   group_id: string | null;
 }
+function archiveMatch(row: ArchiveChunkRow, query: string, base: string) {
+  const coverage = JSON.parse(row.coverage_json) as Record<string, unknown>;
+  const found = excerpt(row.text, query, row.excerpt);
+  if (row.source_kind === "sms")
+    return {
+      message_id: `sms_${row.external_id}`,
+      group_id: null,
+      excerpt: found,
+      // An SMS has no download: read_sms returns its text, and this hash of its original.
+      citation: {
+        part: row.part,
+        chunk: row.ordinal,
+        representation: "original_text",
+        raw_sha256: row.sha256,
+      },
+      coverage,
+    };
+  return {
+    message_id: `mail_${row.external_id}`,
+    group_id: row.group_id,
+    excerpt: found,
+    citation: {
+      part: row.part,
+      chunk: row.ordinal,
+      sha256: row.sha256,
+      representation: row.representation ?? "original_text",
+      original_sha256: row.original_sha256 ?? row.sha256,
+      original_file_uri: new URL(
+        `/api/mail/mail_${encodeURIComponent(row.external_id)}/${row.part === "body" ? "text" : `attachments/${row.source_part ?? row.part}`}`,
+        base,
+      ).href,
+      file_uri: new URL(
+        `/api/mail/mail_${encodeURIComponent(row.external_id)}/${row.part.startsWith("converted_") ? `conversions/${row.source_part}/${row.sha256}` : row.part === "body" ? "text" : `attachments/${row.part}`}`,
+        base,
+      ).href,
+    },
+    coverage,
+  };
+}
 export async function searchMailContent(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   input: SearchInput,
   base: string,
-  /** `sent: false` leaves out mail fumi sent, for a caller that cannot show it. */
-  options: { sent?: boolean } = {},
+  /** `sent: false` leaves out mail fumi sent and `sms: false` SMS, for a caller that cannot
+   * show them. */
+  options: { sent?: boolean; sms?: boolean } = {},
 ) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");
   const query = input.query.trim();
@@ -560,6 +605,7 @@ export async function searchMailContent(
   const filter = input.filters ?? "";
   const parsed = parseContentSearch(filter);
   const sentFilter = options.sent === false ? null : parsed.sent;
+  const sms = options.sms !== false;
   const position = input.next_page_token
     ? readPageToken(input.next_page_token, query, filter, sentFilter !== null)
     : { phase: sentFilter ? "sent" : "archive", before: FIRST };
@@ -588,16 +634,23 @@ export async function searchMailContent(
     // The FTS rowid is the chunk ID (content_rowid='id', set by the insert trigger). Ordering
     // and bounding on it lets FTS5 return matches in descending order and stop at LIMIT,
     // instead of sorting every match; results and cursors are those of the chunk ID.
+    // Mail is searched through its current extraction. An SMS has none: triggers keep its
+    // entry with its `sms_messages` row (migration 0090).
+    const indexed = sms
+      ? [
+          `(e.raw_key IS NOT NULL OR (s.source_kind='sms' AND s.raw_state='present' AND d.manifest_key='${SMS_MANIFEST}'))`,
+        ]
+      : [];
     const rows = (
-      await env.MAIL_CATALOG.prepare(`SELECT c.id,s.external_id,c.part,c.ordinal,c.sha256,c.text,c.original_sha256,c.representation,c.source_part,
+      await env.MAIL_CATALOG.prepare(`SELECT c.id,s.source_kind,s.external_id,c.part,c.ordinal,c.sha256,c.text,c.original_sha256,c.representation,c.source_part,
     snippet(mail_search_fts,0,'','','…',48) AS excerpt,d.coverage_json,i.group_id
     FROM mail_search_fts JOIN mail_search_chunks c ON c.id=mail_search_fts.rowid
     JOIN mail_search_documents d ON d.raw_key=c.raw_key AND d.status='ready'
     JOIN archive_sources s ON s.raw_key=c.raw_key
-    JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=d.manifest_key
+    ${sms ? "LEFT " : ""}JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=d.manifest_key
     LEFT JOIN gmail_messages g ON g.raw_key=s.raw_key AND s.source_kind='gmail'
     LEFT JOIN mail_identity i ON i.raw_key=c.raw_key AND ${CURRENT_IDENTITY_SQL} AND i.status='complete' AND i.raw_sha256=s.raw_sha256
-    WHERE mail_search_fts MATCH ? AND mail_search_fts.rowid<? ${parsed.archive.clauses.length ? `AND ${parsed.archive.clauses.join(" AND ")}` : ""}
+    WHERE mail_search_fts MATCH ? AND mail_search_fts.rowid<?${[...indexed, ...parsed.archive.clauses].map((clause) => ` AND ${clause}`).join("")}
     ORDER BY mail_search_fts.rowid DESC LIMIT ?`)
         .bind(phrase, before, ...parsed.archive.values, remaining + 1)
         .all<ArchiveChunkRow>()
@@ -645,33 +698,15 @@ export async function searchMailContent(
           coverage: JSON.parse(row.body_search_json) as Record<string, unknown>,
         };
       }),
-      ...shown.map((row) => ({
-        message_id: `mail_${row.external_id}`,
-        group_id: row.group_id,
-        excerpt: excerpt(row.text, query, row.excerpt),
-        citation: {
-          part: row.part,
-          chunk: row.ordinal,
-          sha256: row.sha256,
-          representation: row.representation ?? "original_text",
-          original_sha256: row.original_sha256 ?? row.sha256,
-          original_file_uri: new URL(
-            `/api/mail/mail_${encodeURIComponent(row.external_id)}/${row.part === "body" ? "text" : `attachments/${row.source_part ?? row.part}`}`,
-            base,
-          ).href,
-          file_uri: new URL(
-            `/api/mail/mail_${encodeURIComponent(row.external_id)}/${row.part.startsWith("converted_") ? `conversions/${row.source_part}/${row.sha256}` : row.part === "body" ? "text" : `attachments/${row.part}`}`,
-            base,
-          ).href,
-        },
-        coverage: JSON.parse(row.coverage_json) as Record<string, unknown>,
-      })),
+      ...shown.map((row) => archiveMatch(row, query, base)),
     ],
     next_page_token: next ? writePageToken({ ...next, query, filter }) : null,
     coverage: {
       version: VERSION,
       ...coverage,
       searches: "bounded_plain_text_utf8_attachments_and_completed_derivatives",
+      // The counts above are of mail; every stored SMS is indexed.
+      sms_searched: sms,
       pending_and_unsupported_content_excluded: true,
       semantic_search: false,
       duplicate_copies_omitted: archived.length - shown.length,

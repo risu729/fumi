@@ -1,7 +1,13 @@
 import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
-import { compatibilityDate, DAILY_CRON } from "./worker-runtime.ts";
+import {
+  compatibilityDate,
+  DAILY_CRON,
+  DELIVERY_EVENTS_QUEUE,
+  HOURLY_CRON,
+  MAIL_TASKS_QUEUE,
+} from "./worker-runtime.ts";
 import { routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
 
@@ -110,6 +116,8 @@ export default defineConfig({
         worker: "fumi",
         exportName: "OutboundScheduler",
       }),
+      // fumi's own tasks, done later or again (docs/mail-tasks.md). risu729/infra makes it.
+      MAIL_TASKS: bindings.queue({ name: MAIL_TASKS_QUEUE }),
       MAIL_PROCESSING: bindings.workflow({
         name: "fumi-mail-processing",
         worker: "fumi",
@@ -136,11 +144,19 @@ export default defineConfig({
     previewUrls: false,
     triggers: [
       triggers.scheduled({ schedule: "*/5 * * * *" }),
+      triggers.scheduled({ schedule: HOURLY_CRON }),
       triggers.scheduled({ schedule: DAILY_CRON }),
       triggers.queue({
-        name: "fumi-delivery-events",
-        deadLetterQueue: "fumi-delivery-events-dlq",
+        name: DELIVERY_EVENTS_QUEUE,
+        deadLetterQueue: `${DELIVERY_EVENTS_QUEUE}-dlq`,
         maxBatchSize: 10,
+        maxRetries: 5,
+      }),
+      // A small batch, because its tasks run at once and each may hold a mail in memory.
+      triggers.queue({
+        name: MAIL_TASKS_QUEUE,
+        deadLetterQueue: `${MAIL_TASKS_QUEUE}-dlq`,
+        maxBatchSize: 5,
         maxRetries: 5,
       }),
     ],

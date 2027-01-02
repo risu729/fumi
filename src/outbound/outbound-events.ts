@@ -109,6 +109,11 @@ async function applyProviderEventImpl(ctx: OutboundContext, value: unknown) {
 /** Retry projection after receipt persistence; this never calls the sending API. */
 async function reconcileProviderEventsImpl(ctx: OutboundContext, providerId?: string) {
   await reconcileOutboundReceipts(ctx);
+  return projectProviderEvents(ctx, providerId);
+}
+
+/** Gives the stored events that name a known send to it. */
+export async function projectProviderEvents(ctx: OutboundContext, providerId?: string) {
   const session = ctx.MAIL_CATALOG.withSession("first-primary");
   const rows = await session
     .prepare(`SELECT e.* FROM outbound_provider_events e

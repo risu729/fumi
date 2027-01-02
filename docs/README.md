@@ -93,6 +93,7 @@ Capture and archive:
 - [Archive health](archive-health.md)
 - [Operator archive repair](archive-repair.md)
 - [Processing with Cloudflare Workflows](processing-workflows.md)
+- [Mail tasks: later work and retries on a Queue](mail-tasks.md)
 - [MIME extraction](mime-extraction.md)
 - [Optional processing activation](optional-processing.md)
 - [SMS from the owner's phone](sms.md)

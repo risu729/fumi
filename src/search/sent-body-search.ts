@@ -62,8 +62,8 @@ function sentBody(json: string) {
 }
 
 /**
- * The scheduled repair: index the plain-text bodies of up to five operations, newest
- * first, that the send path did not index (ADR 0022), and backfill older sends. A
+ * The hourly repair: index the plain-text bodies of up to five operations, newest first,
+ * that neither the send nor its task indexed (ADR 0022, docs/mail-tasks.md). A
  * rejected operation is marked not_sent without reading R2; an input that can never be
  * read is marked unavailable and not read again. A D1 or R2 request failure leaves the
  * row for the next run.
@@ -91,8 +91,8 @@ export async function indexSentBodies(ctx: Catalog) {
 
 /**
  * Index one operation's body right after its send settles (ADR 0022), so it is
- * searchable without waiting for the scheduled run. An operation already indexed, or
- * one the run would not index, is left alone; a failure leaves it for that run.
+ * searchable at once, and again a minute later in the send's task. An operation already
+ * indexed, or one the repair would not index, is left alone.
  */
 export async function indexSentBody(ctx: Catalog, operationId: string) {
   const db = ctx.MAIL_CATALOG.withSession("first-primary");

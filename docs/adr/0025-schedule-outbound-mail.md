@@ -9,7 +9,9 @@ No other ADR is amended or replaced. Storage, tool names, error codes and the
 implementation details below are agent choices, not confirmed separately by the
 owner. Amended on 2027-01-01: a
 [Durable Object alarm](#amendment-2027-01-01-send-at-the-time-by-an-alarm)
-replaces the five-minute cron as what sends.
+replaces the five-minute cron as what sends. Amended on 2027-01-02: a
+[Queue message](#amendment-2027-01-02-the-push-of-a-held-send) brings the push
+of a held send.
 
 Date: 2026-12-21
 
@@ -135,3 +137,11 @@ left the send to the cron when it was not under way after 13.
   reaches 30 days ahead.
 - No cron at all: a lost call would then hold an approved send without anyone
   knowing.
+
+## Amendment 2027-01-02: the push of a held send
+
+Since [#775](https://github.com/risu729/fumi/issues/775) the push that tells of
+a held send no longer waits for the five-minute cron. The pass that holds a send
+queues a [mail task](../mail-tasks.md), which pushes within seconds, and the
+hourly sweep finds one whose message was lost. Sending itself is unchanged: the
+alarm sends, and the five-minute cron repairs a lost alarm.
