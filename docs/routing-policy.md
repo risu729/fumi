@@ -419,8 +419,8 @@ scopes as the rule tools (no new gate, per
 | Tool | Scopes | Does |
 | --- | --- | --- |
 | `get_routing_policy` | `mail:routing` | The newest policy (or `policy_id`) with all its fields and `policy_sha256` (the cache key), and the newest 20 policies (id, time, principal, operation, `rolled_back_to`) |
-| `update_routing_policy` | `mail:routing`, `mail:routing:write` | A new policy with the given fields replaced and the rest kept |
-| `rollback_routing_policy` | `mail:routing`, `mail:routing:write` | A new policy copied from `to_policy_id` |
+| `update_routing_policy` | `mail:routing` | A new policy with the given fields replaced and the rest kept |
+| `rollback_routing_policy` | `mail:routing` | A new policy copied from `to_policy_id` |
 
 - A write takes `expected_policy_id`, the newest id the caller read, and inserts
   the new row as id `expected + 1`. Another writer that came first makes the

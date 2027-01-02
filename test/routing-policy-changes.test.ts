@@ -26,11 +26,11 @@ const policy = {
 };
 const operator: MailPrincipal = {
   id: "service:synthetic-operator",
-  scopes: ["mail:routing", "mail:routing:write"],
+  scopes: ["mail:routing"],
   fromAddresses: [],
 };
-const routingReader: MailPrincipal = { ...operator, scopes: ["mail:routing"] };
-const writeOnly: MailPrincipal = { ...operator, scopes: ["mail:routing:write"] };
+/** What a grant that only names the retired scope (#789) would hold, were it not stripped. */
+const retiredWriter: MailPrincipal = { ...operator, scopes: ["mail:routing:write"] };
 const reader: MailPrincipal = {
   id: "service:synthetic-reader",
   scopes: ["mail:read", "mail:draft", "mail:send", "mail:events", "mail:import"],
@@ -120,35 +120,35 @@ afterEach(() => {
 });
 
 describe("live classifier policy authorization", () => {
-  it("needs both routing scopes to write and mail:routing to read, writing nothing", async () => {
+  it("needs mail:routing to read and to write, writing nothing", async () => {
     await seed();
     const inputs = {
       update_routing_policy: { expected_policy_id: 1, instructions: NEW_PROMPT },
       rollback_routing_policy: { expected_policy_id: 1, to_policy_id: 1 },
     };
-    for (const principal of [reader, routingReader, writeOnly])
+    for (const principal of [reader, retiredWriter])
       for (const name of WRITE_TOOLS)
         // oxlint-disable-next-line no-await-in-loop -- Each tool is checked independently.
         expect(await rejected(call(name, inputs[name], principal))).toMatchObject({
           code: "forbidden",
         });
-    for (const principal of [reader, writeOnly])
+    for (const principal of [reader, retiredWriter])
       // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
       expect(await rejected(call("get_routing_policy", {}, principal))).toMatchObject({
         code: "forbidden",
       });
-    expect(await call("get_routing_policy", {}, routingReader)).toMatchObject({
+    expect(await call("get_routing_policy", {}, operator)).toMatchObject({
       status: "configured",
     });
     expect(await policyCount()).toBe(1);
-    for (const principal of [reader, routingReader, writeOnly]) {
+    for (const principal of [reader, retiredWriter]) {
       // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
       const client = await clientFor(principal);
       try {
         // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
         const names = (await client.listTools()).tools.map((tool) => tool.name);
         for (const name of WRITE_TOOLS) expect(names).not.toContain(name);
-        expect(names.includes("get_routing_policy")).toBe(principal === routingReader);
+        expect(names).not.toContain("get_routing_policy");
       } finally {
         // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
         await client.close();
