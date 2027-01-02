@@ -23,6 +23,7 @@ import {
 } from "./mail-queries.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { type MailReadEnvironment, SENT_ID } from "../shared/mail-record.ts";
+import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import { htmlToText } from "../extraction/html-text.ts";
 import {
   readMailConversation,
@@ -140,8 +141,7 @@ const attachmentSchema = v.object({
 });
 
 // A position in the list: the time and ID of the last row of the page before, a mail
-// or an SMS, as base64url JSON. It is the caller's text (the address bar), so it is
-// checked.
+// or an SMS. Its page token stands in the address bar.
 const positionSchema = v.strictTuple([
   v.pipe(v.string(), v.maxLength(64)),
   v.pipe(
@@ -151,27 +151,10 @@ const positionSchema = v.strictTuple([
     ),
   ),
 ]);
-const base64url = {
-  encode: (value: string) =>
-    btoa(String.fromCharCode(...new TextEncoder().encode(value)))
-      .replaceAll("+", "-")
-      .replaceAll("/", "_")
-      .replaceAll("=", ""),
-  decode: (value: string) =>
-    new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-      Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (character) =>
-        character.charCodeAt(0),
-      ),
-    ),
-};
 function position(page: string): { time: string; id: string } | null {
   if (page.length > WEB_MAIL_LIMITS.pageCharacters || !/^[A-Za-z0-9_-]+$/.test(page)) return null;
-  try {
-    const [time, id] = v.parse(positionSchema, JSON.parse(base64url.decode(page)));
-    return { time, id };
-  } catch {
-    return null;
-  }
+  const at = decodePageToken(page, positionSchema);
+  return at && { time: at[0], id: at[1] };
 }
 
 /**
@@ -359,7 +342,7 @@ async function list(
   const first = mails[0];
   const last = mails.at(-1);
   const of = (mail: typeof first) =>
-    mail ? base64url.encode(JSON.stringify([mail.received_at ?? "", mail.id])) : null;
+    mail ? encodePageToken([mail.received_at ?? "", mail.id]) : null;
   return {
     status: "ready",
     rows: mails.map((mail) => mail.row),

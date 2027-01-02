@@ -1,3 +1,4 @@
+import { encodePageToken } from "../src/shared/page-token.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -886,13 +887,7 @@ async function searchStatement(input: Parameters<typeof searchMailContent>[2]) {
 }
 // An archive-phase continuation token, as search issues it.
 function pageToken(before: number, query: string, filter: string) {
-  return btoa(
-    String.fromCharCode(
-      ...new TextEncoder().encode(
-        JSON.stringify({ version: 2, phase: "archive", before, query, filter }),
-      ),
-    ),
-  );
+  return encodePageToken({ version: 2, phase: "archive", before, query, filter });
 }
 // The continuation token format every version before sent body search issued.
 function legacyPageToken(before: number, query: string, filter: string) {

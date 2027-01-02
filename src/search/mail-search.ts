@@ -1,4 +1,5 @@
 // The metadata search over archived mail and fumi-sent mail.
+import * as v from "valibot";
 import {
   collapsedSql,
   MAIL_JOINS,
@@ -18,6 +19,7 @@ import {
   SENT_STATES_SQL,
   SENT_TIME_SQL,
 } from "../shared/mail-record.ts";
+import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 import type { SearchState } from "../shared/search-values.ts";
 
@@ -30,46 +32,26 @@ export interface SearchArgs {
   expand_copies?: boolean | undefined;
 }
 
-interface Cursor {
+const rowid = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const cursorSchema = v.strictObject({
   /** 2 since fumi-sent mail joined the search; earlier tokens are rejected. */
-  version: 2;
-  snapshot: number;
+  version: v.literal(2),
+  snapshot: rowid,
   /** mail_identity rowid snapshot; copy groups are fixed for the whole traversal. */
-  groups: number;
+  groups: rowid,
   /** The largest outbound_operations rowid when the search started. */
-  sent: number;
+  sent: rowid,
   /** Order key of the last result: its time as an ISO string ('' for none) and public ID. */
-  beforeTime: string;
-  beforeId: string;
-  query: string;
-}
+  beforeTime: v.string(),
+  beforeId: v.pipe(v.string(), v.regex(/^(?:mail|sent)_/)),
+  query: v.string(),
+});
+type Cursor = v.InferOutput<typeof cursorSchema>;
 
-function encodeCursor(cursor: Cursor) {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(cursor))));
-}
-
-function decodeCursor(value: string): Cursor {
-  try {
-    const cursor = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-        Uint8Array.from(atob(value), (character) => character.charCodeAt(0)),
-      ),
-    ) as Cursor;
-    if (
-      cursor.version !== 2 ||
-      [cursor.snapshot, cursor.groups, cursor.sent].some(
-        (rowid) => !Number.isSafeInteger(rowid) || rowid < 0,
-      ) ||
-      typeof cursor.beforeTime !== "string" ||
-      typeof cursor.beforeId !== "string" ||
-      !/^(?:mail|sent)_/.test(cursor.beforeId) ||
-      typeof cursor.query !== "string"
-    )
-      throw new Error();
-    return cursor;
-  } catch {
-    throw new MailReadError("invalid_page_token");
-  }
+function decodeCursor(token: string): Cursor {
+  const cursor = decodePageToken(token, cursorSchema);
+  if (!cursor) throw new MailReadError("invalid_page_token");
+  return cursor;
 }
 
 /**
@@ -407,7 +389,7 @@ export async function searchMail(
     ),
     next_page_token:
       merged.length > limit && last
-        ? encodeCursor({
+        ? encodePageToken({
             version: 2,
             snapshot: snapshots.snapshot,
             groups: snapshots.groups,
@@ -415,7 +397,7 @@ export async function searchMail(
             beforeTime: last.time,
             beforeId: last.id,
             query: binding,
-          })
+          } satisfies Cursor)
         : null,
     coverage: {
       source: "archive_catalog",

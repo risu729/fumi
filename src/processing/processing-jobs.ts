@@ -1,4 +1,5 @@
 import { NonRetryableError } from "cloudflare:workflows";
+import * as v from "valibot";
 import { archiveCandidate } from "../catalog/archive-key.ts";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
@@ -23,11 +24,26 @@ export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
  */
 export const PROCESSING_LOCATION_HINT = "apac" satisfies WorkflowInstanceLocationHint;
 
-export interface ProcessingParams {
-  rawKey: string;
-  pipelineVersion: PipelineVersion;
-  attempt: number;
+/** Whether a mail's original and an attempt name one processing instance. */
+function processingIdentity(rawKey: string, attempt: number) {
+  const candidate = archiveCandidate(rawKey);
+  return candidate &&
+    rawKey === `${candidate.prefix}/raw.eml` &&
+    Number.isSafeInteger(attempt) &&
+    attempt >= 0
+    ? candidate
+    : null;
 }
+
+const processingParamsSchema = v.pipe(
+  v.object({
+    rawKey: v.string(),
+    pipelineVersion: v.literal(PIPELINE_VERSION),
+    attempt: v.number(),
+  }),
+  v.check(({ rawKey, attempt }) => processingIdentity(rawKey, attempt) !== null),
+);
+export type ProcessingParams = v.InferOutput<typeof processingParamsSchema>;
 
 export interface ProcessingJob {
   raw_key: string;
@@ -58,36 +74,15 @@ export function processingInstanceId(
   attempt = 0,
   pipelineVersion: PipelineVersion = PIPELINE_VERSION,
 ): string {
-  const candidate = archiveCandidate(rawKey);
-  if (
-    !candidate ||
-    rawKey !== `${candidate.prefix}/raw.eml` ||
-    !Number.isSafeInteger(attempt) ||
-    attempt < 0 ||
-    !isPipelineVersion(pipelineVersion)
-  )
+  const candidate = processingIdentity(rawKey, attempt);
+  if (!candidate || !isPipelineVersion(pipelineVersion))
     throw new Error("Invalid processing identity");
   return `${pipelineVersion}-${candidate.day}-${candidate.ingestId}-${attempt}`;
 }
 
 export function parseProcessingParams(value: unknown): ProcessingParams | null {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    !("rawKey" in value) ||
-    typeof value.rawKey !== "string" ||
-    !("pipelineVersion" in value) ||
-    !isPipelineVersion(value.pipelineVersion) ||
-    !("attempt" in value) ||
-    typeof value.attempt !== "number"
-  )
-    return null;
-  try {
-    processingInstanceId(value.rawKey, value.attempt, value.pipelineVersion);
-  } catch {
-    return null;
-  }
-  return { rawKey: value.rawKey, pipelineVersion: value.pipelineVersion, attempt: value.attempt };
+  const params = v.safeParse(processingParamsSchema, value);
+  return params.success ? params.output : null;
 }
 
 export async function readProcessingJob(

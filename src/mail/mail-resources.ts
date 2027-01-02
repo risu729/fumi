@@ -18,6 +18,7 @@ import {
   textPart,
 } from "./mail-rows.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import {
   CURRENT_EXTRACTION_SQL,
   inboundMessageId,
@@ -641,7 +642,7 @@ async function readMailPart(
   return { filename: entry.filename, size: entry.size, body: object.body };
 }
 
-const PendingCursorSchema = v.tuple([
+const PendingCursorSchema = v.strictTuple([
   v.pipe(v.number(), v.integer()),
   v.pipe(v.string(), v.maxLength(512)),
   v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(63)),
@@ -661,14 +662,10 @@ export async function listPendingDownloads(
 ) {
   requireRead(principal);
   const limit = args.max_results ?? 20;
-  let after: v.InferOutput<typeof PendingCursorSchema> | null = null;
-  if (args.next_page_token) {
-    try {
-      after = v.parse(PendingCursorSchema, JSON.parse(atob(args.next_page_token)));
-    } catch {
-      throw new MailReadError("invalid_page_token");
-    }
-  }
+  const after = args.next_page_token
+    ? decodePageToken(args.next_page_token, PendingCursorSchema)
+    : null;
+  if (args.next_page_token && !after) throw new MailReadError("invalid_page_token");
   const rows = (
     await env.MAIL_CATALOG.prepare(
       `SELECT d.raw_key,d.link_index,d.url,d.state,d.outcome,d.expires_at,d.created_at,s.external_id,s.received_at,json_extract(e.metadata_json,'$.subject') AS subject
@@ -710,7 +707,7 @@ export async function listPendingDownloads(
       };
     }),
     next_page_token: last
-      ? btoa(JSON.stringify([last.created_at, last.raw_key, last.link_index]))
+      ? encodePageToken([last.created_at, last.raw_key, last.link_index])
       : null,
   };
 }

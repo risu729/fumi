@@ -5,6 +5,7 @@ import {
   allowMethods,
   type Authenticated,
   emptyBody,
+  jsonBody,
   noQueryParams,
   requireScope,
   REST,
@@ -19,7 +20,6 @@ import {
   recordRoutingDispatchReceipt,
 } from "../routing/routing-dispatch-control.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
-import { readDispatchBytes } from "../routing/plugin-offer.ts";
 import { readRoutingOwnerManifest } from "../routing/routing-owner-manifest.ts";
 import { routingRpcOwnerBindings } from "../routing/routing-rpc-owners.ts";
 import { repinOwnerManifests } from "../routing/routing-owner-repin.ts";
@@ -45,17 +45,6 @@ async function policyStatus(db: D1Database) {
   return { classifications: rows.results, modelCallsToday: budget?.calls ?? 0 };
 }
 
-async function readReceipt(request: Request) {
-  try {
-    const body = await readDispatchBytes(request.body, 2048, 1000);
-    if (request.headers.get("content-type")?.split(";")[0]?.trim() === "application/json")
-      return v.parse(receiptSchema, JSON.parse(body) as unknown);
-  } catch {
-    // Refused below, as another content type is.
-  }
-  throw new HttpError(400, "invalid_request");
-}
-
 /** `/api/admin/routing/…`: the operator's controls of routing (docs/routing-dispatch.md). */
 export const routingAdminRoutes = new Hono<Authenticated>();
 
@@ -75,7 +64,7 @@ routingAdminRoutes.all("/owner-manifest/:ref{[^%]*}", allowMethods("GET"), empty
 });
 
 routingAdminRoutes.all("/receipt", allowMethods("POST"), async (c) => {
-  const receipt = await readReceipt(c.req.raw);
+  const receipt = await jsonBody(c.req.raw, receiptSchema, 2048);
   try {
     await recordRoutingDispatchReceipt(c.env.MAIL_CATALOG, receipt);
   } catch {

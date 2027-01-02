@@ -1,10 +1,11 @@
 // What every HTTP route of fumi is built from (#766): a Hono app that matches paths as they
 // are sent, the checks a route lists before its handler, and the one form of an error.
 // src/http/http.ts mounts the routes and says which of them need a sign-in.
+import * as v from "valibot";
 import { Hono, type Env as HonoEnv, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, type AuthEnvironment, authenticate, HttpError } from "./auth.ts";
-import { isEmptyBody } from "./bounded-io.ts";
+import { isEmptyBody, readStreamBytes } from "./bounded-io.ts";
 import { safeErrorSummary } from "./error-summary.ts";
 import { MailReadError } from "./mail-read-error.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
@@ -133,6 +134,33 @@ export const emptyBody: MiddlewareHandler = async (c, next) => {
     throw new HttpError(400, "invalid_request");
   await next();
 };
+
+/** The JSON body of a request, of at most `maxBytes` and in the schema's shape, or a 400. */
+export async function jsonBody<Body>(
+  request: Request,
+  schema: v.GenericSchema<unknown, Body>,
+  maxBytes: number,
+): Promise<Body> {
+  const invalid = () => new HttpError(400, "invalid_request");
+  const { headers, body } = request;
+  if (
+    !body ||
+    headers.get("content-type")?.split(";")[0]?.trim() !== "application/json" ||
+    (headers.get("content-encoding") ?? "identity") !== "identity" ||
+    !(Number(headers.get("content-length") ?? 0) <= maxBytes)
+  )
+    throw invalid();
+  let text: string;
+  try {
+    const bytes = await readStreamBytes(body, { maxBytes, timeoutMs: 1000, maxEmptyChunks: 8 });
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw invalid();
+  }
+  const parsed = v.safeParse(v.pipe(v.string(), v.parseJson(), schema), text);
+  if (!parsed.success) throw invalid();
+  return parsed.output;
+}
 
 /** Refuses a request with what a check of its method and headers returns, if anything. */
 export const refusedBy =

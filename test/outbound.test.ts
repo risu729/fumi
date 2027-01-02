@@ -967,6 +967,39 @@ describe("durable outbound submission in workerd", () => {
     ).rejects.toMatchObject({ code: "invalid_provider_event" });
   });
 
+  it("refuses a provider event whose shape or parts do not agree, and stores none of it", async () => {
+    const { ctx } = context();
+    const valid = event("delivered");
+    const { source, payload, metadata } = valid;
+    for (const malformed of [
+      null,
+      [valid],
+      { ...valid, payload: undefined },
+      { ...valid, source: { ...source, domain: "other.invalid" } },
+      { ...valid, source: { ...source, zoneId: "" } },
+      { ...valid, payload: { ...payload, sender: "no-domain" } },
+      { ...valid, payload: { ...payload, recipient: "two words@example.invalid" } },
+      { ...valid, payload: { ...payload, messageId: "line\nbreak" } },
+      { ...valid, payload: { ...payload, messageId: "x".repeat(1025) } },
+      { ...valid, payload: { ...payload, eventId: "not an ID" } },
+      { ...valid, payload: { ...payload, terminal: false } },
+      { ...valid, payload: { ...payload, delivery: { status: "deferred" } } },
+      { ...valid, metadata: { ...metadata, eventSchemaVersion: 2 } },
+      { ...valid, metadata: { ...metadata, eventTimestamp: "2026-11-11" } },
+      { ...valid, metadata: { ...metadata, eventTimestamp: "2026-13-11T00:00:00Z" } },
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      await expect(
+        applyProviderEvent(ctx, malformed),
+        JSON.stringify(malformed),
+      ).rejects.toMatchObject({ code: "invalid_provider_event" });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT count(*) n FROM outbound_provider_events").first("n"),
+    ).toBe(0);
+    // Cloudflare may add to its events.
+    await applyProviderEvent(ctx, { ...valid, payload: { ...payload, added: true }, added: 1 });
+  });
+
   it("holds receipt write failures and reconciles unknown from trustworthy delivery evidence", async () => {
     const { ctx, send } = context();
     const realPut = ctx.MAIL_ARCHIVE.put.bind(ctx.MAIL_ARCHIVE);
