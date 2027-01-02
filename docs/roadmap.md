@@ -277,9 +277,8 @@ alone do not establish production delivery.
       has no request digest, manifest digest or expiry (live only once every
       owner accepts such offers). The notification webhook keeps its signature
       ([ADR 0003](adr/0003-signed-notification-webhooks.md), amendment
-      2027-01-02). Open: whether calls keep the OIDC token, which the
-      [handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)
-      asks for.
+      2027-01-02). Next, once every owner accepts calls without it: dropping the
+      OIDC token (owner, 2027-01-02 05:28 UTC).
 - [x] Give adopted observers a copy of new mail
       ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner 2026-12-25),
       first for Kogane's card payment notices. In production since 2026-12-25,
