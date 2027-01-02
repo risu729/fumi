@@ -1,14 +1,10 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  buildMailReplyLinks,
-  REPLY_LINK_IDS,
-  repairMailReplyLinks,
-  replyLinkIds,
-} from "../src/mail/mail-reply-links.ts";
+import { buildMailReplyLinks, repairMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
+import { REPLY_LINK_IDS, replyLinkIds } from "../src/shared/message-ids.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 

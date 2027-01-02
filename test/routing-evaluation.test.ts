@@ -43,7 +43,13 @@ beforeAll(async () => {
 
 async function original(item: Example, receivedAt: string): Promise<PolicySource> {
   const rawSha256 = "a".repeat(64);
-  const common = { rawSha256, receivedAt, extractionUpdatedAt: 0, bodyHtmlKey: null };
+  const common = {
+    rawSha256,
+    receivedAt,
+    extractionUpdatedAt: 0,
+    bodyHtmlKey: null,
+    metadataJson: "{}",
+  };
   if (item.sms) {
     const [sms] = await insertSms(database, [{ at: receivedAt, body: item.text }]);
     return {

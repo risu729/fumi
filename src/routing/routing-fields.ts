@@ -18,6 +18,8 @@ import type { SignInFacts } from "../extraction/sign-in-reading.ts";
  * - `hasCode`, `hasSignInLink` and `signInLinkHost` say what fumi read in the message
  *   (`src/extraction/sign-in-reading.ts`). The code and the link themselves are never in a
  *   match.
+ * - `answersSentMail` is true when the mail answers one sent from fumi, and comes from the
+ *   authenticated domain that one was sent to (ADR 0021, amendment of 2027-01-02).
  *
  * A text is empty when it is unknown or the message has none.
  */
@@ -33,6 +35,7 @@ const FIELD_TYPES = {
   hasCode: "bool",
   hasSignInLink: "bool",
   signInLinkHost: "string",
+  answersSentMail: "bool",
 } as const;
 export type MatchField = keyof typeof FIELD_TYPES;
 export const MATCH_FIELDS = Object.keys(FIELD_TYPES) as [MatchField, ...MatchField[]];
@@ -62,20 +65,24 @@ export type OfferField = (typeof OFFER_FIELDS)[number];
 /** The fields that are not in the message's own headers, so that they are read only for a
  * match or an offer that has them. */
 export interface FieldNeeds {
-  /** `authDomain` or `dmarc`, from Cloudflare's verdict in the original. */
+  /** `authDomain` or `dmarc`, from Cloudflare's verdict in the original, or a field that
+   * rests on them. */
   sender: boolean;
   /** `hasCode`, `hasSignInLink` or `signInLinkHost`, from the message's body. */
   signIn: boolean;
   /** `recipient`, from the receipt. */
   recipient: boolean;
+  /** `answersSentMail`, from the sent mail in D1. */
+  reply: boolean;
 }
 
 export function fieldNeeds(fields: Iterable<RuleField | OfferField>): FieldNeeds {
   const named = new Set<string>(fields);
   return {
-    sender: named.has("authDomain") || named.has("dmarc"),
+    sender: named.has("authDomain") || named.has("dmarc") || named.has("answersSentMail"),
     signIn: SIGN_IN_FIELDS.some((field) => named.has(field)),
     recipient: named.has("recipient"),
+    reply: named.has("answersSentMail"),
   };
 }
 export const SIGN_IN_FIELDS = [
@@ -88,4 +95,5 @@ export const allNeeds = (...needs: readonly FieldNeeds[]): FieldNeeds => ({
   sender: needs.some(({ sender }) => sender),
   signIn: needs.some(({ signIn }) => signIn),
   recipient: needs.some(({ recipient }) => recipient),
+  reply: needs.some(({ reply }) => reply),
 });

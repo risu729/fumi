@@ -43,6 +43,7 @@ import {
   storeUncheckedRuleSet,
 } from "./routing-store.ts";
 import { smsSources } from "./synthetic-live-mail.ts";
+import { recordSent } from "./sent-mail.ts";
 
 type Artifact = Parameters<typeof fixtureRuleSet>[0];
 let clock = 0;
@@ -1682,6 +1683,43 @@ describe("durable routing dispatch in workerd", () => {
     ).toEqual([
       { raw_key: passing.rawKey, raw_sha256: passing.sha, auth_domain: "example.com" },
       { raw_key: forged.rawKey, raw_sha256: forged.sha, auth_domain: "" },
+    ]);
+  });
+  it("lets a rule ask whether a mail answers one sent from fumi, and holds one it cannot tell of (#815)", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [{ id: "synthetic-answer", priority: 1, match: "answersSentMail", outcome: "ignore" }],
+      fallback: "leave",
+    });
+    await configure(config);
+    await recordSent("<sent@owner.invalid>", "support@example.com");
+    const raw = [
+      "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Sat, 02 Jan 2027 00:00:00 +0000",
+      "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com; dmarc=pass header.from=example.com; spf=pass smtp.mailfrom=b@example.com",
+      "From: Example <support@example.com>",
+      "",
+      "Body",
+    ].join("\r\n");
+    const answer = await source(1, { raw });
+    const first = await source(2, { raw });
+    const unreadable = await source(3);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET metadata_json=json_set(metadata_json,'$.references',?) WHERE raw_key IN (?,?)",
+    )
+      .bind("<sent@owner.invalid>", answer.rawKey, unreadable.rawKey)
+      .run();
+    const run = runtime({ "active-a": service().binding });
+    for (const { rawKey } of [answer, first, unreadable])
+      // oxlint-disable-next-line no-await-in-loop -- One mail after another.
+      await dispatchRoutingSource(env, rawKey, run);
+    const jobs = await env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code,outcome FROM routing_dispatch_jobs ORDER BY raw_key",
+    ).all();
+    expect(jobs.results).toMatchObject([
+      { state: "ignored", failure_code: "static_rule", outcome: "ignore" },
+      { state: "ignored", outcome: "leave" },
+      { state: "held", failure_code: "auth_domain_unavailable" },
     ]);
   });
   it("writes no state before the state start time is set", async () => {
@@ -5806,6 +5844,7 @@ Joe.
       "hasCode",
       "hasSignInLink",
       "signInLinkHost",
+      "answersSentMail",
       "signIn",
     ];
     await configure(
@@ -5842,6 +5881,7 @@ Joe.
       hasCode: true,
       hasSignInLink: false,
       signInLinkHost: "",
+      answersSentMail: false,
     };
     expect(owner.requests.map(({ input }) => input)).toEqual([
       { ...read, signIn: { codes: [code], links: [] } },

@@ -92,7 +92,9 @@ handler itself.
   it was given with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
   extraction) and evaluates the adopted CEL rules over the same
   [fields](plugins.md#fields) as the Workflow. Without a matching exclusive
-  owner it offers nothing.
+  owner it offers nothing. When an exclusive owner names `answersSentMail`, a
+  mail from an authenticated domain that names an earlier one is left to the
+  Workflow.
 - **Catalog first.** The message is catalogued with `indexArchiveSource` (up to
   three tries) before it is offered and before the Workflow is requested, so the
   two catalog commits do not race; the Workflow is requested at the latest 5
@@ -1182,12 +1184,13 @@ notification as live mail.
   the routing key). The router sees `subject: ""`, `from` = the sender as the
   phone reported it, `to` = the owner's `line_number` (empty when unknown) and
   `hasAttachments: false`, `channel: "sms"`, `hasCode` as read from its text,
-  `hasSignInLink: false`, and `authDomain`, `recipient`, `dmarc` and
-  `signInLinkHost` empty. `receivedAt` is when fumi received it, not the phone's
-  `device_received_at`. A rule is evaluated for an SMS only when it names
-  `channel` ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
-  9), so a mail rule, even a negated or catch-all one, never decides an SMS. A
-  rule for SMS names the channel and a sender number, such as
+  `hasSignInLink: false`, `answersSentMail: false`, and `authDomain`,
+  `recipient`, `dmarc` and `signInLinkHost` empty. `receivedAt` is when fumi
+  received it, not the phone's `device_received_at`. A rule is evaluated for an
+  SMS only when it names `channel`
+  ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9), so a
+  mail rule, even a negated or catch-all one, never decides an SMS. A rule for
+  SMS names the channel and a sender number, such as
   `channel == "sms" && from == "+81..."`.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
   An SMS is evaluated only against owner manifests whose `inputFields` list

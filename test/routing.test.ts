@@ -196,7 +196,7 @@ describe("bounded shadow CEL routing in workerd", () => {
           [],
         )
       ).needs.rules,
-    ).toEqual({ sender: false, signIn: false, recipient: true });
+    ).toEqual({ sender: false, signIn: false, recipient: true, reply: false });
     expect(await isValidRoutingRuleMatch('dmarc == "none"')).toBe(true);
     expect(
       router.evaluate(
@@ -301,7 +301,12 @@ describe("bounded shadow CEL routing in workerd", () => {
       },
       [],
     );
-    expect(router.needs.rules).toEqual({ sender: false, signIn: true, recipient: false });
+    expect(router.needs.rules).toEqual({
+      sender: false,
+      signIn: true,
+      recipient: false,
+      reply: false,
+    });
     const link = { hasCode: false, hasSignInLink: true, signInLinkHost: "app.example.com" };
     const none = { hasCode: false, hasSignInLink: false, signInLinkHost: "" };
     expect(router.evaluate({ ...mail, ...link }, "live", null, none).fallback).toEqual({
@@ -338,11 +343,17 @@ describe("bounded shadow CEL routing in workerd", () => {
             mode,
             inputFields: fields,
             offerInputFields: fields,
-            match: 'hasCode && authDomain == "example.com" && recipient == "a@example.com"',
+            match:
+              'hasCode && authDomain == "example.com" && recipient == "a@example.com" && !answersSentMail',
           },
         );
         const router = await setup.router();
-        expect(router.needs[mode]).toEqual({ sender: true, signIn: true, recipient: true });
+        expect(router.needs[mode]).toEqual({
+          sender: true,
+          signIn: true,
+          recipient: true,
+          reply: true,
+        });
         const metadata = { ...mail, authDomain: "example.com", recipient: "a@example.com" };
         expect(router.evaluate(metadata, "live", null).candidates).toEqual([]);
         expect(

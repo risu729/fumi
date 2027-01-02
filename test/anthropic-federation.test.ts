@@ -110,6 +110,7 @@ async function original(): Promise<PolicySource> {
     manifestKey: "sms-v1",
     extractionUpdatedAt: 0,
     metadata: { subject: "", from: "+81000000009", to: "+817000000001", hasAttachments: false },
+    metadataJson: "{}",
     bodyTextKey: null,
     bodyHtmlKey: null,
     receivedAt: "2026-12-23T00:00:00.000Z",

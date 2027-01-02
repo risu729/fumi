@@ -51,6 +51,7 @@ const MISSING: Record<MatchField, string | boolean> = {
   hasCode: false,
   hasSignInLink: false,
   signInLinkHost: "",
+  answersSentMail: false,
 };
 
 /** The granted input of an owner or notification offer, or `null` when an owner
