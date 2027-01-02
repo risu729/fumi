@@ -203,7 +203,6 @@ const runtime = (services: Record<string, ReturnType<typeof plugin>>): RoutingDi
   now: () => clock,
   notification: tayoriNotifications,
   transport: {
-    auth: {},
     rpcServices: Object.fromEntries(
       Object.entries(services).map(([ref, service]) => [ref, service.binding]),
     ),

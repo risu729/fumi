@@ -1,6 +1,6 @@
 /**
  * The built-in plugin `tayori-webhook`: the notification of a mail or an SMS that routing
- * decided `notify`, a signed webhook to tayori, the relay that wakes the owner's bot
+ * decided `notify`, a call to tayori, the relay that wakes the owner's bot
  * ([ADR 0003](../../docs/adr/0003-signed-notification-webhooks.md),
  * [ADR 0032](../../docs/adr/0032-give-side-effects-one-plugin-registry.md),
  * [routing dispatch: notifications](../../docs/routing-dispatch.md#notifications)).
@@ -11,13 +11,13 @@
  * out about the message itself goes back to routing: an owner or a copy settled it
  * meanwhile, or the cutoff moved past it.
  */
-import { NOTIFICATION_RECEIVER, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
-import { dispatchDigest, exchangeWebhook } from "../routing/plugin-offer.ts";
+import { TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
+import { dispatchDigest } from "../routing/plugin-offer.ts";
 import { copyRoutedSql, copySettledSql } from "../routing/routing-copies.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { OWNER_SETTLE_MS, routingOperationId } from "../routing/routing-dispatch-outbox.ts";
 import { LIVE_SOURCE_SQL } from "../routing/routing-dispatch-source.ts";
-import { canSign, transportFor } from "../routing/routing-dispatch-transport.ts";
+import { boundedCallback, transportFor } from "../routing/routing-dispatch-transport.ts";
 import { beforeNotifyCutoff, type NotificationSink } from "../routing/routing-notification.ts";
 import {
   COPY_HANDLED_EVIDENCE,
@@ -25,7 +25,7 @@ import {
   EXTRACTION_FAILED_EVIDENCE,
 } from "../routing/routing-outcome.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
-import type { OfferTransport } from "../routing/plugin-offer.ts";
+import type { NotificationReceiver } from "../routing/plugin-offer.ts";
 import type {
   RoutingDispatchEnvironment,
   RoutingDispatchRuntime,
@@ -40,6 +40,8 @@ import {
 } from "./deliveries.ts";
 import { PLUGIN_TRIES, type RoutingPlugin } from "./plugin.ts";
 
+/** How long tayori may take to answer. */
+const TIMEOUT_MS = 5000;
 /** Notifications one scheduled pass tries again. */
 const RETRY_BATCH = 5;
 
@@ -47,7 +49,7 @@ type Runtime = Pick<RoutingDispatchRuntime, "transport" | "now">;
 type Session = D1DatabaseSession;
 
 interface WebhookContext {
-  transport: OfferTransport;
+  receiver: NotificationReceiver;
   delivery: PluginDelivery;
 }
 
@@ -58,16 +60,18 @@ export const tayoriWebhookPlugin: RoutingPlugin<WebhookContext> = {
   source: "builtin",
   retry: "short",
   wants: ({ notify }) => notify,
-  /** Anything but a 2xx, a timeout included, is a retry: `webhook-id` and the body are the
-   * same for each, so tayori drops one it already has. */
-  async deliver({ transport, delivery }) {
-    const answer = await exchangeWebhook(
-      NOTIFICATION_RECEIVER,
-      transport,
-      delivery.operation_id,
-      delivery.payload_json!,
-    );
-    return { result: answer === "accepted" ? "handled" : "retryable_error" };
+  /** Anything but `true`, a timeout included, is a retry: the operation ID and the body are
+   * the same for each, so tayori drops one it already has. */
+  async deliver({ receiver, delivery }) {
+    try {
+      const forwarded = await boundedCallback(
+        receiver.notify(delivery.operation_id, delivery.payload_json!),
+        TIMEOUT_MS,
+      );
+      return { result: forwarded === true ? "handled" : "retryable_error" };
+    } catch (error) {
+      return { result: "retryable_error", diagnostic: safeErrorSummary(error) };
+    }
   },
 };
 
@@ -76,7 +80,7 @@ const clock = (runtime: Runtime) => runtime.now?.() ?? Date.now();
 /** How routing notifies (src/plugins/routing-runtime.ts). */
 export const tayoriNotifications: NotificationSink = {
   async insert(db, item, facts, ruleSetId, condition, now) {
-    // `action` is the name the notification had in routing; `webhook-id` still comes from it.
+    // `action` is the name the notification had in routing; the operation ID still comes from it.
     const operationId = await routingOperationId(item.rawKey, "action");
     const { category, urgent, evidenceCode } = facts;
     const payload = JSON.stringify({
@@ -160,9 +164,8 @@ async function tryNotification(
   delivery: PluginDelivery,
   runtime: Runtime,
 ): Promise<boolean> {
-  const transport = transportFor(env, runtime);
-  if (config.stored.notifyReceivedAfter === null || !canSign(NOTIFICATION_RECEIVER, transport))
-    return false;
+  const receiver = transportFor(env, runtime).notifications;
+  if (config.stored.notifyReceivedAfter === null || !receiver) return false;
   const now = clock(runtime);
   const { receivedAt } = (
     JSON.parse(delivery.payload_json!) as { source: { receivedAt: string | null } }
@@ -192,10 +195,7 @@ async function tryNotification(
     await withdraw(db, config, delivery, receivedAt, now);
     return false;
   }
-  const { result } = await tayoriWebhookPlugin.deliver({
-    transport,
-    delivery,
-  });
+  const { result, diagnostic } = await tayoriWebhookPlugin.deliver({ receiver, delivery });
   const ended = clock(runtime);
   const attempts = delivery.attempts + 1;
   logDelivery(
@@ -204,6 +204,7 @@ async function tryNotification(
     result,
     attempts,
     receivedAt === null ? undefined : ended - Date.parse(receivedAt),
+    diagnostic,
   );
   const recorded = await recordAnswer(db, tayoriWebhookPlugin, delivery, { result }, ended);
   if (recorded === "exhausted")

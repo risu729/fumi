@@ -79,7 +79,11 @@ function syntheticOwnerWorker(name, entrypoint) {
     },
   };
 }
-assert.deepEqual(config.env.TAYORI, { type: "worker", worker: "tayori" });
+assert.deepEqual(config.env.TAYORI, {
+  type: "worker",
+  worker: "tayori",
+  exportName: "FumiNotification",
+});
 const workers = [{ config }, syntheticTayori(config)];
 // Named RPC owners (ADR 0014): each is bound by index, and one text binding maps refs.
 const rpcOwners = JSON.parse(process.env["FUMI_ROUTING_RPC_OWNERS"] || "[]");

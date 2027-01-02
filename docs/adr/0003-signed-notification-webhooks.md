@@ -204,3 +204,34 @@ longer bound to a destination generation and no longer ends
 there has been one since the webhook was first configured, and it deduplicates
 by `webhook-id`. Should the code name another one between two tries, each may
 notify once.
+
+## Amendment 2027-01-02: no signature over the Service Binding
+
+Accepted by the owner on 2027-01-01 17:53 UTC in
+[#814](https://github.com/risu729/fumi/issues/814). The signature proved to a
+public URL that fumi had sent the request. Since 2026-12-25 the notification
+went to tayori over a Service Binding, which only a Worker of the same
+Cloudflare account can hold, so a shared secret in two Workers proved nothing
+more.
+
+fumi now calls `notify(webhookId, body)` of tayori's entrypoint
+`FumiNotification`. This replaces the signing and the 2xx of points 1 and 2:
+
+- There is no signature, no timestamp and no secret, and
+  `src/routing/webhook-signature.ts` is gone. tayori does not check the caller
+  either: it returns no secret, and the shared policy asks for a check only
+  where a Worker does
+  ([handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)).
+- `true` means forwarded, now or before. Anything else is repeated later.
+- The body, the ID, the times of the retries and the deduplication stay, and an
+  ID that the signed webhook sent counts as the same one.
+
+A receiver that is reached over the internet would need the signature again. The
+intended way for one is a target of tayori, which has its own sources and
+targets.
+
+**Rollback.** The Worker before this change signs with the Worker secret
+`ROUTING_DISPATCH_AUTH` and posts to tayori's `/in/fumi`. It can be rolled back
+to for as long as both exist; the next deploys no longer set the secret, but
+leave its value in place. Once tayori has removed `/in/fumi`, go forward
+instead.

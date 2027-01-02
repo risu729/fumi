@@ -1,15 +1,12 @@
 // What a dispatch pass runs with: its bindings and callbacks, and the transport that
-// reaches owners and the receiver of notifications with their credentials.
-import * as v from "valibot";
-import { NOTIFICATION_RECEIVER } from "./builtin-plugins.ts";
+// reaches owners and the receiver of notifications.
 import { dispatchDigest, mappedEntry } from "./plugin-offer.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
-import { validSigningSecret } from "./webhook-signature.ts";
 import type {
+  NotificationReceiver,
   OfferTransport,
   PluginAdapter,
   RoutingOfferService,
-  WebhookAdapter,
 } from "./plugin-offer.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { NotificationSink } from "./routing-notification.ts";
@@ -43,21 +40,12 @@ export interface RoutingDispatchRuntime {
 export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
-  ROUTING_DISPATCH_AUTH?: string;
   /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>` and
    * `ROUTING_OWNER_RPC_TOKEN_<index>`. */
   ROUTING_RPC_OWNERS?: string;
-  /** The tayori Worker, which serves `TAYORI_ORIGIN`. */
-  TAYORI?: Pick<Fetcher, "fetch">;
-}
-
-/** The origin of tayori, the relay that receives the notification webhook. */
-const TAYORI_ORIGIN = new URL(NOTIFICATION_RECEIVER.url).origin;
-
-declare global {
-  interface Env {
-    ROUTING_DISPATCH_AUTH?: string;
-  }
+  /** The entrypoint `FumiNotification` of the Worker tayori, a {@link NotificationReceiver}:
+   * the type of a binding to another Worker does not name its methods. */
+  TAYORI?: object;
 }
 
 export function transportFor(
@@ -65,14 +53,6 @@ export function transportFor(
   runtime: RoutingDispatchRuntime,
 ): OfferTransport {
   if (runtime.transport) return runtime.transport;
-  let auth: Record<string, string> = {};
-  try {
-    const json = env.ROUTING_DISPATCH_AUTH ?? "{}";
-    if (json.length <= 64 * 1024)
-      auth = v.parse(v.record(v.string(), v.string()), JSON.parse(json) as unknown);
-  } catch {
-    /* Missing or malformed credentials fail closed. */
-  }
   const rpcServices: Record<string, RoutingOfferService> = {};
   const rpcIdentities: Record<string, string> = {};
   for (const owner of routingRpcOwnerBindings(env)) {
@@ -81,10 +61,9 @@ export function transportFor(
     if (service) rpcServices[owner.ref] = service;
   }
   return {
-    auth,
     rpcServices,
     rpcIdentities,
-    webhookServices: env.TAYORI ? { [TAYORI_ORIGIN]: env.TAYORI } : {},
+    ...(env.TAYORI ? { notifications: env.TAYORI as NotificationReceiver } : {}),
   };
 }
 
@@ -124,15 +103,11 @@ export function snapshotRuntime(
     ...runtime,
     transport: {
       ...transport,
-      auth: Object.freeze({ ...transport.auth }),
       ...(transport.rpcServices
         ? { rpcServices: Object.freeze({ ...transport.rpcServices }) }
         : {}),
       ...(transport.rpcIdentities
         ? { rpcIdentities: Object.freeze({ ...transport.rpcIdentities }) }
-        : {}),
-      ...(transport.webhookServices
-        ? { webhookServices: Object.freeze({ ...transport.webhookServices }) }
         : {}),
     },
   };
@@ -141,10 +116,6 @@ export function snapshotRuntime(
 /** Whether fumi is bound to the owner. */
 export const ready = (adapter: PluginAdapter, transport: OfferTransport) =>
   !!mappedEntry(transport.rpcServices, adapter.serviceRef);
-
-/** Whether there is a secret to sign the receiver's webhooks with. */
-export const canSign = (receiver: WebhookAdapter, transport: OfferTransport) =>
-  validSigningSecret(mappedEntry(transport.auth, receiver.authRef));
 
 export async function credentialIdentity(
   adapter: PluginAdapter,

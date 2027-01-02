@@ -88,7 +88,9 @@ Added by an agent and not confirmed by the owner:
     receiver to hand over, a new generation no longer closes dispatch until
     every offer is settled, and dispatch is fenced by the ID of the rule set
     instead of a digest. The signing secret's identity is in no fence, so its
-    rotation needs no new rule set.
+    rotation needs no new rule set. (Since 2027-01-02 the receiver is a Service
+    Binding without a URL or a secret:
+    [ADR 0003](0003-signed-notification-webhooks.md).)
 
 ## Consequences
 

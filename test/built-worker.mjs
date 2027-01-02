@@ -41,12 +41,17 @@ export function syntheticTayori(config) {
     config: {
       name: "tayori",
       compatibilityDate: config.compatibilityDate,
+      exports: { FumiNotification: { type: "worker" } },
       manifest: {
         mainModule: "tayori.js",
         modules: {
           "tayori.js": {
             type: "esm",
-            contents: `export default { fetch: () => new Response(null, { status: 503 }) };`,
+            contents: `import { WorkerEntrypoint } from "cloudflare:workers";
+              export class FumiNotification extends WorkerEntrypoint {
+                async notify() { return false; }
+              }
+              export default { fetch: () => new Response(null, { status: 503 }) };`,
           },
         },
       },
