@@ -95,7 +95,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM mail_bimi; DELETE FROM bimi_domains; DELETE FROM bimi_certificates; DELETE FROM bimi_logos; DELETE FROM bimi_crls; DELETE FROM archive_sources; UPDATE bimi_settings SET started_at='2026-12-12T00:00:00.000Z', backfilled_at=NULL;",
+    "DELETE FROM mail_bimi; DELETE FROM bimi_domains; DELETE FROM bimi_certificates; DELETE FROM bimi_crls; DELETE FROM archive_sources; UPDATE bimi_settings SET started_at='2026-12-12T00:00:00.000Z', backfilled_at=NULL;",
   );
 });
 
@@ -130,10 +130,9 @@ describe("checkMailBimi", () => {
       after_receipt: 0,
       certificate_failure: null,
     });
-    const logo = await env.MAIL_CATALOG.prepare("SELECT png FROM bimi_logos WHERE sha256=?")
-      .bind(stored!["logo_sha256"])
-      .first<{ png: ArrayBuffer }>();
-    expect(new Uint8Array(logo!.png)[1]).toBe(0x50);
+    const logo = await env.MAIL_ARCHIVE.get(`derived/bimi-v1/logo/${stored!["logo_sha256"]}.png`);
+    expect(logo!.httpMetadata?.contentType).toBe("image/png");
+    expect(new Uint8Array(await logo!.arrayBuffer())[1]).toBe(0x50);
     const certificate = await env.MAIL_CATALOG.prepare(
       "SELECT summary_json FROM bimi_certificates WHERE sha256=?",
     )

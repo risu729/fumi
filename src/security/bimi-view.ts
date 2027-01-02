@@ -1,7 +1,7 @@
 // What fumi shows of a mail's BIMI check (ADR 0018 decisions 4 and 5, docs/bimi.md): the
 // logo route, and the record of one mail as the web client and `read_email` show it. The
-// check itself is src/security/bimi.ts; this module reads its tables only, so the web client never
-// loads the certificate or SVG code.
+// check itself is src/security/bimi.ts; this module only reads what that stored, so the web
+// client never loads the certificate or SVG code.
 
 import { HttpError } from "../shared/auth.ts";
 import type { CertificateSummary } from "./bimi-certificate.ts";
@@ -9,6 +9,9 @@ import type { MailBimi } from "../shared/mail-facts.ts";
 
 /** A logo drawn by the check, by its PNG's SHA-256. */
 export const bimiLogoPath = (sha256: string) => `/api/web/bimi/${sha256}.png`;
+
+/** Where that PNG is in `MAIL_ARCHIVE`. */
+export const bimiLogoKey = (sha256: string) => `derived/bimi-v1/logo/${sha256}.png`;
 
 /** SQL of the logo a mail's row shows, for an archive source aliased `alias`. */
 export const bimiLogoSql = (alias: string) =>
@@ -22,20 +25,18 @@ const DOMAINS_SHOWN = 10;
  * year (its address is its content's hash).
  */
 export async function bimiLogoResponse(
-  db: D1Database,
+  archive: R2Bucket,
   sha256: string,
   head: boolean,
 ): Promise<Response> {
-  const row = await db
-    .prepare("SELECT png FROM bimi_logos WHERE sha256=?")
-    .bind(sha256)
-    .first<{ png: ArrayBuffer }>();
-  if (!row) throw new HttpError(404, "not_found");
-  const bytes = new Uint8Array(row.png);
-  return new Response(head ? null : bytes, {
+  const key = bimiLogoKey(sha256);
+  const object = head ? null : await archive.get(key);
+  const logo = head ? await archive.head(key) : object;
+  if (!logo) throw new HttpError(404, "not_found");
+  return new Response(object?.body ?? null, {
     headers: {
       "Content-Type": "image/png",
-      "Content-Length": String(bytes.byteLength),
+      "Content-Length": String(logo.size),
       "Content-Disposition": "attachment",
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "Cross-Origin-Resource-Policy": "same-origin",

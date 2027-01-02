@@ -548,10 +548,8 @@ const bimiLogo = Uint8Array.from(
   ),
   (character) => character.charCodeAt(0),
 );
+await archive.put(`derived/bimi-v1/logo/${"1".repeat(64)}.png`, bimiLogo);
 await catalog.batch([
-  catalog
-    .prepare("INSERT INTO bimi_logos (sha256,png,created_at) VALUES (?,?,0)")
-    .bind("1".repeat(64), bimiLogo),
   catalog
     .prepare("INSERT INTO bimi_certificates (sha256,pem,summary_json,created_at) VALUES (?,'',?,0)")
     .bind(

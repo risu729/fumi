@@ -20,6 +20,7 @@ import {
 } from "./bimi-certificate.ts";
 import type { BimiRoot } from "./bimi-roots.ts";
 import { type DmarcFacts, dmarcFacts, discoverBimi } from "./bimi-dns.ts";
+import { bimiLogoKey } from "./bimi-view.ts";
 import { type LogoFailure, checkTinyPs, renderLogo } from "./bimi-logo.ts";
 import { type ResolveTxt, createDohResolver, singleFromDomain } from "./dkim.ts";
 import { type LinkFetchResult, fetchLinkFile } from "../extraction/link-fetch.ts";
@@ -186,10 +187,10 @@ function crlReader(env: BimiEnvironment, runtime: BimiRuntime, context: CheckCon
   };
 }
 
-/** Checks, draws and stores a logo; its PNG's SHA-256, or the failure. */
+/** Checks, draws and stores a logo in R2, before any row names it; its PNG's SHA-256, or
+ * the failure. */
 async function storeLogo(
   env: BimiEnvironment,
-  runtime: BimiRuntime,
   svg: Uint8Array,
 ): Promise<{ sha256: string } | { failure: LogoFailure }> {
   const checked = checkTinyPs(svg);
@@ -197,11 +198,12 @@ async function storeLogo(
   const png = await renderLogo(checked.svg);
   if (!png) return { failure: "logo_render" };
   const sha256 = hex(await crypto.subtle.digest("SHA-256", png));
-  await env.MAIL_CATALOG.prepare(
-    "INSERT INTO bimi_logos (sha256,png,created_at) VALUES (?,?,?) ON CONFLICT (sha256) DO NOTHING",
-  )
-    .bind(sha256, png, runtime.now())
-    .run();
+  // R2 refuses bytes of another hash, and keeps an object that is already there.
+  await env.MAIL_ARCHIVE.put(bimiLogoKey(sha256), png, {
+    sha256,
+    onlyIf: { etagDoesNotMatch: "*" },
+    httpMetadata: { contentType: "image/png" },
+  });
   return { sha256 };
 }
 
@@ -294,7 +296,7 @@ async function checkDomain(
         // Its issuer withdrew the mark: no logo, not even the record's own.
         if (revocation.revocation === "revoked")
           return { ...result, result: "certificate_revoked" };
-        const logo = await storeLogo(env, runtime, checked.certificate.svg);
+        const logo = await storeLogo(env, checked.certificate.svg);
         if ("failure" in logo) return { ...result, result: logo.failure };
         return { ...result, result: checked.certificate.summary.kind, logoSha256: logo.sha256 };
       }
@@ -306,7 +308,7 @@ async function checkDomain(
   if (record.l === "") return { ...result, result: "no_logo" };
   const svg = await fetchBimi(runtime, context, record.l, BIMI_SVG_MAX_BYTES);
   if (!svg) return { ...result, result: "logo_unavailable" };
-  const logo = await storeLogo(env, runtime, svg);
+  const logo = await storeLogo(env, svg);
   if ("failure" in logo) return { ...result, result: logo.failure };
   return { ...result, result: "self_asserted", logoSha256: logo.sha256 };
 }
