@@ -365,7 +365,8 @@ or `{ searched: false }` when the filters exclude sent mail.
 
 Migration `0021` adds nullable `subject` and `attachment_count` columns to
 `outbound_operations`, an index of the sends by time (rebuilt without the
-principal in `0077`), and a partial index of unprojected rows. The subject and
+principal in `0077`), and a partial index of unprojected rows (dropped in
+`0094`). The subject and
 attachment count were only in each operation's R2 `input.json`; recipients and
 the sender were already in D1. The Worker writes both columns with each new
 operation. Rows stored before the migration, or by the running Worker while the
