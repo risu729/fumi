@@ -1,5 +1,6 @@
 import code from "../../.cloudflare/attachment-parser.js?raw";
-import { CONVERSION_LIMITS, ConversionBlocked } from "./attachment-conversion-io.ts";
+import { PDF_LIMITS } from "./attachment-conversion-limits.ts";
+import { ConversionBlocked } from "./attachment-conversion-io.ts";
 import { record } from "./attachment-conversion-backends.ts";
 
 function loadParser(loader: WorkerLoader) {
@@ -10,7 +11,7 @@ function loadParser(loader: WorkerLoader) {
       modules: { "parser.js": code },
       env: {},
       globalOutbound: null,
-      limits: { cpuMs: 2000, subRequests: 0 },
+      limits: { cpuMs: PDF_LIMITS.cpuMs, subRequests: 0 },
     })
     .getEntrypoint("PdfParser") as unknown as {
     probe(bytes: Uint8Array): Promise<unknown>;
@@ -21,12 +22,12 @@ function loadParser(loader: WorkerLoader) {
 function validateClearedPdf(response: Record<string, unknown>) {
   if (
     !(response["bytes"] instanceof Uint8Array) ||
-    response["bytes"].length > CONVERSION_LIMITS.pdfBytes ||
+    response["bytes"].length > PDF_LIMITS.bytes ||
     !Number.isSafeInteger(response["pages"]) ||
-    (response["pages"] as number) > 100 ||
+    (response["pages"] as number) > PDF_LIMITS.pages ||
     (response["pages"] as number) < 1 ||
     !Number.isSafeInteger(response["objects"]) ||
-    (response["objects"] as number) > 2000
+    (response["objects"] as number) > PDF_LIMITS.objects
   )
     throw new ConversionBlocked("invalid_parser_response");
   return {
@@ -52,7 +53,7 @@ export async function probePdfEncryption(
   loader: WorkerLoader,
   bytes: Uint8Array,
 ): Promise<PdfProbeResult> {
-  if (bytes.length > CONVERSION_LIMITS.pdfBytes) throw new ConversionBlocked("pdf_input_limit");
+  if (bytes.length > PDF_LIMITS.bytes) throw new ConversionBlocked("pdf_input_limit");
   const parser = loadParser(loader);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let value: unknown;
@@ -60,7 +61,7 @@ export async function probePdfEncryption(
     value = await Promise.race([
       parser.probe(bytes),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("parser_unavailable")), 5000);
+        timer = setTimeout(() => reject(new Error("parser_unavailable")), PDF_LIMITS.callMs);
       }),
     ]);
   } catch {
@@ -86,17 +87,17 @@ export async function unlockPdf(
   bytes: Uint8Array,
   passwords: readonly string[],
 ) {
-  if (bytes.length > CONVERSION_LIMITS.pdfBytes) throw new ConversionBlocked("pdf_input_limit");
+  if (bytes.length > PDF_LIMITS.bytes) throw new ConversionBlocked("pdf_input_limit");
   if (!passwords.length) throw new ConversionBlocked("password_required");
-  const deadline = Date.now() + 10000;
+  const deadline = Date.now() + PDF_LIMITS.unlockMs;
   for (const password of passwords) {
-    const remaining = Math.min(5000, deadline - Date.now());
+    const remaining = Math.min(PDF_LIMITS.callMs, deadline - Date.now());
     if (remaining <= 0) throw new ConversionBlocked("pdf_resource_limit_or_unavailable");
     const parser = loadParser(loader);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let value: unknown;
     try {
-      // oxlint-disable-next-line no-await-in-loop -- A fresh isolated parser per candidate, shared ten-second parent deadline.
+      // oxlint-disable-next-line no-await-in-loop -- A fresh isolated parser per candidate, one shared deadline.
       value = await Promise.race([
         parser.decrypt(bytes, password),
         new Promise<never>((_, reject) => {

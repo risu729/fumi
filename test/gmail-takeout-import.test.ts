@@ -6,7 +6,7 @@ import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import {
   runTakeoutChunk,
   TAKEOUT,
-  TAKEOUT_CHUNK_ENTRIES,
+  TAKEOUT_CHUNK_LIMITS,
   type TakeoutConfig,
 } from "../src/importers/gmail-takeout-import.ts";
 import { importConfig, startRun, stopFailedRun } from "../src/importers/import-run.ts";
@@ -20,7 +20,7 @@ import { resumeImports } from "../src/importers/resume-imports.ts";
 import { parseGmailProvenance } from "../src/catalog/gmail-provenance.ts";
 import { observeArchive } from "./observe-archive.ts";
 import { ImportError } from "../src/importers/archive-original.ts";
-import { TAKEOUT_BUFFER_BYTES } from "../src/importers/gmail-takeout-mbox.ts";
+import { TAKEOUT_READ_LIMITS } from "../src/importers/gmail-takeout-mbox.ts";
 
 const workflow = {
   createBatch: vi
@@ -117,7 +117,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("Google Takeout import", () => {
   // About 240 archive objects: the import and the paged rebuild take seconds in CI.
   it("imports every entry across objects and chunks with exact bytes, labels and receipts", async () => {
-    const count = TAKEOUT_CHUNK_ENTRIES + 20;
+    const count = TAKEOUT_CHUNK_LIMITS.entries + 20;
     const objects = await upload(mbox(count), [
       "acct/2026-11-22/part-1.mbox",
       "acct/2026-11-22/part-2.mbox",
@@ -125,7 +125,10 @@ describe("Google Takeout import", () => {
     const run = config("run-1", objects);
     await startRun(env.MAIL_CATALOG, TAKEOUT, run);
     const firstChunk = await runTakeoutChunk(env, run);
-    expect(firstChunk).toMatchObject({ status: "advanced", processed: TAKEOUT_CHUNK_ENTRIES });
+    expect(firstChunk).toMatchObject({
+      status: "advanced",
+      processed: TAKEOUT_CHUNK_LIMITS.entries,
+    });
     expect(await drain(run)).toMatchObject({ status: "complete" });
     expect(await outcomes("run-1")).toEqual({ imported: count });
     // Jobs are started 25 at a time, each after its outcome committed.
@@ -332,7 +335,7 @@ describe("Google Takeout import", () => {
 
   it("streams an entry over the buffer limit into the archive with exact bytes", async () => {
     // Escaped as Takeout writes it; the original lines start "From " and ">From ".
-    const escaped = `>From a\r\n${"x".repeat(TAKEOUT_BUFFER_BYTES)}\r\n>>From b`;
+    const escaped = `>From a\r\n${"x".repeat(TAKEOUT_READ_LIMITS.bufferBytes)}\r\n>>From b`;
     const original = encoder.encode(message(1, escaped.replace(/^>(>*From )/gm, "$1")));
     const big = entry(0) + entry(1, escaped) + entry(2);
     // Two objects, so the large entry is read across the object boundary.
@@ -368,7 +371,7 @@ describe("Google Takeout import", () => {
   }, 60_000);
 
   it("stores nothing and reports the read error when a large entry's object fails mid-stream", async () => {
-    const big = entry(0, "x".repeat(TAKEOUT_BUFFER_BYTES + 1));
+    const big = entry(0, "x".repeat(TAKEOUT_READ_LIMITS.bufferBytes + 1));
     const objects = await upload(big, ["a/fail-1.mbox", "a/fail-2.mbox"]);
     const run = config("fail", objects);
     await startRun(env.MAIL_CATALOG, TAKEOUT, run);
@@ -642,7 +645,7 @@ describe("Google Takeout import", () => {
   });
 
   it("drives a configured run from a Workflow instance, and stops one whose step keeps failing", async () => {
-    const objects = await upload(mbox(TAKEOUT_CHUNK_ENTRIES + 1), ["a/driven.mbox"]);
+    const objects = await upload(mbox(TAKEOUT_CHUNK_LIMITS.entries + 1), ["a/driven.mbox"]);
     const driven = (runId: string) => ({
       ...env,
       GMAIL_TAKEOUT_CONFIG: JSON.stringify({ runId, accountNamespace: namespace, objects }),
@@ -670,7 +673,7 @@ describe("Google Takeout import", () => {
           WHERE s.source_kind='gmail' AND i.raw_key IS NULL`,
       ).first("n"),
     ).toBe(0);
-    expect(await outcomes("driven")).toEqual({ imported: TAKEOUT_CHUNK_ENTRIES + 1 });
+    expect(await outcomes("driven")).toEqual({ imported: TAKEOUT_CHUNK_LIMITS.entries + 1 });
 
     // A configuration that was removed leaves the run as it is.
     await expect(driveImport(TAKEOUT, env, event("driven"), step)).rejects.toThrow(

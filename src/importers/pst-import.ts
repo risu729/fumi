@@ -37,7 +37,7 @@ import {
   type ManifestLine,
   manifestLines,
   parseLine,
-  PST_MANIFEST_READ_BYTES,
+  PST_MANIFEST_LIMITS,
 } from "./pst-manifest.ts";
 
 const MANIFEST_KEY = /^(outlook-[0-9a-f]{24})\/(\d{4}-\d{2}-\d{2})\/manifest\.jsonl$/;
@@ -89,18 +89,26 @@ export const PST: Importer<PstConfig> = {
   runChunk: runPstChunk,
 };
 
-/** Items processed per chunk, and the most item bytes one chunk reads. */
-export const PST_CHUNK_ITEMS = 50;
-const PST_CHUNK_BYTES = 128 * 1024 * 1024;
-/** Items up to this size are read whole; larger ones are streamed twice (hash, then store). */
-const PST_BUFFER_BYTES = 32 * 1024 * 1024;
-const STREAM_READ_BYTES = 8 * 1024 * 1024;
+export const PST_LIMITS = {
+  /** Items processed per chunk, which is one step of the Workflow.
+   * From: half of the Gmail import's entries, as an item may be read twice. */
+  chunkItems: 50,
+  /** Item bytes one chunk reads.
+   * From: the same as for the Gmail import. */
+  chunkBytes: 128 * 1024 * 1024,
+  /** Items up to this size are read whole; larger ones are streamed twice (hash, then store).
+   * From: an item is not parsed here, so one and its hash fit beside the rest in 128 MB. */
+  bufferBytes: 32 * 1024 * 1024,
+  /** One ranged read of a larger one.
+   * From: the same as for the Gmail import. */
+  readBytes: 8 * 1024 * 1024,
+} as const;
 
 /** Ranged reads of one object, so a large item is never held whole. */
 function objectChunks(bucket: R2Bucket, key: string, size: number) {
   return async function* () {
     for (let position = 0; position < size;) {
-      const length = Math.min(STREAM_READ_BYTES, size - position);
+      const length = Math.min(PST_LIMITS.readBytes, size - position);
       // oxlint-disable-next-line no-await-in-loop -- One bounded range in memory at a time.
       const part = await bucket.get(key, { range: { offset: position, length } });
       if (!part) throw new ImportError("pst_object_missing");
@@ -461,7 +469,11 @@ class PstChunk {
       )) {
         const outcome = await this.#handle(text, end);
         if (outcome) return outcome;
-        if (this.#run.processed >= PST_CHUNK_ITEMS || this.#itemBytes >= PST_CHUNK_BYTES) break;
+        if (
+          this.#run.processed >= PST_LIMITS.chunkItems ||
+          this.#itemBytes >= PST_LIMITS.chunkBytes
+        )
+          break;
       }
     } catch (error) {
       if (error instanceof ManifestError) return this.#run.stop(error.code);
@@ -472,7 +484,7 @@ class PstChunk {
 }
 
 /**
- * Processes up to PST_CHUNK_ITEMS manifest lines from the run's checkpoint. Memory held:
+ * Processes up to PST_LIMITS.chunkItems manifest lines from the run's checkpoint. Memory held:
  * one manifest window and one item (a large item one read range at a time).
  */
 export function runPstChunk(
@@ -480,7 +492,8 @@ export function runPstChunk(
   config: PstConfig,
   limits: { bufferBytes?: number; readBytes?: number } = {},
 ): Promise<ChunkResult> {
-  const { bufferBytes = PST_BUFFER_BYTES, readBytes = PST_MANIFEST_READ_BYTES } = limits;
+  const { bufferBytes = PST_LIMITS.bufferBytes, readBytes = PST_MANIFEST_LIMITS.readBytes } =
+    limits;
   return withRun(env, PST, config, (run: ImportRun<PstRunRow>) =>
     new PstChunk(env, config, run, { bufferBytes, readBytes }).process(),
   );

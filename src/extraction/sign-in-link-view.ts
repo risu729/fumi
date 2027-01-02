@@ -5,14 +5,7 @@
  */
 import type { SignInCandidate } from "./sign-in-link.ts";
 
-import { DEFAULT_LIFETIME_MINUTES, EXPIRED_SHOWN_MS, expiryPhase } from "./expiry.ts";
-
-/** Minutes a link is taken to be valid when the mail states no lifetime (owner,
- * 2026-12-11 16:20 UTC). */
-export const SIGN_IN_LINK_DEFAULT_MINUTES = DEFAULT_LIFETIME_MINUTES;
-/** How long an expired link stays as an expired line, whether or not the mail stated its
- * lifetime (owner, 2026-12-12 05:34 UTC; 15 minutes, stated only, before). */
-export const SIGN_IN_LINK_EXPIRED_MS = EXPIRED_SHOWN_MS;
+import { expiryPhase } from "./expiry.ts";
 
 /** The columns of a row the list reads. */
 export const SIGN_IN_LINK_COLUMNS = `sl.link_url AS sign_in_url,sl.link_host AS sign_in_host,

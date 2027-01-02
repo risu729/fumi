@@ -1,9 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { PDF } from "@libpdf/core";
+import { PASSWORD_LIMITS, PDF_LIMITS } from "./attachment-conversion-limits.ts";
 
 /** Build-time bundled trusted code. Never import this module into the archive isolate. */
-/** CONVERSION_LIMITS.pdfBytes, kept here so the child bundle imports nothing else. */
-const PDF_BYTES = 10 * 1024 * 1024;
 const ENCRYPT_MENTION = /\/(?:\xef\xbb\xbf)?Encrypt\b/;
 
 /**
@@ -22,21 +21,22 @@ async function saveVerifiedUnencrypted(pdf: PDF) {
   const pages = pdf.getPageCount();
   if (
     !Number.isSafeInteger(objects) ||
-    objects > 2000 ||
+    objects > PDF_LIMITS.objects ||
     !Number.isSafeInteger(pages) ||
     pages < 1 ||
-    pages > 100
+    pages > PDF_LIMITS.pages
   )
     return { status: "blocked" as const, code: "pdf_structure_limit" };
   pdf.removeProtection({ ignorePermissions: true });
   const clear = await pdf.save({ compressStreams: false, useXRefStream: false });
-  if (clear.length > PDF_BYTES) return { status: "blocked" as const, code: "pdf_output_limit" };
+  if (clear.length > PDF_LIMITS.bytes)
+    return { status: "blocked" as const, code: "pdf_output_limit" };
   const verified = await PDF.load(clear, { lenient: false });
   if (
     verified.isEncrypted ||
     verified.getSecurity().isEncrypted ||
     verified.getPageCount() !== pages ||
-    verified.context.registry.nextObjectNumber > 2000
+    verified.context.registry.nextObjectNumber > PDF_LIMITS.objects
   )
     return { status: "blocked" as const, code: "pdf_verification_failed" };
   return { status: "complete" as const, bytes: clear, pages, objects };
@@ -44,7 +44,7 @@ async function saveVerifiedUnencrypted(pdf: PDF) {
 
 export class PdfParser extends WorkerEntrypoint {
   async probe(bytes: Uint8Array) {
-    if (bytes.length > PDF_BYTES) return { status: "blocked", code: "pdf_input_limit" };
+    if (bytes.length > PDF_LIMITS.bytes) return { status: "blocked", code: "pdf_input_limit" };
     try {
       const pdf = await PDF.load(bytes, { lenient: false });
       const security = pdf.getSecurity();
@@ -74,7 +74,11 @@ export class PdfParser extends WorkerEntrypoint {
   }
 
   async decrypt(bytes: Uint8Array, password: string) {
-    if (bytes.length > PDF_BYTES || !password || password.length > 128)
+    if (
+      bytes.length > PDF_LIMITS.bytes ||
+      !password ||
+      password.length > PASSWORD_LIMITS.characters
+    )
       return { status: "blocked", code: "pdf_input_limit" };
     try {
       const pdf = await PDF.load(bytes, { credentials: password, lenient: false });

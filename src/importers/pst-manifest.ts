@@ -11,8 +11,11 @@ import {
   pstObjectKey,
 } from "../catalog/pst-provenance.ts";
 
-/** Manifest bytes read at once; one line is far shorter (a folder path is at most 4 KiB). */
-export const PST_MANIFEST_READ_BYTES = 256 * 1024;
+export const PST_MANIFEST_LIMITS = {
+  /** Manifest bytes read at once.
+   * From: one line is far shorter (`PST_PROVENANCE_LIMITS.folderBytes` is its longest part). */
+  readBytes: 256 * 1024,
+} as const;
 
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const lineSchema = v.strictObject({

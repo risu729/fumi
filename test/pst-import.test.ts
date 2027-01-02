@@ -5,7 +5,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import { ImportError } from "../src/importers/archive-original.ts";
 import { importConfig, startRun, stopFailedRun } from "../src/importers/import-run.ts";
 import { importStepError, resumeImport } from "../src/importers/import-workflow.ts";
-import { PST, PST_CHUNK_ITEMS, runPstChunk, type PstConfig } from "../src/importers/pst-import.ts";
+import { PST, PST_LIMITS, runPstChunk, type PstConfig } from "../src/importers/pst-import.ts";
 import { parsePstProvenance, pstIngestId } from "../src/catalog/pst-provenance.ts";
 import { observeArchive } from "./observe-archive.ts";
 
@@ -134,7 +134,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("Outlook PST import", () => {
   it("imports every item across chunks with exact bytes, folders and receipts", async () => {
-    const total = PST_CHUNK_ITEMS + 10;
+    const total = PST_LIMITS.chunkItems + 10;
     const list = items(total);
     list[3] = { n: 3, folder: ["受信トレイ", "Sub"], headers: "synthesized", itemKind: "schedule" };
     const size = await upload(list);
@@ -142,7 +142,7 @@ describe("Outlook PST import", () => {
     await startRun(env.MAIL_CATALOG, PST, run);
     expect(await runPstChunk(env, run)).toMatchObject({
       status: "advanced",
-      processed: PST_CHUNK_ITEMS,
+      processed: PST_LIMITS.chunkItems,
     });
     expect(await drain(run)).toMatchObject({ status: "complete", position: total + 1 });
     expect(await outcomes("run-1")).toEqual({ imported: total });
@@ -405,15 +405,17 @@ describe("Outlook PST import", () => {
   });
 
   it("stops when the manifest is replaced during a run, even by one of the same size", async () => {
-    const size = await upload(items(PST_CHUNK_ITEMS + 2));
+    const size = await upload(items(PST_LIMITS.chunkItems + 2));
     const run = config("replaced", size);
     await startRun(env.MAIL_CATALOG, PST, run);
     expect(await runPstChunk(env, run)).toMatchObject({ status: "advanced" });
-    expect(await upload(items(PST_CHUNK_ITEMS + 2), { exportSha: "f".repeat(64) })).toBe(size);
+    expect(await upload(items(PST_LIMITS.chunkItems + 2), { exportSha: "f".repeat(64) })).toBe(
+      size,
+    );
     expect(await runPstChunk(env, run)).toMatchObject({
       status: "stopped",
       code: "pst_manifest_changed",
-      position: PST_CHUNK_ITEMS + 1,
+      position: PST_LIMITS.chunkItems + 1,
     });
   });
 

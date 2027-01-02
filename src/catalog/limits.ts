@@ -3,6 +3,10 @@ export const ARCHIVE_LIMITS = {
   /** The largest original that is received, and that is ever held in memory.
    * Platform: Email Routing refuses a message above 25 MiB. */
   rawBytes: 25 * 1024 * 1024,
+  /** The header section of an original, for everything that reads it: MIME extraction, identity
+   * and the sender checks.
+   * Measured 2027-01-02: none of 55,719 originals has a longer one. */
+  headerBytes: 64 * 1024,
   /** How long reading an original from Email Routing may take.
    * Measured 2027-01-02: a whole `email()` event, with the storing and the forwarding, took
    * 1.5 s at the median and 10.9 s at the 99th percentile. */

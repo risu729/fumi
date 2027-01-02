@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cloudflareAuth,
-  MAIL_AUTH_HEADER_BYTES,
+  MAIL_AUTH_LIMITS,
   parseAuthenticationResults,
   readMailAuth,
   receivedServer,
@@ -293,7 +293,7 @@ describe("Cloudflare authentication results", () => {
     // A header longer than what is read: Cloudflare's run still comes first.
     await env.MAIL_ARCHIVE.put(
       key,
-      received + cloudflare + `X-Long: ${"x".repeat(MAIL_AUTH_HEADER_BYTES)}\r\n` + sender,
+      received + cloudflare + `X-Long: ${"x".repeat(MAIL_AUTH_LIMITS.headerBytes)}\r\n` + sender,
     );
     expect(
       await readMailAuth(env.MAIL_ARCHIVE, { source_kind: "email_routing", raw_key: key }),

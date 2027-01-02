@@ -5,12 +5,8 @@
 // as `src/extraction/mime-extraction.ts`).
 import PostalMime, { type Address, type Email } from "postal-mime";
 import postalMimePackage from "postal-mime/package.json" with { type: "json" };
-import {
-  CONVERSION_LIMITS,
-  ConversionBlocked,
-  conversionText,
-  digest,
-} from "./attachment-conversion-io.ts";
+import { CONVERSION_LIMITS } from "./attachment-conversion-limits.ts";
+import { ConversionBlocked, conversionText, digest } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { readEscapePairs } from "./iso-2022-jp.ts";
 import { MIME_LIMITS } from "./mime-extraction.ts";

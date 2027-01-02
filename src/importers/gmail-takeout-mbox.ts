@@ -17,13 +17,25 @@
 // starts with whitespace (invalid in RFC 5322) has that line read as a label fold. The format was measured on a 40,598-message export on
 // 2026-11-23 (docs/gmail-import.md, "Google Takeout transport").
 
-/** The largest chunk the runner pushes: one ranged R2 read. */
-export const TAKEOUT_READ_BYTES = 8 * 1024 * 1024;
-/**
- * The largest entry returned with its bytes. A larger one is returned as `large`, and the
- * importer streams it from the object instead. This bounds memory, not what is imported.
- */
-export const TAKEOUT_BUFFER_BYTES = 25 * 1024 * 1024;
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
+
+export const TAKEOUT_READ_LIMITS = {
+  /** The largest chunk the runner pushes: one ranged R2 read.
+   * From: with `bufferBytes` and the entry being written, some 60 MiB of the isolate's 128. */
+  readBytes: 8 * 1024 * 1024,
+  /**
+   * The largest entry returned with its bytes. A larger one is returned as `large`, and the
+   * importer streams it from the object instead. This bounds memory, not what is imported.
+   * From: what MIME extraction reads. A larger one is archived only.
+   */
+  bufferBytes: ARCHIVE_LIMITS.rawBytes,
+  /** Longest accepted From_ line, in bytes before the CRLF.
+   * From: twice the 60 bytes of a valid one; the limit only ends the search. */
+  fromLineBytes: 128,
+  /** Longest Gmail header line, in the same way: labels can be long.
+   * From: the budget of every reader of a header section. */
+  headerBytes: ARCHIVE_LIMITS.headerBytes,
+} as const;
 
 export type TakeoutEntry = {
   kind: "entry";
@@ -76,22 +88,20 @@ const CR = 13;
 const LF = 10;
 const SP = 32;
 const HT = 9;
-// Longest accepted From_ line and Gmail header line, in bytes before the CRLF (labels can
-// be long). A valid From_ line has at most 60 bytes; the limit only ends the search.
-const FROM_LINE_LIMIT = 128;
-const GMAIL_HEADERS_LIMIT = 64 * 1024;
 const encoder = new TextEncoder();
 /** An entry boundary candidate: the separator CRLF, then a From_ line. */
 const NEXT_FROM = encoder.encode("\r\nFrom ");
 const THREAD_PREFIX = encoder.encode("X-GM-THRID: ");
-/**
- * How far an entry may pass the buffer limit before its bytes are dropped (149). It covers
- * what a boundary check still needs: from two bytes before a candidate's separator
- * through `X-GM-THRID: `.
- */
-const KEEP = NEXT_FROM.length + FROM_LINE_LIMIT + THREAD_PREFIX.length + 2;
-/** The longest From_ line and Gmail headers, with their CRLFs (131,206). */
-const HEAD_LIMIT = FROM_LINE_LIMIT + 2 + 2 * (GMAIL_HEADERS_LIMIT + 2);
+const SCAN_LIMITS = {
+  /**
+   * How far an entry may pass the buffer limit before its bytes are dropped (149).
+   * From: what a boundary check still needs, from two bytes before a candidate's separator
+   * through `X-GM-THRID: `.
+   */
+  keepBytes: NEXT_FROM.length + TAKEOUT_READ_LIMITS.fromLineBytes + THREAD_PREFIX.length + 2,
+  /** From: the longest From_ line and two Gmail headers, with their CRLFs (131,206). */
+  headBytes: TAKEOUT_READ_LIMITS.fromLineBytes + 2 + 2 * (TAKEOUT_READ_LIMITS.headerBytes + 2),
+} as const;
 const FROM_LINE =
   /^From ([0-9]{1,20})@xxx ([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([+-])([0-9]{2})([0-9]{2}) ([0-9]{4})$/;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -163,9 +173,9 @@ type Head = { messageId: string; threadId: string; fromDate: number; labels: str
  * more bytes are needed; at the end of the stream, a missing part is an error.
  */
 function parseHead(bytes: Uint8Array, offset: number, final: boolean): Head | null {
-  const fromEnd = lineEnd(bytes, 0, FROM_LINE_LIMIT);
+  const fromEnd = lineEnd(bytes, 0, TAKEOUT_READ_LIMITS.fromLineBytes);
   if (fromEnd < 0) {
-    if (final || bytes.length > FROM_LINE_LIMIT)
+    if (final || bytes.length > TAKEOUT_READ_LIMITS.fromLineBytes)
       throw new TakeoutMboxError("takeout_invalid_from_line", offset);
     return null;
   }
@@ -179,7 +189,7 @@ function parseHead(bytes: Uint8Array, offset: number, final: boolean): Head | nu
   // Two headers. Takeout folds a long X-Gmail-Labels onto lines that start with a
   // space; a message cannot start with a space or tab (it would be neither a header field
   // nor the blank line before a body), so every one of them belongs to the labels.
-  // Each header has at most GMAIL_HEADERS_LIMIT bytes before its last CRLF, folds
+  // Each header has at most TAKEOUT_READ_LIMITS.headerBytes bytes before its last CRLF, folds
   // included.
   const headers: string[] = [];
   let cursor = fromEnd + 2;
@@ -194,7 +204,7 @@ function parseHead(bytes: Uint8Array, offset: number, final: boolean): Head | nu
     }
     const folded = headers.length === 2;
     if (!folded) headerStart = cursor;
-    const room = GMAIL_HEADERS_LIMIT - (cursor - headerStart);
+    const room = TAKEOUT_READ_LIMITS.headerBytes - (cursor - headerStart);
     const end = lineEnd(bytes, cursor, room);
     if (end < 0) {
       // A line of exactly the limit whose CR ends the bytes may still get its LF, so
@@ -233,7 +243,7 @@ function parseHead(bytes: Uint8Array, offset: number, final: boolean): Head | nu
  *
  * Between pushes the splitter keeps at most max(bufferLimit + 149, 131,206) unread bytes:
  * an entry up to the limit and what its boundary check needs, or the longest From_ line
- * and Gmail headers. With chunks of at most TAKEOUT_READ_BYTES, its buffer therefore
+ * and Gmail headers. With chunks of at most TAKEOUT_READ_LIMITS.readBytes, its buffer therefore
  * never exceeds that plus one read: 34,603,157 bytes (33.0 MiB) at the 25 MiB limit.
  * A buffer that must hold a full read is allocated at that bound at once, and only
  * smaller ones double, so growing never holds more than one read of old buffer beside
@@ -260,17 +270,19 @@ export class TakeoutMboxSplitter {
   #error: unknown = null;
 
   readonly #bufferLimit: number;
-  /** The buffer bound for chunks of at most TAKEOUT_READ_BYTES (see the class comment). */
+  /** The buffer bound for chunks of at most TAKEOUT_READ_LIMITS.readBytes (see the class comment). */
   readonly #bound: number;
 
   /**
    * `startOffset` is the stream offset of the first pushed byte; a run resumed at a
    * checkpoint starts at an entry's From_ line, so offsets stay stream-wide.
    */
-  constructor(bufferLimit = TAKEOUT_BUFFER_BYTES, startOffset = 0) {
+  constructor(bufferLimit = TAKEOUT_READ_LIMITS.bufferBytes, startOffset = 0) {
     this.#bufferLimit = bufferLimit;
     this.#base = startOffset;
-    this.#bound = Math.max(bufferLimit + KEEP, HEAD_LIMIT) + TAKEOUT_READ_BYTES;
+    this.#bound =
+      Math.max(bufferLimit + SCAN_LIMITS.keepBytes, SCAN_LIMITS.headBytes) +
+      TAKEOUT_READ_LIMITS.readBytes;
   }
 
   /** Bytes allocated for the buffer; tests check it against the bound. */
@@ -292,7 +304,7 @@ export class TakeoutMboxSplitter {
       else {
         // Stores below one read double; one that must hold a full read gets the bound.
         let size = Math.max(needed, Math.min(capacity * 2, this.#bound));
-        if (size >= TAKEOUT_READ_BYTES) size = Math.max(needed, this.#bound);
+        if (size >= TAKEOUT_READ_LIMITS.readBytes) size = Math.max(needed, this.#bound);
         const next = new Uint8Array(size);
         next.set(this.#store.subarray(this.#start, this.#end));
         this.#store = next;
@@ -367,8 +379,8 @@ export class TakeoutMboxSplitter {
       const boundary = this.#findBoundary(bytes, final);
       if (boundary === null) {
         // No boundary yet. An entry already over the limit keeps only the bytes from
-        // two before the next possible boundary on, at most KEEP.
-        if (this.#dropped + bytes.length > this.#bufferLimit + KEEP) {
+        // two before the next possible boundary on, at most `keepBytes`.
+        if (this.#dropped + bytes.length > this.#bufferLimit + SCAN_LIMITS.keepBytes) {
           const drop = Math.max(0, this.#scanFrom - 2);
           this.#dropped += drop;
           this.#consume(drop);
@@ -418,12 +430,12 @@ export class TakeoutMboxSplitter {
         return final ? -1 : null;
       }
       const lineStart = candidate + 2;
-      const end = lineEnd(bytes, lineStart, FROM_LINE_LIMIT);
+      const end = lineEnd(bytes, lineStart, TAKEOUT_READ_LIMITS.fromLineBytes);
       const complete = end >= 0 && end + 2 + THREAD_PREFIX.length <= bytes.length;
       if (
         !complete &&
         !final &&
-        bytes.length - lineStart <= FROM_LINE_LIMIT + 2 + THREAD_PREFIX.length
+        bytes.length - lineStart <= TAKEOUT_READ_LIMITS.fromLineBytes + 2 + THREAD_PREFIX.length
       ) {
         // The candidate is not complete yet; look here again after the next chunk.
         this.#scanFrom = candidate;

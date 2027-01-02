@@ -8,7 +8,7 @@
  * Workflow step state or logs.
  */
 import { codeExpiresAt } from "../extraction/code-expiry.ts";
-import { DEFAULT_LIFETIME_MINUTES } from "../extraction/expiry.ts";
+import { EXPIRY_LIMITS } from "../extraction/expiry.ts";
 import { readSignIn } from "../extraction/sign-in-reading.ts";
 import type { SignInReading } from "../extraction/sign-in-reading.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
@@ -17,7 +17,7 @@ import { previewText } from "../shared/preview-text.ts";
 import { closeScan, FULL_SCAN, openScan, type ScanWindow } from "../shared/scan-schedule.ts";
 import { type PreviewedSms, smsPreviewStatement } from "../sms/sms-preview.ts";
 import {
-  VERIFICATION_CODE_BODY_CHARACTERS,
+  VERIFICATION_CODE_LIMITS,
   VERIFICATION_CODE_VERSION,
 } from "../extraction/verification-code.ts";
 
@@ -32,7 +32,7 @@ export const PREVIEW_LIMITS = {
   /** Bytes read from the start of a text part.
    * From: the extractor reads at most twice its 3,500 characters in UTF-16 units before
    * normalizing, and a UTF-16 unit takes at most 3 bytes of UTF-8. */
-  textBytes: VERIFICATION_CODE_BODY_CHARACTERS * 2 * 3,
+  textBytes: VERIFICATION_CODE_LIMITS.bodyCharacters * 2 * 3,
   /** Bytes read from the start of an HTML part.
    * From: the largest HTML part that the classifier reads. It refuses a larger one; the preview
    * reads its beginning. */
@@ -112,7 +112,7 @@ async function build(
   const stated =
     code === null || text === null ? null : codeExpiresAt(source.subject ?? "", text, receivedAt);
   const expiresAt =
-    code === null ? null : (stated ?? receivedAt + DEFAULT_LIFETIME_MINUTES * 60_000);
+    code === null ? null : (stated ?? receivedAt + EXPIRY_LIMITS.defaultMinutes * 60_000);
   // Written only while the extraction it was built from is still current.
   const saved = await env.MAIL_CATALOG.prepare(`INSERT INTO mail_previews
     (raw_key,manifest_key,extractor_version,preview,code_value,code_display,code_expires_at,

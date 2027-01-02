@@ -10,12 +10,13 @@
  * so "Offer valid for 24 hours" or `クーポンは24時間有効です` say nothing about it.
  */
 
-import { LIFETIME_MAX_MINUTES } from "./expiry.ts";
+import { EXPIRY_LIMITS } from "./expiry.ts";
 
-/** The longest lifetime read, in minutes: a mail that says more is read as this. */
-export const LINK_LIFETIME_MAX_MINUTES = LIFETIME_MAX_MINUTES;
-/** Characters of the text read: the expiry sits near the link, near the top. */
-const TEXT_CHARACTERS = 8_000;
+const LINK_EXPIRY_LIMITS = {
+  /** Characters of the text read.
+   * Choice: the expiry sits near the link, near the top. */
+  textCharacters: 8_000,
+} as const;
 
 const NUMBER_WORDS = new Map([
   ["a", 1],
@@ -70,7 +71,7 @@ function minutes(amount: string, unit: string): number | null {
   const count = NUMBER_WORDS.get(amount.toLowerCase()) ?? Number.parseInt(amount, 10);
   if (!Number.isFinite(count) || count <= 0) return null;
   const hours = /^(?:hours?|hrs?|時間)$/iu.test(unit);
-  return Math.min(count * (hours ? 60 : 1), LINK_LIFETIME_MAX_MINUTES);
+  return Math.min(count * (hours ? 60 : 1), EXPIRY_LIMITS.longestMinutes);
 }
 
 /** The shortest lifetime one clause states, in minutes, or `null`. */
@@ -90,7 +91,7 @@ export function clauseLifetimeMinutes(clause: string): number | null {
  * when it states several: showing a link as expired too early is the safe side.
  */
 export function linkLifetimeMinutes(text: string): number | null {
-  const plain = text.slice(0, TEXT_CHARACTERS).normalize("NFKC");
+  const plain = text.slice(0, LINK_EXPIRY_LIMITS.textCharacters).normalize("NFKC");
   let shortest: number | null = null;
   for (const [sentence] of plain.matchAll(SENTENCE)) {
     if (!NAMES_LINK.test(sentence)) continue;

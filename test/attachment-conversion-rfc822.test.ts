@@ -7,11 +7,8 @@ import {
   listSearchableAttachmentDerivatives,
   type AttachmentConversionEnvironment,
 } from "../src/extraction/attachment-conversion.ts";
-import {
-  CONVERSION_LIMITS,
-  ConversionBlocked,
-  digest,
-} from "../src/extraction/attachment-conversion-io.ts";
+import { CONVERSION_LIMITS } from "../src/extraction/attachment-conversion-limits.ts";
+import { ConversionBlocked, digest } from "../src/extraction/attachment-conversion-io.ts";
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
 import { readAttachmentConversion, readMailAttachment } from "../src/mail/mail-resources.ts";
 import { MIME_LIMITS } from "../src/extraction/mime-extraction.ts";

@@ -1,10 +1,7 @@
 // The stored parts of a mail: its original, body, attachments and their conversions, the images
 // and PDFs of its page, and the files fetched from its links.
-import {
-  CONVERSION_LIMITS,
-  ConversionBlocked,
-  readVerified,
-} from "../extraction/attachment-conversion-io.ts";
+import { CONVERSION_LIMITS } from "../extraction/attachment-conversion-limits.ts";
+import { ConversionBlocked, readVerified } from "../extraction/attachment-conversion-io.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
 import { htmlToText } from "../extraction/html-text.ts";
 import { imageType } from "./mail-image.ts";

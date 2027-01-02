@@ -1,3 +1,4 @@
+import { PASSWORD_LIMITS } from "./attachment-conversion-limits.ts";
 import * as v from "valibot";
 import {
   BoundedReadError,
@@ -5,6 +6,8 @@ import {
   createDeadline,
   readStreamBytes,
 } from "../shared/bounded-io.ts";
+
+const DAY_MS = 24 * 60 * 60_000;
 
 interface PasswordEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -33,7 +36,7 @@ const metadataSchema = v.object({
 });
 type Metadata = v.InferOutput<typeof metadataSchema>;
 function metadata(json: string): Metadata | null {
-  if (json.length > 32 * 1024) return null;
+  if (json.length > PASSWORD_LIMITS.attachmentsCharacters) return null;
   try {
     return v.parse(metadataSchema, JSON.parse(json) as unknown);
   } catch {
@@ -58,15 +61,19 @@ function subject(value: string | null) {
 function ids(item: Metadata) {
   const result = new Set<string>();
   for (const field of [item.messageId, item.inReplyTo, item.references]) {
-    if (!field || field.length > 4096) continue;
+    if (!field || field.length > PASSWORD_LIMITS.headerCharacters) continue;
     const matches = field.match(/<[^<>\s]{1,256}>/g) ?? [];
-    if (matches.length) for (const match of matches.slice(0, 16)) result.add(match);
+    if (matches.length)
+      for (const match of matches.slice(0, PASSWORD_LIMITS.threadIds)) result.add(match);
     else if (/^[^\s<>]{1,256}$/.test(field)) result.add(`<${field}>`);
   }
   return result;
 }
 async function text(env: PasswordEnvironment, key: string): Promise<string | null> {
-  const deadline = createDeadline(1000, () => new Error("Password source unavailable"));
+  const deadline = createDeadline(
+    PASSWORD_LIMITS.bodyMs,
+    () => new Error("Password source unavailable"),
+  );
   try {
     const pending = env.MAIL_ARCHIVE.get(key).then((item) => {
       if (deadline.expired()) {
@@ -77,14 +84,14 @@ async function text(env: PasswordEnvironment, key: string): Promise<string | nul
     });
     const item = await deadline.race(pending);
     if (!item) return null;
-    if (item.size > 24 * 1024) {
+    if (item.size > PASSWORD_LIMITS.bodyBytes) {
       await cancelStream(item.body);
       return null;
     }
     let bytes: Uint8Array;
     try {
       bytes = await readStreamBytes(item.body, {
-        maxBytes: 24 * 1024,
+        maxBytes: PASSWORD_LIMITS.bodyBytes,
         exactBytes: item.size,
         deadline: deadline.promise,
       });
@@ -123,16 +130,17 @@ function candidates(body: string, limit: number): string[] {
  * caller must verify actual cryptographic decryption before retaining a derivative. */
 export async function resolveAttachmentPasswords(
   env: PasswordEnvironment,
-  input: { rawKey: string; attachmentSha256: string; limit: 8 },
+  input: { rawKey: string; attachmentSha256: string; limit: typeof PASSWORD_LIMITS.candidates },
 ): Promise<readonly string[]> {
-  if (input.limit !== 8 || !/^[a-f0-9]{64}$/.test(input.attachmentSha256)) return [];
+  if (input.limit !== PASSWORD_LIMITS.candidates || !/^[a-f0-9]{64}$/.test(input.attachmentSha256))
+    return [];
   const source =
     await env.MAIL_CATALOG.prepare(`SELECT s.raw_key,s.raw_sha256,s.source_namespace,s.source_kind,s.received_at,
     e.metadata_json,e.attachments_json,e.body_text_key,e.manifest_key FROM archive_sources s JOIN mail_extractions e ON e.raw_key=s.raw_key
     WHERE s.raw_key=? AND s.raw_state='present' AND e.raw_sha256=s.raw_sha256 AND e.extractor_version='mime-v1' AND e.status='complete'`)
       .bind(input.rawKey)
       .first<PasswordSource>();
-  if (!source || source.attachments_json.length > 32 * 1024) return [];
+  if (!source || source.attachments_json.length > PASSWORD_LIMITS.attachmentsCharacters) return [];
   const selected = metadata(source.metadata_json);
   if (!selected) return [];
   const identity = participants(selected);
@@ -159,15 +167,15 @@ export async function resolveAttachmentPasswords(
   if (!attachment) return [];
   const timestamp = Date.parse(source.received_at ?? "");
   if (!Number.isFinite(timestamp)) return [];
-  const before = new Date(timestamp + 30 * 86400_000).toISOString();
-  const after = new Date(timestamp - 30 * 86400_000).toISOString();
+  const before = new Date(timestamp + PASSWORD_LIMITS.days * DAY_MS).toISOString();
+  const after = new Date(timestamp - PASSWORD_LIMITS.days * DAY_MS).toISOString();
   const rows =
     await env.MAIL_CATALOG.prepare(`SELECT s.raw_key,s.raw_sha256,s.source_namespace,s.source_kind,s.received_at,
     e.metadata_json,e.attachments_json,e.body_text_key,e.manifest_key FROM archive_sources s JOIN mail_extractions e ON e.raw_key=s.raw_key
     WHERE s.source_namespace=? AND s.source_kind=? AND s.raw_state='present' AND s.received_at BETWEEN ? AND ?
     AND s.raw_sha256=e.raw_sha256 AND e.extractor_version='mime-v1' AND e.status='complete' AND e.body_text_key IS NOT NULL
     AND CASE WHEN json_valid(e.metadata_json) THEN lower(json_extract(e.metadata_json,'$.from.address')) ELSE NULL END=?
-    ORDER BY CASE WHEN s.raw_key=? THEN 0 ELSE 1 END,ABS(julianday(s.received_at)-julianday(?)),s.raw_key LIMIT 12`)
+    ORDER BY CASE WHEN s.raw_key=? THEN 0 ELSE 1 END,ABS(julianday(s.received_at)-julianday(?)),s.raw_key LIMIT ${PASSWORD_LIMITS.mails}`)
       .bind(
         source.source_namespace,
         source.source_kind,
@@ -183,7 +191,12 @@ export async function resolveAttachmentPasswords(
   const started = Date.now();
   let reads = 0;
   for (const row of rows.results) {
-    if (Date.now() - started >= 4000 || reads >= 4 || result.length >= 8) break;
+    if (
+      Date.now() - started >= PASSWORD_LIMITS.lookupMs ||
+      reads >= PASSWORD_LIMITS.bodies ||
+      result.length >= PASSWORD_LIMITS.candidates
+    )
+      break;
     const other = metadata(row.metadata_json);
     if (!other || participants(other) !== identity || !row.body_text_key) continue;
     const threadMatch = [...ids(other)].some((id) => related.has(id));
@@ -195,7 +208,9 @@ export async function resolveAttachmentPasswords(
       !same &&
       !threadMatch &&
       !subjectMatch &&
-      (!filename || filename.length < 4 || filename.length > 256)
+      (!filename ||
+        filename.length < PASSWORD_LIMITS.nameLeast ||
+        filename.length > PASSWORD_LIMITS.nameMost)
     )
       continue;
     reads++;
@@ -208,7 +223,7 @@ export async function resolveAttachmentPasswords(
     }
     if (!content || (!same && !threadMatch && !subjectMatch && !content.includes(filename!)))
       continue;
-    for (const value of candidates(content, 8 - result.length))
+    for (const value of candidates(content, PASSWORD_LIMITS.candidates - result.length))
       if (!result.includes(value)) result.push(value);
   }
   // A replaced/removed source cannot carry a result into a stale extraction job.

@@ -1,5 +1,6 @@
 import { Uint8ArrayReader, ZipReader, type FileEntry } from "@zip.js/zip.js/lib/zip-core-custom.js";
-import { CONVERSION_LIMITS as limits, ConversionBlocked } from "./attachment-conversion-io.ts";
+import { CONVERSION_LIMITS as limits, PASSWORD_LIMITS } from "./attachment-conversion-limits.ts";
+import { ConversionBlocked } from "./attachment-conversion-io.ts";
 
 export interface UnlockedMember {
   index: number;
@@ -31,7 +32,10 @@ export async function unlockZip(
     if (entries.some(({ entry }) => entry.encrypted)) {
       // A lookup error keeps its own meaning: a lookup timeout is not a corrupt archive.
       candidates = typeof passwords === "function" ? await passwords() : passwords;
-      if (candidates.length > 8 || candidates.some((p) => !p || p.length > 128))
+      if (
+        candidates.length > PASSWORD_LIMITS.candidates ||
+        candidates.some((p) => !p || p.length > PASSWORD_LIMITS.characters)
+      )
         throw new ConversionBlocked("archive_limit");
       if (!candidates.length) throw new ConversionBlocked("password_required");
     }
@@ -51,7 +55,7 @@ async function listEntries(reader: ZipReader<unknown>): Promise<ListedEntry[]> {
       count++;
       if (
         count > limits.entries ||
-        entry.filename.length > 200 ||
+        entry.filename.length > limits.entryNameCharacters ||
         entry.filename.startsWith("/") ||
         entry.filename.includes("\\") ||
         entry.filename.split("/").includes("..")
@@ -79,7 +83,7 @@ async function listEntries(reader: ZipReader<unknown>): Promise<ListedEntry[]> {
 async function extractEntries(entries: readonly ListedEntry[], passwords: readonly string[]) {
   const members: UnlockedMember[] = [];
   let total = 0;
-  const signal = AbortSignal.timeout(5000);
+  const signal = AbortSignal.timeout(limits.unpackMs);
   try {
     for (const { index, entry } of entries) {
       let result: Uint8Array | null = null;

@@ -74,7 +74,9 @@ requests are from Workers Logs and from the analytics of the last seven days.
 | Headers                              | No section over 64 KiB, 3 DKIM body hashes at most, 28 mails with 100 To addresses, 18 with 21 reply IDs, 160 characters in the longest subject of a live mail                                                                           |
 | Link selection (1,020 mails)         | 47 candidates at most, 4 selected at most, 1.2 s on average and 5.8 s at most for the answer                                                                        |
 | Linked files and images              | 5 files of at most 13.2 MB. 2,989 images of 725 mails, at most 2.8 MB each, 32 and 7.1 MB in one mail                                                                |
-| Attachments converted                | 16 parts of one mail at most                                                                                                                                        |
+| MIME extraction | 23 attachments of one mail at most, the largest of 14.6 MB; 24,232 characters of stored headers; no limit reached but by the 4 mails over 25 MiB |
+| Attachments converted | 16 parts of one mail at most. 88 results of OCR, the longest of 90,100 characters, from files of 3.1 MB at most; one part refused for its output, one for its size |
+| Checks of senders | BIMI certificates have 25 KB at most, their revocation lists 339 entries (some 12 KB). Those for S/MIME have 16,185 entries (674 KB). Their hosts answer within 1 s at the 99th percentile. All 4,401 mails had a BIMI result by the first try |
 | Memory and CPU of the Worker         | 37 MB at the median, 56 MB at the 99th percentile, 65 MB at the 99.9th; at most 1.1 s of CPU at the 99.9th                                                          |
 
 How much memory one original takes is measured in

@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MboxrdUnescaper,
-  TAKEOUT_BUFFER_BYTES,
-  TAKEOUT_READ_BYTES,
+  TAKEOUT_READ_LIMITS,
   TakeoutMboxError,
   TakeoutMboxSplitter,
   type TakeoutEntry,
@@ -152,7 +151,7 @@ describe("Takeout mbox splitter", () => {
   it("bounds its buffer for an entry at the buffer limit that starts late in a read", () => {
     // The documented bound: the buffer limit, the 149-byte margin a boundary check needs,
     // and one read.
-    const bound = TAKEOUT_BUFFER_BYTES + 149 + TAKEOUT_READ_BYTES;
+    const bound = TAKEOUT_READ_LIMITS.bufferBytes + 149 + TAKEOUT_READ_LIMITS.readBytes;
     const head = (id: string) =>
       encoder.encode(
         `From ${id}@xxx Tue Jul 08 09:44:28 +0000 2025\r\nX-GM-THRID: ${id}\r\nX-Gmail-Labels: Inbox\r\n`,
@@ -165,10 +164,10 @@ describe("Takeout mbox splitter", () => {
     };
     // The entry at the limit starts 1000 bytes before the end of the first read, and a
     // full read follows the one where it ends.
-    const late = TAKEOUT_READ_BYTES - 1000;
+    const late = TAKEOUT_READ_LIMITS.readBytes - 1000;
     const leadRaw = raw("lead", late - head("1").length - 2);
-    const bigRaw = raw("big", TAKEOUT_BUFFER_BYTES);
-    const tailRaw = raw("tail", TAKEOUT_READ_BYTES);
+    const bigRaw = raw("big", TAKEOUT_READ_LIMITS.bufferBytes);
+    const tailRaw = raw("tail", TAKEOUT_READ_LIMITS.readBytes);
     const crlf = encoder.encode("\r\n");
     const parts = [head("1"), leadRaw, crlf, head("2"), bigRaw, crlf, head("3"), tailRaw, crlf];
     const stream = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -191,17 +190,17 @@ describe("Takeout mbox splitter", () => {
       }
       capacities.push(splitter.capacity);
     };
-    for (let from = 0; from < stream.length; from += TAKEOUT_READ_BYTES)
-      check(splitter.push(stream.subarray(from, from + TAKEOUT_READ_BYTES)));
+    for (let from = 0; from < stream.length; from += TAKEOUT_READ_LIMITS.readBytes)
+      check(splitter.push(stream.subarray(from, from + TAKEOUT_READ_LIMITS.readBytes)));
     check(splitter.end());
     expect(found).toEqual([
       [0, true],
       [late, true],
-      [late + head("2").length + TAKEOUT_BUFFER_BYTES + 2, true],
+      [late + head("2").length + TAKEOUT_READ_LIMITS.bufferBytes + 2, true],
     ]);
     expect(Math.max(...capacities)).toBeLessThanOrEqual(bound);
     // The first full read allocates the bound, so the buffer is never grown by copying.
-    const pushes = Math.ceil(stream.length / TAKEOUT_READ_BYTES);
+    const pushes = Math.ceil(stream.length / TAKEOUT_READ_LIMITS.readBytes);
     expect(capacities).toEqual([...Array.from({ length: pushes }, () => bound), 0]);
   });
 

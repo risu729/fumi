@@ -49,12 +49,18 @@ export interface TxtAnswer {
 /** `null` when the name has no TXT record. Throws when the lookup itself failed. */
 export type ResolveTxt = (name: string) => Promise<TxtAnswer | null>;
 
-/** The header block must end within this many bytes. */
-export const DKIM_MAX_HEADER_BYTES = 256 * 1024;
-/** Most names in a signature's `h=`. */
-const DKIM_MAX_SIGNED_HEADERS = 100;
-/** Input is read in pieces of at most this size. */
-const PIECE_BYTES = 64 * 1024;
+export const DKIM_LIMITS = {
+  /** The header block must end within this many bytes.
+   * From: four times what other readers of it take (`ARCHIVE_LIMITS.headerBytes`), because a
+   * signature can only be checked over the whole. */
+  headerBytes: 256 * 1024,
+  /** Most names in a signature's `h=`.
+   * Choice: senders sign some 10 to 20, each once more than it occurs. */
+  signedHeaders: 100,
+  /** Input is read in pieces of at most this size.
+   * Choice: a piece is hashed in some tens of microseconds and then let go. */
+  pieceBytes: 64 * 1024,
+} as const;
 
 const CR = 0x0d;
 const LF = 0x0a;
@@ -260,7 +266,7 @@ function strictSignatures(fields: HeaderField[], fromDomain: string, passing: Se
     if (passing.has(domain)) checked++;
     if (tags.has("l")) return false;
     const signedHeaders = (tags.get("h") ?? "").split(":").map((name) => name.replace(FWS, ""));
-    if (signedHeaders.length > DKIM_MAX_SIGNED_HEADERS) return false;
+    if (signedHeaders.length > DKIM_LIMITS.signedHeaders) return false;
     if (signedHeaders.some((name) => !FIELD_NAME.test(name))) return false;
     const lower = signedHeaders.map((name) => name.toLowerCase());
     if (!lower.includes("from") || !lower.includes("to") || lower.includes("dkim-signature"))
@@ -308,9 +314,9 @@ class ByteSource {
       this.#done = true;
       return null;
     }
-    if (chunk.byteLength > PIECE_BYTES) {
-      this.#pending = chunk.subarray(PIECE_BYTES);
-      chunk = chunk.subarray(0, PIECE_BYTES);
+    if (chunk.byteLength > DKIM_LIMITS.pieceBytes) {
+      this.#pending = chunk.subarray(DKIM_LIMITS.pieceBytes);
+      chunk = chunk.subarray(0, DKIM_LIMITS.pieceBytes);
     }
     return chunk;
   }
@@ -334,12 +340,12 @@ class ByteSource {
       length += chunk.byteLength;
       const end = headerEnd(bytes.subarray(0, length), from);
       if (end) {
-        if (end.header > DKIM_MAX_HEADER_BYTES) return null;
+        if (end.header > DKIM_LIMITS.headerBytes) return null;
         return {
           header: byteString(bytes.subarray(0, end.header)).replace(/\r?\n/g, "\r\n"),
         };
       }
-      if (length > DKIM_MAX_HEADER_BYTES) return null;
+      if (length > DKIM_LIMITS.headerBytes) return null;
     }
   }
 
@@ -564,13 +570,21 @@ export interface DohResolverOptions {
 }
 
 export const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
-const DOH_TIMEOUT_MS = 3000;
-const DOH_MAX_ENTRIES = 256;
-/** Upper bound on a cached answer, whatever its TTL. */
-const DOH_MAX_TTL_SECONDS = 3600;
-/** How long a missing record is cached. */
-const DOH_NEGATIVE_TTL_SECONDS = 60;
-const DOH_MAX_RESPONSE_CHARACTERS = 64 * 1024;
+const DOH_LIMITS = {
+  /** How long one DNS query may take.
+   * Choice: a resolver answers in some tens of milliseconds, or after asking a slow server. */
+  timeoutMs: 3000,
+  /** Answers kept in the isolate. Choice: an isolate sees fewer senders before it ends. */
+  entries: 256,
+  /** Upper bound on a cached answer, whatever its TTL, in seconds.
+   * Choice: a key that was withdrawn counts for an hour at most. */
+  mostTtl: 3600,
+  /** How long a missing record is cached, in seconds.
+   * Choice: who just made the record is not kept waiting. */
+  missingTtl: 60,
+  /** Characters of one answer. Standard: a DNS message has at most 64 KiB (RFC 1035, 4.2.2). */
+  responseCharacters: 64 * 1024,
+} as const;
 const TXT = 16;
 const NOERROR = 0;
 const NXDOMAIN = 3;
@@ -589,8 +603,8 @@ const DohResponse = v.object({
 export function createDohResolver(options: DohResolverOptions = {}): ResolveTxt {
   const send = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init));
   const endpoint = options.endpoint ?? DOH_ENDPOINT;
-  const timeoutMs = options.timeoutMs ?? DOH_TIMEOUT_MS;
-  const maxEntries = options.maxEntries ?? DOH_MAX_ENTRIES;
+  const timeoutMs = options.timeoutMs ?? DOH_LIMITS.timeoutMs;
+  const maxEntries = options.maxEntries ?? DOH_LIMITS.entries;
   const now = options.now ?? Date.now;
   const cache = new Map<string, { expires: number; answer: TxtAnswer | null }>();
 
@@ -602,7 +616,7 @@ export function createDohResolver(options: DohResolverOptions = {}): ResolveTxt 
     });
     if (!response.ok) throw new Error(`doh_status_${response.status}`);
     const text = await response.text();
-    if (text.length > DOH_MAX_RESPONSE_CHARACTERS) throw new Error("doh_response_too_large");
+    if (text.length > DOH_LIMITS.responseCharacters) throw new Error("doh_response_too_large");
     const body = v.parse(DohResponse, JSON.parse(text));
     let answer: TxtAnswer | null;
     if (body.Status === NXDOMAIN) answer = null;
@@ -615,7 +629,7 @@ export function createDohResolver(options: DohResolverOptions = {}): ResolveTxt 
           ? null
           : { txt, ttl: Math.max(0, Math.min(...records.map((record) => record.TTL))) };
     }
-    const ttl = Math.min(answer ? answer.ttl : DOH_NEGATIVE_TTL_SECONDS, DOH_MAX_TTL_SECONDS);
+    const ttl = Math.min(answer ? answer.ttl : DOH_LIMITS.missingTtl, DOH_LIMITS.mostTtl);
     if (ttl > 0) {
       cache.delete(name);
       cache.set(name, { expires: now() + ttl * 1000, answer });

@@ -23,18 +23,28 @@ export interface VerificationCode {
  * (`7AB-C2D`).
  */
 export const VERIFICATION_CODE_VERSION = 4;
-/** Body characters examined, after the subject. */
-export const VERIFICATION_CODE_BODY_CHARACTERS = 3500;
-/** Subject characters examined. */
-export const VERIFICATION_CODE_SUBJECT_CHARACTERS = 300;
-/** Subject and body characters that must name a code. */
-const HEAD_CHARACTERS = 800;
-/** Most characters between a code word and a code on its own line. */
-const OWN_LINE_AFTER = 300;
-const OWN_LINE_BEFORE = 200;
-/** Most characters between a code word and a code in the same sentence. */
-const SENTENCE_AFTER = 120;
-const SENTENCE_BEFORE = 40;
+/** The patterns and these distances were tried on real mail together (docs/verification-codes.md),
+ * so a change of one raises `VERIFICATION_CODE_VERSION`. */
+export const VERIFICATION_CODE_LIMITS = {
+  /** Body characters examined, after the subject.
+   * Choice: a code stands on the first screen; further down are numbers of other things. */
+  bodyCharacters: 3500,
+  /** Subject characters examined. Measured 2027-01-02: 160 is the longest of a live mail. */
+  subjectCharacters: 300,
+  /** Subject and body characters that must name a code.
+   * Choice: a mail that brings a code says so first. */
+  headCharacters: 800,
+  /** Most characters between a code word and a code on its own line after it.
+   * Choice: a paragraph may stand between them. */
+  ownLineAfter: 300,
+  /** The same for a code on its own line before the word. Choice: a shorter paragraph. */
+  ownLineBefore: 200,
+  /** Most characters between a code word and a code after it in the same sentence.
+   * Choice: one long sentence. */
+  sentenceAfter: 120,
+  /** The same for a code before the word. Choice: "123456 is your code", some words. */
+  sentenceBefore: 40,
+} as const;
 
 // Words that name a code to type. `\bcode\b` alone only locates candidates; it never
 // makes a text count as a code mail (see WEAK and STRONG_HEAD).
@@ -147,7 +157,11 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
     for (const { token, start, end } of tokens) {
       // Skip far pairs before any slicing: the text is untrusted, and pairs grow with
       // the square of its length.
-      if (start >= wordEnd ? start - wordEnd > OWN_LINE_AFTER : wordStart - end > OWN_LINE_BEFORE)
+      if (
+        start >= wordEnd
+          ? start - wordEnd > VERIFICATION_CODE_LIMITS.ownLineAfter
+          : wordStart - end > VERIFICATION_CODE_LIMITS.ownLineBefore
+      )
         continue;
       const before = text.slice(Math.max(0, start - 30), start);
       if (OTHER_NUMBER.test(before.split("\n").at(-1) ?? "") || !plausible(token, before)) continue;
@@ -158,13 +172,19 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
         if ((LABEL_GAP.test(gap) && gap.length <= 12) || /^[^\n]{0,20}[:：]\s*$/.test(gap))
           rank = inSubject ? 1 : 2;
         else if (ownLine(text, start, end)) rank = 3;
-        else if (gap.length <= SENTENCE_AFTER && !gap.includes("\n\n")) rank = 4;
+        else if (gap.length <= VERIFICATION_CODE_LIMITS.sentenceAfter && !gap.includes("\n\n"))
+          rank = 4;
       } else {
         const gap = text.slice(end, wordStart);
         // "123456 is your Example code": a verb links the code to the code word.
         if (inSubject && gap.length <= 25 && /^\s*(?:is\b|は|が)[^.;!?。]*$/i.test(gap)) rank = 1;
         else if (ownLine(text, start, end)) rank = 3;
-        else if (!inSubject && !gap.includes("\n") && gap.length <= SENTENCE_BEFORE) rank = 4;
+        else if (
+          !inSubject &&
+          !gap.includes("\n") &&
+          gap.length <= VERIFICATION_CODE_LIMITS.sentenceBefore
+        )
+          rank = 4;
       }
       if (!rank) continue;
       // Groups with a letter and mixed case need a label or a line of their own.
@@ -234,12 +254,13 @@ function passwordCode(
   const after = text.slice(field.index + field[0].length);
   if (channel === "mail") {
     // At the read limit we cannot tell whether a field continues with more digits.
-    if (text.length === VERIFICATION_CODE_BODY_CHARACTERS && !after.includes("\n")) return null;
+    if (text.length === VERIFICATION_CODE_LIMITS.bodyCharacters && !after.includes("\n"))
+      return null;
     if (digits.length !== 8 || !/^[ \t]*(?:\n|$)/.test(after)) return null;
   } else {
     if (
       digits.length !== 6 ||
-      field.index + field[0].length > HEAD_CHARACTERS ||
+      field.index + field[0].length > VERIFICATION_CODE_LIMITS.headCharacters ||
       !/^\s/.test(after)
     )
       return null;
@@ -260,9 +281,9 @@ function normalize(text: string): string {
 
 /** The part of a subject examined. */
 function subjectTitle(subject: string): string {
-  return normalize(subject.slice(0, VERIFICATION_CODE_SUBJECT_CHARACTERS * 2)).slice(
+  return normalize(subject.slice(0, VERIFICATION_CODE_LIMITS.subjectCharacters * 2)).slice(
     0,
-    VERIFICATION_CODE_SUBJECT_CHARACTERS,
+    VERIFICATION_CODE_LIMITS.subjectCharacters,
   );
 }
 
@@ -291,11 +312,11 @@ export function extractVerificationCode(
   channel: "mail" | "sms" = "mail",
 ): VerificationCode | null {
   const title = subjectTitle(subject);
-  const text = normalize(body.slice(0, VERIFICATION_CODE_BODY_CHARACTERS * 2)).slice(
+  const text = normalize(body.slice(0, VERIFICATION_CODE_LIMITS.bodyCharacters * 2)).slice(
     0,
-    VERIFICATION_CODE_BODY_CHARACTERS,
+    VERIFICATION_CODE_LIMITS.bodyCharacters,
   );
-  const head = `${title}\n${text.slice(0, HEAD_CHARACTERS)}`;
+  const head = `${title}\n${text.slice(0, VERIFICATION_CODE_LIMITS.headCharacters)}`;
   if (NOTICE_SUBJECT.test(title) || MEETING.test(head)) return null;
   const password = passwordCode(title, text, channel);
   if (password === null) return null;

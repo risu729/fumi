@@ -1,7 +1,7 @@
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 import * as v from "valibot";
+import { CONVERSION_LIMITS, PASSWORD_LIMITS } from "./attachment-conversion-limits.ts";
 import {
-  CONVERSION_LIMITS,
   ConversionBlocked,
   digest,
   readVerified,
@@ -98,8 +98,8 @@ function sourceScope(cfg: Config, column = "raw_key") {
     : { sql: "1", values: [] };
 }
 const PasswordCandidates = v.pipe(
-  v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
-  v.maxLength(8),
+  v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(PASSWORD_LIMITS.characters))),
+  v.maxLength(PASSWORD_LIMITS.candidates),
 );
 const PasswordSchema = v.record(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), PasswordCandidates);
 interface Part {
@@ -172,7 +172,7 @@ export async function listSearchableAttachmentDerivatives(
 ) {
   return (
     await env.MAIL_CATALOG.prepare(
-      `SELECT part_index,manifest_key,source_sha256,result_key,result_sha256,result_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND state='complete' AND representation IN ('managed_document_text','managed_ocr_indexed_text','local_zip_text','local_rfc822_text') AND ${sourceFence} ORDER BY part_index LIMIT 32`,
+      `SELECT part_index,manifest_key,source_sha256,result_key,result_sha256,result_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND state='complete' AND representation IN ('managed_document_text','managed_ocr_indexed_text','local_zip_text','local_rfc822_text') AND ${sourceFence} ORDER BY part_index LIMIT ${CONVERSION_LIMITS.mailParts}`,
     )
       .bind(rawKey)
       .all<{
@@ -205,7 +205,7 @@ function config(env: AttachmentConversionEnvironment): Config | null {
 }
 function passwords(env: AttachmentConversionEnvironment, sha: string): string[] {
   if (!env.ATTACHMENT_PASSWORDS) return [];
-  if (env.ATTACHMENT_PASSWORDS.length > 65536)
+  if (env.ATTACHMENT_PASSWORDS.length > PASSWORD_LIMITS.dictionaryCharacters)
     throw new ConversionBlocked("invalid_password_config");
   let value: unknown;
   try {
@@ -225,23 +225,21 @@ async function candidates(env: AttachmentConversionEnvironment, row: Row) {
         env.resolveAttachmentPasswords!({
           rawKey: row.raw_key,
           attachmentSha256: row.source_sha256,
-          limit: 8,
+          limit: PASSWORD_LIMITS.candidates,
         }),
       )
     : [];
   const checked = v.safeParse(PasswordCandidates, resolved);
   if (!checked.success) throw new ConversionBlocked("invalid_password_candidates");
-  return [...new Set([...manual, ...checked.output])].slice(0, 8);
+  return [...new Set([...manual, ...checked.output])].slice(0, PASSWORD_LIMITS.candidates);
 }
-/** One provider or password RPC; long enough for a 10 MiB upload or conversion. */
-const RPC_TIMEOUT_MS = 30000;
 export async function boundedRpc<T>(request: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       request(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("conversion_timeout")), RPC_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error("conversion_timeout")), CONVERSION_LIMITS.rpcMs);
       }),
     ]);
   } finally {
@@ -268,7 +266,7 @@ async function discover(
   );
   const rows = (
     await env.MAIL_CATALOG.prepare(
-      `SELECT e.raw_key,e.manifest_key,e.raw_sha256 AS mime_sha256,e.attachments_json FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}${live}${one} AND EXISTS(SELECT 1 FROM json_each(e.attachments_json) p WHERE NOT ${excludedPart} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=e.raw_key AND a.part_index=json_extract(p.value,'$.index') AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.policy_hash=?)) AND ${scope.sql} ORDER BY e.raw_key LIMIT 3`,
+      `SELECT e.raw_key,e.manifest_key,e.raw_sha256 AS mime_sha256,e.attachments_json FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}${live}${one} AND EXISTS(SELECT 1 FROM json_each(e.attachments_json) p WHERE NOT ${excludedPart} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=e.raw_key AND a.part_index=json_extract(p.value,'$.index') AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.policy_hash=?)) AND ${scope.sql} ORDER BY e.raw_key LIMIT ${CONVERSION_LIMITS.mails}`,
     )
       .bind(...since, ...(rawKey === undefined ? [] : [rawKey]), policy, ...scope.values)
       .all<{
@@ -282,12 +280,12 @@ async function discover(
     const parts = JSON.parse(row.attachments_json) as Part[];
     if (
       !Array.isArray(parts) ||
-      parts.length > 32 ||
+      parts.length > CONVERSION_LIMITS.mailParts ||
       parts.some(
         (p) =>
           !Number.isInteger(p.index) ||
           p.index < 0 ||
-          p.index > 31 ||
+          p.index >= CONVERSION_LIMITS.mailParts ||
           typeof p.key !== "string" ||
           !/^[a-f0-9]{64}$/.test(p.sha256) ||
           !Number.isSafeInteger(p.size) ||
@@ -375,7 +373,7 @@ async function discoverDownloads(
   const excludedDownload = excludedConversionSql("d.mime_type", "d.filename");
   const rows = (
     await env.MAIL_CATALOG.prepare(
-      `SELECT d.raw_key,d.link_index,d.object_key,d.sha256,d.size,d.mime_type,d.filename,e.manifest_key,e.raw_sha256 AS mime_sha256 FROM mail_link_downloads d JOIN mail_extractions e ON e.raw_key=d.raw_key JOIN archive_sources s ON s.raw_key=e.raw_key WHERE d.state='fetched' AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}${live}${one} AND NOT ${excludedDownload} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=d.raw_key AND a.part_index=${DOWNLOAD_PART_BASE}+d.link_index AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.source_sha256=d.sha256 AND a.policy_hash=?) AND ${scope.sql} ORDER BY d.raw_key,d.link_index LIMIT 16`,
+      `SELECT d.raw_key,d.link_index,d.object_key,d.sha256,d.size,d.mime_type,d.filename,e.manifest_key,e.raw_sha256 AS mime_sha256 FROM mail_link_downloads d JOIN mail_extractions e ON e.raw_key=d.raw_key JOIN archive_sources s ON s.raw_key=e.raw_key WHERE d.state='fetched' AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}${live}${one} AND NOT ${excludedDownload} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=d.raw_key AND a.part_index=${DOWNLOAD_PART_BASE}+d.link_index AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.source_sha256=d.sha256 AND a.policy_hash=?) AND ${scope.sql} ORDER BY d.raw_key,d.link_index LIMIT ${CONVERSION_LIMITS.downloads}`,
     )
       .bind(...since, ...(rawKey === undefined ? [] : [rawKey]), policy, ...scope.values)
       .all<{
@@ -524,7 +522,8 @@ async function processRow(
   // before any candidate is tried, so a lookup failure is an ordinary transient retry while a
   // crash during decryption still uses a round. At most eight rounds per policy.
   const lookupPasswords = async () => {
-    if (row.password_checks >= 8) throw new ConversionBlocked("password_attempt_budget");
+    if (row.password_checks >= PASSWORD_LIMITS.candidates)
+      throw new ConversionBlocked("password_attempt_budget");
     const found = await candidates(env, row);
     const counted = await update("password_checks=password_checks+1");
     if (!counted.meta.changes) throw new Error("conversion_fence_lost");
@@ -547,7 +546,8 @@ async function processRow(
       }
     }
     // Applied after a poll, so a pause in scheduled runs cannot discard a finished paid item.
-    submissionExpired = row.state === "submitted" && now - row.updated_at > 86400000;
+    submissionExpired =
+      row.state === "submitted" && now - row.updated_at > CONVERSION_LIMITS.submittedMs;
     if (row.source_size > CONVERSION_LIMITS.sourceBytes) throw new ConversionBlocked("source_size");
     const zip = mime === "application/zip";
     const rfc822 = mime === "message/rfc822";
@@ -597,7 +597,10 @@ async function processRow(
       );
       if (!output) {
         if (submissionExpired) throw new ConversionBlocked("ocr_processing_timeout");
-        await update("lease_token=NULL,lease_until=0,next_attempt_at=?", now + 300000);
+        await update(
+          "lease_token=NULL,lease_until=0,next_attempt_at=?",
+          now + CONVERSION_LIMITS.againMs,
+        );
         return;
       }
       if (preprocessing["encrypted_pdf"] === true) {
@@ -798,7 +801,7 @@ async function processRow(
               "state='submitted',remote_item_id=?,preprocessing_json=?,lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?",
               id,
               Object.keys(preprocessing).length ? JSON.stringify(preprocessing) : null,
-              now + 300000,
+              now + CONVERSION_LIMITS.againMs,
               now,
             );
             return;
@@ -918,8 +921,8 @@ async function processRow(
         (blocked &&
         (["password_required", "password_rejected"].includes(error.code) ||
           (error.code === "invalid_password_config" && !submissionWait))
-          ? 3600000
-          : 300000),
+          ? CONVERSION_LIMITS.passwordAgainMs
+          : CONVERSION_LIMITS.againMs),
       row.state === "submitted" ? row.updated_at : now,
     );
   }
@@ -927,10 +930,6 @@ async function processRow(
 const policyHash = (cfg: Config) => digest(new TextEncoder().encode(JSON.stringify(cfg)));
 /** The parts that a run may take once they are due. */
 const OPEN_SQL = `(state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked'))))`;
-/** The parts that one run of the scheduled repair takes. */
-export const CONVERSION_REPAIR_LIMIT = 2;
-/** The parts that one try of a mail takes outside its Workflow. */
-export const CONVERSION_RETRY_LIMIT = 4;
 
 /** When a part of the mail may be tried again; null when none is open. What the provider still
  * works on may be collected at any time. */
@@ -954,7 +953,7 @@ export async function repairAttachmentConversions(
   env: AttachmentConversionEnvironment,
   now = Date.now(),
 ) {
-  const result = await run(env, now, { limit: CONVERSION_REPAIR_LIMIT });
+  const result = await run(env, now, { limit: CONVERSION_LIMITS.repair });
   return result.enabled
     ? { enabled: true, processed: result.processed, ...(result.busy && { busy: true }) }
     : { enabled: false, processed: 0 };
@@ -977,7 +976,7 @@ export async function convertMailAttachments(
   env: AttachmentConversionEnvironment,
   rawKey: string,
   now = Date.now(),
-  limit = 32,
+  limit: number = CONVERSION_LIMITS.mailParts,
 ) {
   // Only a live mail with attachments or fetched downloads takes the shared lease.
   const live = await env.MAIL_CATALOG.withSession("first-primary")
@@ -999,9 +998,6 @@ export async function convertMailAttachments(
   return { enabled: true, processed: result.processed, submitted: submitted ?? 0 };
 }
 
-/** The shared conversion lease, from its start or its renewal before a part: one part
- * takes at most a password lookup, a PDF unlock and two 30-second provider calls. */
-const CONTROL_LEASE_MS = 180000;
 async function run(
   env: AttachmentConversionEnvironment,
   now: number,
@@ -1016,7 +1012,7 @@ async function run(
   const lease = await env.MAIL_CATALOG.prepare(
     `INSERT INTO attachment_conversion_control(id,token,lease_until) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,lease_until=excluded.lease_until WHERE attachment_conversion_control.lease_until<=?`,
   )
-    .bind(token, now + CONTROL_LEASE_MS, now)
+    .bind(token, now + CONVERSION_LIMITS.leaseMs, now)
     .run();
   if (!lease.meta.changes) return { enabled: true, busy: true, processed: 0 };
   try {
@@ -1050,7 +1046,7 @@ async function run(
       const renewed = await env.MAIL_CATALOG.prepare(
         "UPDATE attachment_conversion_control SET lease_until=? WHERE id=1 AND token=?",
       )
-        .bind(claimTime + CONTROL_LEASE_MS, token)
+        .bind(claimTime + CONVERSION_LIMITS.leaseMs, token)
         .run();
       if (!renewed.meta.changes) break;
       // oxlint-disable-next-line no-await-in-loop -- One part at a time, never concurrent attachment buffers/RPCs.
@@ -1059,7 +1055,7 @@ async function run(
       )
         .bind(
           partToken,
-          claimTime + 120000,
+          claimTime + CONVERSION_LIMITS.partLeaseMs,
           row.raw_key,
           row.part_index,
           policy,

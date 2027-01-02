@@ -1,6 +1,6 @@
 import * as v from "valibot";
+import { CONVERSION_LIMITS, PDF_TEXT_LIMITS } from "./attachment-conversion-limits.ts";
 import {
-  CONVERSION_LIMITS,
   conversionText,
   ConversionBlocked,
   digest,
@@ -130,11 +130,18 @@ export function assessPdfMarkdownQuality(
       alnum++;
     }
   }
-  if (total < 24) return "empty_or_minimal_text";
-  if (garbled / total >= 0.05 || alnum / total < 0.25) return "garbled_text";
-  // Large PDF (>= 200 KiB) yielding very little text (< 400 non-whitespace code points AND
-  // < 0.5 code points/KiB) suggests a hybrid PDF (tiny digital header/footer + scanned pages).
-  if (sourceBytes >= 200 * 1024 && total < 400 && total / (sourceBytes / 1024) < 0.5)
+  if (total < PDF_TEXT_LIMITS.leastCharacters) return "empty_or_minimal_text";
+  if (
+    garbled / total >= PDF_TEXT_LIMITS.garbledShare ||
+    alnum / total < PDF_TEXT_LIMITS.leastLetterShare
+  )
+    return "garbled_text";
+  // A large PDF yielding very little text suggests a hybrid PDF (tiny digital header/footer + scanned pages).
+  if (
+    sourceBytes >= PDF_TEXT_LIMITS.sparseFromBytes &&
+    total < PDF_TEXT_LIMITS.sparseCharacters &&
+    total / (sourceBytes / 1024) < PDF_TEXT_LIMITS.sparsePerKib
+  )
     return "low_text_density";
   return null;
 }
@@ -216,7 +223,7 @@ const byteOffset = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const ocrChunk = v.pipe(
   v.object({
     id: v.pipe(v.string(), v.maxLength(128)),
-    text: v.pipe(v.string(), v.maxLength(100000)),
+    text: v.pipe(v.string(), v.maxLength(CONVERSION_LIMITS.outputCharacters)),
     start_byte: byteOffset,
     end_byte: byteOffset,
   }),
@@ -232,7 +239,12 @@ const ocrPage = (count: number) =>
       total: v.literal(count),
     }),
   });
-const chunksCount = v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(32));
+const chunksCount = v.pipe(
+  v.number(),
+  v.safeInteger(),
+  v.minValue(0),
+  v.maxValue(CONVERSION_LIMITS.ocrChunks),
+);
 export async function collectOcr(binding: ManagedOcr, id: string, key: string) {
   const item = binding.items.get(id);
   const info = answer(ocrItem, await item.info());
@@ -240,11 +252,11 @@ export async function collectOcr(binding: ManagedOcr, id: string, key: string) {
   if (info.status === "queued" || info.status === "running") return null;
   if (info.status !== "completed") throw new ConversionBlocked("ocr_failed");
   const count = answer(chunksCount, info.chunks_count, "output_limit");
-  const page = await item.chunks({ limit: 32, offset: 0 });
+  const page = await item.chunks({ limit: CONVERSION_LIMITS.ocrChunks, offset: 0 });
   const chunks = answer(ocrPage(count), page, "output_limit").result.map((chunk) =>
     answer(ocrChunk, chunk),
   );
-  if (chunks.reduce((sum, c) => sum + c.text.length + 2, 0) > 100000)
+  if (chunks.reduce((sum, c) => sum + c.text.length + 2, 0) > CONVERSION_LIMITS.outputCharacters)
     throw new ConversionBlocked("output_limit");
   return {
     bytes: conversionText(chunks.map((c) => c.text).join("\n\n")),

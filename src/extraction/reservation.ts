@@ -12,19 +12,27 @@ import { airportTimeZone } from "./airport-time-zones.ts";
 import { endTagIndex, lowerAscii, rawTextElements, readTag } from "./html-text.ts";
 
 export const RESERVATION_LIMITS = {
-  /** Bytes of the HTML part read for reservations. */
+  /** Bytes of the HTML part read for reservations.
+   * Choice: the data stands in the head of a mail, or around its first table. */
   htmlBytes: 1024 * 1024,
-  /** Bookings kept for one mail, and flights kept in one booking. */
+  /** Bookings kept for one mail. Choice: a mail confirms one, or a trip of some. */
   bookings: 8,
+  /** Flights kept in one booking. Choice: a return trip of a family with changes. */
   flights: 24,
-  /** References kept of one booking: a ticket shop may give each ticket its own. */
+  /** References kept of one booking.
+   * Choice: a ticket shop may give each ticket its own, and sells some ten at once. */
   references: 20,
-  /** Characters kept of one value. */
+  /** Characters kept of one value. Choice: one line of the page. */
   value: 200,
-  /** Nodes of the mail's data read, and how deep they may nest. A mail with more nodes
-   * shows no reservation, rather than one cut in the middle. */
+  /** Nodes of the mail's data read. A mail with more shows no reservation, rather than one cut
+   * in the middle.
+   * Choice: far more than a booking has, so this only stops data made to be slow. */
   nodes: 10_000,
+  /** How deep they may nest. Choice: a flight in a graph nests a few levels. */
   depth: 16,
+  /** How far up an element left open is looked for.
+   * Choice: the tables of a mail nest far less deep. */
+  impliedEndLevels: 64,
 } as const;
 
 /**
@@ -155,8 +163,6 @@ const impliedEnds: Record<string, { closes: string[]; within: string[] }> = {
   tr: { closes: ["tr"], within: ["table"] },
   li: { closes: ["li"], within: ["ul", "ol", "menu"] },
 };
-/** How far up an element left open is looked for. */
-const IMPLIED_END_LEVELS = 64;
 
 /** An element still open: what closing it ends. */
 interface Open {
@@ -206,7 +212,7 @@ function readItems(html: string, budget: { left: number }): Value[] {
   const closeImplied = (name: string) => {
     const implied = impliedEnds[name];
     if (!implied?.closes.some((closed) => (open.get(closed) ?? 0) > 0)) return;
-    const last = Math.max(0, stack.length - IMPLIED_END_LEVELS);
+    const last = Math.max(0, stack.length - RESERVATION_LIMITS.impliedEndLevels);
     for (let index = stack.length - 1; index >= last; index -= 1) {
       const above = stack[index]!.name;
       if (implied.closes.includes(above)) {
