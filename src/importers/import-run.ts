@@ -200,9 +200,14 @@ export async function stopFailedRun<Config extends ImportConfig>(
     .run();
 }
 
-const LEASE_MS = 10 * 60 * 1000;
-/** Imported items whose processing jobs are started together with one `createBatch`. */
-const DISPATCH_ITEMS = 25;
+const IMPORT_RUN_LIMITS = {
+  /** How long a chunk holds its run. It is renewed with each item.
+   * Choice: one item takes seconds, so the holder of an older lease has stopped. */
+  leaseMs: 10 * 60 * 1000,
+  /** Imported items whose processing jobs are started together with one `createBatch`.
+   * From: the instances that run at once (`MailProcessing` in `cloudflare.config.ts`). */
+  dispatch: 25,
+} as const;
 
 /** A run whose lease this chunk holds. */
 export class ImportRun<Row extends RunRow = RunRow> {
@@ -248,7 +253,7 @@ export class ImportRun<Row extends RunRow = RunRow> {
 
   /** The `lease_until` of a write that keeps the lease. */
   leaseUntil() {
-    return Date.now() + LEASE_MS;
+    return Date.now() + IMPORT_RUN_LIMITS.leaseMs;
   }
 
   /**
@@ -271,7 +276,7 @@ export class ImportRun<Row extends RunRow = RunRow> {
     this.processed++;
     if (!queued) return;
     this.#undispatched.push(queued);
-    if (this.#undispatched.length >= DISPATCH_ITEMS) await this.dispatch();
+    if (this.#undispatched.length >= IMPORT_RUN_LIMITS.dispatch) await this.dispatch();
   }
 
   async stop(code: string, position = this.position): Promise<ChunkResult> {
@@ -358,7 +363,7 @@ export async function withRun<Config extends ImportConfig, Row extends RunRow>(
     `UPDATE ${importer.table} SET lease_token=?,lease_until=?
     WHERE run_id=? AND config_json=? AND status='running' AND lease_until<=? RETURNING *`,
   )
-    .bind(lease, now + LEASE_MS, config.runId, json, now)
+    .bind(lease, now + IMPORT_RUN_LIMITS.leaseMs, config.runId, json, now)
     .first<Row>();
   if (!claimed) {
     const row = await readRun(env.MAIL_CATALOG, importer, config.runId);

@@ -13,7 +13,7 @@ import { extractLinkCandidates } from "../extraction/link-extraction.ts";
 import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "../extraction/link-fetch.ts";
 import { isClaudeRefusal, type ClaudeEnvironment } from "../shared/claude-credential.ts";
 import { htmlLabels, LINK_SELECTION_MODEL, selectLinkDownloads } from "./link-selection.ts";
-import { CONVERSION_LIMITS } from "../extraction/attachment-conversion-io.ts";
+import { CONVERSION_LIMITS } from "../extraction/attachment-conversion-limits.ts";
 import { isNativeSearchTextMime, resolveAttachmentMime } from "../extraction/attachment-mime.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";

@@ -3,6 +3,8 @@
  * ([mail tasks](../../docs/mail-tasks.md#a-stage-of-a-mail)). The Workflows do each stage once
  * and queue a try of what failed; the hourly sweep does what no try was queued for.
  */
+import { CONVERSION_LIMITS } from "../extraction/attachment-conversion-limits.ts";
+import { SENDER_CHECK_LIMITS } from "../security/sender-check-limits.ts";
 import type { WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { indexMailIdentity, repairMailIdentity } from "../catalog/mail-identity.ts";
@@ -126,10 +128,10 @@ const STAGES: Record<MailStage, Stage> = {
   },
   attachment_conversion: {
     one: async (env, rawKey) => {
-      const { CONVERSION_RETRY_LIMIT, ConversionBusy, convertMailAttachments } = await conversion();
+      const { ConversionBusy, convertMailAttachments } = await conversion();
       const converting = await conversionEnvironment(env);
       try {
-        await convertMailAttachments(converting, rawKey, Date.now(), CONVERSION_RETRY_LIMIT);
+        await convertMailAttachments(converting, rawKey, Date.now(), CONVERSION_LIMITS.retry);
       } catch (error) {
         if (error instanceof ConversionBusy) return "busy";
         throw error;
@@ -152,11 +154,11 @@ const STAGES: Record<MailStage, Stage> = {
     },
     retryAt: async (env, rawKey) => (await conversion()).conversionRetryAt(env, rawKey),
     fill: async (env) => {
-      const { CONVERSION_REPAIR_LIMIT, repairAttachmentConversions } = await conversion();
+      const { repairAttachmentConversions } = await conversion();
       const result = await repairAttachmentConversions(await conversionEnvironment(env));
       // The mails whose search documents that dropped.
       if (result.processed > 0) await repairContentSearch(env, Date.now(), true);
-      return { result, more: result.busy === true || result.processed >= CONVERSION_REPAIR_LIMIT };
+      return { result, more: result.busy === true || result.processed >= CONVERSION_LIMITS.repair };
     },
   },
   mail_bimi: {
@@ -166,10 +168,11 @@ const STAGES: Record<MailStage, Stage> = {
     },
     retryAt: async (env, rawKey) => (await bimi()).bimiRetryAt(env.MAIL_CATALOG, rawKey),
     fill: async (env) => {
-      const { BIMI_REPAIR_LIMIT, repairMailBimi } = await bimi();
+      const { repairMailBimi } = await bimi();
       const result = await repairMailBimi(env);
       const { checked, failed, backfilled, late } = result;
-      const more = late === true || backfilled > 0 || checked + failed >= BIMI_REPAIR_LIMIT;
+      const more =
+        late === true || backfilled > 0 || checked + failed >= SENDER_CHECK_LIMITS.repair;
       return { result, more };
     },
   },
@@ -177,10 +180,11 @@ const STAGES: Record<MailStage, Stage> = {
     one: async (env, rawKey) => (await (await smime()).checkMailSmime(env, rawKey)) !== null,
     retryAt: async (env, rawKey) => (await smime()).smimeRetryAt(env.MAIL_CATALOG, rawKey),
     fill: async (env) => {
-      const { repairMailSmime, SMIME_REPAIR_LIMIT } = await smime();
+      const { repairMailSmime } = await smime();
       const result = await repairMailSmime(env);
       const { checked, failed, backfilled, late } = result;
-      const more = late === true || backfilled > 0 || checked + failed >= SMIME_REPAIR_LIMIT;
+      const more =
+        late === true || backfilled > 0 || checked + failed >= SENDER_CHECK_LIMITS.repair;
       return { result, more };
     },
   },

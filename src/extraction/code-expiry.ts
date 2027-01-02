@@ -13,7 +13,7 @@
  * the code, and a time of day more than 25 hours after receipt (a gift card's, a
  * password's) is skipped rather than read as 24 hours.
  */
-import { DEFAULT_LIFETIME_MINUTES, expiryPhase, LIFETIME_MAX_MINUTES } from "./expiry.ts";
+import { EXPIRY_LIMITS, expiryPhase } from "./expiry.ts";
 import {
   CLAUSE_BREAK,
   clauseLifetimeMinutes,
@@ -22,8 +22,18 @@ import {
   SENTENCE,
 } from "./link-expiry.ts";
 
-/** Characters read from the start of the subject and the text. */
-const TEXT_CHARACTERS = 8_000;
+const CODE_EXPIRY_LIMITS = {
+  /** Characters read from the start of the subject and the text.
+   * Choice: the lifetime stands near the code, which is in the first 3,500. */
+  textCharacters: 8_000,
+  /** A stated time this long before receipt is a misreading, not a code that had expired
+   * on arrival. Choice: mail is seldom ten minutes on its way. */
+  earlyMs: 10 * 60_000,
+  /** A time of day later than this after receipt is about something else (a gift card, a
+   * password), not the code: skipped rather than read as 24 hours.
+   * From: the longest lifetime read, and an hour for a clock or a slow delivery. */
+  lateMs: (EXPIRY_LIMITS.longestMinutes + 60) * 60_000,
+} as const;
 /** A sentence about something other than the code. */
 const NAMES_OTHER =
   /\b(?:coupons?|offers?|deals?|sales?|points?|campaigns?|trials?|subscriptions?|deliver(?:y|ed)|shipp(?:ing|ed)|support|available|a day)\b|クーポン|キャンペーン|ポイント|特典|セール|配送|発送|お届け|営業|受付|窓口|サポート|問い?合わ?せ|ギフト/iu;
@@ -40,12 +50,6 @@ const AT_TIME =
 /** An expiry label alone on its line, its time on the next: `■有効期限\n2026年11月29日 03:26`. */
 const LABEL_LINE = /(有効期限|有効期間|有効時間)[^\S\n]*:?[^\S\n]*\n\s*(?=\d)/gu;
 const JST_OFFSET_MS = 9 * 60 * 60_000;
-/** A stated time this long before receipt is a misreading, not a code that had expired
- * on arrival. */
-const EARLY_LIMIT_MS = 10 * 60_000;
-/** A time of day later than this after receipt is about something else (a gift card, a
- * password), not the code: skipped rather than read as 24 hours. */
-const LATE_LIMIT_MS = (LIFETIME_MAX_MINUTES + 60) * 60_000;
 
 /** The time an `AT_TIME` match names, near `receivedAt`, or `null`. */
 function atTime(match: RegExpMatchArray, receivedAt: number): number | null {
@@ -84,20 +88,20 @@ function atTime(match: RegExpMatchArray, receivedAt: number): number | null {
  */
 export function codeExpiresAt(subject: string, text: string, receivedAt: number): number | null {
   const plain = `${subject}\n${text}`
-    .slice(0, TEXT_CHARACTERS)
+    .slice(0, CODE_EXPIRY_LIMITS.textCharacters)
     .normalize("NFKC")
     .replace(LABEL_LINE, "$1 ");
   let earliest: number | null = null;
   const consider = (time: number | null) => {
-    if (time === null || time < receivedAt - EARLY_LIMIT_MS) return;
-    const capped = Math.min(time, receivedAt + LIFETIME_MAX_MINUTES * 60_000);
+    if (time === null || time < receivedAt - CODE_EXPIRY_LIMITS.earlyMs) return;
+    const capped = Math.min(time, receivedAt + EXPIRY_LIMITS.longestMinutes * 60_000);
     if (earliest === null || capped < earliest) earliest = capped;
   };
   for (const [sentence] of plain.matchAll(SENTENCE)) {
     if (NAMES_LINK.test(sentence) || NAMES_OTHER.test(sentence)) continue;
     for (const match of sentence.matchAll(AT_TIME)) {
       const time = atTime(match, receivedAt);
-      if (time !== null && time <= receivedAt + LATE_LIMIT_MS) consider(time);
+      if (time !== null && time <= receivedAt + CODE_EXPIRY_LIMITS.lateMs) consider(time);
     }
     for (const clause of sentence.split(CODE_CLAUSE_BREAK)) {
       if (OTHER_PERIOD.test(clause)) continue;
@@ -136,7 +140,8 @@ export function codeView(
   if (code === null) return null;
   const received = Date.parse(receivedAt ?? "");
   const until =
-    expiresAt ?? (Number.isFinite(received) ? received + DEFAULT_LIFETIME_MINUTES * 60_000 : null);
+    expiresAt ??
+    (Number.isFinite(received) ? received + EXPIRY_LIMITS.defaultMinutes * 60_000 : null);
   if (until === null) return null;
   const phase = expiryPhase(until, now);
   if (phase === "gone") return null;

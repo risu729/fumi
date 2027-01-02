@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMITS } from "./limits.ts";
 import { addressParser } from "postal-mime";
 import type { Address } from "postal-mime";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
@@ -14,9 +15,8 @@ export const IDENTITY_VERSION = "identity-v2";
 export const CURRENT_IDENTITY_SQL = `i.identity_version='${IDENTITY_VERSION}'`;
 export const IDENTITY_LIMITS = {
   /** Only this prefix of an original is read.
-   * From: the header budget of the MIME extraction (`MIME_LIMITS.headersBytes`). None of 55,719
-   * originals was over it on 2027-01-02. */
-  headerBytes: 64 * 1024,
+   * From: the budget of every reader of a header section. */
+  headerBytes: ARCHIVE_LIMITS.headerBytes,
   /** Originals indexed per scheduled run, one ranged R2 read each.
    * Choice: an import indexes its own mail, so a run seldom finds any. The next run goes on. */
   batch: 200,

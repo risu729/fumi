@@ -10,15 +10,32 @@ import { readStreamBytes } from "../shared/bounded-io.ts";
 import * as pkijs from "pkijs";
 import { asciiDomain } from "./dkim.ts";
 import { type BimiRoot, BIMI_ROOTS } from "./bimi-roots.ts";
+import { RSA_LIMITS } from "./sender-check-limits.ts";
 
-/** A PEM larger than this is not read. */
-export const BIMI_PEM_MAX_BYTES = 64 * 1024;
-/** The logo, decompressed, is at most this large (draft section 5.2 caps the SVG at 32 KiB). */
-export const BIMI_SVG_MAX_BYTES = 32 * 1024;
-/** Leaf, at most two CAs, and the root. */
-const MAX_PATH = 4;
-const MAX_PEM_CERTIFICATES = 5;
-const MAX_DOMAINS_KEPT = 100;
+export const BIMI_CERTIFICATE_LIMITS = {
+  /** A PEM larger than this is not read.
+   * Measured 2027-01-02: 25 KB at most in 85. */
+  pemBytes: 64 * 1024,
+  /** The logo, decompressed.
+   * Standard: a BIMI SVG has at most 32 KB (BIMI draft, section 5.2). */
+  svgBytes: 32 * 1024,
+  /** Certificates of a path. From: the leaf, at most two CAs, and the root. */
+  path: 4,
+  /** Certificates in a PEM. From: `path`, and one that is not needed. */
+  pemCertificates: 5,
+  /** Domains kept of a certificate.
+   * Choice: a company's certificate names some dozen; the sender's own is checked before. */
+  domainsKept: 100,
+  /** Characters kept of a name in a certificate.
+   * From: far above the 64 that X.520 allows for a name, which not every CA keeps to. */
+  nameCharacters: 512,
+} as const;
+
+export const CRL_LIMITS = {
+  /** A list of more entries than this is refused.
+   * From: an entry has some 40 bytes, so about the 4 MiB that the S/MIME check fetches. */
+  entries: 100_000,
+} as const;
 
 const OID = {
   bimiEku: "1.3.6.1.5.5.7.3.31",
@@ -172,7 +189,9 @@ export function attribute(name: pkijs.RelativeDistinguishedNames, id: string): s
   const found = name.typesAndValues.find((item) => item.type === id);
   const value = (found?.value as { valueBlock?: { value?: unknown } } | undefined)?.valueBlock
     ?.value;
-  return typeof value === "string" && value.length > 0 ? value.slice(0, 512) : null;
+  return typeof value === "string" && value.length > 0
+    ? value.slice(0, BIMI_CERTIFICATE_LIMITS.nameCharacters)
+    : null;
 }
 
 export const hex = (bytes: ArrayBuffer | Uint8Array) =>
@@ -198,7 +217,7 @@ export async function issuedBy(child: pkijs.Certificate, issuer: pkijs.Certifica
 async function buildPath(certificates: pkijs.Certificate[], roots: TrustedRoot[]) {
   const path = [certificates[0]!];
   const unused = certificates.slice(1);
-  while (path.length < MAX_PATH) {
+  while (path.length < BIMI_CERTIFICATE_LIMITS.path) {
     const current = path.at(-1)!;
     for (const root of roots) {
       // oxlint-disable-next-line no-await-in-loop -- At most four roots, in order.
@@ -228,7 +247,8 @@ function checkAlgorithm(certificate: pkijs.Certificate) {
     const modulus = parsed?.modulus.valueBlock.valueHexView;
     if (!modulus) throw new Refused("certificate_algorithm");
     const bits = (modulus[0] === 0 ? modulus.length - 1 : modulus.length) * 8;
-    if (bits < 2048 || bits > 8192) throw new Refused("certificate_algorithm");
+    if (bits < RSA_LIMITS.leastBits || bits > RSA_LIMITS.mostBits)
+      throw new Refused("certificate_algorithm");
     return;
   }
   if (key.algorithm.algorithmId === OID.ec) {
@@ -451,8 +471,8 @@ async function logotypeSvg(certificate: pkijs.Certificate): Promise<Uint8Array |
   }
   const svg =
     raw[0] === 0x1f && raw[1] === 0x8b
-      ? await gunzipCapped(raw, BIMI_SVG_MAX_BYTES)
-      : raw.byteLength <= BIMI_SVG_MAX_BYTES
+      ? await gunzipCapped(raw, BIMI_CERTIFICATE_LIMITS.svgBytes)
+      : raw.byteLength <= BIMI_CERTIFICATE_LIMITS.svgBytes
         ? raw
         : null;
   if (!svg) return null;
@@ -484,10 +504,10 @@ export async function checkMarkCertificate(
   roots: readonly Pick<BimiRoot, "name" | "pem">[] = BIMI_ROOTS,
 ): Promise<CertificateResult> {
   try {
-    if (textEncoder.encode(pem).byteLength > BIMI_PEM_MAX_BYTES)
+    if (textEncoder.encode(pem).byteLength > BIMI_CERTIFICATE_LIMITS.pemBytes)
       throw new Refused("certificate_unreadable");
     const blocks = pemBlocks(pem);
-    if (blocks.length === 0 || blocks.length > MAX_PEM_CERTIFICATES)
+    if (blocks.length === 0 || blocks.length > BIMI_CERTIFICATE_LIMITS.pemCertificates)
       throw new Refused("certificate_unreadable");
     const certificates = blocks.map(parseCertificate);
     const { path, root } = await buildPath(certificates, trustedRoots(roots));
@@ -523,7 +543,7 @@ export async function checkMarkCertificate(
           root: root.name,
           notBefore: leaf.notBefore.value.toISOString(),
           notAfter: leaf.notAfter.value.toISOString(),
-          domains: names.slice(0, MAX_DOMAINS_KEPT),
+          domains: names.slice(0, BIMI_CERTIFICATE_LIMITS.domainsKept),
           serial: hex(leaf.serialNumber.valueBlock.valueHexView),
         },
       },
@@ -628,9 +648,6 @@ export interface ParsedCrl {
   /** Each entry, read one at a time; throws on one that does not parse. */
   entries: () => Generator<CrlListEntry>;
 }
-
-/** A list of more entries than this is refused: about 4 MiB, the S/MIME fetch cap. */
-const CRL_MAX_ENTRIES = 100_000;
 
 /** `2.5.29.21`, CRLReason, as DER content. */
 const REASON_OID = [0x55, 0x1d, 0x15];
@@ -761,7 +778,7 @@ export function parseCrl(der: Uint8Array): ParsedCrl {
       if (!list) return;
       let count = 0;
       for (let at = list.content; at < list.end;) {
-        if (++count > CRL_MAX_ENTRIES) throw new Error("too many entries");
+        if (++count > CRL_LIMITS.entries) throw new Error("too many entries");
         const entry = derElement(der, at, list.end);
         yield crlEntry(der, entry);
         at = entry.end;

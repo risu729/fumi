@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
 import { archiveCandidate } from "../catalog/archive-key.ts";
@@ -8,29 +9,50 @@ import { readSignIn } from "./sign-in-reading.ts";
 import type { SignInReading } from "./sign-in-reading.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
+/** Measured 2027-01-02: of 55,719 mails, none reached a limit but the four that are over
+ * `rawBytes`. docs/mime-extraction.md has the measurements of memory. */
 export const MIME_LIMITS = {
-  // Peak isolate memory is about 3.25 times the original for one large base64 attachment
-  // (docs/mime-extraction.md#limits-and-coverage), so this stays at the ingress limit.
-  rawBytes: 25 * 1024 * 1024,
-  headersBytes: 64 * 1024,
+  /** From: what is received, and what the memory of an isolate allows: the peak is about 3.25
+   * times the original for one large base64 attachment. */
+  rawBytes: ARCHIVE_LIMITS.rawBytes,
+  /** How long reading an original from R2 may take.
+   * Choice: 25 MiB at 21 Mbit/s. What is late is read again by the step's retry. */
+  readMs: 10_000,
+  /** From: the budget of every reader of a header section. */
+  headersBytes: ARCHIVE_LIMITS.headerBytes,
+  /** Choice: forwards with attachments nest a few levels. */
   nestingDepth: 16,
+  /** From: `attachmentCount`, and as many parts that hold others or are bodies. */
   partCount: 64,
+  /** Measured 2027-01-02: 23 attachments at most. */
   attachmentCount: 32,
+  /** Each decoded text or HTML body.
+   * From: search indexing and body reads load it whole, as a string beside its bytes. */
   decodedBodyBytes: 4 * 1024 * 1024,
-  decodedAttachmentBytes: 25 * 1024 * 1024,
+  /** From: an attachment is no larger than its mail. */
+  decodedAttachmentBytes: ARCHIVE_LIMITS.rawBytes,
+  /** From: `rawBytes`, and room for bodies that decode to more than they take. */
   decodedTotalBytes: 32 * 1024 * 1024,
-  // postal-mime turns body text parts into several full-size strings, and converting
-  // plain text to HTML escapes it, before the body bounds can be checked: about 28 times
-  // the text at worst. Text parts beyond these budgets stay bytes and are stored as text
-  // parts beside the attachments (docs/mime-extraction.md#large-text-parts). Above
-  // `largeInputBytes` (the input limit until 2026-11-28) the original and its attachments
-  // are live as well, so the budget is smaller and lines are bounded.
+  /** postal-mime turns body text parts into several full-size strings, and converting plain
+   * text to HTML escapes it, before the body bounds can be checked. Text parts beyond these
+   * budgets stay bytes and are stored as text parts beside the attachments
+   * (docs/mime-extraction.md#large-text-parts).
+   * From: about 28 times the text at worst, 56 MiB. */
   inlineTextBytes: 2 * 1024 * 1024,
+  /** Above this, the original and its attachments count beside its text, so the next two bounds
+   * hold. Choice: it was the input limit until 2026-11-28. */
   largeInputBytes: 4 * 1024 * 1024,
+  /** From: about 28 times the text, beside an original of `rawBytes`. */
   largeInputTextBytes: 1024 * 1024,
+  /** Measured 2026-11-28: base64 lines of this size took 7.6 s of the 30 s of CPU at worst. */
   largeInputLineBytes: 1024 * 1024,
+  /** The JSON of a body. From: a text and an HTML body, each of `decodedBodyBytes`. */
   bodyJsonBytes: 8 * 1024 * 1024,
+  /** Each metadata value in D1.
+   * Measured 2027-01-02: 24,232 characters at most, for a mail with 100 recipients. */
   metadataBytes: 32 * 1024,
+  /** One selected string field.
+   * Choice: four lines of the longest that RFC 5322 allows (998 characters). */
   fieldBytes: 4 * 1024,
 } as const;
 
@@ -167,7 +189,7 @@ async function readBounded(object: R2ObjectBody): Promise<Uint8Array<ArrayBuffer
     return await readStreamBytes(object.body, {
       maxBytes: MIME_LIMITS.rawBytes,
       exactBytes: object.size,
-      timeoutMs: 10_000,
+      timeoutMs: MIME_LIMITS.readMs,
     });
   } catch (error) {
     if (error instanceof BoundedReadError) {

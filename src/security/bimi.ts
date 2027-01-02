@@ -4,14 +4,14 @@
 // record names, and kept as it held then. No routing, classifier or owner decision reads
 // the result.
 
+import { SENDER_CHECK_LIMITS } from "./sender-check-limits.ts";
 import type * as pkijs from "pkijs";
 import {
   type CertificateFailure,
   type CertificateSummary,
   type CheckedCrl,
   type Revocation,
-  BIMI_PEM_MAX_BYTES,
-  BIMI_SVG_MAX_BYTES,
+  BIMI_CERTIFICATE_LIMITS,
   certificateSha256,
   checkMarkCertificate,
   checkRevocation,
@@ -25,7 +25,7 @@ import { type LogoFailure, checkTinyPs, renderLogo } from "./bimi-logo.ts";
 import { type ResolveTxt, createDohResolver, singleFromDomain } from "./dkim.ts";
 import { type LinkFetchResult, fetchLinkFile } from "../extraction/link-fetch.ts";
 import { checkBimiUrl } from "../extraction/link-policy.ts";
-import { MAIL_AUTH_HEADER_BYTES, cloudflareAuth } from "./mail-auth.ts";
+import { MAIL_AUTH_LIMITS, cloudflareAuth } from "./mail-auth.ts";
 import { logStageError } from "../shared/error-summary.ts";
 
 export interface BimiEnvironment {
@@ -41,30 +41,30 @@ export interface BimiRuntime {
   roots?: readonly Pick<BimiRoot, "name" | "pem">[];
 }
 
-/** A domain's DNS and fetch results are reused this long. */
-export const BIMI_DOMAIN_TTL_MS = 24 * 60 * 60 * 1000;
-/** After a temporary failure, the domain is asked again after this long. */
-export const BIMI_RETRY_MS = 10 * 60 * 1000;
-/** A CRL is at most this large. */
-const CRL_MAX_BYTES = 1024 * 1024;
-const FETCH_TIMEOUT_MS = 10_000;
-const FETCH_REDIRECTS = 5;
+export const BIMI_LIMITS = {
+  /** A domain's DNS and fetch results are reused this long.
+   * Choice: a changed logo shows the next day, and a sender sees one request a day. */
+  domainTtlMs: 24 * 60 * 60 * 1000,
+  /** A CRL. It is kept as one list of serial numbers in one D1 value.
+   * Platform: such a value has at most 2 MB, and the list takes about as many bytes as the CRL.
+   * Measured 2027-01-02: 339 entries at most, some 12 KB. */
+  crlBytes: 1024 * 1024,
+  /** One fetch: a record's logo, its certificate, or a CRL.
+   * Measured 2027-01-02: hosts of certificates answer within 1 s at the 99th percentile. */
+  fetchMs: 10_000,
+  /** The least time a fetch is started with. Choice: a shorter one would fail the domain. */
+  fetchLeastMs: 1_000,
+  /** One domain's fetches all end by then. From: the Workflow step allows a minute. */
+  domainMs: 40_000,
+  /** Live mails received before the check started that one scheduled pass checks.
+   * Choice: they wait for nothing, and another pass follows while any are left. */
+  backfill: 20,
+  /** The scheduled pass leaves fresher mail to its own Workflow step.
+   * From: above the tries of that step, two of a minute each. */
+  repairAgeMs: 10 * 60 * 1000,
+} as const;
 /** Sent with every BIMI fetch: two certificate hosts refuse a request without one. */
 export const BIMI_USER_AGENT = "fumi-bimi/1 (+https://github.com/risu729/fumi)";
-/** Mails the scheduled pass checks or retries at once. */
-export const BIMI_REPAIR_LIMIT = 5;
-/** Live mails received before the check started that one scheduled pass checks. */
-export const BIMI_BACKFILL_LIMIT = 20;
-/** A temporary failure is retried for this long after receipt. */
-const BIMI_REPAIR_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
-/** Checks of one mail at most; a mail still failing after them stays `check_failed`. */
-export const BIMI_MAX_ATTEMPTS = 5;
-/** The scheduled pass leaves fresher mail to its own workflow step. */
-const BIMI_REPAIR_MIN_AGE_MS = 10 * 60 * 1000;
-/** One domain's fetches all end by then (the workflow step allows a minute). */
-const BIMI_DOMAIN_DEADLINE_MS = 40_000;
-/** The scheduled pass starts no further mail after this long. */
-const BIMI_PASS_BUDGET_MS = 90_000;
 
 export type BimiResult =
   | "vmc"
@@ -128,12 +128,12 @@ async function fetchBimi(
   maxBytes: number,
   allowHttp = false,
 ): Promise<Uint8Array | null> {
-  const timeoutMs = Math.min(FETCH_TIMEOUT_MS, context.deadline - runtime.now());
-  if (timeoutMs < 1000) throw new Temporary();
+  const timeoutMs = Math.min(BIMI_LIMITS.fetchMs, context.deadline - runtime.now());
+  if (timeoutMs < BIMI_LIMITS.fetchLeastMs) throw new Temporary();
   const result: LinkFetchResult = await fetchLinkFile(url, {
     fetch: runtime.fetch,
     now: runtime.now,
-    limits: { maxBytes, timeoutMs, maxRedirects: FETCH_REDIRECTS },
+    limits: { maxBytes, timeoutMs },
     userAgent: BIMI_USER_AGENT,
     check: (next) => checkBimiUrl(next, { allowHttp }),
   });
@@ -166,7 +166,7 @@ function crlReader(env: BimiEnvironment, runtime: BimiRuntime, context: CheckCon
       };
     let bytes: Uint8Array | null;
     try {
-      bytes = await fetchBimi(runtime, context, address, CRL_MAX_BYTES, true);
+      bytes = await fetchBimi(runtime, context, address, BIMI_LIMITS.crlBytes, true);
     } catch {
       // Unchecked for now: the domain's result is kept ten minutes, not a day.
       context.temporary = true;
@@ -272,7 +272,7 @@ async function checkDomain(
   const now = new Date(runtime.now());
 
   if (record.a !== "") {
-    const bytes = await fetchBimi(runtime, context, record.a, BIMI_PEM_MAX_BYTES);
+    const bytes = await fetchBimi(runtime, context, record.a, BIMI_CERTIFICATE_LIMITS.pemBytes);
     if (!bytes) result.certificateFailure = "certificate_unavailable";
     else {
       const pem = new TextDecoder().decode(bytes);
@@ -312,7 +312,7 @@ async function checkDomain(
   // No certificate, or one that failed: the record's own logo, self-asserted (owner,
   // 2026-12-12 04:29 UTC).
   if (record.l === "") return { ...result, result: "no_logo" };
-  const svg = await fetchBimi(runtime, context, record.l, BIMI_SVG_MAX_BYTES);
+  const svg = await fetchBimi(runtime, context, record.l, BIMI_CERTIFICATE_LIMITS.svgBytes);
   if (!svg) return { ...result, result: "logo_unavailable" };
   const logo = await storeLogo(env, svg);
   if ("failure" in logo) return { ...result, result: logo.failure };
@@ -336,19 +336,19 @@ async function domainResult(
     .bind(fromDomain, now)
     .first<{ result_json: string }>();
   if (cached) return JSON.parse(cached.result_json) as DomainResult;
-  const context: CheckContext = { deadline: now + BIMI_DOMAIN_DEADLINE_MS, temporary: false };
+  const context: CheckContext = { deadline: now + BIMI_LIMITS.domainMs, temporary: false };
   let fresh: DomainResult;
   try {
     fresh = await checkDomain(env, runtime, context, fromDomain, dmarc);
   } catch (error) {
-    await keepDomain(env, fromDomain, failedDomain(dmarc), now + BIMI_RETRY_MS);
+    await keepDomain(env, fromDomain, failedDomain(dmarc), now + SENDER_CHECK_LIMITS.retryMs);
     throw error;
   }
   await keepDomain(
     env,
     fromDomain,
     fresh,
-    now + (context.temporary ? BIMI_RETRY_MS : BIMI_DOMAIN_TTL_MS),
+    now + (context.temporary ? SENDER_CHECK_LIMITS.retryMs : BIMI_LIMITS.domainTtlMs),
   );
   return fresh;
 }
@@ -441,7 +441,7 @@ export async function checkMailBimi(
      FROM archive_sources s LEFT JOIN mail_bimi b ON b.raw_key=s.raw_key
      WHERE s.raw_key=? AND (b.raw_key IS NULL OR (b.result='check_failed' AND b.attempts<?))`,
   )
-    .bind(rawKey, BIMI_MAX_ATTEMPTS)
+    .bind(rawKey, SENDER_CHECK_LIMITS.attempts)
     .first<Source>();
   if (!source || source.source_kind !== "email_routing") return null;
   const now = runtime.now();
@@ -463,7 +463,7 @@ export async function checkMailBimi(
   if (source.forward_reason === "gmail_relay") return done({ result: "forwarded" });
 
   const object = await env.MAIL_ARCHIVE.get(rawKey, {
-    range: { offset: 0, length: MAIL_AUTH_HEADER_BYTES },
+    range: { offset: 0, length: MAIL_AUTH_LIMITS.headerBytes },
   });
   if (!object) return done({ result: "no_authentication" });
   const bytes = new Uint8Array(await object.arrayBuffer());
@@ -510,8 +510,8 @@ export async function checkMailBimi(
 export async function bimiRetryAt(db: D1Database, rawKey: string): Promise<number | null> {
   return db
     .prepare(
-      `SELECT checked_at+${BIMI_RETRY_MS} AS due FROM mail_bimi
-        WHERE raw_key=? AND result='check_failed' AND attempts<${BIMI_MAX_ATTEMPTS}`,
+      `SELECT checked_at+${SENDER_CHECK_LIMITS.retryMs} AS due FROM mail_bimi
+        WHERE raw_key=? AND result='check_failed' AND attempts<${SENDER_CHECK_LIMITS.attempts}`,
     )
     .bind(rawKey)
     .first<number>("due");
@@ -528,7 +528,7 @@ export async function repairMailBimi(
   runtime: BimiRuntime = bimiRuntime(),
 ): Promise<{ checked: number; failed: number; backfilled: number; late?: boolean }> {
   const now = runtime.now();
-  const retry = `(b.raw_key IS NULL OR (b.result='check_failed' AND b.attempts<${BIMI_MAX_ATTEMPTS} AND b.checked_at<?))`;
+  const retry = `(b.raw_key IS NULL OR (b.result='check_failed' AND b.attempts<${SENDER_CHECK_LIMITS.attempts} AND b.checked_at<?))`;
   // COALESCE(received_at,'') lets archive_sources_search_kind_order serve both reads.
   const recent = await env.MAIL_CATALOG.prepare(
     `SELECT s.raw_key FROM bimi_settings t CROSS JOIN archive_sources s
@@ -539,10 +539,10 @@ export async function repairMailBimi(
      ORDER BY COALESCE(s.received_at,'') DESC LIMIT ?`,
   )
     .bind(
-      new Date(now - BIMI_REPAIR_WINDOW_MS).toISOString(),
-      new Date(now - BIMI_REPAIR_MIN_AGE_MS).toISOString(),
-      now - BIMI_RETRY_MS,
-      BIMI_REPAIR_LIMIT,
+      new Date(now - SENDER_CHECK_LIMITS.repairWindowMs).toISOString(),
+      new Date(now - BIMI_LIMITS.repairAgeMs).toISOString(),
+      now - SENDER_CHECK_LIMITS.retryMs,
+      SENDER_CHECK_LIMITS.repair,
     )
     .all<{ raw_key: string }>();
   const older = await env.MAIL_CATALOG.prepare(
@@ -553,7 +553,7 @@ export async function repairMailBimi(
        AND ${retry}
      ORDER BY COALESCE(s.received_at,'') DESC LIMIT ?`,
   )
-    .bind(now - BIMI_RETRY_MS, BIMI_BACKFILL_LIMIT)
+    .bind(now - SENDER_CHECK_LIMITS.retryMs, BIMI_LIMITS.backfill)
     .all<{ raw_key: string }>();
   if (older.results.length === 0)
     await env.MAIL_CATALOG.prepare(
@@ -563,7 +563,7 @@ export async function repairMailBimi(
              AND COALESCE(s.received_at,'')<bimi_settings.started_at
              AND (b.raw_key IS NULL OR (b.result='check_failed' AND b.attempts<?)))`,
     )
-      .bind(new Date(now).toISOString(), BIMI_MAX_ATTEMPTS)
+      .bind(new Date(now).toISOString(), SENDER_CHECK_LIMITS.attempts)
       .run();
   let checked = 0;
   let failed = 0;
@@ -571,7 +571,7 @@ export async function repairMailBimi(
   let late = false;
   for (const [index, row] of [...recent.results, ...older.results].entries()) {
     // The rest waits for the next pass.
-    if (runtime.now() - now > BIMI_PASS_BUDGET_MS) {
+    if (runtime.now() - now > SENDER_CHECK_LIMITS.passMs) {
       late = true;
       break;
     }

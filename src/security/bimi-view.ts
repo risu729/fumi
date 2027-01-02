@@ -17,8 +17,11 @@ export const bimiLogoKey = (sha256: string) => `derived/bimi-v1/logo/${sha256}.p
 export const bimiLogoSql = (alias: string) =>
   `(SELECT mb.logo_sha256 FROM mail_bimi mb WHERE mb.raw_key=${alias}.raw_key)`;
 
-/** Domains of a certificate shown, the first ones; the rest are counted. */
-const DOMAINS_SHOWN = 10;
+const BIMI_VIEW_LIMITS = {
+  /** Domains of a certificate shown, the first ones; the rest are counted.
+   * Choice: what fits beside the logo. */
+  domains: 10,
+} as const;
 
 /**
  * One logo as an image of fumi's own pages: never rendered as a document, cached for a
@@ -101,8 +104,8 @@ export async function readMailBimi(db: D1Database, rawKey: string): Promise<Mail
       issuer: summary.issuer,
       root: summary.root,
       notAfter: summary.notAfter,
-      domains: summary.domains.slice(0, DOMAINS_SHOWN),
-      moreDomains: Math.max(0, summary.domains.length - DOMAINS_SHOWN),
+      domains: summary.domains.slice(0, BIMI_VIEW_LIMITS.domains),
+      moreDomains: Math.max(0, summary.domains.length - BIMI_VIEW_LIMITS.domains),
     },
   };
 }

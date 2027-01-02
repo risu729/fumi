@@ -8,10 +8,22 @@
  */
 
 export const LINK_EXTRACTION_LIMITS = {
-  /** Distinct candidates kept per message. Later ones set `truncated`. */
+  /** Distinct candidates kept per message. Later ones set `truncated`.
+   * Measured 2027-01-02: 47 at most in 1,020 mails. */
   candidates: 64,
-  /** Maximum length of a normalized candidate URL, in UTF-16 code units. */
+  /** Maximum length of a normalized candidate URL, in UTF-16 code units.
+   * Choice: the longest URL that old browsers and many servers take. Later redirects may be
+   * longer (`LINK_REQUEST_LIMITS`). */
   urlLength: 2048,
+  /** Characters after an `<a>` start tag searched for its end tag and its text, and the
+   * longest label attribute or text line read.
+   * Choice: a label is some words; the rest is the markup around them. */
+  labelWindow: 4096,
+  /** Characters of visible text kept before each hyperlink.
+   * Choice: some five times `contextCharacters`, which is what is used of it. */
+  recentText: 1024,
+  /** Characters of text kept before and after a hyperlink. Choice: a sentence or two. */
+  contextCharacters: 200,
 } as const;
 
 /** The parsed body derivative, as stored by MIME extraction. */
@@ -306,7 +318,7 @@ interface LinkTag {
   href: string;
   /** The raw values of its label attributes (`alt`, `aria-label`, `title`, `value`). */
   labels: string[];
-  /** The text before the start tag, its last `RECENT_TEXT` characters at most: tags read
+  /** The text before the start tag, its last `recentText` characters at most: tags read
    * as spaces, raw-text element content left out, character references decoded and
    * whitespace collapsed. */
   before: string;
@@ -336,7 +348,7 @@ function* htmlLinkTags(html: string, withText = false): Generator<LinkTag> {
           name: token.name,
           href: decodeAttributeValue(href),
           labels: labelValues(token.attributes),
-          before: recent.slice(-RECENT_TEXT),
+          before: recent.slice(-LINK_EXTRACTION_LIMITS.recentText),
           end: token.end,
         };
     }
@@ -347,7 +359,8 @@ function* htmlLinkTags(html: string, withText = false): Generator<LinkTag> {
       token.kind === "text" ? decodeAttributeValue(token.value).replace(/\s+/gu, " ") : " ";
     if (piece.startsWith(" ") && (recent === "" || recent.endsWith(" "))) piece = piece.slice(1);
     recent += piece;
-    if (recent.length > RECENT_TEXT * 4) recent = recent.slice(-RECENT_TEXT);
+    if (recent.length > LINK_EXTRACTION_LIMITS.recentText * 4)
+      recent = recent.slice(-LINK_EXTRACTION_LIMITS.recentText);
   }
 }
 
@@ -370,13 +383,6 @@ function* htmlHrefs(html: string): Generator<string> {
   for (const tag of htmlLinkTags(html)) yield tag.href;
 }
 
-/** Characters after an `<a>` start tag searched for its end tag and its text, and the
- * longest label attribute or text line read. */
-const LABEL_WINDOW = 4096;
-/** Characters of visible text kept before each hyperlink. */
-const RECENT_TEXT = 1024;
-/** Characters of text kept before and after a hyperlink. */
-const CONTEXT_CHARACTERS = 200;
 // Elements that end the run of text read after a hyperlink.
 const blockElements = new Set([
   "address",
@@ -455,7 +461,7 @@ export interface HtmlAnchor {
 /** The last path segment of an image URL, with character references decoded. */
 function imageName(src: string): string {
   const path = decodeAttributeValue(src).split(/[?#]/u)[0] ?? "";
-  return path.slice(path.lastIndexOf("/") + 1).slice(0, LABEL_WINDOW);
+  return path.slice(path.lastIndexOf("/") + 1).slice(0, LINK_EXTRACTION_LIMITS.labelWindow);
 }
 
 function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
@@ -465,13 +471,15 @@ function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
   if (tag.name === "a") {
     let text = "";
     let closed = false;
-    for (const token of htmlTokens(html.slice(tag.end, tag.end + LABEL_WINDOW))) {
+    for (const token of htmlTokens(
+      html.slice(tag.end, tag.end + LINK_EXTRACTION_LIMITS.labelWindow),
+    )) {
       if (closed) {
         // After `</a>`: the text up to the next block element or hyperlink.
         if (token.kind === "text") after += token.value;
         else if (blockElements.has(token.name) || linkElements.has(token.name)) break;
         else after += " ";
-        if (after.length > CONTEXT_CHARACTERS * 4) break;
+        if (after.length > LINK_EXTRACTION_LIMITS.contextCharacters * 4) break;
         continue;
       }
       if (token.kind === "text") {
@@ -498,12 +506,12 @@ function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
     if (!closed) return null;
     own.unshift(text);
   }
-  if (own.some((label) => label.length > LABEL_WINDOW)) return null;
+  if (own.some((label) => label.length > LINK_EXTRACTION_LIMITS.labelWindow)) return null;
   return {
     own: own.map(decodeLabel).filter(Boolean),
     images,
-    before: tag.before.slice(-CONTEXT_CHARACTERS).trim(),
-    after: decodeLabel(after).slice(0, CONTEXT_CHARACTERS),
+    before: tag.before.slice(-LINK_EXTRACTION_LIMITS.contextCharacters).trim(),
+    after: decodeLabel(after).slice(0, LINK_EXTRACTION_LIMITS.contextCharacters),
   };
 }
 
@@ -555,7 +563,9 @@ export function* textLinks(text: string): Generator<TextLink> {
           for (let back = above[index]!; back >= 0 && before.length < 2; back = above[back]!)
             before.push(lines[back]!);
           const after = below[index]! >= 0 ? [lines[below[index]!]!] : [];
-          return [line, ...before, ...after].some((item) => item.length > LABEL_WINDOW)
+          return [line, ...before, ...after].some(
+            (item) => item.length > LINK_EXTRACTION_LIMITS.labelWindow,
+          )
             ? null
             : { own: line.replace(href, " "), before, after };
         },

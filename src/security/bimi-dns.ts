@@ -5,11 +5,15 @@
 
 import type { ResolveTxt } from "./dkim.ts";
 
-/** RFC 9989 section 4.10: the tree walk asks at most this many names. */
-const MAX_WALK_QUERIES = 8;
-/** A name of this many labels or more is cut to the last `WALK_SHORTEN_TO` after it. */
-const WALK_SHORTEN_FROM = 8;
-const WALK_SHORTEN_TO = 7;
+const DMARC_WALK_LIMITS = {
+  /** Names that the tree walk asks at most. Standard: RFC 9989, section 4.10. */
+  queries: 8,
+  /** A name of this many labels or more is cut. Standard: RFC 9989, section 4.10. */
+  shortenFrom: 8,
+  /** It is cut to its last labels, this many, after the name itself.
+   * Standard: RFC 9989, section 4.10. */
+  shortenTo: 7,
+} as const;
 
 export type DmarcPolicy = "none" | "quarantine" | "reject";
 
@@ -102,8 +106,8 @@ export function walkNames(domain: string): string[] {
   const labels = domain.split(".");
   const names: string[] = [domain];
   let count = labels.length;
-  if (count >= WALK_SHORTEN_FROM) count = WALK_SHORTEN_TO + 1;
-  for (count -= 1; count >= 2 && names.length < MAX_WALK_QUERIES; count -= 1)
+  if (count >= DMARC_WALK_LIMITS.shortenFrom) count = DMARC_WALK_LIMITS.shortenTo + 1;
+  for (count -= 1; count >= 2 && names.length < DMARC_WALK_LIMITS.queries; count -= 1)
     names.push(labels.slice(-count).join("."));
   return names;
 }

@@ -20,7 +20,8 @@ import {
   hex,
   issuedBy,
 } from "./bimi-certificate.ts";
-import { type HeaderField, rawHeaderFields, singleFromMailbox } from "./dkim.ts";
+import { DKIM_LIMITS, type HeaderField, rawHeaderFields, singleFromMailbox } from "./dkim.ts";
+import { RSA_LIMITS } from "./sender-check-limits.ts";
 import { type SmimeRoot, SMIME_ROOTS } from "./smime-roots.ts";
 
 export type SmimeResult =
@@ -109,13 +110,17 @@ export interface SmimeInput {
   roots?: readonly SmimeRoot[];
 }
 
-/** The largest signature part read. */
-const MAX_SIGNATURE_BYTES = 64 * 1024;
-/** Certificates in one signature at most. */
-const MAX_CERTIFICATES = 10;
-/** The signer, at most three CAs, and the root. */
-const MAX_PATH = 5;
-const MAX_EMAILS = 10;
+const SMIME_LIMITS = {
+  /** The largest signature part read.
+   * From: `certificates` of some 2 to 4 KB each, and the signature. */
+  signatureBytes: 64 * 1024,
+  /** Certificates in one signature. From: twice the longest path. */
+  certificates: 10,
+  /** Certificates of a path. From: the signer, at most three CAs, and the root. */
+  path: 5,
+  /** Addresses of the signer shown. Choice: a certificate names one or two. */
+  emails: 10,
+} as const;
 const KEY_COMPROMISE = 1;
 
 const OID = {
@@ -393,13 +398,17 @@ export function signedParts(
   const partTransfer = only(partHeader.fields, "content-transfer-encoding");
   if (partTransfer === null) throw new Failed("bad_structure");
   const partBody = part.subarray(partHeader.bodyOffset);
-  if (partBody.byteLength > MAX_SIGNATURE_BYTES * 2) throw new Failed("bad_structure");
+  if (partBody.byteLength > SMIME_LIMITS.signatureBytes * 2) throw new Failed("bad_structure");
   const kind = encoding(partTransfer);
   let signature: Uint8Array | null;
   if (kind === "base64") signature = base64Bytes(byteString(partBody));
   else if (kind === "binary" || kind === "8bit") signature = partBody;
   else signature = null;
-  if (!signature || signature.byteLength === 0 || signature.byteLength > MAX_SIGNATURE_BYTES)
+  if (
+    !signature ||
+    signature.byteLength === 0 ||
+    signature.byteLength > SMIME_LIMITS.signatureBytes
+  )
     throw new Failed("bad_structure");
   return { content, signature };
 }
@@ -435,7 +444,8 @@ function keyStrength(certificate: pkijs.Certificate): "rsa" | "P-256" | "P-384" 
       .valueHexView;
     if (!modulus) throw new Failed("bad_signature");
     const bits = (modulus[0] === 0 ? modulus.length - 1 : modulus.length) * 8;
-    if (bits < 2048 || bits > 8192) throw new Failed("weak_algorithm");
+    if (bits < RSA_LIMITS.leastBits || bits > RSA_LIMITS.mostBits)
+      throw new Failed("weak_algorithm");
     return "rsa";
   }
   if (key.algorithm.algorithmId === OID.ec) {
@@ -603,7 +613,7 @@ async function findPath(
         else throw error;
       }
     }
-    if (path.length + 1 >= MAX_PATH) return null;
+    if (path.length + 1 >= SMIME_LIMITS.path) return null;
     for (const candidate of pool) {
       if (path.includes(candidate)) continue;
       if (!current.issuer.isEqual(candidate.subject)) continue;
@@ -734,7 +744,7 @@ async function signerFacts(
     organization: attribute(leaf.subject, OID.organization),
     country: attribute(leaf.subject, OID.country),
     commonName: attribute(leaf.subject, OID.commonName),
-    emails: emailsOf(leaf).slice(0, MAX_EMAILS),
+    emails: emailsOf(leaf).slice(0, SMIME_LIMITS.emails),
     validation: validation(leaf),
     issuer: issuer
       ? (attribute(issuer.subject, OID.commonName) ?? attribute(issuer.subject, OID.organization))
@@ -851,7 +861,7 @@ export async function checkSmime(raw: Uint8Array, input: SmimeInput): Promise<Sm
     const certificates = (signedData.certificates ?? []).filter(
       (item): item is pkijs.Certificate => item instanceof pkijs.Certificate,
     );
-    if (certificates.length === 0 || certificates.length > MAX_CERTIFICATES)
+    if (certificates.length === 0 || certificates.length > SMIME_LIMITS.certificates)
       throw new Failed("bad_structure");
     const signerInfo = signerInfos[0]!;
     const named = certificates.filter((item) => namedBySid(signerInfo.sid, item));
@@ -894,7 +904,9 @@ export async function checkSmime(raw: Uint8Array, input: SmimeInput): Promise<Sm
     check.revocation = revocation;
     if (revoked) throw new Failed("revoked");
 
-    const from = singleFromMailbox(raw.subarray(0, Math.min(raw.byteLength, 256 * 1024)));
+    const from = singleFromMailbox(
+      raw.subarray(0, Math.min(raw.byteLength, DKIM_LIMITS.headerBytes)),
+    );
     check.result =
       from?.address && emailsOf(leaf).includes(from.address) ? "signed" : "address_mismatch";
     return check;

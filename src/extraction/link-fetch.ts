@@ -10,16 +10,22 @@ import { type LinkPolicyResult, checkLinkUrl } from "./link-policy.ts";
 import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { truncateCodeUnits } from "../shared/utf16.ts";
 
+/** Each caller sets its own size and time. */
 export const LINK_FETCH_LIMITS = {
-  /** Response body cap. Equal to the decoded MIME part cap for attachments. */
-  maxBytes: 4 * 1024 * 1024,
-  /** Deadline for the whole redirect chain, including reading the body. */
-  timeoutMs: 30_000,
-  /** Redirects followed after the first request. */
+  /** Redirects followed after the first request.
+   * Choice: a tracking host, a shortener and a storage host make three. */
   maxRedirects: 5,
+  /** Longest file name kept from `Content-Disposition`, in UTF-16 code units.
+   * Platform: the usual file systems take 255. */
+  filenameLength: 255,
 } as const;
 
-export type LinkFetchLimits = { -readonly [Key in keyof typeof LINK_FETCH_LIMITS]: number };
+export interface LinkFetchLimits {
+  /** Response body cap. */
+  maxBytes: number;
+  /** Deadline for the whole redirect chain, including reading the body. */
+  timeoutMs: number;
+}
 
 export type LinkFetchOutcome =
   | "pending_login"
@@ -48,9 +54,6 @@ export interface LinkFileProvenance {
    * control character or over-long tail; null when it gives none. Untrusted text. */
   filename: string | null;
 }
-
-/** Longest file name kept from `Content-Disposition`, in UTF-16 code units. */
-const FILENAME_LENGTH = 255;
 
 /** The file name of a `Content-Disposition` header: RFC 6266 `filename*` (RFC 8187
  * UTF-8 or ISO-8859-1), else `filename`, reduced to its last path segment. */
@@ -85,7 +88,7 @@ export function dispositionFilename(header: string | null): string | null {
 export function safeFilename(name: string): string | null {
   // oxlint-disable-next-line no-control-regex -- Control characters are what is removed.
   const segment = (name.split(/[\\/]/u).at(-1) ?? "").replace(/[\u0000-\u001f\u007f]/gu, "");
-  const trimmed = truncateCodeUnits(segment.trim(), FILENAME_LENGTH);
+  const trimmed = truncateCodeUnits(segment.trim(), LINK_FETCH_LIMITS.filenameLength);
   return trimmed === "" || trimmed === "." || trimmed === ".." ? null : trimmed;
 }
 
@@ -97,7 +100,7 @@ export interface LinkFetchOptions {
   /** Defaults to the global `fetch`. Tests inject a local mock. */
   fetch?: typeof fetch;
   now?: () => number;
-  limits?: Partial<LinkFetchLimits>;
+  limits: LinkFetchLimits;
   /** `Accept` sent with every request of the chain; none by default. */
   accept?: string;
   /** `User-Agent` sent with every request of the chain; none by default. */
@@ -209,7 +212,8 @@ async function follow(
       const location = response.headers.get("Location") ?? "";
       // oxlint-disable-next-line no-await-in-loop -- Release the hop before the next one.
       await discard(response);
-      if (redirects >= limits.maxRedirects) return { ok: false, outcome: "redirect_limit" };
+      if (redirects >= LINK_FETCH_LIMITS.maxRedirects)
+        return { ok: false, outcome: "redirect_limit" };
       let next: URL;
       try {
         next = new URL(location, url);
@@ -281,9 +285,9 @@ async function follow(
  */
 export async function fetchLinkFile(
   url: string,
-  options: LinkFetchOptions = {},
+  options: LinkFetchOptions,
 ): Promise<LinkFetchResult> {
-  const limits: LinkFetchLimits = { ...LINK_FETCH_LIMITS, ...options.limits };
+  const { limits } = options;
   const signal = AbortSignal.timeout(limits.timeoutMs);
   const deadline = aborted(signal);
   // A rejection that nobody awaits must not surface as an unhandled rejection.

@@ -20,8 +20,14 @@ export interface ImportParams {
   runId: string;
 }
 
-/** Chunks one Workflow instance runs before the hourly sweep starts a fresh one. */
-const MAX_CHUNKS = 2000;
+const IMPORT_WORKFLOW_LIMITS = {
+  /** Chunks one Workflow instance runs before the hourly sweep starts a fresh one.
+   * Platform: an instance has 10,000 steps. A chunk takes one or two, so this is 4,000 at most. */
+  chunks: 2000,
+} as const;
+/** One chunk. Choice: R2 or D1 may be away for some minutes, which five tries outlast.
+ * From: the 100 entries of a Takeout chunk take up to two minutes, so a chunk that the timeout
+ * ends hangs. The next try goes on from its checkpoint. */
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
   timeout: "15 minutes",
@@ -63,7 +69,7 @@ export async function driveImport<Config extends ImportConfig>(
         ...safeErrorSummary(error),
       }),
     );
-  for (let chunk = 0; chunk < MAX_CHUNKS; chunk++) {
+  for (let chunk = 0; chunk < IMPORT_WORKFLOW_LIMITS.chunks; chunk++) {
     let result;
     try {
       // oxlint-disable-next-line no-await-in-loop -- Chunks advance one checkpoint in order.

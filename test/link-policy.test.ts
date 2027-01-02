@@ -4,7 +4,7 @@ import {
   checkLinkUrl,
   compactPathAndQuery,
   isBlockedHostname,
-  LINK_REQUEST_URL_LENGTH,
+  LINK_REQUEST_LIMITS,
   isBlockedIpv4,
   isBlockedIpv6,
 } from "../src/extraction/link-policy.ts";
@@ -190,10 +190,10 @@ describe("destination rule", () => {
 
   it("caps the length of any URL to request", () => {
     const base = "https://files.example.com/";
-    expect(checkLinkUrl(`${base}${"a".repeat(LINK_REQUEST_URL_LENGTH - base.length)}`).ok).toBe(
-      true,
-    );
-    expect(outcome(`${base}${"a".repeat(LINK_REQUEST_URL_LENGTH - base.length + 1)}`)).toBe(
+    expect(
+      checkLinkUrl(`${base}${"a".repeat(LINK_REQUEST_LIMITS.urlLength - base.length)}`).ok,
+    ).toBe(true);
+    expect(outcome(`${base}${"a".repeat(LINK_REQUEST_LIMITS.urlLength - base.length + 1)}`)).toBe(
       "blocked_destination",
     );
   });

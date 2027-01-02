@@ -15,7 +15,6 @@ import { ACTION_STEMS, checkImageUrl, LOGIN_STEMS } from "../extraction/link-pol
 export const MAIL_IMAGE_LIMITS = {
   maxBytes: 4 * 1024 * 1024,
   timeoutMs: 10_000,
-  maxRedirects: 5,
   /** Remote addresses served for one mail; each one is a fetch from its sender. */
   perMail: 100,
 } as const;

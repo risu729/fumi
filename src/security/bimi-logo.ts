@@ -7,10 +7,19 @@
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import wasm from "@resvg/resvg-wasm/index_bg.wasm";
 
-/** The PNG's width and height. */
-export const BIMI_PNG_SIZE = 256;
-const MAX_DEPTH = 32;
-const MAX_ELEMENTS = 4096;
+export const BIMI_LOGO_LIMITS = {
+  /** The PNG's width and height.
+   * From: the largest that a page shows, 64 CSS pixels, on a screen with four pixels for each. */
+  pngSize: 256,
+  /** How deep the elements of the SVG may nest.
+   * Choice: a drawing nests a few groups, and the parser calls itself for each. */
+  depth: 32,
+  /** Elements of the SVG. From: 32 KB hold no more than that at 8 bytes each. */
+  elements: 4096,
+  /** Elements a logo may draw once every `use` is expanded: a cap on the rendering cost.
+   * Choice: a logo has some dozen shapes. */
+  nodes: 2000,
+} as const;
 
 export type LogoFailure =
   | "logo_not_svg"
@@ -18,8 +27,6 @@ export type LogoFailure =
   | "logo_unsafe"
   | "logo_too_complex"
   | "logo_render";
-/** Elements a logo may draw once every `use` is expanded: a cap on the rendering cost. */
-export const BIMI_LOGO_MAX_NODES = 2000;
 
 interface Element {
   name: string;
@@ -183,7 +190,8 @@ function parseXml(source: string): Element {
     }
   };
   const element = (depth: number): Element => {
-    if (depth > MAX_DEPTH || ++count > MAX_ELEMENTS) throw new Rejected("logo_unsafe");
+    if (depth > BIMI_LOGO_LIMITS.depth || ++count > BIMI_LOGO_LIMITS.elements)
+      throw new Rejected("logo_unsafe");
     const nameMatch = /^<([A-Za-z_][\w.:-]*)/.exec(source.slice(index, index + 200));
     if (!nameMatch) throw new Rejected("logo_not_svg");
     const node: Element = { name: nameMatch[1]!, attributes: [], children: [] };
@@ -200,7 +208,7 @@ function parseXml(source: string): Element {
         break;
       }
       const attribute = /^([A-Za-z_][\w.:-]*)\s*=\s*("([^"<]*)"|'([^'<]*)')/.exec(
-        source.slice(index, index + 64 * 1024),
+        source.slice(index),
       );
       if (!attribute) throw new Rejected("logo_not_svg");
       const name = attribute[1]!;
@@ -277,7 +285,7 @@ function clean(node: Element, root: boolean): Element | null {
 
 /**
  * Throws unless the elements drawn, with every `use` expanded, stay within
- * BIMI_LOGO_MAX_NODES: a few hundred bytes of nested `use` can otherwise make the
+ * `BIMI_LOGO_LIMITS.nodes`: a few hundred bytes of nested `use` can otherwise make the
  * renderer draw millions of shapes.
  */
 function checkExpandedSize(root: Element) {
@@ -303,7 +311,7 @@ function checkExpandedSize(root: Element) {
       if (target) total += size(target);
     }
     open.delete(node);
-    if (total > BIMI_LOGO_MAX_NODES) throw new Rejected("logo_too_complex");
+    if (total > BIMI_LOGO_LIMITS.nodes) throw new Rejected("logo_too_complex");
     sizes.set(node, total);
     return total;
   };
@@ -360,7 +368,7 @@ export function checkTinyPs(
 let ready: Promise<void> | null = null;
 
 /**
- * The checked SVG drawn into a PNG whose longer side is BIMI_PNG_SIZE (a square logo
+ * The checked SVG drawn into a PNG whose longer side is BIMI_LOGO_LIMITS.pngSize (a square logo
  * gives 256 × 256), so a tall or wide `viewBox` cannot make a huge picture.
  */
 export async function renderLogo(svg: string): Promise<Uint8Array | null> {
@@ -378,7 +386,7 @@ export async function renderLogo(svg: string): Promise<Uint8Array | null> {
     if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height)))
       return null;
     const resvg = new Resvg(svg, {
-      fitTo: { mode: width >= height ? "width" : "height", value: BIMI_PNG_SIZE },
+      fitTo: { mode: width >= height ? "width" : "height", value: BIMI_LOGO_LIMITS.pngSize },
       font,
     });
     try {

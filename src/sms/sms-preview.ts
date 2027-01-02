@@ -3,7 +3,7 @@
 // written with the SMS itself, and the scheduled fill (src/processing/mail-preview.ts) only
 // adds a missing one and renews one of older patterns.
 import { codeExpiresAt } from "../extraction/code-expiry.ts";
-import { DEFAULT_LIFETIME_MINUTES } from "../extraction/expiry.ts";
+import { EXPIRY_LIMITS } from "../extraction/expiry.ts";
 import { readSignIn } from "../extraction/sign-in-reading.ts";
 import { VERIFICATION_CODE_VERSION } from "../extraction/verification-code.ts";
 import { SMS_MANIFEST } from "../shared/mail-record.ts";
@@ -53,7 +53,7 @@ export function smsPreviewStatement(
       previewText(sms.body, SMS_PREVIEW_CHARACTERS).toWellFormed(),
       code?.value ?? null,
       code?.display ?? null,
-      code && (stated ?? receivedAt + DEFAULT_LIFETIME_MINUTES * 60_000),
+      code && (stated ?? receivedAt + EXPIRY_LIMITS.defaultMinutes * 60_000),
       code && (stated === null ? 0 : 1),
       now,
       sms.raw_key,

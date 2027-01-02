@@ -3,6 +3,8 @@
 // when checked. CRLs are fetched under the BIMI fetch policy and kept in D1 until their
 // nextUpdate. No routing, classifier or owner decision reads the result.
 
+import { SENDER_CHECK_LIMITS } from "./sender-check-limits.ts";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import * as pkijs from "pkijs";
 import {
   canSignCrls,
@@ -33,30 +35,25 @@ export type SmimeRecordResult = SmimeResult | "check_failed";
 
 /** Sent with every CRL fetch. */
 export const SMIME_USER_AGENT = "fumi-smime/1 (+https://github.com/risu729/fumi)";
-/** A CRL is at most this large (GlobalSign's S/MIME CA list was 674 KB on 2026-12-18). */
-const CRL_MAX_BYTES = 4 * 1024 * 1024;
-const FETCH_TIMEOUT_MS = 15_000;
-const FETCH_REDIRECTS = 5;
-/** Entries written per statement: one JSON parameter stays well under D1's 2 MB value. */
-const CRL_ENTRIES_PER_STATEMENT = 4000;
-/** Checks of one mail at most, retries of a temporary failure included. */
-export const SMIME_MAX_ATTEMPTS = 5;
-/** Live mail the scheduled pass checks or retries at once. */
-export const SMIME_REPAIR_LIMIT = 5;
-/** Mail received before the check started that one scheduled pass checks. */
-export const SMIME_BACKFILL_LIMIT = 30;
-/** A temporary failure is retried for this long after receipt. */
-const SMIME_REPAIR_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
-/** And not sooner than this after the last attempt. */
-const SMIME_RETRY_MS = 10 * 60 * 1000;
-/** The scheduled pass leaves fresher mail to its own workflow step. */
-const SMIME_REPAIR_MIN_AGE_MS = 10 * 60 * 1000;
-/** The scheduled pass starts no further mail after this long. */
-const SMIME_PASS_BUDGET_MS = 90_000;
-/** How long a CRL past its nextUpdate is kept before the pass drops it. */
-const SMIME_CRL_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-/** An original larger than MIME extraction reads is not read here either. */
-const RAW_MAX_BYTES = 25 * 1024 * 1024;
+export const SMIME_CHECK_LIMITS = {
+  /** A CRL. Its entries are rows, so no D1 value bounds it as it does for BIMI.
+   * Measured 2027-01-02: 16,185 entries at most, 674 KB. */
+  crlBytes: 4 * 1024 * 1024,
+  /** One fetch of a CRL. From: `crlBytes` at 2.3 Mbit/s. */
+  fetchMs: 15_000,
+  /** Entries written per statement, as one JSON parameter.
+   * Platform: a D1 value has at most 2 MB. At up to 80 bytes each, these take some 300 KB. */
+  entriesPerStatement: 4000,
+  /** Mail received before the check started that one scheduled pass checks.
+   * Choice: each reads a whole original, one after the other. */
+  backfill: 30,
+  /** The scheduled pass leaves fresher mail to its own Workflow step.
+   * From: above the tries of that step, two of three minutes each. */
+  repairAgeMs: 10 * 60 * 1000,
+  /** How long a CRL past its nextUpdate is kept before the pass drops it.
+   * Choice: it is not read any more; a week leaves it to look at when a check is in doubt. */
+  crlKeepMs: 7 * 24 * 60 * 60 * 1000,
+} as const;
 const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 
 /** The production runtime: the global fetch. */
@@ -140,11 +137,11 @@ function crlLookup(env: SmimeEnvironment, runtime: SmimeRuntime): CrlLookup {
       read.set(key, found);
       return found;
     }
-    const timeoutMs = FETCH_TIMEOUT_MS;
+    const timeoutMs = SMIME_CHECK_LIMITS.fetchMs;
     const fetched: LinkFetchResult = await fetchLinkFile(address, {
       fetch: runtime.fetch,
       now: runtime.now,
-      limits: { maxBytes: CRL_MAX_BYTES, timeoutMs, maxRedirects: FETCH_REDIRECTS },
+      limits: { maxBytes: SMIME_CHECK_LIMITS.crlBytes, timeoutMs },
       userAgent: SMIME_USER_AGENT,
       check: (next) => checkBimiUrl(next, { allowHttp: true }),
     });
@@ -176,7 +173,7 @@ function crlLookup(env: SmimeEnvironment, runtime: SmimeRuntime): CrlLookup {
         issuerSha,
       ),
     ];
-    for (let start = 0; start < crl.entries.length; start += CRL_ENTRIES_PER_STATEMENT)
+    for (let start = 0; start < crl.entries.length; start += SMIME_CHECK_LIMITS.entriesPerStatement)
       statements.push(
         env.MAIL_CATALOG.prepare(
           `INSERT OR IGNORE INTO smime_crl_entries (crl_id,serial,revoked_at,reason)
@@ -185,7 +182,7 @@ function crlLookup(env: SmimeEnvironment, runtime: SmimeRuntime): CrlLookup {
         ).bind(
           address,
           issuerSha,
-          JSON.stringify(crl.entries.slice(start, start + CRL_ENTRIES_PER_STATEMENT)),
+          JSON.stringify(crl.entries.slice(start, start + SMIME_CHECK_LIMITS.entriesPerStatement)),
         ),
       );
     // One transaction: a list is never kept with only some of its entries.
@@ -212,7 +209,7 @@ interface Source {
  * Checks one archived mail and keeps the result in `mail_smime`. A mail whose extraction
  * found no PKCS #7 signature part gets no row. A mail already checked is checked again
  * only after a temporary failure (`check_failed`, or a CRL that could not be had), at
- * most {@link SMIME_MAX_ATTEMPTS} times. Returns the result, or null when nothing was
+ * most {@link SENDER_CHECK_LIMITS.attempts} times. Returns the result, or null when nothing was
  * checked.
  */
 export async function checkMailSmime(
@@ -231,7 +228,7 @@ export async function checkMailSmime(
        AND (m.raw_key IS NULL OR
          ((m.result='check_failed' OR m.revocation_retry=1) AND m.attempts<?))`,
   )
-    .bind(rawKey, SIGNATURE_PART, SMIME_MAX_ATTEMPTS)
+    .bind(rawKey, SIGNATURE_PART, SENDER_CHECK_LIMITS.attempts)
     .first<Source>();
   if (!source?.received_at || !source.attachments_json) return null;
   const receivedAt = new Date(source.received_at);
@@ -252,7 +249,7 @@ export async function checkMailSmime(
   let check: Awaited<ReturnType<typeof checkSmime>> | null = null;
   try {
     const object = await env.MAIL_ARCHIVE.get(rawKey);
-    if (object && object.size <= RAW_MAX_BYTES) {
+    if (object && object.size <= ARCHIVE_LIMITS.rawBytes) {
       const raw = new Uint8Array(await object.arrayBuffer());
       check = await checkSmime(raw, {
         receivedAt,
@@ -303,8 +300,8 @@ export async function checkMailSmime(
 export async function smimeRetryAt(db: D1Database, rawKey: string): Promise<number | null> {
   return db
     .prepare(
-      `SELECT checked_at+${SMIME_RETRY_MS} AS due FROM mail_smime WHERE raw_key=?
-        AND (result='check_failed' OR revocation_retry=1) AND attempts<${SMIME_MAX_ATTEMPTS}`,
+      `SELECT checked_at+${SENDER_CHECK_LIMITS.retryMs} AS due FROM mail_smime WHERE raw_key=?
+        AND (result='check_failed' OR revocation_retry=1) AND attempts<${SENDER_CHECK_LIMITS.attempts}`,
     )
     .bind(rawKey)
     .first<number>("due");
@@ -323,7 +320,7 @@ export async function repairMailSmime(
 ): Promise<{ checked: number; failed: number; backfilled: number; late?: boolean }> {
   const now = runtime.now();
   const retry = `(m.raw_key IS NULL OR ((m.result='check_failed' OR m.revocation_retry=1)
-    AND m.attempts<${SMIME_MAX_ATTEMPTS} AND m.checked_at<?))`;
+    AND m.attempts<${SENDER_CHECK_LIMITS.attempts} AND m.checked_at<?))`;
   // Any source: imported mail checked on import, or after the backfill, is retried here.
   const retries = await env.MAIL_CATALOG.prepare(
     `SELECT m.raw_key FROM mail_smime m
@@ -333,7 +330,12 @@ export async function repairMailSmime(
        AND e.attachments_json LIKE ?
      ORDER BY m.checked_at LIMIT ?`,
   )
-    .bind(SMIME_MAX_ATTEMPTS, now - SMIME_RETRY_MS, SIGNATURE_PART, SMIME_REPAIR_LIMIT)
+    .bind(
+      SENDER_CHECK_LIMITS.attempts,
+      now - SENDER_CHECK_LIMITS.retryMs,
+      SIGNATURE_PART,
+      SENDER_CHECK_LIMITS.repair,
+    )
     .all<{ raw_key: string }>();
   const recent = await env.MAIL_CATALOG.prepare(
     `SELECT s.raw_key FROM smime_settings t CROSS JOIN archive_sources s
@@ -345,11 +347,11 @@ export async function repairMailSmime(
      ORDER BY COALESCE(s.received_at,'') DESC LIMIT ?`,
   )
     .bind(
-      new Date(now - SMIME_REPAIR_WINDOW_MS).toISOString(),
-      new Date(now - SMIME_REPAIR_MIN_AGE_MS).toISOString(),
+      new Date(now - SENDER_CHECK_LIMITS.repairWindowMs).toISOString(),
+      new Date(now - SMIME_CHECK_LIMITS.repairAgeMs).toISOString(),
       SIGNATURE_PART,
-      now - SMIME_RETRY_MS,
-      SMIME_REPAIR_LIMIT,
+      now - SENDER_CHECK_LIMITS.retryMs,
+      SENDER_CHECK_LIMITS.repair,
     )
     .all<{ raw_key: string }>();
   const olderSql = `FROM smime_settings t CROSS JOIN archive_sources s
@@ -361,7 +363,7 @@ export async function repairMailSmime(
   const older = await env.MAIL_CATALOG.prepare(
     `SELECT s.raw_key ${olderSql} ORDER BY COALESCE(s.received_at,'') DESC LIMIT ?`,
   )
-    .bind(SIGNATURE_PART, now - SMIME_RETRY_MS, SMIME_BACKFILL_LIMIT)
+    .bind(SIGNATURE_PART, now - SENDER_CHECK_LIMITS.retryMs, SMIME_CHECK_LIMITS.backfill)
     .all<{ raw_key: string }>();
   if (older.results.length === 0)
     await env.MAIL_CATALOG.prepare(
@@ -374,7 +376,7 @@ export async function repairMailSmime(
              AND (m.raw_key IS NULL OR ((m.result='check_failed' OR m.revocation_retry=1)
                AND m.attempts<?)))`,
     )
-      .bind(new Date(now).toISOString(), SIGNATURE_PART, SMIME_MAX_ATTEMPTS)
+      .bind(new Date(now).toISOString(), SIGNATURE_PART, SENDER_CHECK_LIMITS.attempts)
       .run();
   let checked = 0;
   let failed = 0;
@@ -386,9 +388,9 @@ export async function repairMailSmime(
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare(
       `DELETE FROM smime_crl_entries WHERE crl_id IN (SELECT id FROM smime_crls WHERE next_update<?)`,
-    ).bind(new Date(now - SMIME_CRL_KEEP_MS).toISOString()),
+    ).bind(new Date(now - SMIME_CHECK_LIMITS.crlKeepMs).toISOString()),
     env.MAIL_CATALOG.prepare("DELETE FROM smime_crls WHERE next_update<?").bind(
-      new Date(now - SMIME_CRL_KEEP_MS).toISOString(),
+      new Date(now - SMIME_CHECK_LIMITS.crlKeepMs).toISOString(),
     ),
   ]).catch(() => undefined);
   const fresh = [...new Set([...retries.results, ...recent.results].map((row) => row.raw_key))];
@@ -398,7 +400,7 @@ export async function repairMailSmime(
     ...older.results.map((row) => row.raw_key).filter((key) => !seen.has(key)),
   ];
   for (const [index, rawKey] of rows.entries()) {
-    if (runtime.now() - now > SMIME_PASS_BUDGET_MS) {
+    if (runtime.now() - now > SENDER_CHECK_LIMITS.passMs) {
       late = true;
       break;
     }

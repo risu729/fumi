@@ -162,13 +162,12 @@ covers the whole redirect chain and the body read.
 - A `Content-Length` over the cap, or a streamed body that passes it, is
   `too_large`. The stream is read chunk by chunk and cancelled at the cap.
 
-Default limits are 4 MiB (the decoded MIME body cap), 30 seconds and five
-redirects; callers can lower or raise them per call. The outcome codes are
-`pending_login`, `pending_html`, `blocked_action_url`, `blocked_destination`,
-`too_large`, `timeout`, `redirect_limit`, `http_<status>` and `network_error`.
-The last one covers a fetch rejection, such as a DNS failure or a connection the
-platform refuses; its cause can contain the URL, so it is dropped. A `Location`
-that does not parse is `blocked_destination`.
+Each caller gives a size and a time, and at most five redirects are followed.
+The outcome codes are `pending_login`, `pending_html`, `blocked_action_url`,
+`blocked_destination`, `too_large`, `timeout`, `redirect_limit`, `http_<status>`
+and `network_error`. The last one covers a fetch rejection, such as a DNS
+failure or a connection the platform refuses; its cause can contain the URL, so
+it is dropped. A `Location` that does not parse is `blocked_destination`.
 
 A success returns the bytes and this provenance:
 

@@ -13,7 +13,13 @@
  * link that approves another device's sign-in looks exactly like a magic link. Mail
  * only: an SMS sender is unauthenticated, so there is no domain to check a link against.
  */
-import { htmlAnchors, htmlText, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
+import {
+  htmlAnchors,
+  htmlText,
+  LINK_EXTRACTION_LIMITS,
+  normalizeLinkUrl,
+  textLinks,
+} from "./link-extraction.ts";
 import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link-policy.ts";
 
 export interface SignInLink {
@@ -26,20 +32,28 @@ export interface SignInLink {
 }
 
 export const SIGN_IN_LINK_LIMITS = {
-  /** Links kept per mail, in document order. */
+  /** Links kept per mail, in document order.
+   * Choice: a mail has one, or the same for an app and a browser. */
   links: 3,
   /** URL occurrences examined per mail. A mail with more offers no link: an occurrence
-   * left unread could be one that refuses a URL. */
-  candidates: 128,
-  /** Longest URL, in UTF-16 code units, after normalization. */
-  urlLength: 2048,
-  /** Shortest run of letters, digits, `-` and `_` that counts as a token. */
+   * left unread could be one that refuses a URL.
+   * From: twice the distinct links that are read of any mail. */
+  candidates: 2 * LINK_EXTRACTION_LIMITS.candidates,
+  /** Longest URL, in UTF-16 code units, after normalization.
+   * From: the same as for any link. */
+  urlLength: LINK_EXTRACTION_LIMITS.urlLength,
+  /** Shortest run of letters, digits, `-` and `_` that counts as a token.
+   * Choice: 16 hexadecimal digits are 64 bits, the least that a secret link can do with. */
   tokenLength: 16,
-  /** Longest subject, in characters. A mail with a longer one offers no link. */
+  /** Longest subject, in characters. A mail with a longer one offers no link.
+   * Measured 2027-01-02: 160 is the longest of a live mail. */
   subjectCharacters: 1024,
-  /** Longest HTML part and text part, in characters. A mail with a longer one offers no
-   * link. */
+  /** Longest HTML part and text part, in characters. A mail with a longer one offers no link.
+   * Choice: a mail that signs somebody in is far shorter. */
   bodyCharacters: 512 * 1024,
+  /** Longest `<name>` in "Sign in to <name>" and "Continue to <name>".
+   * Choice: a product's name; a longer one is a sentence about something else. */
+  nameLength: 41,
 } as const;
 
 /** The subject must have sign-in, link or code wording ("Your secure link to Claude is
@@ -91,8 +105,6 @@ const NEUTRAL_LABEL =
   /^(?:|click here|click|here|continue|open|open link|link|go|こちら|ここ|こちらをクリック|ここをクリック|https?:\/\/\S+)$/u;
 /** "Continue to <name>", neutral when the name appears in the subject. */
 const CONTINUE_TO = /^continue to (\S+(?: \S+){0,3})$/u;
-/** Longest `<name>` in "Sign in to <name>" and "Continue to <name>". */
-const NAME_LENGTH = 41;
 /**
  * Action stems: resetting, recovering, freezing, locking, stopping, blocking, reporting,
  * cancelling, deleting, denying, approving, trusting or remembering a device, signing
@@ -501,7 +513,7 @@ function namedBeforeSignIn(name: string, subject: string): boolean {
  * pay"). */
 function named(form: string, pattern: RegExp, subject: string): boolean {
   const name = pattern.exec(form)?.[1];
-  if (name === undefined || name.length > NAME_LENGTH) return false;
+  if (name === undefined || name.length > SIGN_IN_LINK_LIMITS.nameLength) return false;
   if (name.split(" ").some((word) => NAME_VERBS.has(word) || word === "to" || word === "and"))
     return false;
   const edge = /[\p{L}\p{N}]/u;

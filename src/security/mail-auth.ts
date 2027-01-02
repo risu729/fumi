@@ -7,10 +7,19 @@
 // routing rules their `authDomain`, ADR 0017 item 9). The BIMI check (src/security/bimi.ts, ADR
 // 0018) reads it to decide whether a sender's logo shows.
 
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 
-/** The header of an original is read from its first bytes only. */
-export const MAIL_AUTH_HEADER_BYTES = 64 * 1024;
+export const MAIL_AUTH_LIMITS = {
+  /** The header of an original is read from its first bytes only.
+   * From: the budget of every reader of a header section. */
+  headerBytes: ARCHIVE_LIMITS.headerBytes,
+  /** At most this many results are kept for the page. Choice: a mail carries a handful. */
+  results: 16,
+  /** Most results `cloudflareSenderResults` reads; a field with more gives none.
+   * From: four times `results`. Results pushed past a cap could hide a failure. */
+  senderResults: 64,
+} as const;
 
 /** The fields Cloudflare's MX writes at the top of a mail it receives, in some order. */
 const CLOUDFLARE_FIELDS = new Set([
@@ -35,8 +44,6 @@ const PROPERTIES: Record<AuthMethod, readonly string[]> = {
   dmarc: ["header.from", "policy.dmarc"],
   arc: [],
 };
-/** At most this many results are kept; a mail carries a handful. */
-const MAX_RESULTS = 16;
 
 export interface MailAuthResult {
   method: AuthMethod;
@@ -241,12 +248,17 @@ function parseResults(value: string, max: number): MailAuthResult[] | null {
 /**
  * Exported for its test: the results of an `Authentication-Results` value (RFC 8601),
  * when its authserv-id is Cloudflare's; null for any other or a value it cannot read.
- * At most `MAX_RESULTS` are kept for display.
+ * At most `MAIL_AUTH_LIMITS.results` are kept for display.
  */
 export function parseAuthenticationResults(value: string): MailAuth | null {
   const all = parseResults(value, Number.POSITIVE_INFINITY);
   if (!all) return null;
-  return { by: CLOUDFLARE_AUTHSERV, found: true, results: all.slice(0, MAX_RESULTS), server: null };
+  return {
+    by: CLOUDFLARE_AUTHSERV,
+    found: true,
+    results: all.slice(0, MAIL_AUTH_LIMITS.results),
+    server: null,
+  };
 }
 
 /**
@@ -282,14 +294,11 @@ function cloudflareBlock(header: string, complete: boolean) {
   };
 }
 
-/** Most results `cloudflareSenderResults` reads; a field with more gives none. */
-const MAX_SENDER_RESULTS = 64;
-
 /**
  * Every result of Cloudflare's `Authentication-Results`, in order, read as
  * {@link cloudflareAuth} reads it, for the sender check of `dkim.ts`. Unlike the display,
  * a field that ends Cloudflare's run is returned, with `last` set, and a field with more
- * than {@link MAX_SENDER_RESULTS} results gives null, so that results pushed past a cap
+ * than {@link MAIL_AUTH_LIMITS.senderResults} results gives null, so that results pushed past a cap
  * cannot hide. `spamScore` is `X-CF-SpamH-Score` when the run holds exactly one such
  * field of digits only (ADR 0021).
  */
@@ -299,7 +308,7 @@ export function cloudflareSenderResults(
 ): { results: MailAuthResult[]; last: boolean; spamScore: number | null } | null {
   const block = cloudflareBlock(header, complete);
   if (!block) return null;
-  const results = parseResults(block.value, MAX_SENDER_RESULTS);
+  const results = parseResults(block.value, MAIL_AUTH_LIMITS.senderResults);
   return results && { results, last: block.last, spamScore: block.spamScore };
 }
 
@@ -319,7 +328,7 @@ export function cloudflareAuth(header: string, complete: boolean): MailAuth {
 
 /**
  * Cloudflare's verdict on a live original (`email_routing`), read from its first
- * `MAIL_AUTH_HEADER_BYTES`; null for other sources (Gmail imports, mailbox exports:
+ * `MAIL_AUTH_LIMITS.headerBytes`; null for other sources (Gmail imports, mailbox exports:
  * their headers were written by other hosts), while the original is missing and when
  * it cannot be read.
  */
@@ -329,7 +338,7 @@ export async function readMailAuth(
 ): Promise<MailAuth | null> {
   if (source.source_kind !== "email_routing") return null;
   try {
-    const prefix = await objectPrefix(bucket, source.raw_key, MAIL_AUTH_HEADER_BYTES);
+    const prefix = await objectPrefix(bucket, source.raw_key, MAIL_AUTH_LIMITS.headerBytes);
     return prefix && cloudflareAuth(prefix.text, !prefix.truncated);
   } catch (error) {
     // The mail reads without it; the log gets the error's name only.

@@ -19,15 +19,12 @@
  */
 import { senderAuthentication } from "../security/dkim.ts";
 import type { SenderAuthentication } from "../security/dkim.ts";
-import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../extraction/link-expiry.ts";
+import { linkLifetimeMinutes } from "../extraction/link-expiry.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { signInSubject } from "../extraction/sign-in-link.ts";
 import type { SignInReading } from "../extraction/sign-in-reading.ts";
 import { routedOriginal, storedSignIn } from "../routing/sign-in-offer.ts";
-import {
-  SIGN_IN_LINK_DEFAULT_MINUTES,
-  SIGN_IN_LINK_EXPIRED_MS,
-} from "../extraction/sign-in-link-view.ts";
+import { EXPIRY_LIMITS } from "../extraction/expiry.ts";
 
 interface SignInLinkEnvironment {
   MAIL_CATALOG: D1Database;
@@ -127,7 +124,7 @@ export async function buildMailSignInLink(
   // Nothing of a mail older than the longest lifetime is ever shown.
   if (
     !Number.isFinite(received) ||
-    now >= received + LINK_LIFETIME_MAX_MINUTES * 60_000 + SIGN_IN_LINK_EXPIRED_MS
+    now >= received + EXPIRY_LIMITS.longestMinutes * 60_000 + EXPIRY_LIMITS.shownMs
   )
     return { status: "expired", changed: false };
   const subject = source.subject ?? "";
@@ -145,8 +142,8 @@ export async function buildMailSignInLink(
   const reading = message.links;
   if (reading.candidates.length === 0) return { status: "none", changed: false };
   const stated = linkLifetimeMinutes(message.text);
-  const expiresAt = received + (stated ?? SIGN_IN_LINK_DEFAULT_MINUTES) * 60_000;
-  if (now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS) return { status: "expired", changed: false };
+  const expiresAt = received + (stated ?? EXPIRY_LIMITS.defaultMinutes) * 60_000;
+  if (now >= expiresAt + EXPIRY_LIMITS.shownMs) return { status: "expired", changed: false };
   const check = await (options.checkSender?.() ??
     checkSender(() => routedOriginal(env.MAIL_ARCHIVE, source.raw_key, source.raw_sha256)));
   // When `signed`, the passing signatures sign every `To` field, so the parsed `To` is
@@ -207,7 +204,7 @@ export async function scrubMailSignInLinks(
     env.MAIL_CATALOG.prepare(`UPDATE mail_sign_in_links SET link_url=NULL,candidates_json=NULL
       WHERE expires_at<=? AND (link_url IS NOT NULL OR candidates_json IS NOT NULL)`).bind(now),
     env.MAIL_CATALOG.prepare(`DELETE FROM mail_sign_in_links WHERE expires_at+?<=?`).bind(
-      SIGN_IN_LINK_EXPIRED_MS,
+      EXPIRY_LIMITS.shownMs,
       now,
     ),
   ]);

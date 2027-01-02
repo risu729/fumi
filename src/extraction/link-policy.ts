@@ -9,8 +9,11 @@ import { normalizeLinkUrl } from "./link-extraction.ts";
 export type LinkPolicyRefusal = "blocked_action_url" | "blocked_destination" | "pending_login";
 export type LinkPolicyResult = { ok: true; url: URL } | { ok: false; outcome: LinkPolicyRefusal };
 
-/** Longest URL, in UTF-16 code units, that is ever requested, including redirects. */
-export const LINK_REQUEST_URL_LENGTH = 8192;
+export const LINK_REQUEST_LIMITS = {
+  /** Longest URL, in UTF-16 code units, that is ever requested, including redirects.
+   * Standard: a server should take 8,000 octets (RFC 9110, section 4.1). */
+  urlLength: 8192,
+} as const;
 
 /**
  * Stems matched against the compacted path and query (see `compactPathAndQuery`).
@@ -33,7 +36,10 @@ export const ACTION_STEMS = [
 /** Login stems. A match means the link needs a login, so it is `pending_login`. */
 export const LOGIN_STEMS = ["login", "logon"] as const;
 
-const maxDecodeRounds = 4;
+const DECODE_LIMITS = {
+  /** Times a value is percent-decoded. Choice: a link in a link in a tracking link has three. */
+  rounds: 4,
+} as const;
 const utf8 = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
 /** Decode every `%XX` as a byte, leaving malformed escapes literal, then read the
@@ -59,7 +65,7 @@ function percentDecode(value: string): string {
 /** Percent-decode up to four times, until the value stops changing; malformed escapes
  * stay literal. */
 export function percentDecodeRepeatedly(value: string): string {
-  for (let round = 0; round < maxDecodeRounds; round++) {
+  for (let round = 0; round < DECODE_LIMITS.rounds; round++) {
     const decoded = percentDecode(value);
     if (decoded === value) break;
     value = decoded;
@@ -236,9 +242,10 @@ export function isBlockedHostname(hostname: string): boolean {
 export function checkLinkUrl(value: string | URL): LinkPolicyResult {
   const href = typeof value === "string" ? value : value.href;
   // Redirect targets such as signed storage URLs can be longer than a mail candidate.
-  if (href.length > LINK_REQUEST_URL_LENGTH) return { ok: false, outcome: "blocked_destination" };
+  if (href.length > LINK_REQUEST_LIMITS.urlLength)
+    return { ok: false, outcome: "blocked_destination" };
   const url = normalizeLinkUrl(href);
-  if (!url || url.href.length > LINK_REQUEST_URL_LENGTH)
+  if (!url || url.href.length > LINK_REQUEST_LIMITS.urlLength)
     return { ok: false, outcome: "blocked_destination" };
   if (url.port !== "" || isBlockedHostname(url.hostname))
     return { ok: false, outcome: "blocked_destination" };
@@ -260,7 +267,8 @@ export function checkBimiUrl(
   options: { allowHttp?: boolean } = {},
 ): LinkPolicyResult {
   const href = typeof value === "string" ? value : value.href;
-  if (href.length > LINK_REQUEST_URL_LENGTH) return { ok: false, outcome: "blocked_destination" };
+  if (href.length > LINK_REQUEST_LIMITS.urlLength)
+    return { ok: false, outcome: "blocked_destination" };
   let parsed: URL;
   try {
     parsed = new URL(href);

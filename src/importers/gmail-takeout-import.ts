@@ -18,7 +18,7 @@ import { digestChunks, ImportError, type RawStream, receiptFits } from "./archiv
 import { gmailIngestId, storeGmailSource } from "./gmail-archive-store.ts";
 import {
   MboxrdUnescaper,
-  TAKEOUT_READ_BYTES,
+  TAKEOUT_READ_LIMITS,
   TakeoutMboxError,
   TakeoutMboxSplitter,
   type TakeoutItem,
@@ -92,9 +92,15 @@ export const TAKEOUT: Importer<TakeoutConfig> = {
   runChunk: runTakeoutChunk,
 };
 
-/** Entries processed per chunk, and the most stream bytes one chunk reads. */
-export const TAKEOUT_CHUNK_ENTRIES = 100;
-const TAKEOUT_CHUNK_BYTES = 128 * 1024 * 1024;
+export const TAKEOUT_CHUNK_LIMITS = {
+  /** Entries processed per chunk, which is one step of the Workflow.
+   * From: 0.6 to 1.1 s for an entry (docs/gmail-import.md), so two of the step's 15
+   * minutes. */
+  entries: 100,
+  /** Stream bytes one chunk reads, after its first entry.
+   * From: 16 reads. */
+  bytes: 16 * TAKEOUT_READ_LIMITS.readBytes,
+} as const;
 
 /** Reads the stream from `offset` to `until` (default: its end) in ranged reads. */
 async function* readStream(
@@ -107,7 +113,7 @@ async function* readStream(
   for (const object of config.objects) {
     const end = Math.min(start + object.size, until);
     for (let position = Math.max(offset, start); position < end;) {
-      const length = Math.min(TAKEOUT_READ_BYTES, end - position);
+      const length = Math.min(TAKEOUT_READ_LIMITS.readBytes, end - position);
       // oxlint-disable-next-line no-await-in-loop -- One bounded range in memory at a time.
       const part = await bucket.get(object.key, { range: { offset: position - start, length } });
       if (!part) throw new ImportError("takeout_object_missing");
@@ -369,7 +375,7 @@ class TakeoutChunk {
   // dropped before the next push, which may overwrite its raw bytes.
   async #handleAll(items: TakeoutItem[]): Promise<ChunkResult | "limit" | null> {
     for (const item of items) {
-      if (this.#run.processed >= TAKEOUT_CHUNK_ENTRIES) return "limit";
+      if (this.#run.processed >= TAKEOUT_CHUNK_LIMITS.entries) return "limit";
       // oxlint-disable-next-line no-await-in-loop -- Entries commit in stream order behind one checkpoint.
       const outcome = await this.#handle(item);
       if (outcome) return outcome;
@@ -392,8 +398,8 @@ class TakeoutChunk {
       if (outcome === null && last) outcome = await this.#handleAll(splitter.end());
       if (outcome !== null && outcome !== "limit") return outcome;
       const { processed } = this.#run;
-      if (outcome === "limit" || processed >= TAKEOUT_CHUNK_ENTRIES) break;
-      if (read >= TAKEOUT_CHUNK_BYTES && processed > 0) break;
+      if (outcome === "limit" || processed >= TAKEOUT_CHUNK_LIMITS.entries) break;
+      if (read >= TAKEOUT_CHUNK_LIMITS.bytes && processed > 0) break;
     }
     return null;
   }
@@ -414,7 +420,7 @@ class TakeoutChunk {
 }
 
 /**
- * Processes up to TAKEOUT_CHUNK_ENTRIES entries from the run's checkpoint. The memory
+ * Processes up to TAKEOUT_CHUNK_LIMITS.entries entries from the run's checkpoint. The memory
  * held is the splitter's bounded buffer, one read range and at most one unescaped copy
  * of a message: each entry is a view of that buffer, handled before the next push. A
  * large entry adds one more read range and its unescaped copy while it is streamed.

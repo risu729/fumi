@@ -54,6 +54,8 @@ description = "Bundle the pinned PDF parser for an isolated, network-disabled Dy
 sources = [
   "bun.lock",
   "mise.toml",
+  "src/catalog/limits.ts",
+  "src/extraction/attachment-conversion-limits.ts",
   "src/extraction/attachment-conversion-pdf-worker.ts",
 ]
 outputs = [".cloudflare/attachment-parser.js"]

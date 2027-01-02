@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   dispositionFilename,
-  fetchLinkFile,
+  fetchLinkFile as fetchWithin,
+  type LinkFetchLimits,
+  type LinkFetchOptions,
   LINK_FETCH_LIMITS,
   mediaTypeEssence,
 } from "../src/extraction/link-fetch.ts";
+
+/** A fetch within the bounds of a test that does not reach them. */
+const fetchLinkFile = (
+  url: string,
+  { limits, ...options }: Omit<LinkFetchOptions, "limits"> & { limits?: Partial<LinkFetchLimits> },
+) =>
+  fetchWithin(url, { ...options, limits: { maxBytes: 1024 * 1024, timeoutMs: 30_000, ...limits } });
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -136,15 +145,15 @@ describe("link fetch", () => {
   });
 
   it("accepts exactly the redirect cap", async () => {
-    const routes: Record<string, Handler> = { "https://files.example.com/2": file("ok") };
-    for (let hop = 0; hop < 2; hop++)
+    const cap = LINK_FETCH_LIMITS.maxRedirects;
+    const routes: Record<string, Handler> = {
+      [`https://files.example.com/${cap}`]: file("ok"),
+    };
+    for (let hop = 0; hop < cap; hop++)
       routes[`https://files.example.com/${hop}`] = redirect(`/${hop + 1}`);
     const { send } = mockFetch(routes);
-    const result = await fetchLinkFile("https://files.example.com/0", {
-      fetch: send,
-      limits: { maxRedirects: 2 },
-    });
-    expect(result.ok && result.provenance.redirects).toBe(2);
+    const result = await fetchLinkFile("https://files.example.com/0", { fetch: send });
+    expect(result.ok && result.provenance.redirects).toBe(cap);
   });
 
   it("refuses HTML pages, by type or by content", async () => {

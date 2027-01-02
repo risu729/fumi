@@ -3,7 +3,7 @@ import { htmlToText } from "../src/extraction/html-text.ts";
 import {
   extractVerificationCode,
   subjectNamesCode,
-  VERIFICATION_CODE_BODY_CHARACTERS,
+  VERIFICATION_CODE_LIMITS,
 } from "../src/extraction/verification-code.ts";
 
 // Synthetic texts in the shapes seen in live mail and SMS (2026-11-11 to 2026-12-11).
@@ -67,7 +67,9 @@ describe("extractVerificationCode", () => {
     expect(code(`Re: ${subject}`, `認証コード：${digits}`)?.value).toBe(digits);
     expect(code("ワンタイムパスワードの変更", body)).toBeNull();
     expect(code(`${subject} アカウント情報の変更が完了しました`, body)).toBeNull();
-    expect(code(subject, body.padStart(VERIFICATION_CODE_BODY_CHARACTERS, "x") + "9")).toBeNull();
+    expect(
+      code(subject, body.padStart(VERIFICATION_CODE_LIMITS.bodyCharacters, "x") + "9"),
+    ).toBeNull();
     expect(code(subject, `パスワードを再設定しました。\n${body}`)).toBeNull();
     expect(code(subject, `ワンタイムパスワードを変更しました。\n${body}`)).toBeNull();
     expect(code(subject, `ワンタイムパスワード\n${body} 円`)).toBeNull();

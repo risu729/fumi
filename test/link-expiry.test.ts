@@ -1,5 +1,6 @@
+import { EXPIRY_LIMITS } from "../src/extraction/expiry.ts";
 import { describe, expect, it } from "vitest";
-import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "../src/extraction/link-expiry.ts";
+import { linkLifetimeMinutes } from "../src/extraction/link-expiry.ts";
 
 describe("sign-in link lifetime", () => {
   it.each([
@@ -10,7 +11,7 @@ describe("sign-in link lifetime", () => {
     ["Link expires after two hours", 120],
     ["This sign-in link works for an hour", 60],
     ["このリンクの有効期限は30分です。", 30],
-    ["URLの有効期限：発行から２４時間", LINK_LIFETIME_MAX_MINUTES],
+    ["URLの有効期限：発行から２４時間", EXPIRY_LIMITS.longestMinutes],
     ["URLは60分以内にアクセスしてください。", 60],
     ["このURLは10分で無効になります。", 10],
     ["このリンクは、30分間有効です。", 30],
@@ -25,7 +26,9 @@ describe("sign-in link lifetime", () => {
     expect(
       linkLifetimeMinutes("The link is valid for 1 hour. This link expires in 10 minutes."),
     ).toBe(10);
-    expect(linkLifetimeMinutes("This link is valid for 72 hours.")).toBe(LINK_LIFETIME_MAX_MINUTES);
+    expect(linkLifetimeMinutes("This link is valid for 72 hours.")).toBe(
+      EXPIRY_LIMITS.longestMinutes,
+    );
   });
   it.each([
     "Sign in to Example. If you didn't request this email, you can safely ignore it.",
