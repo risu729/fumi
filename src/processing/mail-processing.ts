@@ -25,6 +25,8 @@ import type { ProcessingParams } from "./processing-jobs.ts";
 import { indexReadings } from "./archive-indexing.ts";
 import { startEnrichment } from "./enrichment-start.ts";
 import { logDeferred, previewRetry, redacted, retry, shown } from "./mail-steps.ts";
+import { parseSmsParams, processSms, smsInstanceId } from "./sms-processing.ts";
+import type { SmsProcessingParams } from "./sms-processing.ts";
 import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../shared/error-summary.ts";
 
 /** Tries of the catalog commit within one attempt of its step: the head start (ADR 0029)
@@ -78,9 +80,12 @@ async function readAttempt(db: D1DatabaseSession, rawKey: string, instanceId: st
  * What a mail needs before it can be read, found and decided on, in seconds
  * (docs/processing-workflows.md). Whatever fetches from other hosts, converts attachments
  * or calls AI for more than routing belongs in MailEnrichment, which this starts last:
- * test/module-layout.test.ts keeps it out.
+ * test/module-layout.test.ts keeps it out. An SMS takes only the steps of sms-processing.ts.
  */
-export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
+export class MailProcessing extends WorkflowEntrypoint<
+  Env,
+  ProcessingParams | SmsProcessingParams
+> {
   /** Asks again after each wait while an exclusive owner has not answered; the last
    * round pushes anyway. Each round returns only a status. */
   private async pushSteps(step: WorkflowStep, rawKey: string) {
@@ -167,7 +172,13 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     }
   }
 
-  override async run(event: WorkflowEvent<ProcessingParams>, step: WorkflowStep) {
+  override async run(
+    event: WorkflowEvent<ProcessingParams | SmsProcessingParams>,
+    step: WorkflowStep,
+  ) {
+    const sms = parseSmsParams(event.payload);
+    if (sms && event.instanceId === smsInstanceId(sms.rawKey))
+      return processSms(this.env, step, sms.rawKey);
     const params = parseProcessingParams(event.payload);
     if (
       !params ||

@@ -233,12 +233,13 @@ changed at 21:41 to 21:42 UTC (rule sets 58 to 62):
 
 SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is
 offered only to owners whose manifest reads `channel`, from the ingest request
-itself right after fumi stores it (the five-minute scheduled pass only repairs
-what that did not finish), and never through the mail Workflow, so a mail
-backlog does not delay it. Its receive-to-answer time is logged as `sms_owner`.
-Measured in production from that log for the 12 SMS offered to `pateat` between
-2026-12-15 09:26 and 12-17 15:19 UTC (Pateat had no code wait, so each answer
-was `not_applicable`; Kogane's manifest does not read `channel`):
+itself right after fumi stores it, so a mail backlog does not delay it. Its
+[Workflow](processing-workflows.md#sms) and the five-minute scheduled pass offer
+it again only when that request did not finish. Its receive-to-answer time is
+logged as `sms_owner`. Measured in production from that log for the 12 SMS
+offered to `pateat` between 2026-12-15 09:26 and 12-17 15:19 UTC (Pateat had no
+code wait, so each answer was `not_applicable`; Kogane's manifest does not read
+`channel`):
 
 | From fumi's receipt | Median | Range |
 | --- | --- | --- |

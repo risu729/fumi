@@ -287,8 +287,9 @@ async function offerOwnersInOrder(
  * Offers a stored SMS to its exclusive owners right after the ingest endpoint stored it
  * (ADR 0014), with the same outbox, operation IDs, leases and fences as the scheduled
  * pass. Only owners whose manifest reads `channel` match an SMS, and only an SMS whose
- * line is known is offered. Ordinary rules, the classifier and notifications stay on
- * the scheduled pass: when no owner handles the SMS its job stays `waiting` and due.
+ * line is known is offered. Ordinary rules, the classifier and notifications are left to
+ * the Workflow that starts after this (src/processing/sms-processing.ts): when no owner
+ * handles the SMS its job stays `waiting` and due.
  */
 export async function offerSmsOwners(
   env: RoutingDispatchEnvironment,

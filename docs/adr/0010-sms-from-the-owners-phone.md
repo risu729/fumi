@@ -143,9 +143,11 @@ Date: 2026-12-10
   `from` = sender, `to` = the owner's line number, an empty subject and no
   attachments, so rules that require a mail address or subject do not match SMS;
   the classifier gets the same policy as SMS data; a webhook notification
-  carries `messageId: "sms_<uuid>"` for `read_sms`. Scheduled passes find new
-  SMS, since no Workflow runs for them
-  ([routing dispatch](../routing-dispatch.md#sms)).
+  carries `messageId: "sms_<uuid>"` for `read_sms`. Since 2027-01-02 each new
+  SMS is routed at once by the Workflow that processes mail; before, it waited
+  up to five minutes for a scheduled pass
+  ([routing dispatch](../routing-dispatch.md#sms),
+  [#788](https://github.com/risu729/fumi/issues/788)).
 - **Later, not in the first implementation.** Owner offers (such as Kogane's OTP
   owner) need a channel field in the offer protocol; until then an SMS is never
   offered to an owner. Owner offer fields are now `subject`, `from`, `to`,

@@ -12,6 +12,7 @@ import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
 import { indexSentBodies } from "./search/sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
+import { startSmsProcessing } from "./processing/sms-processing.ts";
 import { repairContentSearch } from "./search/content-search.ts";
 import { repairPluginDeliveries } from "./plugins/post-routing.ts";
 import { repairMailPreviews } from "./processing/mail-preview.ts";
@@ -229,7 +230,7 @@ export default {
       failed = true;
     }
     try {
-      const sms = await reconcileSms(env);
+      const sms = await reconcileSms(env, Date.now(), (key) => startSmsProcessing(env, key));
       if (sms.invalid) {
         // A raw SMS object without trustworthy metadata needs an operator; it is never
         // turned into a row.

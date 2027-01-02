@@ -355,6 +355,29 @@ link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - start-enric
   allowlist, by the scheduled repair
   ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)).
 
+### SMS
+
+A newly stored [SMS](sms.md) has a `MailProcessing` instance too
+([#788](https://github.com/risu729/fumi/issues/788)), with one step:
+
+```text
+POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1
+```
+
+- `dispatch-routing-v1` is the step a live mail has: rules, the classifier and
+  the notification. An SMS has no MIME, attachment, copy, sender logo or
+  signature, so nothing else of this page applies to it
+  ([`src/processing/sms-processing.ts`](../src/processing/sms-processing.ts)).
+- The instance starts when the request's offer to the exclusive owners ends
+  ([routing dispatch](routing-dispatch.md#sms)), because routing waits for them.
+  While an owner has given no final answer, routing leaves the SMS waiting and
+  the scheduled pass finishes it.
+  Its ID is `sms-v1-<day>-<uuid>`, so a second start does nothing. An SMS that
+  the scheduled reconcile stored starts one as well.
+- An SMS has no row in `processing_jobs`: it is complete when it is stored. When
+  its instance could not be created (`sms_processing_dispatch` in the log) or
+  its step failed, the scheduled routing pass takes the SMS.
+
 ### Where instances run
 
 Since the owner's request (2026-12-11 16:33 UTC), every processing instance is
