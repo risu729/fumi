@@ -27,8 +27,10 @@ The comment of a limit has one of these words, followed by a colon:
   schema. Units (`DAY_MS`), character codes and version numbers bound nothing.
 
 [`test/limits.test.ts`](../test/limits.test.ts) fails for a limit without such a
-word, for a numeric constant outside a `*_LIMITS` object, and for a number given
-on the spot to a timer, a deadline or a `LIMIT`. Files from before the rule are
+word, for a numeric constant, list or object outside a `*_LIMITS` object, and
+for a number given on the spot to a timer, a deadline, a task or a `LIMIT`. It
+reads the text of the code, so it sees the common forms only: the rest is for
+the review. Files from before the rule that it still finds something in are
 listed there, and that list only gets shorter.
 
 oxlint's `no-magic-numbers` was tried for this on 2027-01-02
@@ -43,9 +45,9 @@ Read on 2027-01-02. The linked pages win.
 
 | Service                                                                                                                                                             | Ceilings that fumi's limits refer to                                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Workers](https://developers.cloudflare.com/workers/platform/limits/)                                                                                               | 128 MB of memory per isolate, 30 s of CPU, six connections waiting for headers, 30 s of `waitUntil` after a response, 15 minutes for a cron or an alarm |
+| [Workers](https://developers.cloudflare.com/workers/platform/limits/)                                                                                               | 128 MB of memory per isolate, 30 s of CPU, six connections that wait for an answer at once, 30 s of `waitUntil` after a response, 15 minutes for a cron or an alarm |
 | [Email Routing](https://developers.cloudflare.com/email-routing/limits/) and [Email Service](https://developers.cloudflare.com/email-service/platform/limits/)        | 25 MiB per message in both directions, 50 recipients and a subject of 998 characters for a send                                                      |
-| [Workflows](https://developers.cloudflare.com/workflows/reference/limits/)                                                                                           | 1 MiB per step result, 100 instances per `createBatch`, 30 days of retention                                                                         |
+| [Workflows](https://developers.cloudflare.com/workflows/reference/limits/)                                                                                           | 1 MiB per step result, 30 days of retention, 100 instances per [`createBatch`](https://developers.cloudflare.com/workflows/build/workers-api/#createbatch)                                                                         |
 | [Queues](https://developers.cloudflare.com/queues/platform/limits/)                                                                                                 | 100 messages per batch, 60 s of batch wait, 24 hours of delay, 100 retries, 128 KB per message, 15 minutes per consumer run                           |
 | [D1](https://developers.cloudflare.com/d1/platform/limits/)                                                                                                         | 10 GB per database, 2 MB per value and row, 100 KB per statement, 100 bound parameters, 30 s per query                                               |
 | [R2](https://developers.cloudflare.com/r2/platform/limits/)                                                                                                         | 1,024 bytes per key, 8 KB of metadata, 1,000 objects per list                                                                                        |
@@ -62,12 +64,14 @@ requests are from Workers Logs and from the analytics of the last seven days.
 | Live mail                            | 77 a day on average, 205 on the busiest day, 15 in the busiest minute                                                                                               |
 | `email()` events                     | 1.5 s at the median, 10.9 s at the 99th percentile, 17 s at the 99.9th                                                                                              |
 | Head start, from receipt (194 mails) | Taken after 0.9 s at the median and 2.3 s at most, in the catalog after 2.6 s, pushed after 4.5 s at most. Two mails of a week were not taken in time                |
-| `MailProcessing` (548 mails)         | 5.1 s on average, 20.5 s at most, one retry. About three instances at once at most                                                                                  |
+| `MailProcessing` (548 mails)         | 5.1 s on average, 20.5 s at most, one retry, none left after a minute. About three instances at once at most                                                                                  |
 | `MailEnrichment` (21 mails)          | About 3 s on average                                                                                                                                                |
 | Hourly sweep                         | 78 s in all: 55 s for the search index, which was being rebuilt ([#802](https://github.com/risu729/fumi/issues/802)), 6 s for messages, under 3 s for any other stage  |
-| Notifications                        | 501 to tayori: 495 delivered by the first try, 4 by a later one, 2 given up. Push requests take 0.5 s at the 99th percentile                                        |
+| Sends                                | 468, to 4 recipients at most; 3 had a push because a recipient failed                                                                                               |
+| Notifications                        | 501 to tayori: 495 delivered by the first try, 4 by a later one, 2 given up. Push requests take 0.5 s at the 99th percentile, to one device                                        |
+| Owners                               | The largest offer had 9 KB of JSON                                                                                                                                  |
 | Receipts and provenance              | A receipt has 550 bytes at most, Gmail labels 350, a PST folder 14                                                                                                  |
-| Identity                             | No header section over 64 KiB, 3 DKIM body hashes at most, 28 mails with 100 To addresses                                                                           |
+| Headers                              | No section over 64 KiB, 3 DKIM body hashes at most, 28 mails with 100 To addresses, 18 with 21 reply IDs, 160 characters in the longest subject of a live mail                                                                           |
 | Link selection (1,020 mails)         | 47 candidates at most, 4 selected at most, 1.2 s on average and 5.8 s at most for the answer                                                                        |
 | Linked files and images              | 5 files of at most 13.2 MB. 2,989 images of 725 mails, at most 2.8 MB each, 32 and 7.1 MB in one mail                                                                |
 | Attachments converted                | 16 parts of one mail at most                                                                                                                                        |

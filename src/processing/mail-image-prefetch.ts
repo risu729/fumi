@@ -23,13 +23,15 @@ import { mayFetchAtReceipt } from "../mail/remote-image-gate.ts";
 
 export const IMAGE_PREFETCH_LIMITS = {
   /** Fetched only this soon after receipt; later runs of the Workflow fetch nothing.
-   * Choice: ADR 0019. A sender learns from a later fetch when the mail was opened. */
+   * Choice: ADR 0019 wants it soon after receipt, as a later fetch tells the sender of a later
+   * visit. Half an hour outlasts a short outage. */
   maxAgeMs: 30 * 60_000,
   /** Image keys per `fetch` step.
    * From: at `MAIL_IMAGE_LIMITS.timeoutMs` (10 s) each and `concurrency` at a time, 20 s at
    * most of the step's minute. */
   batch: 8,
-  /** Platform: a Worker has at most six connections open at once, and storing needs one too. */
+  /** Platform: at most six connections of a Worker wait for an answer at once, and storing
+   * needs one too. */
   concurrency: 4,
   /** Stored bytes per mail; images past this are recorded as `mail_cap`.
    * Measured 2027-01-02: 7.1 MB at most in 725 mails. */

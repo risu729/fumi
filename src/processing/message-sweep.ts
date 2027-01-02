@@ -9,7 +9,7 @@ import { routingRuntime } from "../plugins/routing-runtime.ts";
 import { repairRoutingDispatch } from "../routing/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../routing/routing-dispatch-transport.ts";
 import { queueMailTask, MAIL_TASK_LIMITS } from "../shared/mail-tasks.ts";
-import { queueNextLook } from "./message-look.ts";
+import { MESSAGE_LOOK_LIMITS, queueNextLook } from "./message-look.ts";
 
 const MESSAGE_SWEEP_LIMITS = {
   /** Between two runs while messages are left.
@@ -21,7 +21,7 @@ const MESSAGE_SWEEP_LIMITS = {
   /** The same when every message of a run stays undecided, for example because the classifier
    * fails. They are due again after half a minute, so runs at once would mostly repeat them.
    * From: `MESSAGE_LOOK_LIMITS.heldGapMs`, which the looks at such a message keep. */
-  heldGapMs: 5 * 60_000,
+  heldGapMs: MESSAGE_LOOK_LIMITS.heldGapMs,
 } as const;
 
 /** The messages that were offered to a plugin since a time and have no answer yet. Few rows are

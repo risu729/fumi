@@ -9,7 +9,7 @@ export const ARCHIVE_LIMITS = {
   captureMs: 10_000,
   /** A receipt in R2.
    * Measured 2027-01-02: the largest of 55,719 has 550 bytes. An import adds its labels
-   * (`PROVENANCE_LIMITS`), so this is twice the most of those. */
+   * (`TAKEOUT_LIMITS`), so this is twice the most of those. */
   receiptBytes: 16 * 1024,
   /** How long reading a receipt may take.
    * Choice: a try that is cut off is made again by its Workflow, its task or the next audit. */

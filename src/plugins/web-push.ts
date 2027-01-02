@@ -47,11 +47,14 @@ export const MAIL_PUSH_LIMITS = {
    * Choice: ADR 0011. Measured 2027-01-02: 194 mails were 4.5 s old at most, so this only
    * keeps an outage from ending in a burst of codes that are of no use. */
   maxAgeMs: 10 * 60_000,
+  /** A receipt time may be this far ahead of the clock of the Worker that pushes.
+   * Choice: clocks of one platform differ by far less, and a later time is a broken one. */
+  clockSkewMs: 60_000,
   /**
    * Waits for an owner lane that has not answered yet, in order.
    * After the last one the rules decide as if no owner held the mail.
-   * Choice: ADR 0011, decision 4, about a minute in all. An owner has 5 s for an answer
-   * (`OWNER_TIMEOUT_MS`), so most are settled after the second.
+   * Choice: about a minute in all, after which ADR 0011 (decision 4) pushes anyway. An owner
+   * has 5 s for an answer (`OWNER_TIMEOUT_MS`), so most are settled after the second.
    */
   ownerWaitsMs: [3_000, 5_000, 10_000, 15_000, 30_000],
   /** The push service keeps a notification for an offline device at most this long…
@@ -67,7 +70,7 @@ export const MAIL_PUSH_LIMITS = {
    * Choice: a notification shows about 40 in a line; the end of a longer host is cut. */
   hostCharacters: 100,
   /** How long the push service keeps a push that carries the subject (no code or link).
-   * Choice: ADR 0017, item 16. The mail itself stays in the list. */
+   * Choice: what is an hour old is seen in the list as well. */
   subjectTtlSeconds: 60 * 60,
 } as const;
 
@@ -365,7 +368,7 @@ function pushable(row: PushSource, now: number) {
   if (
     !Number.isFinite(received) ||
     now - received > MAIL_PUSH_LIMITS.maxAgeMs ||
-    received > now + 60_000
+    received > now + MAIL_PUSH_LIMITS.clockSkewMs
   )
     return null;
   const code =

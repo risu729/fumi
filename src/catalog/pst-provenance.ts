@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMITS } from "./limits.ts";
 import * as v from "valibot";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 
@@ -23,7 +24,7 @@ export const pstObjectKey = (value: unknown): value is string =>
 export const PST_PROVENANCE_LIMITS = {
   /** UTF-8 bytes of the folder path's JSON.
    * From: a quarter of `ARCHIVE_LIMITS.receiptBytes`. The longest imported one has 14. */
-  folderBytes: 4 * 1024,
+  folderBytes: ARCHIVE_LIMITS.receiptBytes / 4,
 } as const;
 const utf8 = new TextEncoder();
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));

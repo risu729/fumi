@@ -3,7 +3,12 @@
 import type { SafeErrorSummary } from "../shared/error-summary.ts";
 import { SIGN_IN_KEEP_MS, SIGN_IN_ROW_SQL } from "../routing/routing-dispatch-outbox.ts";
 import type { SqlCondition } from "../routing/routing-notification.ts";
-import { PLUGIN_RETRIES, PLUGIN_TRIES, type PluginAnswer, type RoutingPlugin } from "./plugin.ts";
+import {
+  PLUGIN_RETRY_LIMITS,
+  PLUGIN_TRY_LIMITS,
+  type PluginAnswer,
+  type RoutingPlugin,
+} from "./plugin.ts";
 
 export const DELIVERY_LIMITS = {
   /** A delivery is given up this long after it was made, and its body is dropped.
@@ -97,8 +102,8 @@ export async function claimDelivery(
   guard: SqlCondition,
 ): Promise<boolean> {
   // The last try was made: `expireDeliveries` ends the delivery when its answer is overdue.
-  if (delivery.attempts >= PLUGIN_TRIES[plugin.retry]) return false;
-  const delays = PLUGIN_RETRIES[plugin.retry];
+  if (delivery.attempts >= PLUGIN_TRY_LIMITS[plugin.retry]) return false;
+  const delays = PLUGIN_RETRY_LIMITS[plugin.retry];
   const attempts = delivery.attempts + 1;
   const delay = delays[Math.min(attempts, delays.length) - 1] ?? DELIVERY_LIMITS.lostMs;
   const due = "operation_id=? AND state='pending' AND attempts=? AND next_attempt_at<=?";
@@ -151,11 +156,11 @@ export async function recordAnswer(
     return "ended";
   }
   const failureCode = result === "retryable_error" ? "retryable_error" : "outcome_uncertain";
-  if (!PLUGIN_RETRIES[plugin.retry].length) {
+  if (!PLUGIN_RETRY_LIMITS[plugin.retry].length) {
     await endDelivery(db, delivery, "dead", failureCode, now, facts);
     return "ended";
   }
-  if (delivery.attempts + 1 >= PLUGIN_TRIES[plugin.retry]) {
+  if (delivery.attempts + 1 >= PLUGIN_TRY_LIMITS[plugin.retry]) {
     await endDelivery(db, delivery, "dead", "retry_exhausted", now, facts);
     return "exhausted";
   }
@@ -207,7 +212,7 @@ export async function expireDeliveries(
       "retry_exhausted",
       `next_attempt_at<=? AND attempts>=? AND ${listed}`,
       now,
-      PLUGIN_TRIES.short,
+      PLUGIN_TRY_LIMITS.short,
       ids("short"),
     ),
     end(

@@ -21,8 +21,8 @@ export const INGRESS_OWNER_LIMITS = {
   /** The text an owner offer may carry.
    * From: a text grant from the extraction (`GRANTED_TEXT_BYTES`). */
   textBytes: 16 * 1024,
-  /** No offer starts later than this after receipt: the Workflow has caught up by then.
-   * Measured 2027-01-02: the slowest of 548 mails took 21 s to process. */
+  /** No offer starts later than this after receipt: the Workflow makes it then.
+   * Measured 2027-01-02: 548 mails took 5 s to process on average, and one 21 s. */
   windowMs: 20_000,
   /** The MIME Workflow is requested at the latest this long after the catalog commit
    * starts, and the message is decoded for its owner within the same time.

@@ -67,6 +67,7 @@ export default defineConfig({
         concurrency: { limit: 1 },
         defaultRetention: { successRetention: "30 days", errorRetention: "30 days" },
       }),
+      // From: the same as for the Gmail import.
       PstImport: exports.workflow({
         name: "fumi-pst-import",
         concurrency: { limit: 1 },
@@ -175,9 +176,8 @@ export default defineConfig({
         maxConcurrency: 1,
         maxRetries: 5,
       }),
-      // A small batch, because its tasks run at once and each may hold a mail in memory.
-      // Measured 2027-01-02: 3 of 4,401 live mails are over 10 MiB. Reading one of the largest
-      // size takes some 80 MB of the isolate's 128 (docs/mime-extraction.md).
+      // A small batch. Tasks that may hold a whole mail run one after the other, the rest at once.
+      // Platform: the whole batch has 15 minutes, and one conversion may take ten.
       triggers.queue({
         name: MAIL_TASKS_QUEUE,
         deadLetterQueue: `${MAIL_TASKS_QUEUE}-dlq`,

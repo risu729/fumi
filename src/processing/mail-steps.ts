@@ -11,6 +11,9 @@ export const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
+// Choice: a routing pass asks the classifier and the owners one after the other, so it gets three
+// times the time of a step that only reads and writes. What it has recorded is not done again.
+export const routingRetry: WorkflowStepConfig = { ...retry, timeout: "3 minutes" };
 // Choice: the preview step runs before a code push, so it retries briefly; the scheduled fill
 // builds what it leaves.
 export const previewRetry: WorkflowStepConfig = {

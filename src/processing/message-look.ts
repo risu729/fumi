@@ -27,7 +27,7 @@ const MINUTE = 60_000;
 
 export const MESSAGE_LOOK_LIMITS = {
   /** The least time between two looks; it grows to a tenth of the time since the first.
-   * From: half of the shortest wait of a delivery (`PLUGIN_RETRIES`). */
+   * From: half of the shortest wait of a delivery (`PLUGIN_RETRY_LIMITS`). */
   gapMs: MINUTE / 2,
   /** The same for a message that routing holds: what it waits for, such as the classifier or a
    * change of the rules, is seldom back at once. It does not grow, because the classifier's
@@ -38,7 +38,7 @@ export const MESSAGE_LOOK_LIMITS = {
    * From: that sweep comes as often from then on. */
   routingMs: 60 * MINUTE,
   /** So is everything else. From: a delivery is given up then (`DELIVERY_LIMITS.keepMs`). */
-  endMs: 24 * 60 * MINUTE,
+  endMs: DELIVERY_LIMITS.keepMs,
 } as const;
 
 /** The plugins that try a delivery once. */

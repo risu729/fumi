@@ -182,8 +182,9 @@ that gets its type from a cast or a declaration. It does not see every form.
 - Before you add or change one, look for the platform's ceiling and measure what
   production needs. Do not write a round number without a reason, and do not
   repeat a value that another constant holds: import it.
-- [`test/limits.test.ts`](test/limits.test.ts) checks the common forms. Never
-  add a file to its list of files from before the rule.
+- [`test/limits.test.ts`](test/limits.test.ts) checks the common forms. Its list
+  of files from before the rule only gets shorter; a file that moves keeps its
+  entry under the new name.
 
 ## One mailbox
 

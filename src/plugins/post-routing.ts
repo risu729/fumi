@@ -63,7 +63,8 @@ import { retryNotifications } from "./tayori-webhook.ts";
 
 export const POST_ROUTING_LIMITS = {
   /** Deliveries one sweep retries, and mails it gives for the first time.
-   * From: at 5 s for an answer, 50 s at most. A full run has another 15 s later. */
+   * From: at 5 s for an answer, with the retries at once and the mails one by one, 30 s at
+   * most. A full run has another 15 s later. */
   batch: 5,
   /** Mails one sweep looks at in full.
    * From: each makes some ten D1 queries of about 0.1 s, so 20 s. */

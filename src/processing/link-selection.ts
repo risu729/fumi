@@ -16,6 +16,7 @@
  */
 import * as v from "valibot";
 import {
+  LINK_EXTRACTION_LIMITS,
   htmlAnchors,
   normalizeLinkUrl,
   type LinkExtraction,
@@ -55,7 +56,7 @@ export const LINK_SELECTION_LIMITS = {
   labelHtmlLength: 512 * 1024,
   /** Link label reads per mail, for links with no readable label.
    * From: twice `LINK_EXTRACTION_LIMITS.candidates`. */
-  labelReads: 128,
+  labelReads: 2 * LINK_EXTRACTION_LIMITS.candidates,
   /** Subject text sent to the model, in UTF-16 code units.
    * Measured 2027-01-02: the longest subject of a live mail has 160. */
   subjectLength: 512,

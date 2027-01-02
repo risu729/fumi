@@ -8,7 +8,7 @@ import { givePostRouting } from "../plugins/post-routing.ts";
 import { routingRuntime } from "../plugins/routing-runtime.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import { logStageError } from "../shared/error-summary.ts";
-import { logDeferred, redacted, retry, shown } from "./mail-steps.ts";
+import { logDeferred, redacted, retry, routingRetry, shown } from "./mail-steps.ts";
 import { lookStep } from "./message-look.ts";
 import { createInstances } from "./processing-jobs.ts";
 import {
@@ -68,7 +68,7 @@ export async function startSmsProcessing(
 /** Answers whether every observer that wants the SMS has it. */
 async function giveToObservers(env: Env, step: WorkflowStep, rawKey: string): Promise<boolean> {
   try {
-    const { status } = await step.do("copy-observers-v1", { ...retry, timeout: "1 minute" }, () =>
+    const { status } = await step.do("copy-observers-v1", retry, () =>
       redacted("copy-observers-v1", rawKey, () => givePostRouting(env, rawKey)),
     );
     return status !== "owner_pending";
@@ -82,13 +82,10 @@ async function giveToObservers(env: Env, step: WorkflowStep, rawKey: string): Pr
 export async function processSms(env: Env, step: WorkflowStep, rawKey: string) {
   let routed: Awaited<ReturnType<typeof dispatchRoutingSource>>["status"] | null = null;
   try {
-    ({ status: routed } = await step.do(
-      "dispatch-routing-v1",
-      { ...retry, timeout: "3 minutes" },
-      () =>
-        shown(env, "dispatch-routing-v1", rawKey, () =>
-          dispatchRoutingSource(env, rawKey, routingRuntime(env)),
-        ),
+    ({ status: routed } = await step.do("dispatch-routing-v1", routingRetry, () =>
+      shown(env, "dispatch-routing-v1", rawKey, () =>
+        dispatchRoutingSource(env, rawKey, routingRuntime(env)),
+      ),
     ));
   } catch (error) {
     logDeferred("routing_dispatch", rawKey, error);

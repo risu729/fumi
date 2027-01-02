@@ -6,7 +6,7 @@ import {
   expireSignInDeliveries,
   insertDelivery,
 } from "../src/plugins/deliveries.ts";
-import { PLUGIN_RETRIES } from "../src/plugins/plugin.ts";
+import { PLUGIN_RETRY_LIMITS } from "../src/plugins/plugin.ts";
 import {
   givePostRouting,
   POST_ROUTING_LIMITS,
@@ -413,7 +413,7 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     const observer = plugin(answer);
     const run = runtime({ [OBSERVER.pluginId]: observer });
     await givePostRouting(env, rawKey, run);
-    for (const [index, delay] of [...PLUGIN_RETRIES.long, 3 * HOUR].entries()) {
+    for (const [index, delay] of [...PLUGIN_RETRY_LIMITS.long, 3 * HOUR].entries()) {
       // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
       expect(await copies()).toEqual([
         expect.objectContaining({
@@ -577,7 +577,7 @@ describe("an observer's retries (#809)", () => {
     const observer = plugin("lost");
     const run = runtime({ [OBSERVER.pluginId]: observer });
     await givePostRouting(env, rawKey, run);
-    for (const delay of PLUGIN_RETRIES.short) {
+    for (const delay of PLUGIN_RETRY_LIMITS.short) {
       clock += delay;
       // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
       expect((await repairPluginDeliveries(env, run)).retried).toBe(1);

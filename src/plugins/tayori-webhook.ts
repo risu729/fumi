@@ -38,7 +38,7 @@ import {
   recordAnswer,
   type PluginDelivery,
 } from "./deliveries.ts";
-import { PLUGIN_TRIES, type RoutingPlugin } from "./plugin.ts";
+import { PLUGIN_TRY_LIMITS, type RoutingPlugin } from "./plugin.ts";
 
 const WEBHOOK_LIMITS = {
   /** How long tayori may take to answer.
@@ -147,7 +147,7 @@ export async function retryNotifications(
     .bind(
       TAYORI_WEBHOOK_PLUGIN,
       clock(runtime),
-      PLUGIN_TRIES.short,
+      PLUGIN_TRY_LIMITS.short,
       ...(rawKey === undefined ? [] : [rawKey]),
       WEBHOOK_LIMITS.retryBatch,
     )

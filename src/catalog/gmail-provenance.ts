@@ -1,10 +1,11 @@
+import { ARCHIVE_LIMITS } from "./limits.ts";
 import * as v from "valibot";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 
 export const TAKEOUT_LIMITS = {
   /** UTF-8 bytes of X-Gmail-Labels kept in a receipt.
    * From: half of `ARCHIVE_LIMITS.receiptBytes`. The longest imported one has 350. */
-  labelsBytes: 8 * 1024,
+  labelsBytes: ARCHIVE_LIMITS.receiptBytes / 2,
 } as const;
 const utf8 = new TextEncoder();
 export const takeoutLabelsFit = (labels: string) =>

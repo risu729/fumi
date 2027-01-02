@@ -5,6 +5,7 @@ import {
   downloadMailLink,
   downloadObjectKey,
   LINK_DOWNLOAD_LIMITS,
+  LINK_TRANSFER_LIMITS,
   selectMailLinks,
 } from "../src/processing/mail-link-downloads.ts";
 import { indexContentSearchSource, searchMailContent } from "../src/search/content-search.ts";
@@ -243,7 +244,7 @@ describe("links downloaded at receipt (ADR 0023)", () => {
       downloadMailLink(settings(), rawKey, 0, { now: () => received + 1000, fetch }),
     ).rejects.toThrow("link_claimed");
     expect(calls.files).toEqual([]);
-    const later = received + LINK_DOWNLOAD_LIMITS.timeoutMs + 31_000;
+    const later = received + LINK_TRANSFER_LIMITS.timeoutMs + 31_000;
     expect(await downloadMailLink(settings(), rawKey, 0, { now: () => later, fetch })).toEqual({
       state: "fetched",
     });

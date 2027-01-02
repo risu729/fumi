@@ -20,7 +20,7 @@ export const IDENTITY_LIMITS = {
   /** Originals indexed per scheduled run, one ranged R2 read each.
    * Choice: an import indexes its own mail, so a run seldom finds any. The next run goes on. */
   batch: 200,
-  /** Platform: a Worker has at most six connections open at once; the others wait. */
+  /** Platform: at most six connections of a Worker wait for an answer at once. */
   readConcurrency: 6,
   /** Originals per D1 batch, up to two statements each.
    * Choice: a batch holds the single-threaded database for all of its statements. */

@@ -27,7 +27,7 @@ import { indexReadings } from "./archive-indexing.ts";
 import { startEnrichment } from "./enrichment-start.ts";
 import { lookStep } from "./message-look.ts";
 import { stagesStep } from "./mail-stages.ts";
-import { logDeferred, previewRetry, redacted, retry, shown } from "./mail-steps.ts";
+import { logDeferred, previewRetry, redacted, retry, routingRetry, shown } from "./mail-steps.ts";
 import { parseSmsParams, processSms, smsInstanceId } from "./sms-processing.ts";
 import type { SmsProcessingParams } from "./sms-processing.ts";
 import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../shared/error-summary.ts";
@@ -214,17 +214,14 @@ export class MailProcessing extends WorkflowEntrypoint<
     instanceId: string,
   ) {
     try {
-      const { status } = await step.do(
-        "dispatch-routing-failure-v1",
-        { ...retry, timeout: "3 minutes" },
-        () =>
-          shown(this.env, "dispatch-routing-failure-v1", rawKey, async () => {
-            // Read here too: the attempt can fail before it was read above.
-            const { keepRouting, imported } = await readAttempt(session, rawKey, instanceId);
-            return keepRouting || imported
-              ? { status: "kept" as const }
-              : dispatchRoutingSource(this.env, rawKey, routingRuntime(this.env));
-          }),
+      const { status } = await step.do("dispatch-routing-failure-v1", routingRetry, () =>
+        shown(this.env, "dispatch-routing-failure-v1", rawKey, async () => {
+          // Read here too: the attempt can fail before it was read above.
+          const { keepRouting, imported } = await readAttempt(session, rawKey, instanceId);
+          return keepRouting || imported
+            ? { status: "kept" as const }
+            : dispatchRoutingSource(this.env, rawKey, routingRuntime(this.env));
+        }),
       );
       if (status !== "kept") await lookStep(this.env, step, rawKey, status);
     } catch (routingError) {
@@ -380,7 +377,7 @@ export class MailProcessing extends WorkflowEntrypoint<
       }),
     );
     const routing = step
-      .do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
+      .do("dispatch-routing-v1", routingRetry, () =>
         shown(this.env, "dispatch-routing-v1", params.rawKey, () =>
           dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
         ),
