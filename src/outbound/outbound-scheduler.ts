@@ -69,8 +69,9 @@ export class OutboundScheduler extends DurableObject<Env> {
 export async function repairScheduledSends(
   env: OutboundContext & { MAIL_GRANTS: string },
   clock: () => number = Date.now,
+  wait?: (ms: number) => Promise<unknown>,
 ) {
   const next = await nextScheduledSend(env);
-  const armed = next === null ? null : await armScheduledSends(env, next);
+  const armed = next === null ? null : await armScheduledSends(env, next, wait);
   return { ...(await dispatchScheduledSends(env, clock, LATE_MS)), armed };
 }

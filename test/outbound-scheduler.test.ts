@@ -268,11 +268,18 @@ describe("a send whose alarm was lost", () => {
     const at = Date.now();
     await due(operation_id, at);
     const unreachable = { ...bindings, OUTBOUND_SCHEDULER: broken(refuses) };
-    expect(await repairScheduledSends(unreachable, () => at + 2 * MINUTE - 1)).toMatchObject({
+    // Without the pauses between the tries, which took four of this test's five seconds.
+    const repair = (now: number) =>
+      repairScheduledSends(
+        unreachable,
+        () => now,
+        async () => undefined,
+      );
+    expect(await repair(at + 2 * MINUTE - 1)).toMatchObject({
       armed: false,
       submitted: 0,
     });
-    expect(await repairScheduledSends(unreachable, () => at + 2 * MINUTE)).toMatchObject({
+    expect(await repair(at + 2 * MINUTE)).toMatchObject({
       submitted: 1,
     });
     expect(send).toHaveBeenCalledOnce();
