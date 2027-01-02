@@ -104,7 +104,9 @@ the original or a CRL that fails for now gives `check_failed` (below).
   kept in `smime_crls` with its entries in `smime_crl_entries` (serial,
   `revoked_at`, reason) until its `nextUpdate`, written in one batch so a list
   is never kept with only some of its entries; one pass reads each CRL once. The
-  hourly pass drops a CRL a week past its `nextUpdate`.
+  hourly pass drops a CRL a week past its `nextUpdate`. They stay in D1, not
+  R2, because a check looks up one serial
+  ([ADR 0024](adr/0024-verify-smime-signatures.md#amendment-2027-01-02-crls-stay-in-d1)).
 
 ## What is stored
 

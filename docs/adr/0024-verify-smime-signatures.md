@@ -171,3 +171,20 @@ Date: 2026-12-18
   expired.
 - **Hiding every `application/pkcs7-signature` part**: would hide detached
   signatures sent as files (for a PDF, say).
+
+## Amendment 2027-01-02: CRLs stay in D1
+
+[#774](https://github.com/risu729/fumi/issues/774) moved the BIMI logos to R2
+and asked whether the CRLs should follow. The owner decided on 2027-01-02 08:17
+UTC that they stay in D1:
+
+- **They are small.** Production had 9 CRLs with 19,091 entries in all at that
+  time, 16,185 of them from one GlobalSign CRL. From the lengths of their text
+  that is an estimated 1.2 MB, about 0.1% of the 917 MB in D1.
+- **They are searched, not read whole.** A check looks up one serial by the
+  primary key of `smime_crl_entries`. An object in R2 would have to be read and
+  searched for every check, or need an index of its own.
+- **They are replaced.** A new CRL takes the place of the old one in one batch.
+  In R2 that would need a new object for each version and a cleanup of old ones.
+
+A logo is the opposite: read whole, never changed, and never searched.
