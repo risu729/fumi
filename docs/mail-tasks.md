@@ -33,7 +33,8 @@ harm. Queues delivers at least once and keeps no order.
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `settle_send`       | When a send is handed to Cloudflare, for 60 seconds later                                                                                    | Stores the acceptance from its receipt in R2, gives it delivery events that came before its provider ID was stored, indexes its body, and pushes if it was refused. While its result is unknown it looks again at 5 and 30 minutes |
 | `push_failed_sends` | When a scheduled send is held, also by an edit of its draft; when the push after a send or a batch of delivery events failed; and by a pass that left work or must wait five minutes | [Pushes about mail that could not be delivered](web-client.md#notifications)                                                                                                                                                     |
-| `look_at_message` | By the last step of the Workflow of a new mail or SMS, `queue-look-v1`, when something of it is due later, or its routing or its copies for observers failed; then by each look for the next | [A look at one message](#a-look-at-one-message) |
+| `look_at_message` | By the last step of the Workflow of a new mail or SMS, `queue-look-v1`, when something of it is due later, or its routing or its copies for observers failed; a minute after an SMS arrives or when its Workflow cannot start; when a mail's processing is given up; then by each look for the next | [A look at one message](#a-look-at-one-message) |
+| `sweep_messages` | When a rule set is stored, dispatch is activated or owners' answers are recorded or asked for; and by a run that left messages | [The sweep of messages](#the-sweep-of-messages) |
 | `retry_stage` | When a stage of a mail failed or its row is to be tried again, for when that is due | Does [that stage](#a-stage-of-a-mail) of that mail |
 | `fill_stage` | When a run of the hourly sweep left mails that lack a stage, for 15 seconds later | Does that stage for some more of them |
 
@@ -47,7 +48,7 @@ look was queued. A look routes the message again if its job is undecided and due
 ([routing dispatch](routing-dispatch.md)), and then repeats its plugin
 deliveries that are due and gives it to the plugins that have not got it
 ([deliveries](plugins.md#deliveries)). Both take their own claims in D1, so a
-look that comes twice offers and notifies once. As in the scheduled pass, a mail
+look that comes twice offers and notifies once. As in a sweep, a mail
 that is decided keeps its outcome, also after a change of the rules.
 
 The next look is for when the first of these is due, read from D1 by the raw
@@ -72,8 +73,29 @@ An observer that cannot be given the mail, for example because its original
 cannot be read, does not hold the rest: the next look comes after a minute, and
 then after as long as the time since the first one. A look that finds no
 readable routing configuration fails and is tried again like any task. What is
-still open after the last look is the scheduled pass's, as is a message whose
-look was lost.
+still open after the last look is left to the
+[sweep](#the-sweep-of-messages), as is a message whose look was lost.
+
+## The sweep of messages
+
+`sweep_messages` finds live messages that have something due but no look of
+their own: a look was lost, a message is too old for looks, or dispatch did not
+run when it arrived. It is queued at once when many messages may wait:
+
+- a new rule set is stored, also one with an owner's new manifest. The sweep
+  also moves dispatch to it
+- an operator activates dispatch, records an owner's answer or asks
+  for the open ones
+
+One run routes up to three messages, repeats up to five deliveries of each kind
+and gives up to five mails to the plugins that lack them. While a run is that
+full, the next one comes after 15 seconds, for 50 minutes at most; after 5
+minutes when none of its messages could be decided. The hourly sweep starts the
+same run.
+
+The five-minute cron still removes the codes and links of sign-in offers after
+15 minutes (`sign_in_offers`, ADR 0014 decision 9) and reads the owners'
+manifests.
 
 ## A stage of a mail
 
@@ -126,7 +148,8 @@ of a stage reaches the whole archive that way.
 ## The hourly sweep
 
 The cron `41 * * * *` does once an hour what a lost or given up message left
-undone: `outbound_reconcile`, `send_failure_push`, `sent_body_search` and the
+undone: `message_sweep` ([the sweep of messages](#the-sweep-of-messages)),
+`outbound_reconcile`, `send_failure_push`, `sent_body_search` and the
 [stages of a mail](#a-stage-of-a-mail). While a [bulk import](bulk-imports.md)
 is configured, it also starts that import. A
 stage that fails holds no other, and the run is then reported failed. The sweep

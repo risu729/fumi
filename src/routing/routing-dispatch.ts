@@ -39,7 +39,8 @@ async function holdInvalidSource(
 
 /** Scheduler mount: absent/disabled private configuration never starts external IO. A
  * `scheduled` pass never routes a decided source again: across all sources it reads at the scan
- * cadence, and with `rawKey` it is the look at one message. */
+ * cadence, and with `rawKey` it is the look at one message. A sweep that did as much as it may
+ * answers in `left` whether it decided any of its messages. */
 export async function repairRoutingDispatch(
   env: RoutingDispatchEnvironment,
   runtime: RoutingDispatchRuntime = {},
@@ -59,7 +60,7 @@ export async function repairRoutingDispatch(
         runtime.now?.() ?? Date.now(),
       );
     } catch {
-      /* Retried by the next scheduled pass. */
+      /* Retried by the next sweep. */
     }
   };
   let config: DispatchConfiguration | null;
@@ -133,8 +134,19 @@ export async function repairRoutingDispatch(
   // left no source without a current job.
   if (sweep && window.full && uncovered < PASS_LIMIT)
     await closeScan(db, "routing_dispatch", fingerprint, window, now);
-  return { status: "complete", processed };
+  if (!sweep || rows.length < PASS_LIMIT) return { status: "complete", processed };
+  const left = (await anyDecided(db, rows)) ? ("more" as const) : ("undecided" as const);
+  return { status: "complete", processed, left };
 }
+
+/** Whether the sweep got on with one of these messages. Those that stay undecided come first
+ * again when they are due. */
+const anyDecided = (db: D1DatabaseSession, rows: readonly { raw_key: string }[]) =>
+  db
+    .prepare(`SELECT 1 FROM routing_dispatch_jobs
+      WHERE raw_key IN (SELECT value FROM json_each(?)) AND state NOT IN ('waiting','held') LIMIT 1`)
+    .bind(JSON.stringify(rows.map((row) => row.raw_key)))
+    .first();
 
 /** The longest a hook waits in place for one retry to come due: an owner's quick
  * retries, not a webhook's minutes. */
@@ -142,10 +154,9 @@ const RETRY_WAIT_LIMIT = 4000;
 
 /** Immediate MIME-completion hook. An offer that got a guaranteed no-effect answer is
  * retried in place while it comes due within four seconds (an owner's 1, 2 and 4 second
- * retries), independently of the five-minute repair
- * cadence; status reconciliation still precedes uncertain work. While another pass, such
- * as the offer at ingress, holds the source's lease, it waits up to four
- * seconds and looks again. */
+ * retries), independently of the looks at the message; status reconciliation still precedes
+ * uncertain work. While another pass, such as the offer at ingress, holds the source's
+ * lease, it waits up to four seconds and looks again. */
 export async function dispatchRoutingSource(
   env: RoutingDispatchEnvironment,
   rawKey: string,

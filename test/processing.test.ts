@@ -946,7 +946,15 @@ describe("mail processing Workflows in workerd", () => {
       dispatched_at: null,
       failure_code: "dispatch_unavailable",
     });
-    await repairProcessing(env.MAIL_CATALOG, binding, now + DISPATCH_WINDOW_MS);
+    // No Workflow routes the failure, so the caller queues a look at the mail.
+    const failed: string[] = [];
+    const later = now + DISPATCH_WINDOW_MS;
+    for (let pass = 0; pass < 2; pass++)
+      // oxlint-disable-next-line no-await-in-loop -- One pass after the other.
+      await repairProcessing(env.MAIL_CATALOG, binding, later, false, async (rawKey) =>
+        failed.push(rawKey),
+      );
+    expect(failed).toEqual([source.key]);
     expect(await job(source.key)).toMatchObject({
       state: "failed",
       failure_code: "dispatch_expired",

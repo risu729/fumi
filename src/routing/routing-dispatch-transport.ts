@@ -12,6 +12,7 @@ import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { NotificationSink } from "./routing-notification.ts";
 import type { RoutingOutcome } from "./routing-outcome.ts";
 import type { ShadowDecision } from "./routing.ts";
+import type { MailTaskEnvironment } from "../shared/mail-tasks.ts";
 
 export interface RoutingFallback {
   outcome: RoutingOutcome;
@@ -37,7 +38,7 @@ export interface RoutingDispatchRuntime {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export interface RoutingDispatchEnvironment {
+export interface RoutingDispatchEnvironment extends MailTaskEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
   /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>`. */

@@ -270,7 +270,8 @@ the hourly sweep, which goes on with a backlog
 The live paths do not wait for these passes: ingress, the Gmail imports and the
 Takeout import create the processing job, and the MIME Workflow indexes content
 for each message, and dispatches routing for each live one, itself. What only a
-full pass finds now waits up to an hour instead of five minutes: a source whose
+full pass finds now waits up to an hour instead of five minutes, or two when the
+last full pass ended late: a source whose
 job creation failed at ingress and that the R2 sweep catalogued below the mark,
 an older catalog row that changed after its pass, a message the MIME Workflow
 never indexed without recording a retry, a live source whose Workflow dispatch
@@ -376,6 +377,8 @@ POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1
   the notification. An SMS has no MIME, attachment, copy, sender logo or
   signature, so nothing else of this page applies to it
   ([`src/processing/sms-processing.ts`](../src/processing/sms-processing.ts)).
+- A look at the SMS is queued for a minute after its receipt, which routes it
+  when the request ends too early to start the instance.
 - The instance starts when the request's offer to the exclusive owners ends
   ([routing dispatch](routing-dispatch.md#sms)), because routing waits for them.
   While an owner has given no final answer, routing leaves the SMS waiting, and
@@ -385,7 +388,8 @@ POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1
   the scheduled reconcile stored starts one as well.
 - An SMS has no row in `processing_jobs`: it is complete when it is stored. When
   its instance could not be created (`sms_processing_dispatch` in the log), the
-  scheduled routing pass takes the SMS.
+  [look at the SMS](mail-tasks.md#a-look-at-one-message) a minute later takes
+  it.
 
 ### Where instances run
 

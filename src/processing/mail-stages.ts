@@ -22,7 +22,7 @@ import {
   REPAIR_LIMIT,
   repairContentSearch,
 } from "../search/content-search.ts";
-import { queueMailTask, type MailStage, type MailTask } from "../shared/mail-tasks.ts";
+import { queueMailTask, SWEEP_MS, type MailStage, type MailTask } from "../shared/mail-tasks.ts";
 import { buildMailPreview, FILL_LIMIT, repairMailPreviews } from "./mail-preview.ts";
 import { logDeferred, previewRetry, redacted } from "./mail-steps.ts";
 
@@ -35,8 +35,6 @@ export const STAGE_RETRY = {
   endMs: 24 * 60 * MINUTE,
   /** Between two runs of a fill that is not finished. */
   fillGapMs: MINUTE / 4,
-  /** A fill ends before the next sweep, which goes on with it. */
-  fillMs: 50 * MINUTE,
 } as const;
 
 interface Stage {
@@ -217,7 +215,7 @@ export async function retryStage(
 export async function fillStage(
   env: Env,
   stage: MailStage,
-  until = Date.now() + STAGE_RETRY.fillMs,
+  until = Date.now() + SWEEP_MS,
 ): Promise<object> {
   const { result, more } = await STAGES[stage].fill(env);
   if (more && Date.now() + STAGE_RETRY.fillGapMs < until)
