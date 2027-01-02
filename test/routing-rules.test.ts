@@ -57,7 +57,7 @@ const routingPrincipal: MailPrincipal = {
 };
 const reader: MailPrincipal = {
   id: "service:synthetic-reader",
-  scopes: ["mail:read", "mail:draft", "mail:send", "mail:events", "mail:import"],
+  scopes: ["mail:read", "mail:draft", "mail:send", "mail:import"],
   fromAddresses: ["sender@example.invalid"],
 };
 const BASE = "https://fumi.example.invalid";

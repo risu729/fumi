@@ -127,7 +127,7 @@ Date: 2026-12-10
   and `mail:routing` explains the routing of both. A separate scope protected
   little: `mail:read` already shows the codes and sign-in links of mail, one
   principal holds every grant, and the tools one client may use are set in the
-  MCP Portal. `MAIL_GRANTS` may still name `sms:read`, which grants nothing. The
+  MCP Portal. The scope `sms:read` is gone since 2027-01-02. The
   first decision, of which the tools and their descriptions stand:
 - **Reading (2026-12-10).** A new scope `sms:read`, separate from `mail:read`,
   granted only to principals that need codes. The release that knows the scope

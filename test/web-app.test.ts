@@ -44,7 +44,7 @@ const settings = {
   ACCESS_AUDIENCE: "synthetic-app",
   MAIL_GRANTS: JSON.stringify({
     "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
-    "user:events": { scopes: ["mail:events"], fromAddresses: [] },
+    "user:importer": { scopes: ["mail:import"], fromAddresses: [] },
     [`user:${hostile}`]: { scopes: ["mail:read"], fromAddresses: [] },
   }),
   ASSETS: {
@@ -71,7 +71,7 @@ beforeAll(async () => {
     return Response.json({ keys: [jwk] });
   });
   await Promise.all(
-    ["reader", "events", hostile].map(async (sub) => {
+    ["reader", "importer", hostile].map(async (sub) => {
       tokens[sub] = await new SignJWT({ type: "app", sub })
         .setProtectedHeader({ alg: "RS256", kid: "synthetic-key" })
         .setIssuer(issuer)
@@ -260,7 +260,7 @@ describe("web client", () => {
     // Mail around it stays a mail's row.
     expect(text).toContain('href="/m/mail_synthetic-beside"');
     // A sign-in that may not read mail may read no SMS.
-    expect((await send(`/sms/${sms!.id}`, { as: "events" })).text).toContain(
+    expect((await send(`/sms/${sms!.id}`, { as: "importer" })).text).toContain(
       "This sign-in may not read SMS.",
     );
     // Each kind alone, with a cross that takes it off; any other value shows both.
@@ -477,7 +477,7 @@ describe("web client", () => {
     expect(gone.response.status).toBe(200);
     expect(gone.text).toContain("This part of the list is no longer available.");
     expect(gone.text).not.toContain("Synthetic subject");
-    const limited = await send("/mail", { as: "events" });
+    const limited = await send("/mail", { as: "importer" });
     expect(limited.text).toContain("This sign-in may not read mail.");
     expect(limited.text).not.toContain("Synthetic subject");
 
@@ -1038,7 +1038,7 @@ describe("web client", () => {
       expect([path, absent.response.status]).toEqual([path, 200]);
       expect(absent.text).toContain("There is no such mail.");
     }
-    const limited = await send("/m/mail_synthetic-page", { as: "events" });
+    const limited = await send("/m/mail_synthetic-page", { as: "importer" });
     expect(limited.text).toContain("This sign-in may not read mail.");
     expect(limited.text).not.toContain("First line.");
 
@@ -1121,7 +1121,7 @@ describe("web client", () => {
       (await send(path, { method: "POST", as: "reader", headers: frame })).response.status,
     ).toBe(405);
     // A sign-in without mail:read, and no sign-in at all.
-    const limited = await send(path, { as: "events", headers: frame });
+    const limited = await send(path, { as: "importer", headers: frame });
     expect([limited.response.status, limited.text]).toEqual([
       403,
       JSON.stringify({ error: { code: "forbidden" } }),
@@ -1229,7 +1229,7 @@ describe("web client", () => {
       expect(
         (await send(path, { as: "reader", method: "POST", headers: asImage })).response.status,
       ).toBe(405);
-      expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+      expect((await send(path, { as: "importer", headers: asImage })).response.status).toBe(403);
       expect((await send(path, { headers: asImage })).response.status).toBe(401);
       // Only an image this mail names: not the tracker, another address, another mail,
       // or an encoded spelling.
@@ -1636,7 +1636,7 @@ describe("web client", () => {
     expect(
       (await send(path, { as: "reader", method: "POST", headers: asImage })).response.status,
     ).toBe(405);
-    expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+    expect((await send(path, { as: "importer", headers: asImage })).response.status).toBe(403);
     expect((await send(path, { headers: asImage })).response.status).toBe(401);
     for (const absent of [
       "/api/web/mail/mail_synthetic-inline/inline/1",
@@ -1736,7 +1736,7 @@ describe("web client", () => {
     expect(
       (await send(path, { as: "reader", method: "POST", headers: asDownload })).response.status,
     ).toBe(405);
-    expect((await send(path, { as: "events", headers: asDownload })).response.status).toBe(403);
+    expect((await send(path, { as: "importer", headers: asDownload })).response.status).toBe(403);
     expect((await send(path, { headers: asDownload })).response.status).toBe(401);
     for (const absent of [
       "/api/web/mail/mail_synthetic-attachment/attachment/2",
@@ -1828,7 +1828,7 @@ describe("web client", () => {
         // oxlint-disable-next-line no-await-in-loop -- Two requests in a fixed order.
         (await send(path, { as: "reader", method, headers: scriptCall })).response.status,
       ).toBe(405);
-    expect((await send(path, { as: "events", headers: scriptCall })).response.status).toBe(403);
+    expect((await send(path, { as: "importer", headers: scriptCall })).response.status).toBe(403);
     expect((await send(path, { headers: scriptCall })).response.status).toBe(401);
     for (const absent of [
       "/api/web/mail/mail_synthetic-pdf/pdf/2",
@@ -1977,7 +1977,7 @@ describe("web client", () => {
       }),
     };
     // A sign-in that cannot read mail gets no notification controls and no key.
-    const limited = await send("/settings", { as: "events", with: keys });
+    const limited = await send("/settings", { as: "importer", with: keys });
     expect(limited.text).toContain("This sign-in may not use notifications.");
     expect(limited.text).not.toContain(JSON.parse(keys.WEB_PUSH_VAPID).publicKey);
     // A failed read of the devices costs that section, not the page.
@@ -2073,7 +2073,7 @@ describe("web client", () => {
       const refused = await send(path, { as: "reader", headers });
       expect([headers, refused.response.status]).toEqual([headers, 403]);
     }
-    expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+    expect((await send(path, { as: "importer", headers: asImage })).response.status).toBe(403);
     expect((await send(path, { headers: asImage })).response.status).toBe(401);
     for (const absent of [
       `/api/web/bimi/${"c".repeat(64)}.png`,

@@ -304,7 +304,7 @@ describe("resolveGrant single-slot deep-frozen memoization (#763)", () => {
   it("returns deep-frozen principals, rejects prototype keys, and clears cache on change/invalid/oversize input", () => {
     const grantsV1 = JSON.stringify({
       "user:alice": {
-        scopes: ["mail:read", "mail:events"],
+        scopes: ["mail:read"],
         fromAddresses: ["alice@example.invalid"],
         fromDomains: ["example.invalid"],
       },

@@ -1174,7 +1174,7 @@ describe("official MCP HTTP transport", () => {
         }),
       }),
       context(),
-      { ...reader, scopes: [...reader.scopes, "mail:events"] },
+      reader,
     );
     const payload = (await response.json()) as {
       result: { capabilities: Record<string, unknown> };

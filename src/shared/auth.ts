@@ -22,18 +22,11 @@ const address = v.pipe(
   v.maxLength(254),
   v.regex(/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/),
 );
-// Retired scopes grant nothing. They stay accepted, and are stripped, until they are removed
-// from production MAIL_GRANTS, because an unknown scope fails every grant: `mail:events`
-// (#790), `sms:read`, whose SMS `mail:read` reads now (#787), and `mail:routing:write`, whose
-// changes `mail:routing` makes now (#789). A grant that still names one is logged: nothing
-// else shows whether the secret does, and #877 removes this list only once it does not.
-const RETIRED_SCOPES: readonly string[] = ["mail:events", "sms:read", "mail:routing:write"];
-const acceptedScopes = [...MAIL_SCOPES, ...RETIRED_SCOPES];
 const grantsSchema = v.record(
   // oxlint-disable-next-line no-control-regex -- Reject control characters in configured identity keys.
   v.pipe(v.string(), v.regex(/^(user|service):[^\s\x00-\x1f]{1,256}$/)),
   v.strictObject({
-    scopes: v.pipe(v.array(v.picklist(acceptedScopes)), v.maxLength(acceptedScopes.length)),
+    scopes: v.pipe(v.array(v.picklist(MAIL_SCOPES)), v.maxLength(MAIL_SCOPES.length)),
     fromAddresses: v.pipe(v.array(address), v.maxLength(20)),
     fromDomains: v.optional(
       v.pipe(
@@ -67,13 +60,9 @@ function parseGrants(serialized: string): ReadonlyMap<string, MailPrincipal> | n
       cachedGrants = null;
       return null;
     }
-    const named = Object.values(parsed.output).flatMap((grant) => grant.scopes);
-    const retired = RETIRED_SCOPES.filter((scope) => named.includes(scope));
-    if (retired.length)
-      console.warn(JSON.stringify({ event: "retired_scopes_granted", scopes: retired }));
     const grants = new Map<string, MailPrincipal>();
     for (const [id, grant] of Object.entries(parsed.output)) {
-      const scopes = Object.freeze(grant.scopes.filter((scope) => !RETIRED_SCOPES.includes(scope)));
+      const scopes = Object.freeze([...grant.scopes]);
       const fromAddresses = Object.freeze([...grant.fromAddresses]);
       const principal: MailPrincipal = Object.freeze({
         id,

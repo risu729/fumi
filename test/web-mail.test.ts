@@ -1673,8 +1673,8 @@ describe("web mail list", () => {
     await expect(readMailHtml(env, reader, "mail_synthetic-absent")).rejects.toMatchObject({
       code: "message_not_found",
     });
-    const events: MailPrincipal = { ...reader, scopes: ["mail:events"] };
-    await expect(readMailHtml(env, events, "mail_synthetic-both")).rejects.toMatchObject({
+    const importer: MailPrincipal = { ...reader, scopes: ["mail:import"] };
+    await expect(readMailHtml(env, importer, "mail_synthetic-both")).rejects.toMatchObject({
       code: "forbidden",
     });
   });
@@ -1724,7 +1724,7 @@ describe("web mail list", () => {
     await expect(
       readMailDownload(
         env,
-        { ...reader, scopes: ["mail:events"] },
+        { ...reader, scopes: ["mail:import"] },
         "mail_synthetic-download",
         0,
         false,
@@ -1830,7 +1830,7 @@ describe("web mail list", () => {
       ),
     ).toEqual(refused.map(() => null));
     await expect(
-      readMailInline(env, { ...reader, scopes: ["mail:events"] }, "mail_synthetic-inline", 0),
+      readMailInline(env, { ...reader, scopes: ["mail:import"] }, "mail_synthetic-inline", 0),
     ).rejects.toMatchObject({ code: "forbidden" });
     await expect(readMailInline(env, reader, "mail_synthetic-absent", 0)).rejects.toMatchObject({
       code: "message_not_found",
@@ -1902,7 +1902,7 @@ describe("web mail list", () => {
         },
       },
     } as unknown as typeof env;
-    const limited: MailPrincipal = { id: reader.id, scopes: ["mail:events"], fromAddresses: [] };
+    const limited: MailPrincipal = { id: reader.id, scopes: ["mail:import"], fromAddresses: [] };
     expect(await webMail(failing, limited, "UTC").list(null)).toEqual({ status: "not_allowed" });
     expect(await webMail(failing, limited, "UTC").read("mail_synthetic")).toEqual({
       status: "not_allowed",

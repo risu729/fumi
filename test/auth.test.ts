@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { authenticate, resolveGrant, type AuthEnvironment } from "../src/shared/auth.ts";
 import { MAIL_SCOPES } from "../src/shared/principal.ts";
@@ -94,31 +94,18 @@ describe("Access authorization boundary", () => {
         "user:synthetic",
       ),
     ).toBeNull();
-    // The retired `mail:events` (#790), `sms:read` (#787) and `mail:routing:write` (#789) stay
-    // tolerated in existing grants (even alongside every active scope or on sibling
-    // principals) and are stripped. The log names them until the secret does not (#877).
-    const retired = ["mail:events", "sms:read", "mail:routing:write"];
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const withDeprecated = JSON.stringify({
-      "user:synthetic": { scopes: [...MAIL_SCOPES, ...retired], fromAddresses: [] },
-      "service:other": { scopes: retired, fromAddresses: [] },
-    });
-    expect(resolveGrant(withDeprecated, "user:synthetic")).toEqual({
-      id: "user:synthetic",
-      scopes: [...MAIL_SCOPES],
-      fromAddresses: [],
-    });
-    expect(resolveGrant(withDeprecated, "service:other")).toEqual({
-      id: "service:other",
-      scopes: [],
-      fromAddresses: [],
-    });
-    expect(warned.mock.calls).toEqual([
-      [JSON.stringify({ event: "retired_scopes_granted", scopes: retired })],
-    ]);
-    expect(resolveGrant(settings.MAIL_GRANTS, "user:synthetic")).not.toBeNull();
-    expect(warned).toHaveBeenCalledOnce();
-    warned.mockRestore();
+    // One unknown scope fails every grant, the retired ones (#877) included.
+    for (const retired of ["mail:events", "sms:read", "mail:routing:write"])
+      expect(
+        resolveGrant(
+          JSON.stringify({
+            "user:synthetic": { scopes: [...MAIL_SCOPES], fromAddresses: [] },
+            "service:other": { scopes: [retired], fromAddresses: [] },
+          }),
+          "user:synthetic",
+        ),
+        retired,
+      ).toBeNull();
     const response = await handleHttp(
       new Request(`${settings.API_ORIGIN}/mcp`, {
         method: "POST",
