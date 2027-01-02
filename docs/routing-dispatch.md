@@ -811,13 +811,6 @@ unfinished outbox row uses it. Kogane's V Point owner moved this way on
 `kogane-vpoint` (rule set 90). A rule set older than 90 names `default`, which
 no longer exists.
 
-Each RPC binding comes with an
-[OIDC token binding](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/),
-`ROUTING_OWNER_RPC_TOKEN_<i>`. Its tokens name the fumi Worker and are valid for
-five minutes, for one audience: the receiving Worker's name and
-`/fumi-offer-v1`, such as `pateat-api/fumi-offer-v1`. Two entrypoints of one
-Worker share the audience.
-
 Before owner activation, verify the target deployment and named entrypoint, read
 its manifest through the binding (below) and pin those exact bytes in a reviewed
 revision with the owner's `{pluginId, ref, priority, enabled}`. The
@@ -1434,20 +1427,12 @@ A status request is `{schemaVersion: 1, operationId}`. Before
 request, and an offer had the manifest's digest and an expiry
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), amendment
 "an offer has no digests and no expiry"). A body frozen before that keeps its
-`manifestSha256` when it is sent again. Notification requests use
+`manifestSha256` when it is sent again. Each call also had an OIDC token as its
+second argument; now the request is the only one. Notification requests use
 `kind: "notification"` and
 `classification: {outcome: "review", category, urgent, evidenceCode}` instead of
 plugin identity. Review does not imply the user has an action to take: valuable
 notices can carry informational classification evidence.
-
-Through a native binding, both methods get a second argument: a new OIDC token
-for each call, as a string. `manifest()` gets none. Asking for the token counts
-towards the adapter's deadline. When none is issued, nothing is sent: an offer
-is retried within its budget like a `retryable_error`, a status lookup stays
-`uncertain`. The log has `offer_token` with the status `unavailable`, the
-`serviceRef` and the cause: `authorization_error` (the binding is refused, so
-waiting does not help), `internal_error`, `deadline` or `unknown`. Tokens and
-the error's text are never logged or stored.
 
 fumi waits for an answer as long as the adapter's `timeoutMs`, and does not ask
 for the receipt of an unknown result before that time has passed

@@ -2,7 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import { compatibilityDate, DAILY_CRON } from "./worker-runtime.ts";
-import { offerAudience, routingRpcOwners } from "./routing-rpc-options.ts";
+import { routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
 
 const catalogId = loadEnv("production", ".", "FUMI_CATALOG_DATABASE_ID")[
@@ -77,12 +77,6 @@ export default defineConfig({
         routingRpcOwnerList.map(({ worker, exportName }, index) => [
           `ROUTING_OWNER_RPC_${index}`,
           bindings.worker({ worker, exportName }),
-        ]),
-      ),
-      ...Object.fromEntries(
-        routingRpcOwnerList.map(({ worker }, index) => [
-          `ROUTING_OWNER_RPC_TOKEN_${index}`,
-          bindings.oidcToken({ audience: offerAudience(worker) }),
         ]),
       ),
       // The relay that receives the notifications (docs/routing-dispatch.md).

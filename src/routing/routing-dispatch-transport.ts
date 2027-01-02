@@ -40,8 +40,7 @@ export interface RoutingDispatchRuntime {
 export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
-  /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>` and
-   * `ROUTING_OWNER_RPC_TOKEN_<index>`. */
+  /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>`. */
   ROUTING_RPC_OWNERS?: string;
   /** The entrypoint `FumiNotification` of the Worker tayori, a {@link NotificationReceiver}:
    * the type of a binding to another Worker does not name its methods. */
@@ -57,7 +56,7 @@ export function transportFor(
   const rpcIdentities: Record<string, string> = {};
   for (const owner of routingRpcOwnerBindings(env)) {
     rpcIdentities[owner.ref] = owner.identity;
-    const service = rpcService(owner.binding, owner.tokens);
+    const service = rpcService(owner.binding);
     if (service) rpcServices[owner.ref] = service;
   }
   return {
@@ -68,9 +67,8 @@ export function transportFor(
 }
 
 /** Native external Worker bindings cannot infer the remote entrypoint type.
- * Read dynamic RPC methods without claiming that a Fetcher implements them. The build
- * declares a token binding with every RPC binding; without one, calls carry no token. */
-function rpcService(binding: unknown, tokens: unknown): RoutingOfferService | undefined {
+ * Read dynamic RPC methods without claiming that a Fetcher implements them. */
+function rpcService(binding: unknown): RoutingOfferService | undefined {
   if ((typeof binding !== "object" && typeof binding !== "function") || binding === null)
     return undefined;
   try {
@@ -78,13 +76,12 @@ function rpcService(binding: unknown, tokens: unknown): RoutingOfferService | un
     const receipt: unknown = Reflect.get(binding, "receipt");
     if (typeof offer === "function" && typeof receipt === "function")
       return {
-        ...(tokens ? { token: () => (tokens as OidcTokenBinding).getToken() } : {}),
-        async offer(request, token) {
-          const result: unknown = Reflect.apply(offer, binding, [request, token]);
+        async offer(request) {
+          const result: unknown = Reflect.apply(offer, binding, [request]);
           return await result;
         },
-        async receipt(request, token) {
-          const result: unknown = Reflect.apply(receipt, binding, [request, token]);
+        async receipt(request) {
+          const result: unknown = Reflect.apply(receipt, binding, [request]);
           return await result;
         },
       };

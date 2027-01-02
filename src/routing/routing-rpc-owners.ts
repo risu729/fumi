@@ -2,8 +2,7 @@ import * as v from "valibot";
 
 /**
  * Named RPC owner capabilities (ADR 0014). The build writes `ROUTING_RPC_OWNERS`, a JSON
- * list of `{ref, identity}`, and binds the owner at index `i` as `ROUTING_OWNER_RPC_<i>`,
- * with its tokens as `ROUTING_OWNER_RPC_TOKEN_<i>`.
+ * list of `{ref, identity}`, and binds the owner at index `i` as `ROUTING_OWNER_RPC_<i>`.
  * Neither mail nor a manifest selects these names; an adoption's `ref` picks one.
  */
 export const ROUTING_RPC_OWNER_LIMIT = 16;
@@ -25,8 +24,6 @@ export interface RoutingRpcOwnerBinding {
   identity: string;
   name: string;
   binding: unknown;
-  /** Issues the tokens that name the fumi Worker to this owner. */
-  tokens: unknown;
 }
 
 /** Malformed or absent metadata exposes no named owner: every adoption using one is held. */
@@ -45,7 +42,6 @@ export function routingRpcOwnerBindings(env: object): RoutingRpcOwnerBinding[] {
       ...owner,
       name,
       binding: Reflect.get(env, name),
-      tokens: Reflect.get(env, `ROUTING_OWNER_RPC_TOKEN_${index}`),
     };
   });
 }

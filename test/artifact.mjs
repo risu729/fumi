@@ -103,11 +103,6 @@ if (rpcOwners.length > 0) {
       worker,
       exportName: entrypoint,
     });
-    assert.deepEqual(config.env[`ROUTING_OWNER_RPC_TOKEN_${index}`], {
-      type: "oidc-token",
-      audience: `${worker}/fumi-offer-v1`,
-    });
-    delete config.env[`ROUTING_OWNER_RPC_TOKEN_${index}`];
     const existing = workers.find((entry) => entry.config.name === worker);
     if (!existing) workers.push(syntheticOwnerWorker(worker, entrypoint));
     else if (!existing.config.exports[entrypoint]) {
@@ -119,7 +114,6 @@ if (rpcOwners.length > 0) {
 } else {
   assert.equal(config.env.ROUTING_RPC_OWNERS, undefined);
   assert.equal(config.env.ROUTING_OWNER_RPC_0, undefined);
-  assert.equal(config.env.ROUTING_OWNER_RPC_TOKEN_0, undefined);
 }
 config.env.FORWARD_TO = { type: "text", value: "synthetic-forward@gmail.com" };
 config.env.PDF_LOADER = { type: "worker-loader" };
