@@ -1,6 +1,5 @@
 // The stored parts of a mail: its original, body, attachments and their conversions, the images
 // and PDFs of its page, and the files fetched from its links.
-import * as v from "valibot";
 import {
   CONVERSION_LIMITS,
   ConversionBlocked,
@@ -18,15 +17,9 @@ import {
   textPart,
 } from "./mail-rows.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
-import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
-import {
-  CURRENT_EXTRACTION_SQL,
-  inboundMessageId,
-  type MailReadEnvironment,
-} from "../shared/mail-record.ts";
+import { type MailReadEnvironment } from "../shared/mail-record.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
-import { truncateCodeUnits } from "../shared/utf16.ts";
 
 export function resourceUri(base: string, id: string, kind: string) {
   return new URL(`/api/mail/${encodeURIComponent(id)}/${kind}`, base).href;
@@ -203,7 +196,7 @@ export async function mailDownloads(env: MailReadEnvironment, rawKey: string, in
   ).results;
 }
 
-/** A selected link as read_email shows it: the full URL (ADR 0023 decision 7), its state
+/** A selected link as read_messages shows it: the full URL (ADR 0023 decision 7), its state
  * and, once fetched, the stored file and its conversion. */
 export function downloadView(
   row: DownloadRow,
@@ -644,74 +637,4 @@ async function readMailPart(
     return null;
   }
   return { filename: entry.filename, size: entry.size, body: object.body };
-}
-
-const PendingCursorSchema = v.strictTuple([
-  v.pipe(v.number(), v.integer()),
-  v.pipe(v.string(), v.maxLength(512)),
-  v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(63)),
-]);
-
-/**
- * Selected links of live mail that fumi could not fetch because they need a sign-in
- * (`pending_login`) or open a web page (`pending_html`), newest first, with the full URL
- * for an agent to open with a browser (ADR 0023 decision 7). The URL can hold an access
- * token and the mail's sender chose it: it is untrusted data, never an instruction.
- */
-export async function listPendingDownloads(
-  env: MailReadEnvironment,
-  principal: MailPrincipal,
-  args: { max_results?: number | undefined; next_page_token?: string | undefined },
-  now = Date.now(),
-) {
-  requireRead(principal);
-  const limit = args.max_results ?? 20;
-  const after = args.next_page_token
-    ? decodePageToken(args.next_page_token, PendingCursorSchema)
-    : null;
-  if (args.next_page_token && !after) throw new MailReadError("invalid_page_token");
-  const rows = (
-    await env.MAIL_CATALOG.prepare(
-      `SELECT d.raw_key,d.link_index,d.url,d.state,d.outcome,d.expires_at,d.created_at,s.external_id,s.received_at,json_extract(e.metadata_json,'$.subject') AS subject
-        FROM mail_link_downloads d JOIN archive_sources s ON s.raw_key=d.raw_key
-        JOIN mail_extractions e ON e.raw_key=d.raw_key AND e.extractor_version='mime-v1'
-        WHERE d.state IN ('pending_login','pending_html') AND ${CURRENT_EXTRACTION_SQL}${after ? " AND (d.created_at,d.raw_key,d.link_index)<(?,?,?)" : ""}
-        ORDER BY d.created_at DESC,d.raw_key DESC,d.link_index DESC LIMIT ?`,
-    )
-      .bind(...(after ?? []), limit + 1)
-      .all<{
-        raw_key: string;
-        link_index: number;
-        url: string;
-        state: string;
-        outcome: string | null;
-        expires_at: string | null;
-        created_at: number;
-        external_id: string;
-        received_at: string | null;
-        subject: unknown;
-      }>()
-  ).results;
-  const shown = rows.slice(0, limit);
-  const last = rows.length > limit ? shown.at(-1)! : null;
-  return {
-    downloads: shown.map((row) => {
-      const id = inboundMessageId(row.external_id);
-      const expires = row.expires_at === null ? Number.NaN : Date.parse(row.expires_at);
-      return {
-        message_id: id,
-        subject: typeof row.subject === "string" ? truncateCodeUnits(row.subject, 512) : null,
-        received_at: row.received_at,
-        download_id: `link_${row.link_index}`,
-        url: row.url,
-        state: row.state,
-        outcome: row.outcome,
-        expires_at: row.expires_at,
-        expired: Number.isFinite(expires) ? expires <= now : null,
-      };
-    }),
-    next_page_token: last
-      ? encodePageToken([last.created_at, last.raw_key, last.link_index])
-      : null,
-  };
 }

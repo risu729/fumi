@@ -6,7 +6,8 @@ import { processingRetryRoutes } from "../src/http/processing-retry-http.ts";
 import { routingAdminRoutes } from "../src/http/routing-admin-http.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { readMailRows } from "../src/mail/mail-list-rows.ts";
-import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { conversationOf } from "../src/mail/mail-conversation.ts";
+import { readMail } from "../src/mail/mail-read.ts";
 import { resolveMailRawKey } from "../src/mail/mail-rows.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
 import { mayLoadRemoteImages } from "../src/mail/remote-image-gate.ts";
@@ -64,9 +65,7 @@ describe("an SMS in the source catalog", () => {
     const id = `mail_${SMS}`;
     const missing = { code: "message_not_found" };
     await expect(readMail(env, principal, id)).rejects.toMatchObject(missing);
-    await expect(
-      readMailThread(env, principal, { message_id: id }, "https://x.invalid"),
-    ).rejects.toMatchObject(missing);
+    await expect(conversationOf(env, principal, id)).rejects.toMatchObject(missing);
     await expect(resolveMailRawKey(env, principal, id)).rejects.toMatchObject(missing);
     await expect(explainRouting(env, id)).rejects.toMatchObject(missing);
     expect(

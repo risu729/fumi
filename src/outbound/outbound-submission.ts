@@ -14,7 +14,7 @@ import {
   scope,
   withinMessageSize,
 } from "./outbound-input.ts";
-import { compose, forwarded, forwardParent } from "./outbound-message.ts";
+import { compose, forwarded } from "./outbound-message.ts";
 import { type Operation, replyParent } from "./outbound-sent.ts";
 import { indexSentBody } from "../search/sent-body-search.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
@@ -138,7 +138,15 @@ async function sendMailImpl(
   idempotencyKey: string,
 ) {
   scope(principal, "mail:send");
-  return submit(ctx, principal, await normalize(ctx, principal, input), idempotencyKey);
+  const { forward, rest } = await forwarded(ctx, principal, input);
+  return submit(
+    ctx,
+    principal,
+    await normalize(ctx, principal, rest, { forward: forward !== undefined }),
+    idempotencyKey,
+    undefined,
+    forward,
+  );
 }
 
 async function sendDraftImpl(
@@ -159,25 +167,6 @@ async function sendDraftImpl(
     idempotencyKey,
     { id: draftId, revision: expectedRevision },
     forward,
-  );
-}
-
-async function forwardMailImpl(
-  ctx: OutboundContext,
-  principal: MailPrincipal,
-  parentRawKey: string,
-  input: unknown,
-  idempotencyKey: string,
-) {
-  scope(principal, "mail:send");
-  await forwardParent(ctx, principal, parentRawKey);
-  return submit(
-    ctx,
-    principal,
-    await normalize(ctx, principal, input, { forward: true }),
-    idempotencyKey,
-    undefined,
-    parentRawKey,
   );
 }
 
@@ -671,7 +660,5 @@ export const getSendStatus = withOutboundErrors(getSendStatusImpl);
 export const sendMail = withOutboundErrors(sendMailImpl);
 
 export const sendDraft = withOutboundErrors(sendDraftImpl);
-
-export const forwardMail = withOutboundErrors(forwardMailImpl);
 
 export const reconcileOutboundReceipts = withOutboundErrors(reconcileOutboundReceiptsImpl);

@@ -492,7 +492,7 @@ attachments (four derivatives, 64,000 characters, attachments first), cited as
 
 ## Implemented: part D, MCP and HTTP access
 
-- `read_email` (full) of a live mail has `downloads`: one entry per selected
+- `read_messages` (full) of a live mail has `downloads`: one entry per selected
   link, with `download_id` (`link_<index>`), the full `url` (owner decision 7),
   `state`, `outcome` and `expires_at`. A fetched one also has `final_url`,
   `filename`, `mime_type`, `size`, `sha256`, `fetched_at`, `file_uri` and
@@ -504,12 +504,13 @@ attachments (four derivatives, 64,000 characters, attachments first), cited as
 - `GET /api/mail/<id>/attachments/link_<index>` serves the file, and
   `/api/mail/<id>/conversions/link_<index>/<sha256>` its conversion, with the
   same checks and headers as attachments.
-- `list_pending_downloads` (`mail:read`, read-only) lists `pending_login` and
-  `pending_html` links of live mail with a current extraction, newest first, 20
-  a page (at most 50), with the message, subject, full URL, `expires_at` and
-  `expired` (null when the mail stated no expiry). Such a link is for an agent
-  to open with a browser on the owner's request; fumi itself follows no links or
-  forms on a page.
+- `has:pending_download` in the search tools finds the mail with a
+  `pending_login` or `pending_html` link whose extraction is current;
+  `read_messages` then gives the full URL and `expires_at`. Such a link is for
+  an agent to open with a browser on the owner's request; fumi itself follows no
+  links or forms on a page. Until 2027-01-02 a tool of its own,
+  `list_pending_downloads`, listed them
+  ([the tools](agent-mail.md#which-tools-there-are)).
 
 The URL and the file are untrusted: the sender chose them. They are shown to
 readers with `mail:read`, like the mail's own body, which holds the same links.

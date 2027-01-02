@@ -86,12 +86,11 @@ Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An
 unlisted principal has no access. Grants contain `scopes`, `fromAddresses` and
 optional `fromDomains`; every field is validated. The scopes are `mail:read`,
-`mail:draft`, `mail:send`, `mail:import`, `mail:routing`
-and `mail:state` ([mail state](mail-state.md#changing-it)).
-To retire a scope, accept and strip it first, remove it from the production
-`MAIL_GRANTS` next, and only then stop accepting it, as
-[#877](https://github.com/risu729/fumi/issues/877) did for `mail:events`,
-`sms:read` and `mail:routing:write`. `mail:import` grants the
+`mail:draft`, `mail:send`, `mail:import`, `mail:routing` and `mail:state`
+([mail state](mail-state.md#changing-it)). To retire a scope, accept and strip
+it first, remove it from the production `MAIL_GRANTS` next, and only then stop
+accepting it, as [#877](https://github.com/risu729/fumi/issues/877) did for
+`mail:events`, `sms:read` and `mail:routing:write`. `mail:import` grants the
 operator archive-repair and processing-retry routes (`/api/admin/archive/*`).
 `mail:routing` is the operator scope for the `/api/admin/routing/*` routes,
 including activation, and for the routing tools below, which read and change the
@@ -100,22 +99,21 @@ rules and the classifier policy; it grants no mail read or send. Without it,
 in the web client's list: whether it was notified, the deciding rule's label or
 ID or the classifier's reason code, the category and the owner plugin's ID, but
 no rule's expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
-`read_email`, `batch_read_email` and `read_email_thread` tools return the same
-outcome as `routing_outcome` to any `mail:read` principal, service principals
-included (2026-12-11, with the owner's ask that the MCP read show what the mail
-page shows). No client is limited to reading the rules. Such a limit would be a
-scope here, never a tool turned off in the MCP Portal
+tool `read_messages` returns the same outcome as `routing_outcome` to any
+`mail:read` principal, service principals included (2026-12-11, with the owner's
+ask that the MCP read show what the mail page shows). No client is limited to
+reading the rules. Such a limit would be a scope here, never a tool turned off
+in the MCP Portal
 ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2027-01-02-no-limits-in-the-mcp-portal)).
-`mail:read` also
-reads the [SMS](sms.md) of the owner's phone, with the last SMS time in
-`get_profile`. Since 2026-12-28 `read_sms` returns the SMS's `routing_outcome`
-with it, the same summary as for a mail. `mail:state` adds `set_mail_state` to
-`mail:read` ([mail state](mail-state.md)), for mail and SMS alike. Deploy a
-release that knows a new scope before adding it to `MAIL_GRANTS`: the whole
-secret is validated at once, so a scope the running code does not know makes
-every principal's grant fail. A domain grant permits any local part at that
-exact domain, without permitting its subdomains or unrelated addresses. The
-provider must also have verified the sending domain.
+`mail:read` also reads the [SMS](sms.md) of the owner's phone, with the last SMS
+time in `get_profile`. An SMS has the same `routing_outcome` as a mail (since
+2026-12-28). `mail:state` adds `set_mail_state` to `mail:read`
+([mail state](mail-state.md)), for mail and SMS alike. Deploy a release that
+knows a new scope before adding it to `MAIL_GRANTS`: the whole secret is
+validated at once, so a scope the running code does not know makes every
+principal's grant fail. A domain grant permits any local part at that exact
+domain, without permitting its subdomains or unrelated addresses. The provider
+must also have verified the sending domain.
 
 This is one owner's mailbox: `mail:read` permits all inbound and sent records,
 and drafts, staged attachments and scheduled sends are shared by every principal
@@ -158,40 +156,79 @@ an archive CC/BCC.
 | Tools | Contract |
 | --- | --- |
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `mail:read`, `sms.last_received_at` |
-| `search_emails`, `search_email_ids` | Archived mail and [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
+| `search_messages` | Archived mail, [sent mail](#searching-sent-mail) and [SMS](sms.md#reading) in one order of time; bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies`; `format: "ids"` gives `message_ids` alone |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations, over SMS too |
-| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
-| `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `envelope_to`, `routing_outcome`, `downloads`), without `conversation` |
+| `read_messages` | 1 to 10 `mail_`, `sent_` or `sms_` IDs, in full, metadata, minimal or raw (mail only); an ID that cannot be read has its `error` in its place; `conversation: true` reads a whole [conversation](#conversation) instead; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); one ID alone also has `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
 | `read_attachment` | Parent message plus attachment ID (`part_<n>`, or `link_<n>` for a downloaded file); authenticated download and [opt-in image content](#reading-an-attached-image) |
 | `create_attachment_download` | Get a single-use GET target for the bytes of one attachment or downloaded file ([downloading attachment bytes](#downloading-attachment-bytes)) |
-| `list_pending_downloads` | Links fumi chose to download but could not (`pending_login`, `pending_html`), newest first, with the full URL for a browser |
-| `preview_email` | Validate without sending |
+| `preview_email` | See a message, a reply or a forward as it would be sent, without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part or downloaded file |
 | `create_attachment_upload` | Declare a file and get a single-use PUT target for its bytes ([uploading attachment bytes](#uploading-attachment-bytes)) |
 | `create_draft`, `get_draft`, `list_drafts`, `update_draft` | The mailbox's drafts, whoever wrote them (`created_by`, `updated_by`); revision checks |
-| `send_email`, `send_draft`, `forward_emails` | Explicit content and stable idempotency key; Gmail-style reply quote and forward block |
+| `send_email`, `send_draft` | Explicit content and stable idempotency key; a reply with Gmail's quote (`reply_message_id`) or a forward with its block and files (`forward_message_id`); `attachments` in the result lists the files that go |
 | `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the mailbox's [scheduled sends](#scheduled-sends) |
 | `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
-| `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
+| `change_routing_rules`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
 | `get_routing_policy`, `update_routing_policy`, `rollback_routing_policy` | `mail:routing`: read the live classifier policy, and change it as a new policy with `expected_policy_id` ([changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp)) |
-| `search_sms`, `read_sms` | `mail:read`: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters; `read_sms` carries `routing_outcome` as `read_email` does ([SMS](sms.md#reading)) |
-| `set_mail_state` | `mail:read` and `mail:state`: set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
+| `set_mail_state` | `mail:read` and `mail:state`: set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_messages` returns `mail_state` |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON
 Schema. Results include structured data and machine-readable error codes. Mail,
 headers, attachment filenames and HTML are untrusted data. Tool annotations are
 client hints, not authorization.
 
+### Which tools there are
+
+The owner chose on 2027-01-02 at 10:16 UTC to merge the tools that overlapped,
+39 into 30 ([#796](https://github.com/risu729/fumi/issues/796)), and at 09:59
+UTC that the old names go at once, without a time when both work. A client keeps
+the whole list in its context and chooses by the names, so:
+
+- Tools that answer one question and differ only in the kind of ID or in a
+  filter are one tool.
+- A tool reads, changes what fumi keeps, or sends; none does two of these, since
+  a client decides by the tool whether to ask its user first.
+- No tool has a parameter that chooses what it does, such as `action`. Two
+  things to do are two tools.
+- A description says what the caller cannot see from the schema. `create_draft`
+  and `send_email` describe the fields of a message; the others point there.
+
+[`test/mcp-tool-list.test.ts`](../test/mcp-tool-list.test.ts) holds the number
+of tools and the size of their descriptions and input schemas, which went from
+70 KB to 41 KB.
+
+| Until 2027-01-02 | Now |
+| --- | --- |
+| `search_emails`, `search_email_ids`, `search_sms` | `search_messages`, with `format: "ids"` for IDs alone and `channel:sms` for SMS alone |
+| `search_sms` with `text` | `search_mail_content` with `channel:sms` in `filters` |
+| `list_pending_downloads` | `search_messages` with `has:pending_download` |
+| `read_email`, `batch_read_email`, `read_sms` | `read_messages` |
+| `read_email_thread` | `read_messages` with `conversation: true` |
+| `forward_emails` | `send_email` with `forward_message_id` |
+| `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule` | `change_routing_rules` with `add`, `update` and `remove` |
+
+What went with the old tools: SMS text shorter than 3 characters or in an exact
+letter case cannot be searched for, `sender` and `line_number` no longer match
+the whole value only. A conversation has no `max_messages`, `expand_copies`,
+`threading`, `group_id` or `copies`, and gives the messages nearest to the one
+asked for instead of the newest. A search for links that could not be downloaded
+gives their mail, in the order of the mail; the link itself and its `expires_at`
+come from `read_messages`. An ID that cannot be read is an entry with `error` in
+a result that succeeded, also when it is the only one.
+
+### Metadata search
+
 Metadata search supports AND combinations of `from:`, `to:`, `subject:`,
-`after:YYYY-MM-DD` (inclusive), `before:YYYY-MM-DD` (exclusive),
-`has:attachment` and, in `search_emails` and `search_email_ids` only, `in:inbox`
-and `in:sent` (see [searching sent mail](#searching-sent-mail)), plus `is:new`,
-`is:kept`, `is:todo`, `is:done`, `is:unmarked`, `is:spam`, `-is:spam`,
-`outcome:`, `-outcome:` and `rfc822msgid:`
-([mail state](mail-state.md#searching-by-state)). Commas within one state or
-outcome operator select alternatives. For example,
+`after:` (inclusive) and `before:` (exclusive) with a UTC day (`2027-01-02`) or
+a time with its offset (`2027-01-02T09:30+09:00`), `has:attachment`,
+`has:pending_download` ([link downloads](link-downloads.md)), `channel:mail` and
+`channel:sms`, `in:inbox` and `in:sent` (see
+[searching sent mail](#searching-sent-mail)), plus `is:new`, `is:kept`,
+`is:todo`, `is:done`, `is:unmarked`, `is:spam`, `-is:spam`, `outcome:`,
+`-outcome:` and `rfc822msgid:` ([mail state](mail-state.md#searching-by-state)).
+Commas within one state or outcome operator select alternatives. For example,
 `is:new,done outcome:left,none` matches new or done live mail that was left for
 the sweep or has no routing result. Quote values containing spaces. `from:`,
 `to:` and `subject:` match literal substrings of any length within the query
@@ -205,40 +242,40 @@ ones, fail with `query_too_long`. `get_profile` reports the operator cap as
 `limits.search_filters`. The cap keeps every search, including the `filters` of
 `search_mail_content`, within D1's 100 bound parameters per statement: a
 `from:`, `to:` or `subject:` value with uppercase non-ASCII binds two values
-(for archived and sent mail alike), `rfc822msgid:` two (the value
-with and without angle brackets), and `in:`, `is:`, `outcome:` and `-outcome:`
-none. Operators join as a balanced `AND` tree, so 33 of them nest six
-levels deep instead of 33 and stay within D1's expression depth limit of 100. It
-searches extracted metadata, not full bodies or attachments. Without a source
-filter it includes live and imported archive sources and fumi-sent mail.
-`archive_source` can be `all`, `gmail`, `email_routing` or
-`mailbox_export`; giving it searches only those archive sources. A
-`mailbox_export` original ([Outlook PST import](outlook-pst-import.md)) has no
-labels, so `label_ids` and `in:inbox` never select it (`in:sent` does in a sent
-folder, below); its `provenance` carries the mailbox `folder` (the PST's own,
-possibly localized names), `item_kind`, `headers` (`synthesized` when the
-converter built them from item properties) and `mime_rebuilt: true`. Its thread
-read follows header links among the PST originals of the same mailbox (every
-export of one mailbox shares its namespace). Up to ten `label_ids` combine with
+(for archived and sent mail alike), `rfc822msgid:` two (the value with and
+without angle brackets), and `in:`, `is:`, `outcome:` and `-outcome:` none.
+Operators join as a balanced `AND` tree, so 33 of them nest six levels deep
+instead of 33 and stay within D1's expression depth limit of 100. It searches
+extracted metadata, not full bodies or attachments. Without a source filter it
+includes live and imported archive sources and fumi-sent mail. `archive_source`
+can be `all`, `gmail`, `email_routing` or `mailbox_export`; giving it searches
+only those archive sources. A `mailbox_export` original
+([Outlook PST import](outlook-pst-import.md)) has no labels, so `label_ids` and
+`in:inbox` never select it (`in:sent` does in a sent folder, below); its
+`provenance` carries the mailbox `folder` (the PST's own, possibly localized
+names), `item_kind`, `headers` (`synthesized` when the converter built them from
+item properties) and `mime_rebuilt: true`. Up to ten `label_ids` combine with
 AND: imported messages retain provider label IDs; live ingress has `INBOX` and a
 `sent_` record `SENT`. Gmail SENT messages imported through the Gmail API carry
 `SENT`; `in:sent` finds them together with fumi-sent mail; `SENT` in `label_ids`
 still means the Gmail API label only. For compatibility, `SENT` in `label_ids`
 without `archive_source` still lists every outgoing operation over MCP and
-accepts only an empty query. Continuation tokens bind query, source,
-labels and `expand_copies`; changing filters requires a new search. Other Gmail
-query syntax is rejected. Pending/blocked extraction remains visible. Gmail
-threads use retained account and thread IDs, with a Fumi message anchor as
-public thread ID. Live thread links are direct untrusted header hints. Neither
-claims a complete conversation model.
+accepts only an empty query. Continuation tokens bind query, source, labels and
+`expand_copies`; changing filters requires a new search. Other Gmail query
+syntax is rejected. Pending/blocked extraction remains visible.
+
+SMS come with mail unless a condition asks for something only mail has:
+`subject:`, `has:`, `in:`, `rfc822msgid:`, an `archive_source` or `label_ids`.
+`coverage.sms_searched` says whether they were searched. For an SMS, `from:`
+reads the sender and `to:` the owner's line and the recipient that the phone
+reported.
 
 `search_mail_content` is a separate lexical baseline over bounded message text
 (the plain-text body or, without one, the text of the HTML body) and supported
 UTF-8 text attachments. It returns citations and explicit
 indexing/representation coverage. See [content search](content-search.md) for
-limits, phrase syntax and activation. Metadata search semantics are unchanged.
-It also searches the bodies of fumi-sent mail, and its `filters` accept
-`in:sent` and `in:inbox`
+limits, phrase syntax and activation. It also searches the bodies of fumi-sent
+mail, and its `filters` accept `in:sent` and `in:inbox`
 ([sent mail in the content search](sent-body-search.md)). Without `in:`, it
 searches the text of SMS too and returns their `sms_` IDs
 ([SMS](content-search.md#sms)).
@@ -247,21 +284,21 @@ searches the text of SMS too and returns their `sms_` IDs
 
 A caller can get a JSON-RPC error even over HTTP 200. Check the current
 connection's `tools/list` and `get_profile` before relying on an earlier list.
-A portal may prefix `search_sms` as `fumi_search_sms`. The name on the direct
-connection to fumi is `search_sms`. It requires `mail:read`, as mail search
-does.
+A portal may prefix `search_messages` as `fumi_search_messages`. The name on the
+direct connection to fumi is `search_messages`. A name that fumi no longer has
+([which tools there are](#which-tools-there-are)) fails in the same way.
 
 - JSON-RPC `-32602` with `error.data.code: "tool_unavailable"` means fumi
   did not list that name for this connection. An unknown name and a tool
   hidden by permissions get the same answer. Check the integration's name
   mapping and refresh its list. Do not expand the grant to diagnose it.
-- An invoked tool can return `isError: true` with `structuredContent.error`
-  and the same error in its text. For `search_sms` and `set_mail_state`,
-  `invalid_arguments` names the first known schema path when available,
-  without echoing values or extra keys. `sms_search_unavailable` means
-  the search failed unexpectedly. It says nothing about the number of SMS.
-  After `state_change_unknown`, read back **every** ID before deciding
-  whether to try a change again. A batch writes each ID independently.
+- An invoked tool can return `isError: true` with `structuredContent.error` and
+  the same error in its text. For the two search tools, `read_messages` and
+  `set_mail_state`, `invalid_arguments` names the first known schema path when
+  available, without echoing values or extra keys. `search_unavailable` means
+  the search failed unexpectedly. It says nothing about the number of messages.
+  After `state_change_unknown`, read back **every** ID before deciding whether
+  to try a change again. A batch writes each ID independently.
 - These three availability errors include a server-generated `diagnostic_id`.
   It matches the code and ID recorded as `mcp_call_failed` in Workers Logs.
   The SDK's transport error callback records `mcp_transport_error` without
@@ -269,13 +306,12 @@ does.
   headers and exceptions. Fumi does not replay a failed call.
 
 On 2026-12-21 the
-[reported searches](https://github.com/risu729/fumi/issues/488) with `{}`,
-`{"state":"new"}` and `{"state":"kept"}` succeeded through the portal. A
+[reported searches](https://github.com/risu729/fumi/issues/488) of SMS with
+`{}`, `{"state":"new"}` and `{"state":"kept"}` succeeded through the portal. A
 synthetic mail-only connection reproduced an RPC rejection for all three while
 mail search worked. A connection with `sms:read`, the scope SMS needed then,
-succeeded. The original
-caller's generic message omitted the RPC code. Neither the original grant nor
-the point of rejection can be inferred from that message.
+succeeded. The original caller's generic message omitted the RPC code. Neither
+the original grant nor the point of rejection can be inferred from that message.
 
 ## Searching sent mail
 
@@ -286,8 +322,8 @@ On 2026-11-23 the owner approved part 1 as designed, including sent mail in the
 default search; `in:inbox` narrows to received mail. The legacy
 `label_ids:["SENT"]` listing stays for now, to be revisited separately.
 
-`search_emails` and `search_email_ids` return mail the caller sent through fumi
-as `sent_` IDs beside archived `mail_` IDs, newest first, in one page:
+`search_messages` returns mail sent through fumi as `sent_` IDs beside archived
+`mail_` IDs, newest first, in one page:
 
 ```json
 {
@@ -308,10 +344,10 @@ as `sent_` IDs beside archived `mail_` IDs, newest first, in one page:
 }
 ```
 
-This is the `minimal` shape `read_email` returns for a `sent_` ID, plus
+This is the `minimal` shape `read_messages` returns for a `sent_` ID, plus
 `metadata` from D1. `group_id` and `copies` appear only when copies are
 collapsed, as for `mail_` results: a sent record is never grouped with archived
-copies. Bcc recipients are neither returned nor searched; `read_email` on the
+copies. Bcc recipients are neither returned nor searched; `read_messages` on the
 `sent_` ID shows them. Coverage adds `sent_operations`:
 `{ searched, states, metadata_unavailable }`,
 or `{ searched: false }` when the filters exclude sent mail.
@@ -328,11 +364,12 @@ or `{ searched: false }` when the filters exclude sent mail.
   default search, so leaving fumi-sent mail out by default would split one
   person's sent mail by the path it took. Giving `archive_source` excludes sent
   records, so `archive_source: "all"` keeps returning archived `mail_` IDs only,
-  as before this change; callers that pass search results to `forward_emails`,
-  `copy_attachment` or `read_attachment`, which take `mail_` IDs, can use it.
-  [Replies](#following-up-on-sent-mail) also accept eligible `sent_` IDs.
-- **Authorization.** `mail:read` is required, as for `read_email` on a `sent_`
-  ID. Every principal's sends appear, as archived mail does
+  as before this change; callers that pass search results to
+  `forward_message_id`, `copy_attachment` or `read_attachment`, which take
+  `mail_` IDs, can use it. [Replies](#following-up-on-sent-mail) also accept
+  eligible `sent_` IDs.
+- **Authorization.** `mail:read` is required, as for `read_messages` on a
+  `sent_` ID. Every principal's sends appear, as archived mail does
   ([one mailbox](outbound-mcp.md#one-mailbox-each-principals-own-grant); until
   2026-12-31 only the caller's own did, and the coverage said
   `principal: "this_principal_only"`).
@@ -384,7 +421,6 @@ Known gaps:
   labeled `Sent` (see Mailboxes above).
 - A fumi send that also reached ingress, such as one to an owner address,
   appears both as its `sent_` record and as the archived `mail_` copy.
-- `read_email_thread` does not accept `sent_` IDs.
 
 Part 2, searching the bodies of sent mail, was approved by the owner on
 2026-11-24 and is implemented and verified in production on 2026-11-24:
@@ -392,10 +428,10 @@ Part 2, searching the bodies of sent mail, was approved by the owner on
 `in:sent` and `in:inbox`; see
 [sent mail in the content search](sent-body-search.md).
 
-Search pages contain at most 50 records; batches contain at most ten messages;
-thread reads contain at most 20. Bodies of `mail_` and `sent_` messages inline
-at most 16,000 UTF-16 code units per representation, one fewer when the cut
-would split a surrogate pair, with authenticated full-content links when
+Search pages contain at most 50 records; a read takes at most ten IDs, and a
+conversation has at most 20 messages. Bodies of `mail_` and `sent_` messages
+inline at most 16,000 UTF-16 code units per representation, one fewer when the
+cut would split a surrogate pair, with authenticated full-content links when
 truncated. Attachments use descriptors rather than embedding arbitrary bytes in
 model context. A body text part too large for the body is listed among them with
 `body_text_part: true` and its declared `charset`
@@ -435,9 +471,8 @@ whose external ID matches more than one catalog source fails with
 Each message in the results of these tools carries `web_url`, its page in the
 [web client](web-client.md):
 
-- `search_emails` and `search_mail_content`
-- `read_email`, `batch_read_email` and `read_email_thread`, in every format
-- `search_sms` and `read_sms`
+- `search_messages` and `search_mail_content`
+- `read_messages`, in every format
 
 ```json
 { "id": "mail_example", "web_url": "https://fumi.takuk.me/m/mail_example" }
@@ -450,15 +485,14 @@ needs the owner's sign-in, so the URL grants nothing by itself.
 
 A `sent_` ID links to `/sent/<id>` and an `sms_` ID to `/sms/<id>`. `web_url` is
 null for a send that was not submitted or was rejected, because the web client
-has no page for it. A send's page opens whoever sent it. `search_email_ids`,
-`list_pending_downloads` and the entries of `conversation` do not carry
-`web_url`.
+has no page for it. A send's page opens whoever sent it. `format: "ids"` and
+the entries of `conversation` do not carry `web_url`.
 
 ### Reading an attached image
 
 A client behind an MCP relay may be able to call tools but unable to fetch a
 separately authenticated resource. With `mail:read`, select one attachment
-from `read_email` and ask `read_attachment` to include its image.
+from `read_messages` and ask `read_attachment` to include its image.
 
 ```json
 { "message_id": "mail_example", "attachment_id": "part_0", "include_image": true }
@@ -483,33 +517,13 @@ calling client. Request an image only when needed. Treat it as untrusted mail
 content. The call does not fetch external URLs, sign links, perform OCR or
 change [conversion policy](attachment-conversion.md).
 
-### Thread reads
-
-`read_email_thread` finds its messages by key, so its D1 cost does not grow with
-the archive. A live thread is the anchor plus every live original whose
-`mime-v1` extraction metadata has `messageId` equal to the anchor's `messageId`
-or `inReplyTo`, or `inReplyTo` equal to the anchor's `messageId`. These links
-come from the stored extraction even when it is no longer current; such messages
-are listed with `null` content. Metadata that is not valid JSON matches no link.
-A Gmail thread is the anchor plus the originals of the same account and Gmail
-thread ID. The lookups use
-[`0020_thread_lookup.sql`](../migrations/0020_thread_lookup.sql): an index on
-`archive_sources.external_id`, which every `mail_` ID read uses, and expression
-indexes on the two metadata fields. The query must repeat the indexed
-expressions exactly.
-
-Evidence, 2026-11-23 00:59 UTC, synthetic local D1 with 2,004 sources: a
-two-message live thread read 8,045 rows before these indexes and 44 after; a
-two-message Gmail thread read 8,074 and 73. Before, each message read scanned
-every source for its external ID and the thread query scanned every source of
-its kind.
-
 ### Conversation
 
 The owner asked on 2026-12-11 at 15:33 UTC that MCP reads also return a mail's
-replies and related mail. `read_email` in `full` and `metadata` carries
-`conversation`: the web client's [conversation](web-client.md#conversation) of
-the `mail_` or `sent_` message without the message itself, oldest first, as
+replies and related mail. `read_messages` with one ID, in `full` and `metadata`,
+carries `conversation`: the web client's
+[conversation](web-client.md#conversation) of the `mail_` or `sent_` message
+without the message itself, oldest first, as
 `{ messages: [{ id, at, from, to, subject }], truncated }`: mail linked by
 In-Reply-To and References Message-IDs, fumi-sent mail, and mail of the same
 Gmail thread (by its thread ID), with copies collapsed to one. `at` is when a
@@ -519,10 +533,22 @@ send's first To address (in address order); the other is null. `from` and
 listed (the limits of the web client's walk, or a member that could not be
 read). It is null when the message has no conversation to read (such as a send
 that was never sent) or the read failed (logged as `mcp_conversation_failed`);
-the message itself is returned either way. `batch_read_email`, `minimal` and
-`raw` carry none, and `read_email_thread` keeps its own rules above. Links are
-the senders' header claims: they never prove that mails belong together or grant
-access.
+the message itself is returned either way. Several IDs, `minimal`, `raw` and an
+SMS carry none. Links are the senders' header claims: they never prove that
+mails belong together or grant access.
+
+`conversation: true`, with one ID, reads the messages themselves instead, as
+`{ messages, truncated }`: the same members, oldest first, the one asked for and
+fumi's own sends among them, each in the `format` of the call. It gives the 20
+nearest in time to the one asked for. An SMS has no others. Until 2027-01-02
+`read_email_thread` followed the direct links of a received mail only, and took
+no `sent_` ID.
+
+Every `mail_` ID read uses the index on `archive_sources.external_id`, and the
+walk the one on `messageId` of
+[`0020_thread_lookup.sql`](../migrations/0020_thread_lookup.sql) and those of
+the reply links ([how it walks](web-client.md#conversation)), so its cost does
+not grow with the archive.
 
 ## Attachment limits
 
@@ -669,7 +695,7 @@ A client that reaches fumi through the Cloudflare MCP Portal has no such
 sign-in, so the `file_uri` of `read_attachment` does not work for it.
 
 1. Call `create_attachment_download` with `message_id` and an `attachment_id`
-   from `read_email`: `part_<n>` for an attachment, or the `link_<n>`
+   from `read_messages`: `part_<n>` for an attachment, or the `link_<n>`
    `download_id` of a [fetched link](link-downloads.md). It returns `filename`,
    `mime_type`, `size`, `sha256` and
    `download: { url, method: "GET", headers: { "X-Fumi-Download-Token": … }, expires_at }`.
@@ -709,7 +735,7 @@ their authenticated URLs stay as they are.
 
 ## Following up on sent mail
 
-Use the `sent_` ID from `search_emails` or the [Sent page](web-client.md#sent)
+Use the `sent_` ID from `search_messages` or the [Sent page](web-client.md#sent)
 as `reply_message_id` in `preview_email`, `create_draft`, `update_draft` or
 `send_email`. A follow-up can continue the thread before a recipient replies.
 The caller needs `mail:read` and the tool's usual scopes. Supply an allowed
@@ -783,8 +809,9 @@ On Tue, Nov 17, 2026 at 11:13 PM Parent Sender <parent@example.invalid> wrote:
   parent reachable. When even the attribution does not fit, the send fails with
   `invalid_body`; `quote: false` sends it without the quote.
 
-`forward_emails` appends Gmail's block below an optional note (the note may be
-empty) and attaches the original attachments by default, as Gmail does:
+A forward (`forward_message_id`, a `mail_` ID) appends Gmail's block below an
+optional note (the note may be empty) and attaches the original attachments by
+default, as Gmail does:
 
 ```text
 ---------- Forwarded message ---------
@@ -818,10 +845,14 @@ First line
 - Inline blocks were chosen over attaching the original MIME as
   `message/rfc822`: they match Gmail's default and read the same in every
   client.
-- `preview_email` has no forward mode, so a forward's composed block is visible
-  only in its sent record. A draft of a forward comes from the web client: it
-  has `forward_message_id`, `update_draft` keeps it, and sending the draft
-  forwards that mail as `forward_emails` does. The tools do not make one.
+- `preview_email`, drafts and schedules take a forward as they take a reply. A
+  message is one or the other. Naming the other kind in `update_draft` turns the
+  draft into it and drops `quote` and `include_attachments`, which were chosen
+  for the first. Every one of these needs `mail:read` besides its own scope.
+- The result of `send_email` and `send_draft` lists `attachments`, the name and
+  size of each file that goes with the message, so a file left out shows at
+  once. It is null when the stored message could not be read; the send itself
+  stands.
 
 A draft may still lack recipients (`to: []`) or a body (`payload: {}`): the web
 client saves one while it is being written
@@ -830,7 +861,7 @@ for the owner. Sending, scheduling or previewing it then fails with
 `invalid_recipients` or `invalid_body`.
 
 Drafts store the author's own input, including `quote`. `preview_email`, sends
-and the sent archive (`input.json`, `read_email` on `sent_` IDs) contain the
+and the sent archive (`input.json`, `read_messages` on `sent_` IDs) contain the
 composed message, so the archive matches what was submitted. A parent whose
 extracted body is missing or fails its digest check fails with
 `original_unavailable` rather than sending without the quote. Composition,
@@ -878,8 +909,7 @@ the intended time. Pass `send_at` as RFC 3339 with seconds, up to three
 fractional digits, and `Z` or an explicit numeric offset. A new schedule must
 be in the future and at most 30 days away. A missing zone, unknown offset
 (`-00:00`), invalid calendar date or out-of-range time fails with
-`invalid_send_at`. Omit `send_at` to submit now. `forward_emails` only sends
-immediately.
+`invalid_send_at`. Omit `send_at` to submit now.
 
 For example, after reviewing revision 3, a `send_draft` call could use
 

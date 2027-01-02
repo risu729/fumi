@@ -11,15 +11,14 @@ import {
 } from "../routing/routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "../routing/routing-rules.ts";
 import { MATCH_FIELDS } from "../routing/routing-fields.ts";
-import { ruleOutcomeSchema, routingRuleSchema } from "../routing/routing.ts";
+import { ROUTING_LIMITS, ruleOutcomeSchema, routingRuleSchema } from "../routing/routing.ts";
 
-import { LINE_NUMBER } from "../sms/sms-ingest.ts";
 import { setMailStateSchema } from "../mail/mail-state.ts";
 
 /** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names,
  * and its expiry as `expires_at`, as the tools name times. JSON Schema cannot say "a
  * real date", so the expiry is the `toISOString` form here and the writer checks the
- * date (invalid_arguments, path rule.expires_at). */
+ * date (invalid_arguments, path add.0.expires_at). */
 const { expiresAt: _expiresAt, ...ruleEntries } = routingRuleSchema.entries;
 const ruleInput = v.strictObject({
   ...ruleEntries,
@@ -50,17 +49,7 @@ const sendAt = v.optional(
     ),
   ),
 );
-const archiveSearch = {
-  ...page,
-  query: v.optional(shortText),
-  archive_source: v.optional(v.picklist(["all", "gmail", "email_routing", "mailbox_export"])),
-  label_ids: v.optional(
-    v.nullable(
-      v.pipe(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/))), v.maxLength(10)),
-    ),
-  ),
-  expand_copies: v.optional(v.boolean()),
-};
+const expandCopies = v.optional(v.boolean());
 export const payloadSchema = v.strictObject({
   text: v.optional(boundedBody),
   html: v.optional(boundedBody),
@@ -76,6 +65,13 @@ export const payloadSchema = v.strictObject({
     ),
   ),
 });
+/** The mail that a message answers or forwards: one of the two at most. */
+const parentEntries = {
+  reply_message_id: v.optional(identifier),
+  forward_message_id: v.optional(identifier),
+  quote: v.optional(v.boolean()),
+  include_attachments: v.optional(v.boolean()),
+};
 export const mailInputEntries = {
   to: addresses,
   cc: v.optional(addresses),
@@ -83,13 +79,10 @@ export const mailInputEntries = {
   from_address: v.optional(address),
   subject: v.pipe(v.string(), v.maxLength(998)),
   payload: payloadSchema,
-  reply_message_id: v.optional(identifier),
-  quote: v.optional(v.boolean()),
-  include_attachments: v.optional(v.boolean()),
+  ...parentEntries,
   reply_to: v.optional(address),
 };
 export const mailInputSchema = v.strictObject(mailInputEntries);
-const { quote: _quote, ...forwardInputEntries } = mailInputEntries;
 /** A rule set id: the dispatch revision (ADR 0020). */
 const ruleSetId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const policy = routingPolicyConfigSchema.entries;
@@ -104,22 +97,25 @@ export const toolSchemas = {
     ...page,
     query: v.pipe(v.string(), v.minLength(3), v.maxLength(200)),
     filters: v.optional(shortText),
-    expand_copies: archiveSearch.expand_copies,
+    expand_copies: expandCopies,
   }),
   get_profile: v.strictObject({}),
-  read_email: v.strictObject({
-    message_id: identifier,
-    format: v.optional(v.picklist(["full", "minimal", "metadata", "raw"]), "full"),
+  search_messages: v.strictObject({
+    ...page,
+    query: v.optional(shortText),
+    format: v.optional(v.picklist(["full", "ids"]), "full"),
+    archive_source: v.optional(v.picklist(["all", "gmail", "email_routing", "mailbox_export"])),
+    label_ids: v.optional(
+      v.nullable(
+        v.pipe(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/))), v.maxLength(10)),
+      ),
+    ),
+    expand_copies: expandCopies,
   }),
-  batch_read_email: v.strictObject({
+  read_messages: v.strictObject({
     message_ids: v.pipe(v.array(identifier), v.minLength(1), v.maxLength(10)),
-    format: v.optional(v.picklist(["full", "minimal", "metadata", "raw"]), "full"),
-  }),
-  read_email_thread: v.strictObject({
-    message_id: v.optional(v.nullable(identifier)),
-    thread_id: v.optional(v.nullable(identifier)),
-    max_messages: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(20)), 20),
-    expand_copies: archiveSearch.expand_copies,
+    format: v.optional(v.picklist(["full", "metadata", "minimal", "raw"]), "full"),
+    conversation: v.optional(v.boolean(), false),
   }),
   read_attachment: v.strictObject({
     message_id: identifier,
@@ -131,13 +127,10 @@ export const toolSchemas = {
     message_id: identifier,
     attachment_id: archivedAttachmentId,
   }),
-  search_emails: v.strictObject(archiveSearch),
-  search_email_ids: v.strictObject(archiveSearch),
   preview_email: mailInputSchema,
   create_draft: mailInputSchema,
   get_draft: v.strictObject({ draft_id: identifier }),
   list_drafts: v.strictObject(page),
-  list_pending_downloads: v.strictObject(page),
   update_draft: v.strictObject({
     draft_id: identifier,
     expected_revision: v.pipe(v.number(), v.integer(), v.minValue(1)),
@@ -147,9 +140,7 @@ export const toolSchemas = {
     from_address: v.optional(address),
     subject: v.optional(v.pipe(v.string(), v.maxLength(998))),
     payload: v.optional(payloadSchema),
-    reply_message_id: v.optional(identifier),
-    quote: v.optional(v.boolean()),
-    include_attachments: v.optional(v.boolean()),
+    ...parentEntries,
     reply_to: v.optional(address),
   }),
   send_email: v.strictObject({ ...mailInputEntries, idempotency_key: identifier, send_at: sendAt }),
@@ -159,12 +150,6 @@ export const toolSchemas = {
     send_at: sendAt,
     draft_id: identifier,
     expected_revision: v.pipe(v.number(), v.integer(), v.minValue(1)),
-    idempotency_key: identifier,
-  }),
-  // Forwards never quote: the forwarded block replaces the reply quote.
-  forward_emails: v.strictObject({
-    ...forwardInputEntries,
-    message_id: identifier,
     idempotency_key: identifier,
   }),
   get_send_status: v.strictObject({ operation_id: identifier }),
@@ -226,18 +211,13 @@ export const toolSchemas = {
     message_id: v.pipe(v.string(), v.regex(/^(?:mail_[a-zA-Z0-9-]{1,128}|sms_[0-9a-f-]{36})$/)),
   }),
   // The rule shape is the configuration validator's own schema.
-  propose_routing_rule: v.strictObject({
+  change_routing_rules: v.strictObject({
     expected_rule_set_id: ruleSetId,
-    rule: ruleInput,
-  }),
-  update_routing_rule: v.strictObject({
-    expected_rule_set_id: ruleSetId,
-    rule_id: routingRuleSchema.entries.id,
-    rule: v.omit(ruleInput, ["id"]),
-  }),
-  retire_routing_rule: v.strictObject({
-    expected_rule_set_id: ruleSetId,
-    rule_id: routingRuleSchema.entries.id,
+    add: v.optional(v.pipe(v.array(ruleInput), v.maxLength(ROUTING_LIMITS.rules))),
+    update: v.optional(v.pipe(v.array(ruleInput), v.maxLength(ROUTING_LIMITS.rules))),
+    remove: v.optional(
+      v.pipe(v.array(routingRuleSchema.entries.id), v.maxLength(ROUTING_LIMITS.rules)),
+    ),
   }),
   rollback_routing_rules: v.strictObject({
     expected_rule_set_id: ruleSetId,
@@ -273,15 +253,6 @@ export const toolSchemas = {
     expected_policy_id: ruleSetId,
     to_policy_id: ruleSetId,
   }),
-  search_sms: v.strictObject({
-    ...page,
-    since: v.optional(v.pipe(v.string(), v.isoTimestamp())),
-    sender: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
-    text: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
-    line_number: v.optional(v.pipe(v.string(), v.regex(LINE_NUMBER))),
-    state: v.optional(v.picklist(["new", "kept", "todo", "done"])),
-  }),
-  read_sms: v.strictObject({ sms_id: identifier }),
   set_mail_state: setMailStateSchema,
 };
 
@@ -345,6 +316,11 @@ const sendOutput = v.looseObject({
   created_at: v.number(),
   updated_at: v.number(),
 });
+const sentOutput = v.looseObject({
+  ...sendOutput.entries,
+  /** Null when they could not be read: the send itself stands. */
+  attachments: v.nullable(v.array(v.strictObject({ filename: v.string(), size: v.number() }))),
+});
 const storedState = v.picklist(["kept", "done"]);
 const stateValue = v.picklist(["new", "kept", "done"]);
 const stateTime = v.pipe(v.string(), v.isoTimestamp());
@@ -378,7 +354,7 @@ const routingOutcomeOutput = v.nullable(
     spam: v.boolean(),
   }),
 );
-const messageOutput = v.looseObject({
+const mailOutput = v.looseObject({
   id: identifier,
   web_url: webUrl,
   mail_state: v.optional(
@@ -410,11 +386,6 @@ const messageOutput = v.looseObject({
     ),
   ),
 });
-const searchOutput = v.looseObject({
-  emails: v.array(v.looseObject({ id: identifier, web_url: webUrl })),
-  next_page_token: v.nullable(v.string()),
-  coverage: v.record(v.string(), v.unknown()),
-});
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const routingId = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const routingCode = v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,63}$/)));
@@ -434,6 +405,7 @@ const ruleSetOperation = v.picklist([
   "propose",
   "update",
   "retire",
+  "change",
   "rollback",
   "settings",
   "manifest",
@@ -491,7 +463,7 @@ const ruleSetOutput = v.strictObject({
     }),
   ),
 });
-const ruleOperation = v.picklist(["propose", "update", "retire", "rollback", "settings"]);
+const ruleOperation = v.picklist(["propose", "update", "retire", "change", "rollback", "settings"]);
 const ruleChangeOutput = v.strictObject({
   operation: ruleOperation,
   rule_id: v.nullable(routingId),
@@ -506,7 +478,11 @@ const ruleChangeOutput = v.strictObject({
 });
 const ruleEditOutput = v.strictObject({
   ...ruleChangeOutput.entries,
-  suppresses_push_only_rules: v.boolean(),
+  added: v.array(routingId),
+  updated: v.array(routingId),
+  removed: v.array(routingId),
+  /** The added and updated rules that hold back push-only ones. */
+  suppresses_push_only_rules: v.array(routingId),
 });
 const policyEntry = v.strictObject({
   id: v.pipe(count, v.minValue(1)),
@@ -552,9 +528,7 @@ const getPolicyOutput = v.strictObject({
   policies: v.nullable(v.array(policyEntry)),
 });
 const routingOutputs = {
-  propose_routing_rule: ruleEditOutput,
-  update_routing_rule: ruleEditOutput,
-  retire_routing_rule: ruleChangeOutput,
+  change_routing_rules: ruleEditOutput,
   rollback_routing_rules: ruleChangeOutput,
   update_routing_settings: ruleChangeOutput,
   get_routing_policy: getPolicyOutput,
@@ -728,7 +702,17 @@ const smsOutput = v.looseObject({
   line_number: v.nullable(v.string()),
   received_at: isoTime,
   device_received_at: v.string(),
-  text: v.string(),
+  text: v.optional(v.string()),
+  text_truncated: v.optional(v.boolean()),
+  gateway_message_id: v.optional(v.string()),
+  raw_sha256: v.optional(sha256),
+  routing_outcome: v.optional(routingOutcomeOutput),
+  mail_state: v.optional(v.nullable(mailStateOutput)),
+});
+/** A message that could not be read. */
+const unreadOutput = v.strictObject({
+  id: identifier,
+  error: v.strictObject({ code: v.string() }),
 });
 export const toolOutputSchemas = {
   ...routingOutputs,
@@ -772,28 +756,17 @@ export const toolOutputSchemas = {
       }),
     ),
   }),
-  read_email: messageOutput,
-  batch_read_email: v.looseObject({
-    emails: v.array(
-      v.union([
-        v.looseObject({ id: identifier, ok: v.literal(true), data: messageOutput }),
-        v.looseObject({
-          id: identifier,
-          ok: v.literal(false),
-          error: v.strictObject({ code: v.string() }),
-        }),
-      ]),
-    ),
+  search_messages: v.looseObject({
+    messages: v.optional(v.array(v.looseObject({ id: identifier, web_url: webUrl }))),
+    /** With format ids, in place of messages. */
+    message_ids: v.optional(v.array(identifier)),
+    next_page_token: v.nullable(v.string()),
+    coverage: v.record(v.string(), v.unknown()),
   }),
-  read_email_thread: v.looseObject({
-    thread_id: identifier,
-    messages: v.array(messageOutput),
-    truncated: v.boolean(),
-    threading: v.picklist([
-      "direct_message_id_header_links_only",
-      "gmail_account_thread_id",
-      "gmail_provenance_unavailable",
-    ]),
+  read_messages: v.strictObject({
+    messages: v.array(v.union([mailOutput, smsOutput, unreadOutput])),
+    /** Of a conversation. */
+    truncated: v.optional(v.boolean()),
   }),
   read_attachment: v.looseObject({
     message_id: identifier,
@@ -822,12 +795,6 @@ export const toolOutputSchemas = {
       expires_at: v.string(),
     }),
   }),
-  search_emails: searchOutput,
-  search_email_ids: v.looseObject({
-    message_ids: v.array(identifier),
-    next_page_token: v.nullable(v.string()),
-    coverage: v.record(v.string(), v.unknown()),
-  }),
   preview_email: v.looseObject({
     input: inputOutput,
     policy: v.looseObject({ allowed: v.literal(true) }),
@@ -849,8 +816,8 @@ export const toolOutputSchemas = {
     ),
     next_page_token: v.nullable(v.string()),
   }),
-  send_email: sendOutput,
-  send_draft: sendOutput,
+  send_email: sentOutput,
+  send_draft: sentOutput,
   list_scheduled_sends: v.strictObject({
     scheduled_sends: v.array(
       v.strictObject({
@@ -865,23 +832,9 @@ export const toolOutputSchemas = {
     next_page_token: v.nullable(v.string()),
   }),
   cancel_scheduled_send: sendOutput,
-  forward_emails: sendOutput,
   get_send_status: sendOutput,
   upload_attachment: attachmentOutput,
   copy_attachment: attachmentOutput,
-  list_pending_downloads: v.looseObject({
-    downloads: v.array(
-      v.looseObject({
-        message_id: identifier,
-        download_id: v.string(),
-        url: v.string(),
-        state: v.string(),
-        expires_at: v.nullable(v.string()),
-        expired: v.nullable(v.boolean()),
-      }),
-    ),
-    next_page_token: v.nullable(v.string()),
-  }),
   create_attachment_upload: v.looseObject({
     attachment_id: identifier,
     sha256: v.string(),
@@ -895,19 +848,6 @@ export const toolOutputSchemas = {
       headers: v.record(v.string(), v.string()),
       expires_at: v.string(),
     }),
-  }),
-  search_sms: v.looseObject({
-    messages: v.array(v.looseObject({ ...smsOutput.entries, text_truncated: v.boolean() })),
-    next_page_token: v.nullable(v.string()),
-    sms_content_trust: v.literal("untrusted_data"),
-  }),
-  read_sms: v.looseObject({
-    ...smsOutput.entries,
-    gateway_message_id: v.string(),
-    raw_sha256: sha256,
-    routing_outcome: routingOutcomeOutput,
-    sms_content_trust: v.literal("untrusted_data"),
-    mail_state: v.nullable(mailStateOutput),
   }),
   set_mail_state: v.strictObject({
     results: v.array(

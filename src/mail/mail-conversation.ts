@@ -25,6 +25,8 @@ import type { MailPrincipal } from "../shared/principal.ts";
 export const CONVERSATION_LIMITS = {
   /** Mails and sends shown, kept nearest the anchor in time. */
   members: 50,
+  /** The same when an MCP call reads the messages themselves. */
+  read: 20,
   /** Rounds of replies to replies below the mails first found. */
   levels: 3,
   /** Rows one lookup reads. */
@@ -173,18 +175,15 @@ async function walk(env: MailReadEnvironment, start: string[], found: Found) {
   return { truncated, known };
 }
 
-/** The members nearest the anchor in time, at most the limit, oldest first. */
-function nearest(all: ConversationMember[], anchor: string) {
+/** The members nearest the anchor in time, at most `limit`, oldest first. */
+function nearest(all: ConversationMember[], anchor: string, limit: number) {
   const sorted = all.toSorted(
     (a, b) => (a.at ?? "").localeCompare(b.at ?? "") || a.id.localeCompare(b.id),
   );
-  if (sorted.length <= CONVERSATION_LIMITS.members) return sorted;
-  let from = Math.max(
-    0,
-    sorted.findIndex((member) => member.id === anchor) - CONVERSATION_LIMITS.members / 2,
-  );
-  from = Math.min(from, sorted.length - CONVERSATION_LIMITS.members);
-  return sorted.slice(from, from + CONVERSATION_LIMITS.members);
+  if (sorted.length <= limit) return sorted;
+  let from = Math.max(0, sorted.findIndex((member) => member.id === anchor) - limit / 2);
+  from = Math.min(from, sorted.length - limit);
+  return sorted.slice(from, from + limit);
 }
 
 /** The same indexed walk before copy collapse. Scheduled replies need to detect a
@@ -198,7 +197,7 @@ export async function discoverConversation(
   const result = await walk(env, start, found);
   let truncated = result.truncated;
   if (gmail) {
-    // Gmail's own thread of the account the mail was imported from (as read_email_thread).
+    // Gmail's own thread of the account the mail was imported from (docs/agent-mail.md, "Conversation").
     const { results } = await env.MAIL_CATALOG.prepare(
       "SELECT raw_key FROM gmail_messages WHERE account_namespace=? AND thread_id=? LIMIT ?",
     )
@@ -223,6 +222,7 @@ async function gather(
   start: string[],
   found: Found,
   gmail: { namespace: string; thread: string } | null,
+  limit: number,
 ): Promise<Conversation> {
   const { truncated } = await discoverConversation(env, start, found, gmail);
   const mail = found.rawKeys.size
@@ -239,7 +239,7 @@ async function gather(
     ...[...found.sends].map(([operation, send]) => ({ id: `sent_${operation}`, at: send.at })),
   ];
   // The anchor's own copy group stands for it under the anchor's own ID.
-  const shown = nearest(all, anchor.id);
+  const shown = nearest(all, anchor.id, limit);
   return { members: shown, truncated: truncated || shown.length < all.length };
 }
 
@@ -248,6 +248,7 @@ export async function readMailConversation(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
+  limit: number = CONVERSATION_LIMITS.members,
 ): Promise<Conversation> {
   const anchor = await conversationAnchor(env, principal, id);
   const own = messageIds(anchor.headers.messageId)[0];
@@ -259,6 +260,7 @@ export async function readMailConversation(
     [...(own === undefined ? [] : [own]), ...replyLinkIds(anchor.headers)],
     found,
     anchor.gmail,
+    limit,
   );
 }
 
@@ -270,6 +272,7 @@ export async function readSentConversation(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   operation: string,
+  limit: number = CONVERSATION_LIMITS.members,
 ): Promise<Conversation | null> {
   const row = await env.MAIL_CATALOG.prepare(
     `SELECT o.operation_id,o.provider_message_id,o.reply_parent_message_id,${SENT_TIME_SQL} AS at
@@ -290,7 +293,15 @@ export async function readSentConversation(
   const start = [row.provider_message_id, row.reply_parent_message_id].flatMap((value) =>
     messageIds(value).slice(0, 1),
   );
-  return gather(env, principal, { id: `sent_${operation}`, rawKey: null }, start, found, null);
+  return gather(
+    env,
+    principal,
+    { id: `sent_${operation}`, rawKey: null },
+    start,
+    found,
+    null,
+    limit,
+  );
 }
 
 /** Subject and first To address (in address order) of sends, by operation ID. */
@@ -337,6 +348,17 @@ const address = (value: unknown) =>
     ? text((value as { address?: unknown }).address)
     : null;
 
+/** The conversation of a `mail_` or `sent_` message; null for a send that is no sent mail. */
+export const conversationOf = (
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  limit?: number,
+) =>
+  SENT_ID.test(id)
+    ? readSentConversation(env, principal, id.slice(5), limit)
+    : readMailConversation(env, principal, id, limit);
+
 /**
  * The conversation of a `mail_` or `sent_` message as the MCP reads return it beside the
  * message (docs/agent-mail.md, "Conversation"): the other members, oldest first, with
@@ -350,9 +372,7 @@ export async function conversationSummary(
 ) {
   let found: Conversation | null;
   try {
-    found = SENT_ID.test(id)
-      ? await readSentConversation(env, principal, id.slice(5))
-      : await readMailConversation(env, principal, id);
+    found = await conversationOf(env, principal, id);
   } catch (error) {
     if (error instanceof MailReadError && error.code === "message_not_found") return null;
     throw error;

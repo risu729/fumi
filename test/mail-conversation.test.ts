@@ -6,13 +6,14 @@ import {
   readMailConversation,
   readSentConversation,
 } from "../src/mail/mail-conversation.ts";
-import { buildMailReplyLinks } from "../src/mail/mail-reply-links.ts";
+import { buildMailReplyLinks, repairMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { OutboundContext } from "../src/outbound/outbound-input.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { ConversationResult } from "../src/web/web-context.ts";
 import { webMail } from "../src/web/web-mail.ts";
+import { readMessage } from "./read-message.ts";
 
 // Synthetic mail and Message-IDs only.
 const owner: MailPrincipal = {
@@ -219,6 +220,21 @@ describe("conversation", () => {
     expect(ids(await readMailConversation(env, owner, root))).toEqual([root, reply]);
   });
 
+  it("passes over a mail whose stored metadata is not JSON, and its links", async () => {
+    const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
+    await mail("broken", 1, { inReplyTo: "<root@example.invalid>" });
+    const reply = await mail("reply", 2, { inReplyTo: "<root@example.invalid>" });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET metadata_json='{not json' WHERE instance_id='broken'",
+    ).run();
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_reply_links"),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_reply_link_sources"),
+    ]);
+    await repairMailReplyLinks(env);
+    expect(ids(await readMailConversation(env, owner, root))).toEqual([root, reply]);
+  });
+
   it("adds an imported mail's Gmail thread", async () => {
     const first = await mail(
       "first",
@@ -341,19 +357,23 @@ describe("web conversation", () => {
   });
 });
 
-describe("MCP read_email conversation", () => {
-  const read = (id: string, format: string, principal = owner) =>
-    dispatchMailTool(
-      "read_email",
-      { message_id: id, format },
-      {
-        MAIL_CATALOG: env.MAIL_CATALOG,
-        MAIL_ARCHIVE: env.MAIL_ARCHIVE,
-        EMAIL: { send: vi.fn() },
-      } as never,
-      principal,
+describe("conversation in read_messages", () => {
+  const bindings = {
+    MAIL_CATALOG: env.MAIL_CATALOG,
+    MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+    EMAIL: { send: vi.fn() },
+  } as never;
+  const read = (id: string, format: string) => readMessage(bindings, owner, id, format);
+  const whole = async (id: string, format = "metadata") =>
+    (await dispatchMailTool(
+      "read_messages",
+      { message_ids: [id], format, conversation: true },
+      bindings,
+      owner,
       "https://mail.example.invalid",
-    );
+    )) as { messages: Record<string, unknown>[]; truncated: boolean };
+  const idsOf = ({ messages }: { messages: Record<string, unknown>[] }) =>
+    messages.map((message) => message["id"]);
 
   it("returns the other messages of the conversation beside a mail and a send", async () => {
     const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
@@ -378,6 +398,57 @@ describe("MCP read_email conversation", () => {
     });
     // The bodiless formats stay as they were.
     expect((await read(desk, "minimal"))["conversation"]).toBeUndefined();
+  });
+
+  it("reads the whole conversation, oldest first, with fumi's own sends", async () => {
+    const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
+    const send = await sent(owner, "send", 5, "<send@fumi.invalid>", "<root@example.invalid>");
+    const desk = await mail("desk", 10, {
+      messageId: "<desk@example.invalid>",
+      inReplyTo: "<send@fumi.invalid>",
+    });
+    for (const id of [root, send, desk]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const answer = await whole(id);
+      expect(idsOf(answer)).toEqual([root, send, desk]);
+      expect(answer.truncated).toBe(false);
+    }
+    // Each is read in the format asked for.
+    const { messages } = await whole(desk);
+    expect(messages[0]).toMatchObject({ metadata: { subject: "Subject root" }, mail_state: null });
+    expect(messages[0]).not.toHaveProperty("content");
+    expect(messages[0]).not.toHaveProperty("conversation");
+  });
+
+  it("reads the 20 messages nearest to the one asked for", async () => {
+    await mail("root", 0, { messageId: "<root@example.invalid>" });
+    for (let n = 1; n <= 24; n += 1)
+      // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic fixtures.
+      await mail(`reply-${n}`, n, {
+        messageId: `<reply-${n}@example.invalid>`,
+        inReplyTo: "<root@example.invalid>",
+      });
+    const last = await whole("mail_reply-24");
+    expect(last.truncated).toBe(true);
+    expect(idsOf(last)).toHaveLength(20);
+    expect([idsOf(last)[0], idsOf(last)[19]]).toEqual(["mail_reply-5", "mail_reply-24"]);
+    expect(idsOf(await whole("mail_root"))[19]).toBe("mail_reply-19");
+  });
+
+  it("takes one message, and says why when it cannot be read", async () => {
+    await expect(
+      dispatchMailTool(
+        "read_messages",
+        { message_ids: ["mail_a", "mail_b"], conversation: true },
+        bindings,
+        owner,
+        "https://mail.example.invalid",
+      ),
+    ).rejects.toMatchObject({ code: "invalid_arguments", path: "conversation" });
+    expect(await whole("mail_missing")).toEqual({
+      messages: [{ id: "mail_missing", error: { code: "message_not_found" } }],
+      truncated: false,
+    });
   });
 
   it("reads the message even when its conversation cannot be read", async () => {

@@ -170,23 +170,27 @@ describe("metadata search over fumi-sent mail", () => {
         metadata_unavailable: 0,
       },
     });
-    const listed = await dispatchMailTool("search_email_ids", {}, context(), other, base);
+    const listed = await dispatchMailTool(
+      "search_messages",
+      { format: "ids" },
+      context(),
+      other,
+      base,
+    );
     expect(listed["message_ids"]).toEqual([theirs, mine, mail]);
     // The read path and the search path agree.
     expect(
-      await dispatchMailTool("read_email", { message_id: theirs }, context(), owner, base),
-    ).toMatchObject({ id: theirs });
+      await dispatchMailTool("read_messages", { message_ids: [theirs] }, context(), owner, base),
+    ).toMatchObject({ messages: [{ id: theirs }] });
   });
 
   it("requires mail:read", async () => {
     const sender: MailPrincipal = { ...owner, scopes: ["mail:send"] };
     await sent(owner, "mine", "2026-11-11T00:00:00.000Z");
     await expect(searchMail(env, sender, {})).rejects.toMatchObject({ code: "forbidden" });
-    for (const tool of ["search_emails", "search_email_ids"] as const)
-      // oxlint-disable-next-line no-await-in-loop -- Two sequential synthetic tool calls.
-      await expect(
-        dispatchMailTool(tool, { query: "in:sent" }, context(), sender, base),
-      ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      dispatchMailTool("search_messages", { query: "in:sent" }, context(), sender, base),
+    ).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("chooses a mailbox with in:sent and in:inbox, including imported Gmail SENT", async () => {
@@ -229,8 +233,8 @@ describe("metadata search over fumi-sent mail", () => {
     expect(await ids(owner, { label_ids: ["INBOX"] })).toEqual([gmailInbox, live]);
     expect(await ids(owner, { label_ids: ["SENT", "Label_1"] })).toEqual([]);
     const all = await dispatchMailTool(
-      "search_email_ids",
-      { query: "in:sent" },
+      "search_messages",
+      { query: "in:sent", format: "ids" },
       context(),
       owner,
       base,
@@ -387,8 +391,8 @@ describe("metadata search over fumi-sent mail", () => {
     ]);
     // The compatibility listing still shows every operation of the principal.
     const legacy = await dispatchMailTool(
-      "search_email_ids",
-      { label_ids: ["SENT"] },
+      "search_messages",
+      { label_ids: ["SENT"], format: "ids" },
       context(),
       owner,
       base,

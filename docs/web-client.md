@@ -305,7 +305,7 @@ search without a word.
   (`is:spam`), the list reads it itself (`listReads` in `web/search-query.ts`,
   `listFilterSql` in `src/search/query-parser.ts`): live mail and SMS, newest
   first, both ways, kept up to date, with the clauses the search tools use for
-  those operators, so `/mail?q=is:done` lists what `search_emails` with
+  those operators, so `/mail?q=is:done` lists what `search_messages` with
   `is:done` finds (copies included). Anything else (words, From, To, Date,
   Files, `-is:spam`, `subject:`, `in:`) is the [search](#search): live and
   imported mail, no SMS, a line above the rows says "Mail only". With SMS alone,
@@ -324,7 +324,7 @@ search without a word.
 - **The box** opens what can narrow the list, and lists every operator it takes
   behind "Search operators".
 
-These are the rows the MCP tool `search_emails` returns for
+These are the rows the MCP tool `search_messages` returns for
 `archive_source: "email_routing"` with `expand_copies: true`, but the list has
 its own query (`listItems` in `src/web/mail-queries.ts`). `searchMail` looks
 up the copy group of every row before it returns it, which read about 6,000
@@ -551,12 +551,11 @@ the mail's row in `routing_dispatch_jobs`, its
 [notification](routing-dispatch.md#notifications) in `plugin_deliveries` and an
 `owner:<plugin>` lane of `routing_dispatch_outbox` in state `handled`.
 `mailOutcome` in `src/mail/mail-outcome.ts` turns them into `outcome`, which the
-MCP `read_email`, `batch_read_email` and `read_email_thread` tools also return
-as `routing_outcome` in full and metadata. The owner asked, on seeing how the
-mail page shows how fumi handled a mail and its DKIM results, for the MCP read
-to show them too (2026-12-11 15:33 UTC: "make replies and so on show in the MCP
-response too, as related mail? DKIM and the like too"); the read carries the
-list's summary, not the `mail:routing` details:
+MCP tool `read_messages` also returns as `routing_outcome` in full and metadata.
+The owner asked, on seeing how the mail page shows how fumi handled a mail and
+its DKIM results, for the MCP read to show them too (2026-12-11 15:33 UTC: "make
+replies and so on show in the MCP response too, as related mail? DKIM and the
+like too"); the read carries the list's summary, not the `mail:routing` details:
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
@@ -801,11 +800,11 @@ sign-in with `mail:read`.
 - **Page.** `/sms/<id>` (`web/routes/_panes.sms.$id.tsx`, server function
   `getSms`, `readSms` of `WebMail`): the sender, the time, "To" and the line,
   how fumi handled it, the code with its copy button, the whole text as text,
-  and the `sms_<uuid>` that `read_sms` takes, with a copy button. A tap on the
-  line that says how fumi handled it, or "How fumi handled it" in More, opens
-  the [handling](#handling) over the page as a mail's does (owner, 2026-12-28
-  06:20 UTC: "let me see the rules applied to an SMS as for mail"). A failure is
-  logged as `web_sms_read_failed` with the error's name.
+  and the `sms_<uuid>` that `read_messages` takes, with a copy button. A tap on
+  the line that says how fumi handled it, or "How fumi handled it" in More,
+  opens the [handling](#handling) over the page as a mail's does (owner,
+  2026-12-28 06:20 UTC: "let me see the rules applied to an SMS as for mail"). A
+  failure is logged as `web_sms_read_failed` with the error's name.
 - **Search.** SMS are narrowed by State and Handling (`is:<state>`,
   `outcome:`, `-outcome:`, `is:spam`), read by the list's own query; words and
   the other operators search mail alone, as [one screen](#one-screen) describes.
@@ -1431,7 +1430,7 @@ from. The owner asked for the DKIM results with the rest (2026-12-11 15:03 UTC:
 check of fumi's own when offered both (15:19 UTC: "can't we just trust
 Cloudflare?"), and asked for the same in the MCP read results (15:33 UTC). No
 field is stored: `readMailAuth` (`src/security/mail-auth.ts`) reads the first 64
-KiB of the original when the sender details or `read_email` (`full` and
+KiB of the original when the sender details or `read_messages` (`full` and
 `metadata`, as `authentication`, beside the receipt's `envelope_from`) are read.
 Since 2026-12-12 the same field, read the same way, also gives owners'
 `authenticatedDomain` and the list's sign-in links
@@ -1921,8 +1920,7 @@ function `getConversation`). Members, oldest first:
   followed up from its newest mail) and a send's answered mail (a support desk's
   reply names the owner's send, and the send names the mail it answered). Four
   rounds at most.
-- An imported Gmail mail adds its account's Gmail thread, as `read_email_thread`
-  does.
+- An imported Gmail mail adds its account's Gmail thread.
 - Mail is one row per copy group (ADR 0004), the anchor's own copy for its
   group. A send is never merged with an archived mail of the same Message-ID:
   anyone who received it knows that ID. A copy of a send that came back to the
@@ -1938,15 +1936,14 @@ function `getConversation`). Members, oldest first:
   page.
 
 A Message-ID header stored with more than the ID (a comment, spaces) is not
-found by its own ID, as for `read_email_thread`; a reply naming it is still
-found by its links. A mail with no Message-ID, or whose extraction is not done,
-walks from the IDs it names and its Gmail thread only. The conversation is read
-beside the mail on the Worker; a failed request for it leaves the page with the
-mail alone. The mail page does not wait for it: the mail shows first and the
-conversation is added when it arrives (owner, 2026-12-24 11:30 UTC). When the
-page is read again, as after Done, the section shown stays until the new answer
-arrives. The page of a send still waits for both. MCP `read_email` returns the
-same members
+found by its own ID; a reply naming it is still found by its links. A mail with
+no Message-ID, or whose extraction is not done, walks from the IDs it names and
+its Gmail thread only. The conversation is read beside the mail on the Worker; a
+failed request for it leaves the page with the mail alone. The mail page does
+not wait for it: the mail shows first and the conversation is added when it
+arrives (owner, 2026-12-24 11:30 UTC). When the page is read again, as after
+Done, the section shown stays until the new answer arrives. The page of a send
+still waits for both. MCP `read_messages` returns the same members
 ([agent mail: conversation](agent-mail.md#conversation)).
 
 ## Notifications

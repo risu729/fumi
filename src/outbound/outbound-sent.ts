@@ -1,6 +1,8 @@
 // The record of what was sent: one operation and its archived message, the list, and the
 // fields copied from it for search and conversations. Sent mail is the mailbox's, whoever
 // sent it: `principal_id` records who did (ADR 0008).
+import { withTimeout } from "../shared/bounded-io.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
 import { messageIds } from "../shared/message-ids.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -81,6 +83,36 @@ async function sentRecordImpl(ctx: OutboundContext, principal: MailPrincipal, op
   scope(principal, "mail:read");
   const operation = await operationFor(ctx, operationId);
   return { operation, input: await sentInput(ctx, operation) };
+}
+
+/** How long the answer to a send waits for the list of its files. */
+const ATTACHMENTS_TIMEOUT_MS = 5000;
+
+/** The name and size of each file that a send carries, or will at its time: null when its
+ * message cannot be read in time, since the send itself stands. */
+export async function sentAttachments(ctx: OutboundContext, operationId: string) {
+  const list = async () => {
+    // A schedule keeps its message until the operation of its dispatch takes it over.
+    const row = await db(ctx)
+      .prepare(
+        `SELECT input_key,input_hash FROM outbound_operations WHERE operation_id=?1
+        UNION ALL SELECT input_key,input_hash FROM outbound_schedules
+          WHERE operation_id=?1 AND input_key IS NOT NULL LIMIT 1`,
+      )
+      .bind(operationId)
+      .first<{ input_key: string; input_hash: string }>();
+    if (!row) return null;
+    return (await sentInput(ctx, row)).payload.attachments.map(({ filename, size }) => ({
+      filename,
+      size,
+    }));
+  };
+  try {
+    return await withTimeout(list(), ATTACHMENTS_TIMEOUT_MS, () => new Error("timeout"));
+  } catch (error) {
+    console.error(JSON.stringify({ event: "sent_attachments_failed", ...safeErrorSummary(error) }));
+    return null;
+  }
 }
 
 /** The composed message archived as the operation's input.json, verified by its digest. */

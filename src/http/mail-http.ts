@@ -7,7 +7,7 @@ const ID = ":id{[^/%]+}";
 const SHA = "[a-f0-9]{64}";
 const CONVERSION = `/${ID}/conversions/:part{(?:part|link)_\\d+}/:sha{${SHA}}`;
 
-/** `/api/mail/<id>/…`: the files that `read_email` and `read_attachment` name. The reads
+/** `/api/mail/<id>/…`: the files that `read_messages` and `read_attachment` name. The reads
  * check `mail:read` again. */
 export const mailRoutes = new Hono<Authenticated>();
 

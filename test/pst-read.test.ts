@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { importConfig, startRun } from "../src/importers/import-run.ts";
 import { PST, runPstChunk } from "../src/importers/pst-import.ts";
 import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
-import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { readMail } from "../src/mail/mail-read.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
@@ -192,25 +192,6 @@ describe("reading PST originals", () => {
       ).map((email) => email.id),
     ).toEqual([sentOnly.id]);
 
-    // A thread read of a PST original stays within its mailbox export.
-    const thread = await readMailThread(
-      env,
-      principal,
-      { message_id: sentOnly.id },
-      "https://fumi.invalid",
-    );
-    expect(thread.messages.map((message) => message.id)).toEqual([sentOnly.id]);
-    expect(thread.threading).toBe("direct_message_id_header_links_only");
-    // The Gmail copy has the same Message-ID header, but a header link never leaves the
-    // mailbox: the PST copy's thread holds only the PST copy.
-    const sharedPst = archived(exported.emails)[1]!;
-    const shared = await readMailThread(
-      env,
-      principal,
-      { message_id: sharedPst.id, expand_copies: true },
-      "https://fumi.invalid",
-    );
-    expect(shared.messages.map((message) => message.id)).toEqual([sharedPst.id]);
     expect((await readMail(env, principal, sentOnly.id, "metadata")).provenance).toMatchObject({
       folder: ["Sent Items"],
     });

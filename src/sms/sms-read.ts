@@ -1,7 +1,6 @@
 // Reading SMS from the owner's phone over MCP and in the web client (ADR 0010), with
 // mail:read, as mail is read. SMS text is untrusted data: it can carry fake codes, links
 // or instructions.
-import * as v from "valibot";
 import {
   recordedOutcome,
   ROUTING_COLUMNS,
@@ -9,10 +8,7 @@ import {
   ruleLabelReader,
 } from "../mail/mail-routing.ts";
 import { requireRead } from "../mail/mail-rows.ts";
-import { freshMailListItems } from "../mail/mail-list-items.ts";
-import { itemStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
-import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import type { RoutingRecord } from "../mail/mail-outcome.ts";
 import { SMS_MANIFEST } from "../shared/mail-record.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
@@ -22,11 +18,11 @@ export interface SmsReadEnvironment {
 }
 
 export const SMS_READ_LIMITS = {
-  /** Characters of text per search result; read_sms returns the whole text. */
+  /** Characters of text per search result; read_messages returns the whole text. */
   searchText: 2000,
 } as const;
 
-interface SmsRow {
+export interface SmsRow {
   sms_id: string;
   message_id: string;
   sender: string;
@@ -39,14 +35,18 @@ interface SmsRow {
   raw_sha256: string;
 }
 
+/** What a search result of an SMS shows, over sms_messages `sm`. */
+export const SMS_COLUMNS =
+  "sm.sms_id,sm.message_id,sm.sender,sm.recipient,sm.sim_number,sm.line_number,sm.body,sm.device_received_at,sm.received_at,sm.raw_sha256";
+
 const SMS_ID = /^sms_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const RECEIVED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function db(env: SmsReadEnvironment) {
   return env.MAIL_CATALOG.withSession("first-primary");
 }
 
-function summary(row: SmsRow) {
+/** One SMS as a search result. */
+export function smsSummary(row: SmsRow) {
   const truncated = row.body.length > SMS_READ_LIMITS.searchText;
   let end = SMS_READ_LIMITS.searchText;
   // Never cut a surrogate pair in half.
@@ -61,103 +61,6 @@ function summary(row: SmsRow) {
     device_received_at: row.device_received_at,
     text: truncated ? row.body.slice(0, end) : row.body,
     text_truncated: truncated,
-  };
-}
-
-const cursorSchema = v.strictObject({
-  /** Filters the page was made for; a token is valid only with the same ones. */
-  q: v.string(),
-  t: v.pipe(v.string(), v.regex(RECEIVED_AT)),
-  i: v.pipe(v.string(), v.regex(SMS_ID)),
-});
-type Cursor = v.InferOutput<typeof cursorSchema>;
-
-function filterKey(input: SearchSmsInput) {
-  return JSON.stringify([
-    input.since ?? null,
-    input.sender ?? null,
-    input.text ?? null,
-    input.line_number ?? null,
-    // Appended only when given, so page tokens issued before the filter existed still match.
-    ...(input.state === undefined ? [] : [input.state]),
-  ]);
-}
-
-function decodeCursor(token: string, input: SearchSmsInput): Cursor {
-  const cursor = decodePageToken(token, cursorSchema);
-  if (!cursor) throw new MailReadError("invalid_page_token");
-  if (cursor.q !== filterKey(input)) throw new MailReadError("page_query_mismatch");
-  return cursor;
-}
-
-export interface SearchSmsInput {
-  since?: string | undefined;
-  sender?: string | undefined;
-  text?: string | undefined;
-  line_number?: string | undefined;
-  state?: "new" | "kept" | "todo" | "done" | undefined;
-  max_results: number;
-  next_page_token?: string | undefined;
-}
-
-/** Newest first by fumi's receive time. Filters: receive time at or after `since`, exact
- * sender, exact owner's line number, and a literal, case-sensitive substring of the text. */
-export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input: SearchSmsInput) {
-  requireRead(p);
-  const where: string[] = [];
-  const values: (string | number)[] = [];
-  if (input.since !== undefined) {
-    const since = Date.parse(input.since);
-    const normalized = Number.isNaN(since) ? "" : new Date(since).toISOString();
-    if (!RECEIVED_AT.test(normalized)) throw new MailReadError("invalid_search_date");
-    where.push("received_at >= ?");
-    values.push(normalized);
-  }
-  if (input.sender !== undefined) {
-    where.push("sender = ?");
-    values.push(input.sender);
-  }
-  if (input.line_number !== undefined) {
-    where.push("line_number = ?");
-    values.push(input.line_number);
-  }
-  if (input.text !== undefined) {
-    where.push("instr(body, ?) > 0");
-    values.push(input.text);
-  }
-  // The mail state of each SMS (ADR 0017); a fixed condition with no bound values.
-  if (input.state !== undefined) {
-    await freshMailListItems(env);
-    where.push(
-      `raw_key IN (SELECT li.raw_key FROM mail_list_items li INDEXED BY mail_list_items_order WHERE li.source_kind='sms' AND ${itemStateSql("li", input.state)})`,
-    );
-  }
-  if (input.next_page_token !== undefined) {
-    const cursor = decodeCursor(input.next_page_token, input);
-    where.push("(received_at < ? OR (received_at = ? AND sms_id < ?))");
-    values.push(cursor.t, cursor.t, cursor.i);
-  }
-  const { results } = await db(env)
-    .prepare(
-      `SELECT sms_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_sha256
-      FROM sms_messages ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY received_at DESC, sms_id DESC LIMIT ?`,
-    )
-    .bind(...values, input.max_results + 1)
-    .all<SmsRow>();
-  const page = results.slice(0, input.max_results);
-  const last = page.at(-1);
-  return {
-    messages: page.map(summary),
-    next_page_token:
-      results.length > input.max_results && last
-        ? encodePageToken({
-            q: filterKey(input),
-            t: last.received_at,
-            i: last.sms_id,
-          } satisfies Cursor)
-        : null,
-    sms_content_trust: "untrusted_data",
   };
 }
 

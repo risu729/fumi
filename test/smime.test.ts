@@ -270,7 +270,7 @@ describe("checkSmime", () => {
 });
 
 describe("checkSmime against the MIME parser", () => {
-  // Whatever the check passes, postal-mime (what the web client and read_email show) must
+  // Whatever the check passes, postal-mime (what the web client and read_messages show) must
   // read the same way: the signed part as the body and the signature as the one attachment.
   async function shown(raw: Uint8Array) {
     const email = await PostalMime.parse(raw);

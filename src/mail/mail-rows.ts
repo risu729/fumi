@@ -276,12 +276,8 @@ export function shownParts<T extends { mimeType: string; sha256: string }>(
 }
 
 /**
- * Header links of a live or mailbox export thread. SQLite uses an expression index only for the identical
- * expression, so these must match migrations/0020_thread_lookup.sql exactly.
+ * The Message-ID header of an extraction. SQLite uses an expression index only for the
+ * identical expression, so this must match migrations/0020_thread_lookup.sql exactly.
  */
-const headerLink = (path: string) =>
-  `CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'${path}') END`;
-
-export const HEADER_MESSAGE_ID = headerLink("$.messageId");
-
-export const HEADER_IN_REPLY_TO = headerLink("$.inReplyTo");
+export const HEADER_MESSAGE_ID =
+  "CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.messageId') END";

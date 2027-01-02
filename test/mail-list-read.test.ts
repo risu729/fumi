@@ -8,10 +8,9 @@ import { readMailRows } from "../src/mail/mail-list-rows.ts";
 import { listFilterSql } from "../src/search/query-parser.ts";
 import type { MailReadEnvironment } from "../src/shared/mail-record.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { searchSms } from "../src/sms/sms-read.ts";
 import { countProcessingLiveMail, listItems } from "../src/web/mail-queries.ts";
 import { webMail } from "../src/web/web-mail.ts";
-import { searchMail } from "../src/search/mail-search.ts";
+import { searchMail, searchMessages } from "../src/search/mail-search.ts";
 import {
   clearMail,
   insertMail,
@@ -32,21 +31,28 @@ const listedMail = async () =>
 beforeAll(() => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(() => clearMail(env.MAIL_CATALOG));
 
-/** The query plan of the one statement `read` prepares; it gets no rows. */
+/** The query plan of the last statement `read` prepares; the lists get no rows. */
 async function planOf(read: (environment: MailReadEnvironment) => Promise<unknown>) {
   let plan: string[] = [];
-  const explained = (sql: string) => ({
-    bind: (...values: unknown[]) => {
-      const run = async () => {
+  const explained = (sql: string) => {
+    const statement = (values: unknown[]) => {
+      const all = async () => {
         const { results } = await env.MAIL_CATALOG.prepare(`EXPLAIN QUERY PLAN ${sql}`)
           .bind(...values)
           .all<{ detail: string }>();
         plan = results.map((row) => row.detail);
         return { results: [] };
       };
-      return { all: run, first: async () => (await run()).results[0] ?? null };
-    },
-  });
+      const first = async () => {
+        await all();
+        return env.MAIL_CATALOG.prepare(sql)
+          .bind(...values)
+          .first();
+      };
+      return { all, first };
+    };
+    return { ...statement([]), bind: (...values: unknown[]) => statement(values) };
+  };
   const catalog = { prepare: explained, withSession: () => ({ prepare: explained }) };
   await read({ ...env, MAIL_CATALOG: catalog } as unknown as MailReadEnvironment);
   expect(plan.length).toBeGreaterThan(0);
@@ -132,14 +138,15 @@ describe("query plans of the inbox list", () => {
   });
 
   it.each(["new", "kept", "todo", "done"] as const)(
-    "narrows search_sms to %s without reading the items of mail",
+    "narrows SMS to %s without reading the items of mail",
     async (state) => {
       const plan = await planOf((environment) =>
-        searchSms(environment, reader, { max_results: 10, state }),
+        searchMessages(environment, reader, { max_results: 10, query: `channel:sms is:${state}` }),
       );
-      expect(plan.find((step) => / li /.test(step))).toContain(
-        "USING INDEX mail_list_items_order (source_kind=?",
+      expect(plan[0]).toContain(
+        "SEARCH s USING INDEX archive_sources_search_kind_order (source_kind=?",
       );
+      expect(plan.join("\n")).not.toMatch(/SCAN/);
     },
   );
 

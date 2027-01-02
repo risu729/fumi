@@ -170,8 +170,8 @@ SVG code.
   why a certificate did not count when one was read. The row stands below
   Cloudflare's record, as fumi's own check. A mail whose check still fails for
   now, or that was not checked yet, shows no row.
-- **MCP.** `read_email` (`full` and `metadata`, and the tools that read mail as
-  it does) carries `bimi` for live mail: `result`, `kind`, `record_domain`,
-  `certificate_failure`, `holder`, `mark_type`, `trademark` (`office`,
-  `country`, `number`), `issuer`, `not_after`, `revocation`, `checked_at` and
-  `after_receipt`; null for imported mail and a mail not checked yet.
+- **MCP.** `read_messages` (`full` and `metadata`) carries `bimi` for live mail:
+  `result`, `kind`, `record_domain`, `certificate_failure`, `holder`,
+  `mark_type`, `trademark` (`office`, `country`, `number`), `issuer`,
+  `not_after`, `revocation`, `checked_at` and `after_receipt`; null for imported
+  mail and a mail not checked yet.

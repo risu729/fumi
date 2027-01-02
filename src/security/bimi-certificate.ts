@@ -87,7 +87,7 @@ export type CertificateFailure =
   | "certificate_not_logged"
   | "certificate_logo";
 
-/** What the details and `read_email` show of a certificate; kept with its PEM. */
+/** What the details and `read_messages` show of a certificate; kept with its PEM. */
 export interface CertificateSummary {
   kind: "vmc" | "cmc";
   markType: string;

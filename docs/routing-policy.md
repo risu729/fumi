@@ -256,7 +256,7 @@ mail listed every spam answer for the owner (decision 7). Both are live since
 2026-12-12 15:52 UTC (policy 6; the run is in the ADR's "Rollout"). A wrongly
 closed mail is reopened with `set_mail_state`. From migration 0054 until the
 paragraph went live the code was offered on its name alone; such mail was left
-(or notified when urgent) with the flag, never closed. `read_email` shows the
+(or notified when urgent) with the flag, never closed. `read_messages` shows the
 flag as `routing_outcome.spam`, the web client's outcome line as "Spam", and
 search selects it with `is:spam` and `-is:spam`; a flagged live mail loads no
 remote images by itself

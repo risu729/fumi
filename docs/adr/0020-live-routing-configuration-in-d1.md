@@ -541,3 +541,15 @@ off for a client that reads untrusted mail (Consequences), and that what one
 client may use is set there
 ([one routing scope](#amendment-2027-01-02-one-routing-scope)). `mail:routing`
 stays one scope for reading and changing the rules and the policy.
+
+## Amendment 2027-01-02: one tool for rule changes
+
+The owner chose on 2027-01-02 to merge fumi's overlapping MCP tools
+([#796](https://github.com/risu729/fumi/issues/796),
+[which tools there are](../agent-mail.md#which-tools-there-are)).
+`change_routing_rules` replaces `propose_routing_rule`, `update_routing_rule`
+and `retire_routing_rule`: one call adds, updates and removes several rules, as
+one new rule set or not at all. Its rule set has the operation `change` when it
+changed more than one rule. The old names stopped working in the same release,
+so "tool names are kept" above no longer holds. The other tools, the conflict
+check and the rollback are as decided.

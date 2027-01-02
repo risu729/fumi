@@ -145,16 +145,22 @@ export async function compose(
 
 async function previewMailImpl(ctx: OutboundContext, principal: MailPrincipal, input: unknown) {
   if (!meetsPolicy(principal, COMPOSE_SCOPES)) fail("forbidden");
+  const { forward, rest } = await forwarded(ctx, principal, input, true);
+  const authored = await normalize(ctx, principal, rest, {
+    currentParent: true,
+    forward: forward !== undefined,
+  });
   return {
-    input: publicMail(
-      await compose(ctx, await normalize(ctx, principal, input, { currentParent: true })),
-    ),
+    input: {
+      ...publicMail(await compose(ctx, authored, forward)),
+      ...(forward === undefined ? {} : { forward_message_id: forward }),
+    },
     policy: { allowed: true },
     submitted: false,
   };
 }
 
-/** The mail a draft forwards, and the rest of its input. */
+/** The mail an input forwards, and the rest of it. */
 export async function forwarded(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -172,7 +178,7 @@ export async function forwarded(
 
 /** Like reply headers: compose() requires a current extraction, after the same-key lookup.
  * New work asks for one at once. */
-export async function forwardParent(
+async function forwardParent(
   ctx: OutboundContext,
   principal: MailPrincipal,
   rawKey: string,

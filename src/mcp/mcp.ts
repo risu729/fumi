@@ -16,7 +16,6 @@ import { InvalidToolArguments, type McpEnvironment, type Tool, type ToolName } f
 import { mailTools } from "./tools-mail.ts";
 import { outboundTools } from "./tools-outbound.ts";
 import { routingTools } from "./tools-routing.ts";
-import { smsTools } from "./tools-sms.ts";
 
 /** One upload_attachment call at the inline limit, plus room for the JSON-RPC envelope. */
 export const MAX_MCP_REQUEST_BYTES = INLINE_ATTACHMENT_BASE64_CHARACTERS + 512 * 1024;
@@ -26,7 +25,6 @@ export const tools: { [Name in ToolName]: Tool<Name> } = {
   ...mailTools,
   ...outboundTools,
   ...routingTools,
-  ...smsTools,
 };
 
 /** A tool as the code that treats all alike sees it. */
@@ -37,15 +35,9 @@ function allowed(name: ToolName, p: MailPrincipal) {
   return scopes === "any-grant" || meetsPolicy(p, scopes);
 }
 
-function result({ image_bytes, ...data }: Record<string, unknown>): CallToolResult {
-  const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(data) }];
-  // Keep binary content out of both JSON metadata copies, even for clients that display only text.
-  if (image_bytes instanceof Uint8Array && typeof data["image_mime_type"] === "string")
-    content.push({
-      type: "image",
-      data: image_bytes.toBase64(),
-      mimeType: data["image_mime_type"],
-    });
+/** Links to the files that a result, or one message of it, names. */
+function resourceLinks(data: Record<string, unknown>): CallToolResult["content"] {
+  const content: CallToolResult["content"] = [];
   if (typeof data["file_uri"] === "string")
     content.push({
       type: "resource_link",
@@ -69,11 +61,27 @@ function result({ image_bytes, ...data }: Record<string, unknown>): CallToolResu
       name: "Original mail MIME",
       mimeType: "application/octet-stream",
     });
+  return content;
+}
+
+function result({ image_bytes, ...data }: Record<string, unknown>): CallToolResult {
+  const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(data) }];
+  // Keep binary content out of both JSON metadata copies, even for clients that display only text.
+  if (image_bytes instanceof Uint8Array && typeof data["image_mime_type"] === "string")
+    content.push({
+      type: "image",
+      data: image_bytes.toBase64(),
+      mimeType: data["image_mime_type"],
+    });
+  content.push(...resourceLinks(data));
+  if (Array.isArray(data["messages"]))
+    for (const message of data["messages"] as Record<string, unknown>[])
+      content.push(...resourceLinks(message));
   return { content, structuredContent: data };
 }
 
 // Never log the caller's request id, tool name, arguments or a provider's exception.
-function diagnostic(code: "tool_unavailable" | "sms_search_unavailable" | "state_change_unknown") {
+function diagnostic(code: "tool_unavailable" | "search_unavailable" | "state_change_unknown") {
   const diagnostic_id = crypto.randomUUID();
   console.warn(JSON.stringify({ event: "mcp_call_failed", code, diagnostic_id }));
   return { code, diagnostic_id };
@@ -81,7 +89,11 @@ function diagnostic(code: "tool_unavailable" | "sms_search_unavailable" | "state
 
 function toolError(name: ToolName, error: unknown) {
   if ((error instanceof RuleChangeError || error instanceof InvalidToolArguments) && error.path)
-    return { code: error.code, path: error.path };
+    return {
+      code: error.code,
+      path: error.path,
+      ...("ruleId" in error && error.ruleId !== null ? { rule_id: error.ruleId } : {}),
+    };
   if (
     error instanceof MailReadError ||
     error instanceof OutboundError ||
@@ -101,27 +113,29 @@ function failure(name: ToolName, error: unknown): CallToolResult {
   };
 }
 
-const entriesOf = (schema: unknown) =>
-  schema && typeof schema === "object" && "entries" in schema
-    ? (schema.entries as v.ObjectEntries)
-    : undefined;
+/** The schema under any optional() or nullable(). */
+function unwrapped(schema: unknown): object | null {
+  let inner = schema;
+  while (inner && typeof inner === "object" && "wrapped" in inner) inner = inner.wrapped;
+  return inner && typeof inner === "object" ? inner : null;
+}
 
-/** The schema key path of an input issue. A strict object also reports a key the
- * caller added; such a key can carry data, so the path stops before any key that the
- * tool's schema does not define at that level. */
+/** The schema key path of an input issue, with the position in an array. A strict object also
+ * reports a key the caller added; such a key can carry data, so the path stops before any key
+ * that the tool's schema does not define at that level. */
 function schemaKeyPath(schema: v.GenericSchema, issue: v.BaseIssue<unknown>): string | null {
-  const keys: string[] = [];
-  let entries = entriesOf(schema);
-  for (const item of issue.path ?? []) {
-    if (
-      item.type !== "object" ||
-      typeof item.key !== "string" ||
-      !entries ||
-      !Object.hasOwn(entries, item.key)
-    )
-      break;
-    keys.push(item.key);
-    entries = entriesOf(entries[item.key]);
+  const keys: (string | number)[] = [];
+  let level = unwrapped(schema);
+  for (const { key } of issue.path ?? []) {
+    let next: unknown;
+    if (typeof key === "number" && level && "item" in level) next = level.item;
+    else if (typeof key === "string" && level && "entries" in level) {
+      const entries = level.entries as v.ObjectEntries;
+      if (!Object.hasOwn(entries, key)) break;
+      next = entries[key];
+    } else break;
+    keys.push(key as string | number);
+    level = unwrapped(next);
   }
   const path = keys.join(".");
   return /^[a-z0-9_.]{1,64}$/.test(path) ? path : null;

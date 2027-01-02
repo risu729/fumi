@@ -621,15 +621,15 @@ describe("live classifier policy changes", () => {
     [{ allow_model_ignore: "yes" }, "allow_model_ignore"],
     [
       { sender_notes: [{ id: "Bad id", field: "from", value: "a", text: "t", ignore: [] }] },
-      "sender_notes",
+      "sender_notes.0.id",
     ],
     [
       { sender_notes: [{ id: "note", field: "subject", value: "a", text: "t", ignore: [] }] },
-      "sender_notes",
+      "sender_notes.0.field",
     ],
     [
       { sender_notes: [{ id: "note", field: "from", value: "a", text: "two\nlines", ignore: [] }] },
-      "sender_notes",
+      "sender_notes.0.text",
     ],
     [{ provider: "other" }, null],
     [{ expected_policy_id: 0 }, "expected_policy_id"],

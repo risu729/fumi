@@ -3,6 +3,7 @@ import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
 import { HEADER_MESSAGE_ID } from "../mail/mail-rows.ts";
 import { itemStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import {
   type SearchOutcome,
   searchOutcomes,
@@ -14,20 +15,20 @@ import {
 const D1_BOUND_PARAMETERS = 100;
 
 /**
- * The most parameters a caller binds besides the parsed filters. search_emails binds at
+ * The most parameters a caller binds besides the parsed filters. search_messages binds at
  * most 32 in its archive collapse (two snapshots, archive source, 20 for labels, two key
  * lists, three for the cursor, three for the walk's last row, limit), 28 in its archive
- * walk (snapshot, archive source twice, 20 for labels, four for the cursor, limit) and 6
- * in its sent statement (snapshot, four for the cursor, limit), and
- * search_mail_content 3 (phrase, cursor, limit). Kept at 33 so `MAX_SEARCH_FILTERS` stays 33.
+ * walk (snapshot, archive source twice, 20 for labels, four for the cursor, limit), 6 in
+ * its sent statement (snapshot, four for the cursor, limit) and as many in its SMS
+ * statement, and search_mail_content 3 (phrase, cursor, limit). Kept at 33 so `MAX_SEARCH_FILTERS` stays 33.
  */
 const CALLER_BOUND_PARAMETERS = 33;
 
 /**
  * Each filter binds at most two values: a from:, to: or subject: value with uppercase
  * non-ASCII, in the archive and the sent statement alike, and after: or before: in the
- * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). in:,
- * is:, outcome: and -outcome: bind none.
+ * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). The
+ * others bind none.
  */
 export const MAX_SEARCH_FILTERS = Math.floor((D1_BOUND_PARAMETERS - CALLER_BOUND_PARAMETERS) / 2);
 
@@ -41,10 +42,14 @@ function balancedAnd(clauses: string[]): string {
   return `(${balancedAnd(clauses.slice(0, middle))} AND ${balancedAnd(clauses.slice(middle))})`;
 }
 
-type SearchFilter =
+export type SearchFilter =
   | { kind: "text"; field: "from" | "to" | "subject"; needles: string[] }
+  /** `value` is a UTC instant as toISOString writes it. */
   | { kind: "date"; operator: "after" | "before"; value: string }
   | { kind: "attachment" }
+  /** `has:pending_download`: a link fumi chose to download but could not. */
+  | { kind: "pending_download" }
+  | { kind: "channel"; channel: "mail" | "sms" }
   | { kind: "mailbox"; label: "INBOX" | "SENT" }
   | { kind: "state"; values: readonly SearchState[] }
   | { kind: "outcome"; values: readonly SearchOutcome[]; negated: boolean }
@@ -54,8 +59,30 @@ type SearchFilter =
 
 const MAILBOXES: Record<string, "INBOX" | "SENT"> = { inbox: "INBOX", sent: "SENT" };
 
-/** `in:` is accepted only where sent mail is searched: search_emails, search_email_ids
- * and search_mail_content. */
+/** A day (its start, UTC), or a time with its offset, such as 2027-01-02T09:30+09:00. */
+function searchInstant(value: string) {
+  const day = value.slice(0, 10);
+  const match =
+    /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.test(
+      value,
+    );
+  const start = Date.parse(day);
+  const at = Date.parse(value);
+  if (
+    !match ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(at) ||
+    new Date(start).toISOString().slice(0, 10) !== day
+  )
+    throw new MailReadError("invalid_search_date");
+  const instant = new Date(at).toISOString();
+  // An offset can move the time out of the four-digit years, whose strings sort by time.
+  if (!/^\d{4}-/.test(instant)) throw new MailReadError("invalid_search_date");
+  return instant;
+}
+
+/** `in:` is accepted only where sent mail is searched: search_messages and
+ * search_mail_content. */
 export function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
   if (query.length > 1000) throw new MailReadError("query_too_long");
   const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
@@ -69,9 +96,10 @@ export function parseSearchFilters(query: string, mailbox: boolean): SearchFilte
     if (/^-is:(?:[Ss][Pp][Aa][Mm]|"[Ss][Pp][Aa][Mm]")$/.test(token))
       return { kind: "spam", value: false };
     const negated = token.startsWith("-outcome:");
-    const match = /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid):(.+)$/.exec(
-      negated ? token.slice(1) : token,
-    );
+    const match =
+      /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid|channel):(.+)$/.exec(
+        negated ? token.slice(1) : token,
+      );
     if (!match) throw new MailReadError("unsupported_query");
     const [, operator, raw] = match;
     const value = raw!.replace(/^"(.*)"$/, "$1");
@@ -84,8 +112,13 @@ export function parseSearchFilters(query: string, mailbox: boolean): SearchFilte
       return { kind: "mailbox", label };
     }
     if (operator === "has") {
+      if (value === "pending_download") return { kind: "pending_download" };
       if (value !== "attachment") throw new MailReadError("unsupported_query");
       return { kind: "attachment" };
+    }
+    if (operator === "channel") {
+      if (value !== "mail" && value !== "sms") throw new MailReadError("unsupported_query");
+      return { kind: "channel", channel: value };
     }
     if (operator === "is") {
       if (value.toLowerCase() === "spam") return { kind: "spam", value: true };
@@ -105,15 +138,8 @@ export function parseSearchFilters(query: string, mailbox: boolean): SearchFilte
       if (!/^[^\s<>]{1,998}$/.test(id)) throw new MailReadError("unsupported_query");
       return { kind: "message_id", ids: [`<${id}>`, id] };
     }
-    if (operator === "after" || operator === "before") {
-      if (
-        !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-        Number.isNaN(Date.parse(value)) ||
-        new Date(value).toISOString().slice(0, 10) !== value
-      )
-        throw new MailReadError("invalid_search_date");
-      return { kind: "date", operator, value };
-    }
+    if (operator === "after" || operator === "before")
+      return { kind: "date", operator, value: searchInstant(value) };
     // SQLite LOWER() folds ASCII only, so match non-ASCII as written and, when that
     // differs, also in lowercase (the form earlier versions matched). Neither needle has
     // ASCII uppercase, as the LOWER() column has none.
@@ -196,8 +222,7 @@ function outcomeSql(filter: Extract<SearchFilter, { kind: "outcome" }>) {
 
 /**
  * The same over archive_sources `s`, for the search. Imported mail has no item, so it has
- * no state, no outcome and is never spam. SMS match only in the content search: the metadata
- * search reads mail alone. The item is looked up for each original the
+ * no state, no outcome and is never spam. The item is looked up for each original the
  * search walks, which stops at a full page; only the kept ones, a few among many, are
  * found first, through their index.
  */
@@ -253,12 +278,31 @@ export function listFilterSql(
   return { where: clauses.length === 0 ? null : balancedAnd(clauses), showsProcessing };
 }
 
+/** Mail with a link that fumi chose to download but could not (migration 0056's partial
+ * index), while the extraction that found the link is current. */
+const PENDING_DOWNLOAD_SQL = `(s.raw_key IN (SELECT raw_key FROM mail_link_downloads
+  WHERE state IN ('pending_login','pending_html')) AND ${CURRENT_EXTRACTION_SQL})`;
+
+/** What from:, to: and subject: search in a received message. An SMS has no extraction: its
+ * sender is the phone's, and its to: the owner's line and the number the phone reported. */
+function headerText(field: "from" | "to" | "subject", sms: boolean) {
+  const mail = `json_extract(e.metadata_json, '$.${field}')`;
+  const other = !sms
+    ? ""
+    : field === "from"
+      ? "sm.sender,"
+      : field === "to"
+        ? "sm.line_number||' '||COALESCE(sm.recipient,''),sm.recipient,"
+        : "";
+  return `LOWER(COALESCE(${mail},${other}''))`;
+}
+
 /**
- * Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. `items`:
- * they read `mail_list_items`, which the caller first brings up to date
- * (`freshMailListItems`).
+ * Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`, and with
+ * `sms` over sms_messages `sm`, which is joined then. `items`: they read `mail_list_items`,
+ * which the caller first brings up to date (`freshMailListItems`).
  */
-export function archiveFilterSql(filters: SearchFilter[]) {
+export function archiveFilterSql(filters: SearchFilter[], sms = false) {
   const clauses: string[] = [];
   const values: (string | number)[] = [];
   for (const filter of filters) {
@@ -270,6 +314,9 @@ export function archiveFilterSql(filters: SearchFilter[]) {
           : `(${gmailLabel("SENT")} OR ${IMPORTED_SENT_SQL})`,
       );
     else if (filter.kind === "attachment") clauses.push("COALESCE(e.attachment_count,0)>0");
+    else if (filter.kind === "pending_download") clauses.push(PENDING_DOWNLOAD_SQL);
+    else if (filter.kind === "channel")
+      clauses.push(`+s.source_kind${filter.channel === "sms" ? "=" : "<>"}'sms'`);
     else if (isItemFilter(filter)) clauses.push(archiveItemSql(filter));
     else if (filter.kind === "message_id") {
       // The expression must match the index in migrations/0020_thread_lookup.sql.
@@ -279,14 +326,9 @@ export function archiveFilterSql(filters: SearchFilter[]) {
       values.push(...filter.ids);
     } else if (filter.kind === "date") {
       clauses.push(`s.received_at ${filter.operator === "after" ? ">=" : "<"} ?`);
-      values.push(`${filter.value}T00:00:00.000Z`);
+      values.push(filter.value);
     } else {
-      clauses.push(
-        containsAny(
-          `LOWER(COALESCE(json_extract(e.metadata_json, '$.${filter.field}'),''))`,
-          filter.needles,
-        ),
-      );
+      clauses.push(containsAny(headerText(filter.field, sms), filter.needles));
       values.push(...filter.needles);
     }
   }
@@ -313,8 +355,14 @@ export function sentFilterSql(filters: SearchFilter[]) {
     } else if (filter.kind === "spam") {
       // Sent mail is never spam: is:spam excludes it, -is:spam keeps it.
       if (filter.value) return null;
-    } else if (filter.kind === "state" || filter.kind === "outcome")
-      // Sent records have no mail state or routing outcome.
+    } else if (filter.kind === "channel") {
+      if (filter.channel === "sms") return null;
+    } else if (
+      filter.kind === "state" ||
+      filter.kind === "outcome" ||
+      filter.kind === "pending_download"
+    )
+      // Sent records have no mail state, no routing outcome and no downloaded links.
       return null;
     else if (filter.kind === "message_id") {
       // The Message-ID that the provider gave the send; it has an index.
@@ -323,9 +371,9 @@ export function sentFilterSql(filters: SearchFilter[]) {
     } else if (filter.kind === "attachment") clauses.push("o.attachment_count>0");
     else if (filter.kind === "date") {
       clauses.push(
-        `o.created_at ${filter.operator === "after" ? ">=" : "<"} CAST(strftime('%s',?) AS INTEGER)*1000`,
+        `o.created_at ${filter.operator === "after" ? ">=" : "<"} ROUND(unixepoch(?,'subsec')*1000)`,
       );
-      values.push(`${filter.value}T00:00:00.000Z`);
+      values.push(filter.value);
     } else {
       clauses.push(
         filter.field === "from"
@@ -340,6 +388,23 @@ export function sentFilterSql(filters: SearchFilter[]) {
   return { clauses: clauses.length ? [balancedAnd(clauses)] : [], values };
 }
 
+/** Whether an SMS can match the filters. Its statement is not run for those that only mail
+ * can match, since it would read every SMS to find none. */
+export const smsCanMatch = (filters: SearchFilter[]) =>
+  !filters.some(
+    (filter) =>
+      filter.kind === "mailbox" ||
+      filter.kind === "attachment" ||
+      filter.kind === "pending_download" ||
+      filter.kind === "message_id" ||
+      (filter.kind === "channel" && filter.channel === "mail") ||
+      (filter.kind === "text" && filter.field === "subject"),
+  );
+
+/** Whether the filters ask for SMS alone. */
+export const onlySms = (filters: SearchFilter[]) =>
+  filters.some((filter) => filter.kind === "channel" && filter.channel === "sms");
+
 /**
  * Search filters of search_mail_content, which reads both in one statement: clauses over the
  * archive, and over sent operations `o`, or null when the filters exclude fumi-sent mail
@@ -351,12 +416,13 @@ export function parseContentSearch(query: string, first: number) {
     let next = first;
     return clauses.map((clause) => clause.replaceAll("?", () => `?${next++}`));
   };
-  const archive = archiveFilterSql(filters);
+  const archive = archiveFilterSql(filters, true);
   const sent = sentFilterSql(filters);
   return {
     archive: numbered(archive.clauses),
     sent: sent && numbered(sent.clauses),
     values: archive.values,
     items: archive.items,
+    onlySms: onlySms(filters),
   };
 }

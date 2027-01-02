@@ -11,8 +11,8 @@ Gmail's INBOX label as the Grok inbox bot's to-do list.
 | --- | --- |
 | D1 tables `mail_states`, `mail_state_changes`, `mail_state_start` (migration 0041) | implemented |
 | `set_mail_state` and scope `mail:state` | implemented |
-| `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
-| `is:new`, `is:kept`, `is:todo`, `is:done`, `is:unmarked`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
+| `mail_state` in `read_messages` (`full`, `metadata`), for mail and SMS | implemented |
+| `is:new`, `is:kept`, `is:todo`, `is:done`, `is:unmarked`, `rfc822msgid:`, for mail and SMS, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, page buttons (first Done, Keep and Reopen; since 2026-12-18 Done, Keep and Back to To do), search Status filter | [done](#the-web-client) |
 | `kept` without a note, `new` to take a decision back, page buttons Done, Keep and Back to To do (ADR 0017 amendment of 2026-12-18) | done |
 | Bold `new` rows and row swipes (left Done or back to To do, right Keep) | [done](#the-web-client) |
@@ -193,8 +193,8 @@ notified) closes nothing; an agent or the owner closes such mail.
 
 ## Reading it
 
-`read_email` and `batch_read_email` (formats `full` and `metadata`) return
-`mail_state` for a `mail_` ID, and `read_sms` for an SMS; `sent_` records keep
+`read_messages` (formats `full` and `metadata`) returns `mail_state` for a
+`mail_` and an `sms_` ID; `sent_` records keep
 their own `state` (the send state) and return `mail_state: null`. A failed state
 lookup also gives `null` rather than failing the read:
 
@@ -216,12 +216,11 @@ lookup also gives `null` rather than failing the read:
 mail and for unmarked items when there is no start time or they arrived before
 it. For mail, `copies` lists up to 10 other live originals of the same message
 that [copy grouping](copy-grouping.md) links with this one, each with its own
-value (`null` when it has none); `read_sms` has no `copies`.
+value (`null` when it has none); an SMS has no `copies`.
 
 ## Searching by state
 
-`search_emails`, `search_email_ids` and the `filters` of `search_mail_content`
-take:
+`search_messages` and the `filters` of `search_mail_content` take:
 
 | Operator | Selects |
 | --- | --- |
@@ -233,7 +232,7 @@ take:
 | `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets, and the send that the provider gave it |
 | `is:spam` | live mail whose routing decision marked it as spam ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 4; `routing_outcome.spam`) |
 | `-is:spam` | every other mail, imported and sent mail included |
-| `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_email` and the list's outcome line |
+| `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_messages` and the list's outcome line |
 | `outcome:none` | live mail with no routing result for its current bytes |
 | `-outcome:<result>` | live mail excluding the listed results. `-outcome:notified` includes mail with no result and mail an owner handled |
 
@@ -244,8 +243,8 @@ order or case. Use each value once. Keep `is:todo` (equivalent to
 `is:new,kept`) and `is:spam` as separate operators. Separate operators must
 all match. A search changes no records.
 
-In `search_mail_content` these operators select SMS as they select live mail,
-except `rfc822msgid:`. The other two searches return mail only. Only `-is:spam`
+These operators select SMS as they select live mail, except `rfc822msgid:`; the
+search of the web client returns mail only. Only `-is:spam`
 and `rfc822msgid:` among these operators can select a `sent_` record. State and
 outcome operators match live mail only, and SMS there. Imported mail stays
 outside even `is:unmarked` and `outcome:none`. With copies collapsed, each
@@ -272,8 +271,7 @@ A search with `is:`, `outcome:` or `-outcome:` walks only live captures (since
 the start time for `is:new`); one with `rfc822msgid:` or `is:kept` reads its few
 matches through their own indexes instead of walking the page order.
 
-`search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same
-meaning. `get_mail_health` reports [`sections.mail_state`](archive-health.md):
+`get_mail_health` reports [`sections.mail_state`](archive-health.md):
 new, new for over a day, kept, and kept for over seven days.
 
 ## The web client
@@ -348,7 +346,7 @@ The [web client](web-client.md) reads and changes the same state:
 - **Copies.** Each original keeps its own state, as `set_mail_state` changes one
   original: a message that reached two fumi addresses is two rows of "To do",
   and Done on one leaves the other. The page does not list the copies' states
-  yet; `read_email` does (`copies`).
+  yet; `read_messages` does (`copies`).
 - **Known limit.** Back on a list after Done, the newest 50 rows are read again,
   but rows the screen had loaded further down keep the mark they had until the
   list is opened again.

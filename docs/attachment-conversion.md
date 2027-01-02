@@ -328,7 +328,7 @@ and 64,000 derived characters; omitted and truncated projections are explicit.
 `include_image` returns the selected raster file through MCP independently of
 conversion. It does not enable OCR or submit the attachment to a provider.
 
-Search and `read_email`/`read_attachment` expose conversion coverage. A
+Search and `read_messages`/`read_attachment` expose conversion coverage. A
 conversion-state snapshot fences index replacement so an in-flight rebuild
 cannot publish stale derivative citations.
 

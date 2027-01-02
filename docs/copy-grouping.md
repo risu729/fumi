@@ -218,19 +218,19 @@ sending.
 
 ## Reads
 
-`search_emails`, `search_email_ids` and `read_email_thread` collapse in SQL
-after their filters. Of the originals in one group that matched, one
-representative is returned: live capture first, then Gmail copies by earliest
-provider receipt time, then mailbox exports such as PST originals, then external
-ID. A PST original's delivery time is earlier than any Gmail receipt, and its
-MIME is rebuilt, so it is ranked by kind rather than by time. The earliest Gmail
-copy stands for the account's own copy, because forwarding to another account
-happens after the first account received it (the ADR says "the account's own
-Gmail"; earliest receipt time is how the code decides it). A thread read always
-keeps the message it was asked for as its group's representative.
-`search_mail_content` does not pick a representative: within a page it keeps the
-first match of a group, in index order, so its `mail_` ID can be another copy
-than `search_emails` shows. Each
+`search_messages` and the web client's search collapse in SQL after their
+filters, and a [conversation](agent-mail.md#conversation) after its walk. Of the
+originals in one group that matched, one representative is returned: live
+capture first, then Gmail copies by earliest provider receipt time, then mailbox
+exports such as PST originals, then external ID. A PST original's delivery time
+is earlier than any Gmail receipt, and its MIME is rebuilt, so it is ranked by
+kind rather than by time. The earliest Gmail copy stands for the account's own
+copy, because forwarding to another account happens after the first account
+received it (the ADR says "the account's own Gmail"; earliest receipt time is
+how the code decides it). A conversation always keeps the message it was asked
+for as its group's representative. `search_mail_content` does not pick a
+representative: within a page it keeps the first match of a group, in index
+order, so its `mail_` ID can be another copy than `search_messages` shows. Each
 result carries `group_id` (null for an original without a complete identity row
 for its current SHA-256 and current `identity_version`, for one whose catalog
 `raw_state` is not `present`, as for current extractions, or whose row is newer
@@ -258,7 +258,7 @@ matches, and `expand_copies: true` keeps them.
 
 ### Page cost
 
-Until 2026-11-23, every page of `search_emails` and `search_email_ids` collapsed
+Until 2026-11-23, every page of the metadata search collapsed
 all originals that matched its filters up to the snapshot, then applied the
 cursor, so even page 1 of an empty query read the whole archive. Each page now
 reads rows in proportion to the page size:

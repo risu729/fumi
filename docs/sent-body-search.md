@@ -8,7 +8,7 @@ sends. Searching their subjects and addresses is described in
 
 Since 2026-12-31 a search finds the mailbox's sent mail, whoever sent it
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox)).
-It needs `mail:read` alone, as `read_email` on a `sent_` ID does.
+It needs `mail:read` alone, as `read_messages` on a `sent_` ID does.
 
 ## One index for every message
 
@@ -91,7 +91,7 @@ the received mail is gone.
 
 ## Results
 
-- `in:sent` selects sends and archived sent mail, as `search_emails` does
+- `in:sent` selects sends and archived sent mail, as `search_messages` does
   ([mailboxes](agent-mail.md#searching-sent-mail)). `in:inbox` leaves sends out.
 - `to:` matches To and Cc, `after:` and `before:` the time of the send, and
   `rfc822msgid:` the Message-ID that the provider gave it. `is:` and `outcome:`

@@ -1,5 +1,5 @@
 // What fumi shows of a mail's BIMI check (ADR 0018 decisions 4 and 5, docs/bimi.md): the
-// logo route, and the record of one mail as the web client and `read_email` show it. The
+// logo route, and the record of one mail as the web client and `read_messages` show it. The
 // check itself is src/security/bimi.ts; this module only reads what that stored, so the web
 // client never loads the certificate or SVG code.
 
@@ -107,7 +107,7 @@ export async function readMailBimi(db: D1Database, rawKey: string): Promise<Mail
   };
 }
 
-/** The record as `read_email` carries it (ADR 0018 decision 5), in its snake case. */
+/** The record as `read_messages` carries it (ADR 0018 decision 5), in its snake case. */
 export function bimiForMcp(bimi: MailBimi | null) {
   if (!bimi) return null;
   const certificate = bimi.certificate;

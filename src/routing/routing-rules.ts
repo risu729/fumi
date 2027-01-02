@@ -665,7 +665,7 @@ async function explainedSource(db: D1Database, messageId: string): Promise<Expla
       provenance: "live",
     };
   }
-  // The same lookup and conflict rule as read_email.
+  // The same lookup and conflict rule as read_messages.
   const sources = (
     await db
       .prepare(`SELECT s.raw_key,s.external_id,s.received_at,s.source_kind,s.notify_events

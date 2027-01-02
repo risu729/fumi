@@ -218,7 +218,7 @@ describe("routing rule tools authorization", () => {
           openWorldHint: false,
         });
       // The operator scope grants no mail tool.
-      expect(tools.map((tool) => tool.name)).not.toContain("read_email");
+      expect(tools.map((tool) => tool.name)).not.toContain("read_messages");
       const listed = await client.callTool({ name: "list_routing_rules", arguments: {} });
       expect(listed.isError).not.toBe(true);
       expect(listed.structuredContent).toMatchObject({ rule_set: { status: "configured", id: 3 } });

@@ -20,7 +20,7 @@ export interface WebCode {
 export interface MailListRow {
   /**
    * `mail_<id>`, the ID the MCP tools and `/m/<id>` use; for an SMS, `sms_<uuid>`, the
-   * ID of `read_sms` and `/sms/<id>`.
+   * ID of `read_messages` and `/sms/<id>`.
    */
   id: string;
   /** When fumi received it (ISO 8601), or null when the catalog has no time. */

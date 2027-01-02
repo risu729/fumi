@@ -79,7 +79,10 @@ const ANY_CONVERSATION = { hash: null, sql: "1", bindings: [] };
 
 type Request =
   | { draft: { id: string; revision: number } }
-  | { mail: { reply_message_id?: string | undefined }; resolve: () => Promise<unknown> };
+  | {
+      mail: { reply_message_id?: string | undefined; forward_message_id?: string | undefined };
+      resolve: () => Promise<unknown>;
+    };
 
 /** When a send goes: at the approved time, or once the seconds to take it back have passed. */
 type When = { at: number } | { undo: true };
@@ -124,7 +127,10 @@ async function reserve(
   request: Request,
 ) {
   const draft = "draft" in request ? request.draft : undefined;
-  authorize(principal, !!draft, "mail" in request && request.mail.reply_message_id !== undefined);
+  const reads =
+    "mail" in request &&
+    (request.mail.reply_message_id !== undefined || request.mail.forward_message_id !== undefined);
+  authorize(principal, !!draft, reads);
   validateSendKey(key);
   const when = asked();
   const undo = "undo" in when;

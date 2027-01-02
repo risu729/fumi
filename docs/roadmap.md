@@ -396,8 +396,8 @@ alone do not establish production delivery.
 - [x] Activate and verify authenticated production MCP reads, sender domains,
       sends/replies, attachment hashes, idempotency and provider delivery
       events.
-- [x] Search sent mail's metadata over MCP: `search_emails` and
-      `search_email_ids` return fumi-sent records (until
+- [x] Search sent mail's metadata over MCP: `search_messages` (then
+      `search_emails` and `search_email_ids`) returns fumi-sent records (until
       [#786](https://github.com/risu729/fumi/issues/786) only the caller's own)
       beside archived mail, with `in:sent` and `in:inbox` (owner request,
       2026-11-23). Migration `0021` adds the subject and attachment count to D1.
@@ -461,10 +461,10 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       under `sms/` and a reconcile or health check for it, with synthetic tests
       (`src/sms/sms-ingest.ts`, `test/sms-ingest.test.ts`).
 - [x] Add the `sms:read` scope (retired since,
-      [#787](https://github.com/risu729/fumi/issues/787)) and the `search_sms`
-      and `read_sms` MCP tools; ship the release before adding the scope to any
-      grant (`src/sms/sms-read.ts`; granted to the owner 2026-12-10 12:47 UTC,
-      see [SMS](sms.md#reading)).
+      [#787](https://github.com/risu729/fumi/issues/787)) and the MCP tools for
+      SMS (now `search_messages` and `read_messages`); ship the release before
+      adding the scope to any grant (`src/sms/sms-read.ts`; granted to the owner
+      2026-12-10 12:47 UTC, see [SMS](sms.md#reading)).
 - [x] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
       risu729/infra, and configure the keys and device privately (every line is
       kept, owner, 2026-12-10 13:20 UTC). Live through the Cloudflare API since
@@ -481,7 +481,8 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 - [x] Notify new SMS through the same rules, classifier and webhook as mail
       (owner, 2026-12-10 13:55 UTC;
       [routing dispatch](routing-dispatch.md#sms)).
-- [ ] The inbox bots read an `sms_` notification with `read_sms` (techo rules),
+- [ ] The inbox bots read an `sms_` notification with `read_messages` (techo
+      rules),
       and one real SMS is notified end to end.
 - [x] Offer SMS to owners whose manifest reads `channel`, right after ingest
       ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
@@ -643,7 +644,7 @@ and verification codes arrive by Web Push.
       page's detailed handling under `mail:routing`: rule with its expression,
       classifier policy, notification and owner lanes (owner, 2026-12-11 15:03
       UTC; [web client: handling](web-client.md#handling)). Then the
-      authentication results on the mail page and in `read_email`, as
+      authentication results on the mail page and in `read_messages`, as
       Cloudflare's own `Authentication-Results` at receipt (owner, 2026-12-11
       15:19 UTC; [web client: authentication](web-client.md#authentication)).
       Then these details behind a tap on the sender (with the envelope sender
@@ -660,7 +661,7 @@ and verification codes arrive by Web Push.
       [web client: conversation](web-client.md#conversation)). Done in parts:
       the reply links in D1, imported sent mail in `in:sent`, the Sent list and
       the page of a send ([web client: sent](web-client.md#sent)), the
-      conversation on both pages, and the conversation in MCP `read_email`
+      conversation on both pages, and the conversation in MCP `read_messages`
       (owner, 15:33 UTC;
       [agent mail: conversation](agent-mail.md#conversation)).
 - [x] The redesign ([ADR 0030](adr/0030-redesign-the-web-client.md), owner
@@ -706,13 +707,13 @@ and verification codes arrive by Web Push.
       ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md), owner
       2026-12-12 03:38 UTC): (a) `new` / `kept` / `done` per live mail and SMS
       with `set_mail_state`, `is:` and `rfc822msgid:` operators, state in
-      `read_email` and `read_sms`, health counts and the web client's "To do",
+      `read_messages`, health counts and the web client's "To do",
       Done, Keep and Reopen; (b) after the routing configuration moves to D1,
       the outcomes `notify`, `leave`, `ignore` and `unknown`, `authDomain`,
       per-sender classifier notes and push from rules and for code and
       sign-in-link mail; (c) the new rules and prompt live and the state start
       time set; (d) mark the Gmail INBOX threads `kept`. Done so far: the state
-      tables, `set_mail_state` and `mail_state` in `read_email` and `read_sms`
+      tables, `set_mail_state` and `mail_state` in `read_messages`
       ([status](mail-state.md#status)), and the push of code and sign-in-link
       mail and from rules with `push` ([push](verification-codes.md#push)).
 - [x] BIMI logos ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md),
@@ -720,14 +721,14 @@ and verification codes arrive by Web Push.
       record, mark certificate (VMC or CMC) and logo on arrival, logos without a
       certificate too, a 20 px logo before the sender in the list, search, mail
       page and sender sheet, the verification details under "How it arrived",
-      and `bimi` in `read_email`. Live mail received before the change is
+      and `bimi` in `read_messages`. Live mail received before the change is
       checked too (owner, 04:42 UTC).
 - [x] S/MIME signatures ([ADR 0024](adr/0024-verify-smime-signatures.md), owner
       2026-12-12 04:57 UTC and 2026-12-18 16:56 UTC): (a) check
       `multipart/signed` mail on arrival and live and imported mail already
       archived (signature, path to Mozilla's Email-trusted roots, validity at
       receipt, From address, CRLs), with the monthly roots refresh; (b) the
-      S/MIME row under "How it arrived", `smime` in `read_email`, and the
+      S/MIME row under "How it arrived", `smime` in `read_messages`, and the
       signature part hidden from the attachments
       ([S/MIME signatures](smime.md)).
 - [x] Reservations ([reservations](reservations.md), owner 2026-12-24 12:01

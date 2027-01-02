@@ -14,6 +14,7 @@ import {
   insertOutcome,
   insertSms,
 } from "./synthetic-live-mail.ts";
+import { readMessage } from "./read-message.ts";
 
 // Synthetic rows only.
 const base = "https://fumi.example.invalid";
@@ -48,13 +49,13 @@ const mark = (ids: string[], state: "kept" | "done", note?: string) =>
   });
 async function search(query: string, extra: Record<string, unknown> = {}) {
   const result = await dispatchMailTool(
-    "search_emails",
+    "search_messages",
     { query, ...extra },
     context(),
     reader,
     base,
   );
-  return (result["emails"] as { id: string }[]).map((mail) => mail.id.slice(5));
+  return (result["messages"] as { id: string }[]).map((mail) => mail.id.slice(5));
 }
 async function linkCopies(group: string, externals: string[]) {
   for (const external of externals)
@@ -104,13 +105,13 @@ describe("searching by mail state", () => {
     expect(await search("is:todo after:2026-12-12 subject:Kept")).toEqual([KEPT]);
     // The same filters from the ID search and the archive-only search.
     const ids = await dispatchMailTool(
-      "search_email_ids",
-      { query: "is:todo" },
+      "search_messages",
+      { query: "is:todo", format: "ids" },
       context(),
       reader,
       base,
     );
-    expect(ids["message_ids"] ?? ids["ids"]).toEqual([`mail_${UNDECIDED}`, `mail_${KEPT}`]);
+    expect(ids["message_ids"]).toEqual([`mail_${UNDECIDED}`, `mail_${KEPT}`]);
     expect(await search("is:todo", { archive_source: "gmail" })).toEqual([]);
   });
 
@@ -169,13 +170,7 @@ describe("searching by mail state", () => {
     expect(await search("is:done")).toEqual([DONE]);
     // Both arrived at 02:00; the newer ID comes first.
     expect(await search("is:done", { expand_copies: true })).toEqual([COPY, DONE]);
-    const mail = await dispatchMailTool(
-      "read_email",
-      { message_id: `mail_${DONE}`, format: "metadata" },
-      context(),
-      reader,
-      base,
-    );
+    const mail = await readMessage(context(), reader, `mail_${DONE}`, "metadata");
     expect(mail["mail_state"]).toMatchObject({
       value: "done",
       copies: [{ id: `mail_${COPY}`, value: "done" }],
@@ -193,13 +188,7 @@ describe("searching by mail state", () => {
     await setStart("2026-12-12T00:00:00.000Z");
     expect(await search("is:done")).toEqual([DONE]);
     expect(await search("is:todo")).toEqual([UNDECIDED, COPY, KEPT]);
-    const mail = await dispatchMailTool(
-      "read_email",
-      { message_id: `mail_${DONE}`, format: "metadata" },
-      context(),
-      reader,
-      base,
-    );
+    const mail = await readMessage(context(), reader, `mail_${DONE}`, "metadata");
     expect(mail["mail_state"]).toMatchObject({ copies: [] });
   });
 
@@ -252,14 +241,27 @@ describe("searching by mail state", () => {
     await setMailStates(env, reader, { ids: [older!.id], state: "done", actor: "synthetic" });
     const listed = async (state: string) =>
       (
-        (await dispatchMailTool("search_sms", { state }, context(), reader, base))["messages"] as {
-          id: string;
-        }[]
-      ).map((sms) => sms.id);
+        await dispatchMailTool(
+          "search_messages",
+          { query: `channel:sms is:${state}`, format: "ids" },
+          context(),
+          reader,
+          base,
+        )
+      )["message_ids"];
     expect(await listed("new")).toEqual([newer!.id]);
     expect(await listed("todo")).toEqual([newer!.id]);
     expect(await listed("done")).toEqual([older!.id]);
     expect(await listed("kept")).toEqual([]);
+    // Without a channel the mail and the SMS come in one order of time.
+    const both = await dispatchMailTool(
+      "search_messages",
+      { query: "is:todo", format: "ids" },
+      context(),
+      reader,
+      base,
+    );
+    expect(both["message_ids"]).toEqual([newer!.id, `mail_${UNDECIDED}`, `mail_${KEPT}`]);
   });
 
   it("counts new and kept items in mail health", async () => {

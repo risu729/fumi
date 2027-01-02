@@ -25,14 +25,17 @@ export type RuleChangeCode =
   | "policy_not_found"
   | "configuration_unchanged";
 
-/** A fixed code and the key path of the input it concerns, never a value. */
+/** A fixed code, the key path of the input it concerns and, where the input holds several
+ * rules, the ID of the one it is about: never another value. */
 export class RuleChangeError extends Error {
   readonly code: RuleChangeCode;
   readonly path: string | null;
-  constructor(code: RuleChangeCode, path: string | null = null) {
+  readonly ruleId: string | null;
+  constructor(code: RuleChangeCode, path: string | null = null, ruleId: string | null = null) {
     super(code);
     this.code = code;
     this.path = path;
+    this.ruleId = ruleId;
   }
 }
 
@@ -53,19 +56,19 @@ export function normalized(rule: RoutingRule): RoutingRule {
   };
 }
 
+/** Its error paths are keys of the rule. */
 export async function checkRule(rule: RoutingRule) {
   // A rule without an outcome is push-only (ADR 0017 item 15): it needs `push`.
   if (rule.outcome === undefined && rule.push !== true)
-    throw new RuleChangeError("rule_outcome_required", "rule.outcome");
+    throw new RuleChangeError("rule_outcome_required", "outcome");
   if (rule.outcome !== "notify") {
     if (rule.category !== undefined)
-      throw new RuleChangeError("rule_category_not_allowed", "rule.category");
-    if (rule.urgent !== undefined)
-      throw new RuleChangeError("rule_category_not_allowed", "rule.urgent");
+      throw new RuleChangeError("rule_category_not_allowed", "category");
+    if (rule.urgent !== undefined) throw new RuleChangeError("rule_category_not_allowed", "urgent");
   }
   // Only an ignore rule marks spam (ADR 0021 decision 2).
   if (rule.spam === true && rule.outcome !== "ignore")
-    throw new RuleChangeError("rule_category_not_allowed", "rule.spam");
+    throw new RuleChangeError("rule_category_not_allowed", "spam");
   if (!(await isValidRoutingRuleMatch(rule.match)))
-    throw new RuleChangeError("rule_match_invalid", "rule.match");
+    throw new RuleChangeError("rule_match_invalid", "match");
 }

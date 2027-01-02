@@ -82,7 +82,7 @@ Everything else is stored as live mail:
   Routing reads `to` from the extracted `To` header, so rules keep
   working. The `envelope` input of a granted plugin is Gmail's forwarding
   envelope, not the original sender's.
-- `read_email`, `search_emails` and thread reads show
+- `read_messages` and `search_messages` show
   `"provenance": {"source_kind": "email_routing", "source_namespace": "ingress-v1", "via": "gmail_forwarding"}`.
   The value comes from the receipt snapshot, so a row without one shows no
   `via`.

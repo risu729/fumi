@@ -14,7 +14,7 @@ import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.t
 import { mailTools } from "../src/mcp/tools-mail.ts";
 import { outboundTools } from "../src/mcp/tools-outbound.ts";
 import { routingTools } from "../src/mcp/tools-routing.ts";
-import { smsTools } from "../src/mcp/tools-sms.ts";
+import { readMessage } from "./read-message.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
@@ -62,7 +62,7 @@ beforeAll(async () => {
 });
 it("defines every tool in one file only", () => {
   // A second definition would silently replace the first, its scopes included.
-  const names = [mailTools, outboundTools, routingTools, smsTools].flatMap(Object.keys);
+  const names = [mailTools, outboundTools, routingTools].flatMap(Object.keys);
   expect(names.toSorted()).toEqual(Object.keys(toolSchemas).toSorted());
 });
 describe("official MCP HTTP transport", () => {
@@ -70,13 +70,14 @@ describe("official MCP HTTP transport", () => {
     const { client, requests } = await clientFor();
     try {
       const tools = await client.listTools();
-      expect(tools.tools.map((t) => t.name)).toContain("read_email");
+      expect(tools.tools.map((t) => t.name)).toContain("read_messages");
       expect(tools.tools.map((t) => t.name)).not.toContain("send_email");
       expect(tools.tools.map((t) => t.name)).not.toContain("list_scheduled_sends");
       expect(tools.tools.map((t) => t.name)).not.toContain("cancel_scheduled_send");
-      expect(
-        tools.tools.find((t) => t.name === "list_pending_downloads")?.annotations,
-      ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      expect(tools.tools.find((t) => t.name === "search_messages")?.annotations).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+      });
       // A download id names one of the 64 candidates; part_64 is never read as link_64.
       const copy = (attachment_id: string) =>
         v.safeParse(toolSchemas.copy_attachment, {
@@ -100,7 +101,7 @@ describe("official MCP HTTP transport", () => {
       expect(health.isError).not.toBe(true);
       expect(health.structuredContent).toMatchObject({ archive_completeness: "unknown" });
       expect(
-        tools.tools.find((t) => t.name === "read_email")?.inputSchema["additionalProperties"],
+        tools.tools.find((t) => t.name === "read_messages")?.inputSchema["additionalProperties"],
       ).toBe(false);
       const response = await client.callTool({ name: "get_profile", arguments: {} });
       expect(response.structuredContent).toMatchObject({
@@ -194,26 +195,26 @@ describe("official MCP HTTP transport", () => {
         .run();
     }
   });
-  it("executes all three SMS searches and reports only known input paths", async () => {
+  it("searches SMS by state and reports only known input paths", async () => {
     const p = { ...reader, scopes: ["mail:read", "mail:state"] };
     const { client } = await clientFor(p);
     try {
       await client.listTools();
       const search = (args: Record<string, unknown>) =>
-        client.callTool({ name: "search_sms", arguments: args });
+        client.callTool({ name: "search_messages", arguments: args });
       const pages = await Promise.all([
         search({}),
-        search({ state: "new" }),
-        search({ state: "kept" }),
+        search({ query: "channel:sms is:new" }),
+        search({ query: "channel:sms is:kept" }),
       ]);
       for (const page of pages) {
         expect(page.isError).not.toBe(true);
         expect(page.structuredContent).toMatchObject({ messages: expect.any(Array) });
       }
-      const bad = await search({ state: "private-value" });
+      const bad = await search({ format: "private-value" });
       expect(bad).toMatchObject({
         isError: true,
-        structuredContent: { error: { code: "invalid_arguments", path: "state" } },
+        structuredContent: { error: { code: "invalid_arguments", path: "format" } },
       });
       const extra = await search({ "private-key": "private-value" });
       expect(extra.structuredContent).toEqual({ error: { code: "invalid_arguments" } });
@@ -254,7 +255,7 @@ describe("official MCP HTTP transport", () => {
         rejected,
       );
       await expect(call("private-name")).rejects.toMatchObject(rejected);
-      expect((await client.callTool({ name: "search_emails", arguments: {} })).isError).not.toBe(
+      expect((await client.callTool({ name: "search_messages", arguments: {} })).isError).not.toBe(
         true,
       );
       const response = await handleMcp(
@@ -310,7 +311,7 @@ describe("official MCP HTTP transport", () => {
       log.mockRestore();
     }
   });
-  it("distinguishes an unavailable SMS search from a state batch that may have committed", async () => {
+  it("distinguishes an unavailable search from a state batch that may have committed", async () => {
     const p = { ...reader, scopes: ["mail:read", "mail:state"] };
     const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const broken = vi.fn(() => {
@@ -318,7 +319,7 @@ describe("official MCP HTTP transport", () => {
     });
     const lookup = await clientFor(p, {
       ...context(),
-      MAIL_CATALOG: { withSession: broken } as unknown as D1Database,
+      MAIL_CATALOG: { prepare: broken } as unknown as D1Database,
     });
     const write = await clientFor(p);
     const [first, second] = await insertSms(env.MAIL_CATALOG, [
@@ -329,11 +330,11 @@ describe("official MCP HTTP transport", () => {
       WHEN NEW.received_at='2030-01-02T00:00:00.000Z'
       BEGIN SELECT RAISE(ABORT,'private-write'); END`).run();
     try {
-      const search = await lookup.client.callTool({ name: "search_sms", arguments: {} });
+      const search = await lookup.client.callTool({ name: "search_messages", arguments: {} });
       expect(search).toMatchObject({
         isError: true,
         structuredContent: {
-          error: { code: "sms_search_unavailable", diagnostic_id: expect.any(String) },
+          error: { code: "search_unavailable", diagnostic_id: expect.any(String) },
         },
       });
       expect(broken).toHaveBeenCalledTimes(1);
@@ -387,13 +388,13 @@ describe("official MCP HTTP transport", () => {
     const { client } = await clientFor();
     try {
       const malformed = await client.callTool({
-        name: "read_email",
-        arguments: { message_id: "do-not-echo-secret", url: "https://do-not-fetch.invalid" },
+        name: "read_messages",
+        arguments: { message_ids: ["do-not-echo-secret"], url: "https://do-not-fetch.invalid" },
       });
       expect(malformed.isError).toBe(true);
       expect(JSON.stringify(malformed)).not.toContain("do-not-echo-secret");
       const query = await client.callTool({
-        name: "search_emails",
+        name: "search_messages",
         arguments: { query: "newer_than:7d" },
       });
       expect(query).toMatchObject({
@@ -409,7 +410,7 @@ describe("official MCP HTTP transport", () => {
     try {
       // 50 filters bind 100 values, past D1's limit of 100 bound parameters.
       const tooMany = await client.callTool({
-        name: "search_emails",
+        name: "search_messages",
         arguments: { query: Array.from({ length: 50 }, () => "subject:Ä").join(" ") },
       });
       expect(tooMany).toMatchObject({
@@ -488,10 +489,10 @@ describe("official MCP HTTP transport", () => {
         provider_message_id: string;
       };
       const results = await client.callTool({
-        name: "search_emails",
+        name: "search_messages",
         arguments: { query: 'in:sent subject:"Synthetic follow-up"' },
       });
-      const id = (results.structuredContent as { emails: { id: string }[] }).emails[0]!.id;
+      const id = (results.structuredContent as { messages: { id: string }[] }).messages[0]!.id;
       expect(id).toBe(`sent_${first.operation_id}`);
       const followUp = { ...input, reply_message_id: id, payload: { text: "Second message" } };
       const headers = {
@@ -539,12 +540,16 @@ describe("official MCP HTTP transport", () => {
       expect(send.mock.calls[1]?.[0]).toMatchObject({ headers, text: "Second message" });
       const secondId = `sent_${second.operation_id}`;
       const read = await client.callTool({
-        name: "read_email",
-        arguments: { message_id: secondId },
+        name: "read_messages",
+        arguments: { message_ids: [secondId] },
       });
       expect(read.structuredContent).toMatchObject({
-        input: { reply_message_id: id, headers },
-        conversation: { messages: [{ id }] },
+        messages: [
+          {
+            input: { reply_message_id: id, headers },
+            conversation: { messages: [{ id }] },
+          },
+        ],
       });
       const next = await client.callTool({
         name: "send_email",
@@ -667,7 +672,10 @@ describe("official MCP HTTP transport", () => {
         },
       });
       const retry = await client.callTool({ name: "send_email", arguments: followUp });
-      expect(retry.structuredContent).toEqual(status.structuredContent);
+      expect(retry.structuredContent).toEqual({
+        ...(status.structuredContent as object),
+        attachments: [],
+      });
       expect(send).toHaveBeenCalledTimes(2);
     } finally {
       await client.close();
@@ -769,20 +777,22 @@ describe("official MCP HTTP transport", () => {
     try {
       for (const format of ["full", "metadata", "minimal", "raw"])
         // oxlint-disable-next-line no-await-in-loop -- Exercise one client request at a time.
-        expect(await call("read_email", { message_id, format })).toMatchObject({ web_url });
+        expect(await call("read_messages", { message_ids: [message_id], format })).toMatchObject({
+          messages: [{ id: message_id, web_url }],
+        });
       expect(
-        await call("batch_read_email", { message_ids: [message_id, "mail_synthetic-missing"] }),
+        await call("read_messages", { message_ids: [message_id, "mail_synthetic-missing"] }),
       ).toEqual({
-        emails: [
-          { id: message_id, ok: true, data: expect.objectContaining({ web_url }) },
-          { id: "mail_synthetic-missing", ok: false, error: { code: expect.any(String) } },
+        messages: [
+          expect.objectContaining({ id: message_id, web_url }),
+          { id: "mail_synthetic-missing", error: { code: "message_not_found" } },
         ],
       });
-      expect(await call("read_email_thread", { message_id })).toMatchObject({
-        messages: [{ id: message_id, web_url }],
-      });
-      expect(await call("search_emails", { archive_source: "email_routing" })).toMatchObject({
-        emails: expect.arrayContaining([expect.objectContaining({ id: message_id, web_url })]),
+      expect(
+        await call("read_messages", { message_ids: [message_id], conversation: true }),
+      ).toMatchObject({ messages: [{ id: message_id, web_url }] });
+      expect(await call("search_messages", { archive_source: "email_routing" })).toMatchObject({
+        messages: expect.arrayContaining([expect.objectContaining({ id: message_id, web_url })]),
       });
 
       const send = async (key: string) => {
@@ -804,17 +814,18 @@ describe("official MCP HTTP transport", () => {
       );
       const rejected = await send("web-url-rejected");
       const page = `https://web.example.invalid/sent/${accepted}`;
-      expect(await call("read_email", { message_id: accepted })).toMatchObject({ web_url: page });
+      expect(await call("read_messages", { message_ids: [accepted] })).toMatchObject({
+        messages: [{ web_url: page }],
+      });
       // The web client has no page for mail the provider refused.
-      expect(await call("read_email", { message_id: rejected })).toMatchObject({
-        state: "rejected",
-        web_url: null,
+      expect(await call("read_messages", { message_ids: [rejected] })).toMatchObject({
+        messages: [{ state: "rejected", web_url: null }],
       });
       expect(
-        await call("search_emails", { query: 'in:sent subject:"Synthetic page link"' }),
-      ).toMatchObject({ emails: [{ id: accepted, web_url: page }] });
-      expect(await call("search_emails", { label_ids: ["SENT"] })).toMatchObject({
-        emails: expect.arrayContaining([
+        await call("search_messages", { query: 'in:sent subject:"Synthetic page link"' }),
+      ).toMatchObject({ messages: [{ id: accepted, web_url: page }] });
+      expect(await call("search_messages", { label_ids: ["SENT"] })).toMatchObject({
+        messages: expect.arrayContaining([
           expect.objectContaining({ id: accepted, web_url: page }),
           expect.objectContaining({ id: rejected, web_url: null }),
         ]),
@@ -843,13 +854,7 @@ describe("official MCP HTTP transport", () => {
       mailer,
       "https://fumi.example.invalid",
     );
-    const read = (await dispatchMailTool(
-      "read_email",
-      { message_id: `sent_${String(sent["operation_id"])}` },
-      ctx,
-      mailer,
-      "https://fumi.example.invalid",
-    )) as {
+    const read = (await readMessage(ctx, mailer, `sent_${String(sent["operation_id"])}`)) as {
       input: { payload: { text: string; html: string } };
       content_truncated: boolean;
       extraction_file_uri?: string;
