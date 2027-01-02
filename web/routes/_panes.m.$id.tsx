@@ -133,10 +133,10 @@ function Mail({
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
-  // A mail treated as spam, or whose stored images are deleted, shows remote images only once
-  // the owner asks, for this viewing (ADR 0019): the mail they were shown for, so another mail starts held.
+  // A mail treated as spam shows remote images only once the owner asks, for this viewing
+  // (ADR 0019 decision 5): the mail they were shown for, so another mail starts held.
   const [imagesShownFor, setImagesShownFor] = useState<string | null>(null);
-  const imagesHeld = Boolean(mail.remoteImagesHeld) && imagesShownFor !== mail.id;
+  const imagesHeld = mail.remoteImagesHeld && imagesShownFor !== mail.id;
   // Each "Try again" of the mail's HTML is a frame of its own.
   const [tries, setTries] = useState(0);
   // How fumi handled it and how it arrived stand behind one tap (owner, 2026-12-11 17:13
@@ -221,17 +221,13 @@ function Mail({
           {imagesHeld && !asText ? (
             <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-hover pl-3 text-sm">
               <ImageOff aria-hidden="true" size={16} strokeWidth={1.8} className="shrink-0" />
-              <span className="flex-1">
-                {mail.remoteImagesHeld === "expired"
-                  ? "Images are no longer stored."
-                  : "Images are held back."}
-              </span>
+              <span className="flex-1">Images are held back.</span>
               <button
                 type="button"
                 onClick={() => setImagesShownFor(mail.id)}
                 className="min-h-12 rounded-xl px-3 font-semibold hover:opacity-80"
               >
-                {mail.remoteImagesHeld === "expired" ? "Load from sender" : "Show images"}
+                Show images
               </button>
             </div>
           ) : null}
@@ -247,7 +243,7 @@ function Mail({
         {mail.html && !asText ? (
           <MailFrame
             id={mail.id}
-            showImages={Boolean(mail.remoteImagesHeld) && !imagesHeld}
+            showImages={mail.remoteImagesHeld && !imagesHeld}
             // Then the page as a whole: a sign-in that ended is renewed by nothing less.
             onRetry={() =>
               tries > 0 && navigator.onLine ? window.location.reload() : setTries(tries + 1)

@@ -1768,19 +1768,13 @@ HTML is never part of the page's own HTML.
 
 - **Images no longer stored.** R2 deletes a stored image 180 days after it was
   fetched, by a lifecycle rule on `mail-images/` in `risu729/infra` (owner,
-  2026-12-31,
+  2026-12-31). Its row in `mail_remote_images` stays. An opening then fetches
+  the image from its sender through fumi, as for a mail never fetched at receipt
+  (owner, 2027-01-02 10:17 UTC,
   [ADR 0019 amendment](adr/0019-prefetch-remote-mail-images-at-receipt.md#amendment-2027-01-02)).
-  Its row in `mail_remote_images` stays. From that age on
-  (`storedImagesExpired`, `STORED_IMAGE_DAYS` in
-  `src/mail/remote-image-gate.ts`) the mail's frame names no remote image, like
-  that of held mail below, and the page says "Images are no longer stored." with
-  a "Load from sender" button. The button loads the frame with `?images=shown`,
-  and the image route then fetches each image through fumi. Without `?shown` it
-  answers 502 for an image whose row says `stored` and whose object is gone, so
-  nothing asks the sender by itself. A sender that answers 403 then is recorded
-  in place of `stored` (the row keeps its size and time, so the mail still asks
-  nobody by itself), and after the next "Load from sender" the frame names
-  that address itself, as above. Images loaded this way are not stored again.
+  The rules for spam and for tracking images apply as always. It is not stored
+  again. A sender that answers 403 then is recorded in place of `stored`, so the
+  next opening treats the image as above.
 
 - **Held images (spam).** A mail treated as spam loads no remote image until the
   owner asks (owner, 2026-12-12 04:51 UTC,
@@ -1794,7 +1788,7 @@ HTML is never part of the page's own HTML.
   imported mail and for a live capture that does not notify. For a held mail the
   cleaner gives remote images no path (`none` in CSS), the frame's policy is
   `img-src data:` plus the mail's own `inline/` path, and the image route
-  answers 403 `images_held`. The mail page (`remoteImagesHeld` is `spam`) says
+  answers 403 `images_held`. The mail page (`remoteImagesHeld`) says
   "Images are held back." above the mail with a "Show images" button; it loads
   the frame again from `/api/web/mail/<id>/html?images=shown`, whose image paths
   end in `?shown`, the only image requests the route serves for that mail. The

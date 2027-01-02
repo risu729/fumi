@@ -11,8 +11,8 @@
 // images by itself (spam), or that routing ignored, is never fetched
 // (src/mail/remote-image-gate.ts).
 //
-// R2 deletes a stored image after `STORED_IMAGE_DAYS`; its row stays and says that its
-// sender was asked once, so an opening does not ask again by itself.
+// R2 deletes a stored image after 180 days, by a lifecycle rule in risu729/infra. Its row
+// stays, and an opening asks the sender again (owner, 2027-01-02 10:17 UTC).
 import { apiOrigin, type AuthEnvironment } from "../shared/auth.ts";
 import { cleanMailHtml } from "../mail/mail-html.ts";
 import { directImage, fetchRemoteImage, type MailImageOptions } from "../mail/mail-image.ts";
@@ -191,8 +191,8 @@ export async function prefetchImages(
  * What the image route does for one key of a mail: serve the bytes stored at receipt,
  * refuse because the fetch at receipt failed (fetching now would report the opening), fetch
  * it now (nothing was fetched at receipt: imported, older, ignored, held then shown, or the
- * steps have not run yet), or, for one that was stored and that R2 has deleted since
- * (`expired`), fetch it only when the owner asked for it.
+ * steps have not run yet). `expired` is fetched now too: it was stored, and R2 has deleted it
+ * since, so its row is out of date (`recordRefusal`).
  */
 export async function receiptImage(
   env: MailReadEnvironment,
@@ -243,8 +243,7 @@ export async function refusedImages(
  * Record that a sender refused fumi an image at opening (a mail not fetched at receipt),
  * so the next opening lets the frame load it. Only for an image the frame may load: any
  * other failure may pass, so a later opening asks again. `expired`: the row still says that
- * the image is stored, but R2 has deleted it, so the refusal replaces that outcome. Its
- * size and time stay: by them the mail is still one that asks no sender by itself.
+ * the image is stored, but R2 has deleted it, so the refusal replaces the row.
  */
 export async function recordRefusal(
   env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
@@ -258,8 +257,8 @@ export async function recordRefusal(
   try {
     await env.MAIL_CATALOG.prepare(
       `INSERT INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)
-        ON CONFLICT DO UPDATE SET outcome=excluded.outcome
-          WHERE ? AND mail_remote_images.outcome='stored'`,
+        ON CONFLICT DO UPDATE SET outcome=excluded.outcome,type=NULL,size=NULL,
+          fetched_at=excluded.fetched_at WHERE ? AND mail_remote_images.outcome='stored'`,
     )
       .bind(rawKey, imageKey, outcome, Date.now(), expired ? 1 : 0)
       .run();

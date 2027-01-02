@@ -7,7 +7,8 @@
 // Only a live mail received moments ago is handled, like remote images (ADR 0019): a
 // retry, repair or re-extraction of an older mail, or an import, never fetches its links,
 // which may have expired or been used. Spam, and mail that routing ignored, is never sent
-// to the model or fetched (src/mail/remote-image-gate.ts). URLs never enter Workflow step state or logs.
+// to the model or fetched (src/mail/remote-image-gate.ts). URLs never enter Workflow step
+// state or logs.
 import { extractLinkCandidates } from "../extraction/link-extraction.ts";
 import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "../extraction/link-fetch.ts";
 import { isClaudeRefusal, type ClaudeEnvironment } from "../shared/claude-credential.ts";
