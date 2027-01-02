@@ -22,9 +22,12 @@ sent match before every received one, however old it was.
 
 Migration `0093` copied the 571 chunks of the 468 sends into
 `mail_search_chunks`, with IDs by the time of the send, and the Worker reads and
-writes only these. A later release drops the old tables and
+writes only these. Migration `0094` dropped the old tables and
 `outbound_operations.body_search_json`
-([#931](https://github.com/risu729/fumi/issues/931)).
+([#931](https://github.com/risu729/fumi/issues/931)). A Worker from before
+`0093` needs them: after a rollback to one, sending works, but
+`search_mail_content`, the indexing of sends, and the web client's Sent list and
+conversations with a send fail.
 
 ## What is indexed
 

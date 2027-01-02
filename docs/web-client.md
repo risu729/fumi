@@ -1874,9 +1874,10 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   only while `mail_reply_link_sources.manifest_key` names its current
   extraction.
 - `outbound_operations.reply_parent_message_id`: the In-Reply-To of a fumi-sent
-  reply, `''` for any other send, written with each new send; a scheduled step
-  projects rows stored without it (20 a run) from the verified `input.json`, and
-  gives `''` to one whose input is missing or altered. `reply_message_id` in
+  reply, `''` for any other send, written with each new send. A scheduled step,
+  removed since, filled the rows stored without it from the verified
+  `input.json`, and gave `''` to one whose input was missing or altered.
+  `reply_message_id` in
   `input.json` holds the parent's archive key for a `mail_` reply or its
   `sent_` ID for a follow-up. The header links the reply to the parent's
   Message-ID across copies.
