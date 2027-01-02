@@ -82,7 +82,7 @@ describe("web push", () => {
   });
 
   it("needs the scope that reads mail", async () => {
-    const limited: MailPrincipal = { id: owner.id, scopes: ["mail:events"], fromAddresses: [] };
+    const limited: MailPrincipal = { id: owner.id, scopes: ["mail:import"], fromAddresses: [] };
     const { subscription } = await pushDevice("synthetic-a");
     await web(configured, owner).save(subscription);
     const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null));
@@ -113,7 +113,7 @@ describe("web push", () => {
     const missing = (await pushDevice("synthetic-missing")).subscription.endpoint;
     expect(await web(configured, owner).registered(missing)).toBe("missing");
     // Nothing to repair: not allowed, not set up, or not an endpoint fumi would store.
-    const limited: MailPrincipal = { id: owner.id, scopes: ["mail:events"], fromAddresses: [] };
+    const limited: MailPrincipal = { id: owner.id, scopes: ["mail:import"], fromAddresses: [] };
     expect(await web(configured, limited).registered(missing)).toBe("stored");
     expect(await web(unconfigured, owner).registered(missing)).toBe("stored");
     expect(await web(configured, owner).registered("https://push.example.invalid/x")).toBe(

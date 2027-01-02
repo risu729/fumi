@@ -833,7 +833,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     const rawKey = await mail("code", {
       code: { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE },
     });
-    const limited = { ...configured, MAIL_GRANTS: grants(["mail:events"]) };
+    const limited = { ...configured, MAIL_GRANTS: grants(["mail:import"]) };
     expect(
       await pushMail(limited, rawKey, {
         final: false,

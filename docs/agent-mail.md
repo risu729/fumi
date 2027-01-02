@@ -88,12 +88,10 @@ unlisted principal has no access. Grants contain `scopes`, `fromAddresses` and
 optional `fromDomains`; every field is validated. The scopes are `mail:read`,
 `mail:draft`, `mail:send`, `mail:import`, `mail:routing`
 and `mail:state` ([mail state](mail-state.md#changing-it)).
-(`mail:events`, `sms:read` and `mail:routing:write` are retired: they grant
-nothing, and are stripped if still present in `MAIL_GRANTS`, with the log event
-`retired_scopes_granted`;
-[#790](https://github.com/risu729/fumi/issues/790),
-[#787](https://github.com/risu729/fumi/issues/787),
-[#789](https://github.com/risu729/fumi/issues/789).) `mail:import` grants the
+To retire a scope, accept and strip it first, remove it from the production
+`MAIL_GRANTS` next, and only then stop accepting it, as
+[#877](https://github.com/risu729/fumi/issues/877) did for `mail:events`,
+`sms:read` and `mail:routing:write`. `mail:import` grants the
 operator archive-repair and processing-retry routes (`/api/admin/archive/*`).
 `mail:routing` is the operator scope for the `/api/admin/routing/*` routes,
 including activation, and for the routing tools below, which read and change the
@@ -1006,9 +1004,8 @@ Status: removed on 2026-12-31
 exposes `events/*` protocol methods, reads `WEBHOOK_ORIGINS`, runs scheduled
 event delivery, or writes `mail_events` rows; `event_subscriptions`,
 `event_callback_verifications`, and `mail_events` were dropped in migration
-`0074`. Deprecated `mail:events` entries
-in `MAIL_GRANTS` are tolerated and stripped during authentication until removed
-from production grants.
+`0074`. The scope `mail:events` is gone too
+([#877](https://github.com/risu729/fumi/issues/877)).
 
 Historical decision trail:
 
