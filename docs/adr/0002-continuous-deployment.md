@@ -258,5 +258,5 @@ Workers Scripts Write again, with which it could change every Worker.
   `PUT /accounts/{account_id}/workflows/{workflow_name}` with `script_name`,
   `class_name`, `concurrency` and `default_retention` as in
   [`cloudflare.config.ts`](../../cloudflare.config.ts). Cloudflare accepted this
-  for `fumi-mail-enrichment` at 04:56 UTC, before any live version exported its
-  class. CI then updates it like the others.
+  for `fumi-mail-enrichment` at 04:56 UTC, while the live version did not export
+  its class. CI then updates it like the others.

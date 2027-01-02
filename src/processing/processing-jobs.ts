@@ -25,7 +25,7 @@ export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const PROCESSING_LOCATION_HINT = "apac" satisfies WorkflowInstanceLocationHint;
 
 /** Whether a mail's original and an attempt name one processing instance. */
-function processingIdentity(rawKey: string, attempt: number) {
+export function processingIdentity(rawKey: string, attempt: number) {
   const candidate = archiveCandidate(rawKey);
   return candidate &&
     rawKey === `${candidate.prefix}/raw.eml` &&

@@ -23,7 +23,8 @@ Two Workflows run on a mail (owner, 2027-01-01 17:53 UTC,
 | `fumi-mail-enrichment` | `MailEnrichment` | What can take minutes or fail with another host: remote images, linked files, the BIMI and S/MIME checks, attachment conversion and OCR. |
 
 Fetches from external networks, AI or OCR other than routing's classifier, and
-optional enrichments never run inside `MailProcessing`. A new one of those
+optional enrichments never run inside `MailProcessing`, which calls other hosts
+only to deliver its own notifications and pushes. A new one of those
 becomes a stage of `MailEnrichment`. `test/module-layout.test.ts` checks that
 `MailProcessing` and the head start do not load that code.
 

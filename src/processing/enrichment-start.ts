@@ -1,17 +1,22 @@
 // Hands a mail from the processing Workflow to the enrichment Workflow
 // (docs/processing-workflows.md#enrichment). Kept apart from mail-enrichment.ts, so that
 // the processing Workflow never loads what fetches from other hosts or calls AI.
+import * as v from "valibot";
 import { archiveCandidate } from "../catalog/archive-key.ts";
 import { SIGNATURE_PART } from "../security/smime-view.ts";
-import { createInstances, processingInstanceId } from "./processing-jobs.ts";
+import { createInstances, processingIdentity, processingInstanceId } from "./processing-jobs.ts";
 
-export interface EnrichmentParams {
-  rawKey: string;
-  /** The processing attempt that finished: its extraction is the one enriched. */
-  attempt: number;
-  /** An imported mail gets only its signature checked. */
-  imported: boolean;
-}
+const enrichmentParamsSchema = v.pipe(
+  v.object({
+    rawKey: v.string(),
+    /** The processing attempt that finished: its extraction is the one enriched. */
+    attempt: v.number(),
+    /** An imported mail gets only its signature checked. */
+    imported: v.boolean(),
+  }),
+  v.check(({ rawKey, attempt }) => processingIdentity(rawKey, attempt) !== null),
+);
+export type EnrichmentParams = v.InferOutput<typeof enrichmentParamsSchema>;
 
 interface EnrichmentEnvironment {
   MAIL_CATALOG: D1Database;
@@ -27,15 +32,8 @@ export function enrichmentInstanceId(rawKey: string, attempt: number): string {
 }
 
 export function parseEnrichmentParams(value: unknown): EnrichmentParams | null {
-  const { rawKey, attempt, imported } = (value ?? {}) as Record<string, unknown>;
-  if (typeof rawKey !== "string" || typeof attempt !== "number" || typeof imported !== "boolean")
-    return null;
-  try {
-    enrichmentInstanceId(rawKey, attempt);
-  } catch {
-    return null;
-  }
-  return { rawKey, attempt, imported };
+  const params = v.safeParse(enrichmentParamsSchema, value);
+  return params.success ? params.output : null;
 }
 
 /**
