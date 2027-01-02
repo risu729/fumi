@@ -29,6 +29,7 @@ const ENTRY = "src/index.ts";
 /** Large modules that the folders of LIGHT must never load, nor the entry point with a
  * static import: every start of the Worker would evaluate them (#768). */
 const HEAVY = [
+  "@bufbuild/cel",
   "@resvg/resvg-wasm",
   "@zip.js/zip.js",
   "asn1js",

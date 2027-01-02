@@ -10,6 +10,8 @@ import { output } from "./built-worker.mjs";
 
 /** Modules that a start must not evaluate, by a part of their path. */
 const LAZY = [
+  "/node_modules/@bufbuild/cel/",
+  "/node_modules/@bufbuild/protobuf/",
   "/node_modules/@modelcontextprotocol/server/",
   "/node_modules/@resvg/resvg-wasm/",
   "/node_modules/@zip.js/zip.js/",

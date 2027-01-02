@@ -53,7 +53,7 @@ export function normalized(rule: RoutingRule): RoutingRule {
   };
 }
 
-export function checkRule(rule: RoutingRule) {
+export async function checkRule(rule: RoutingRule) {
   // A rule without an outcome is push-only (ADR 0017 item 15): it needs `push`.
   if (rule.outcome === undefined && rule.push !== true)
     throw new RuleChangeError("rule_outcome_required", "rule.outcome");
@@ -66,6 +66,6 @@ export function checkRule(rule: RoutingRule) {
   // Only an ignore rule marks spam (ADR 0021 decision 2).
   if (rule.spam === true && rule.outcome !== "ignore")
     throw new RuleChangeError("rule_category_not_allowed", "rule.spam");
-  if (!isValidRoutingRuleMatch(rule.match, rule.outcome === undefined))
+  if (!(await isValidRoutingRuleMatch(rule.match, rule.outcome === undefined)))
     throw new RuleChangeError("rule_match_invalid", "rule.match");
 }

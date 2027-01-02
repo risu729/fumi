@@ -156,7 +156,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       ).status,
     ).toBe("invalid_metadata");
     expect((await compileShadowRouter(baseConfig, [])).readsSignals).toBe(false);
-    expect(isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
+    expect(await isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
     // An owner manifest still cannot read authDomain: owners are offered authenticatedDomain.
     await expect(
       (await adopted({}, { inputFields: ["subject"], match: 'authDomain == "x"' })).router(),
@@ -197,7 +197,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         )
       ).readsSignals,
     ).toBe(false);
-    expect(isValidRoutingRuleMatch('dmarc == "none"')).toBe(true);
+    expect(await isValidRoutingRuleMatch('dmarc == "none"')).toBe(true);
     expect(
       router.evaluate(
         { ...mail, recipient: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) },
@@ -284,8 +284,8 @@ describe("bounded shadow CEL routing in workerd", () => {
         ),
       ),
     );
-    expect(isValidRoutingRuleMatch("hasCode")).toBe(false);
-    expect(isValidRoutingRuleMatch("hasCode && !hasSignInLink", true)).toBe(true);
+    expect(await isValidRoutingRuleMatch("hasCode")).toBe(false);
+    expect(await isValidRoutingRuleMatch("hasCode && !hasSignInLink", true)).toBe(true);
   });
   it("marks spam only by an ignore rule (ADR 0021 decisions 2 and 4)", async () => {
     const router = await compileShadowRouter(
@@ -492,9 +492,9 @@ describe("bounded shadow CEL routing in workerd", () => {
     'receivedAt.contains("01")',
     'subject < "b"',
     "hasAttachments >= false",
-  ])("rejects a time of day outside its one form: %s", (match) => {
-    expect(isValidRoutingRuleMatch(match)).toBe(false);
-    expect(isValidRoutingRuleMatch(match, true)).toBe(false);
+  ])("rejects a time of day outside its one form: %s", async (match) => {
+    expect(await isValidRoutingRuleMatch(match)).toBe(false);
+    expect(await isValidRoutingRuleMatch(match, true)).toBe(false);
   });
   it("does not let an owner manifest read the receive time", async () => {
     const match = 'receivedAt.timeIn("Asia/Tokyo") < "06:00"';
