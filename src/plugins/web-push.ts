@@ -239,7 +239,11 @@ async function routingGate(
         : fallback.outcome === "ignore"
           ? "ignore_rule"
           : "push",
-    rulePush: webPushPlugin.wants({ candidates, push: fallback.push === true }),
+    rulePush: webPushPlugin.wants({
+      candidates,
+      push: fallback.push === true,
+      notify: fallback.outcome === "notify",
+    }),
     ruleSetId: config.stored.id,
     ...(config.router.readsSignals ? { authDomain: live.metadata.authDomain } : {}),
   };
@@ -473,7 +477,7 @@ async function deliver(
   await recordAnswer(
     db,
     webPushPlugin,
-    { operation_id: operationId },
+    { operation_id: operationId, attempts: 0 },
     { result, facts: { reason, ...facts } },
     ended,
   );

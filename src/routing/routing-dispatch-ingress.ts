@@ -3,6 +3,7 @@
 import { inboundMessageId } from "../shared/mail-record.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { observe } from "./routing-dispatch-control.ts";
+import { TAYORI_WEBHOOK_PLUGIN } from "./builtin-plugins.ts";
 import { attemptOffer, ownerOffer } from "./routing-dispatch-delivery.ts";
 import {
   INGRESS_LEASE,
@@ -114,22 +115,22 @@ async function ingressRound(
     ...leaseStatements(turn, item, now, INGRESS_LEASE),
     // An outcome another pass already recorded for this source stands, as in `routeSource`.
     db
-      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
-      AND state IN ('handled','accepted','sending','uncertain')
-      LIMIT 1`)
-      .bind(item.rawKey),
+      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?1 AND lane!='action'
+      AND state IN ('handled','sending','uncertain')
+      UNION ALL SELECT 'held' FROM plugin_deliveries
+      WHERE raw_key=?1 AND plugin_id=?2 AND attempts>0 LIMIT 1`)
+      .bind(item.rawKey, TAYORI_WEBHOOK_PLUGIN),
     outboxRow(db, operationId),
   ]);
   if ((lease?.meta.changes ?? 0) === 0) return "busy";
   let released = false;
   try {
-    const prior = priorRows?.results[0] as { state: Outbox["state"] } | undefined;
+    const prior = priorRows?.results[0] as { state: LaneState } | undefined;
     if (prior) return { state: prior.state, sent: false };
-    const result = await attemptOffer(turn, {
+    const state = await attemptOffer(turn, {
       ...ownerOffer(item, candidate, owner),
       known: (laneRows?.results[0] as Outbox | undefined) ?? null,
     });
-    const state = typeof result === "string" ? result : "held";
     // The MIME Workflow routes the source again once it is extracted: this job's
     // extraction time (0) never matches an extraction's, so the hook and the full pass
     // select it. Only the owner lane's state is recorded here.

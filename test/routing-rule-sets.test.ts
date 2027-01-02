@@ -89,7 +89,7 @@ function outbox(state: string) {
   return env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,
     generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,
     request_sha256,grant_fields_json,state,created_at,updated_at)
-    VALUES (?,?,'action',3,1,?,1,?,'synthetic-target','{}','{}',?,'[]',?,1,1)`)
+    VALUES (?,?,'owner:synthetic-owner',3,1,?,1,?,'synthetic-target','{}','{}',?,'[]',?,1,1)`)
     .bind(
       crypto.randomUUID().replaceAll("-", "").padEnd(64, "0"),
       "ingest/2026-12-12/synthetic/raw.eml",
@@ -519,7 +519,7 @@ describe("live rule set changes", () => {
     ]);
   });
 
-  it("moves at once while a notification is being sent, and leaves that one alone", async () => {
+  it("moves at once while an offer is being sent, and leaves that one alone", async () => {
     await seed();
     await outbox("sending");
     expect(
@@ -531,7 +531,7 @@ describe("live rule set changes", () => {
     ).toBe("sending");
   });
 
-  it("changes rules while an unrelated notification is uncertain, and leaves that one alone (#785)", async () => {
+  it("changes rules while an unrelated offer is uncertain, and leaves that one alone (#785)", async () => {
     await seed();
     await outbox("uncertain");
     const changes: [WriteTool, Record<string, unknown>][] = [
@@ -561,7 +561,7 @@ describe("live rule set changes", () => {
     ).toBe("uncertain");
   });
 
-  it("holds a new generation back while a notification is uncertain", async () => {
+  it("holds a new generation back while an offer is uncertain", async () => {
     await seed();
     await outbox("uncertain");
     const current = await newest();

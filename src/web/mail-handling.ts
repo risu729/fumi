@@ -7,6 +7,7 @@ import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import { sha256Hex } from "../shared/model-request.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { loadRoutingPolicy, routingPolicyConfigSchema } from "../routing/routing-policy.ts";
+import { TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
 import { routingEvidence } from "../routing/routing-rules.ts";
 import type { MailHandling, MailHandlingLane } from "./web-context.ts";
 
@@ -29,19 +30,18 @@ async function currentPolicy(env: MailReadEnvironment) {
 }
 
 type Evidence = Awaited<ReturnType<typeof routingEvidence>>;
-type Offer = Evidence["explanation"]["dispatch"]["offers"][number];
+type Delivery = Evidence["explanation"]["dispatch"]["deliveries"][number];
 
-function lane(offer: Offer): MailHandlingLane {
-  return {
-    state: offer.state,
-    failure: offer.failure_code,
-    attempts: offer.attempts,
-    at: offer.updated_at,
-    category: offer.category,
-    urgent: offer.urgent,
-    reason: offer.evidence_code,
-  };
-}
+const notificationLane = (delivery: Delivery): MailHandlingLane => ({
+  state: delivery.state,
+  // All that a webhook's answer says.
+  failure: delivery.state === "handled" ? "http_acceptance_only" : delivery.failure_code,
+  attempts: delivery.attempts,
+  at: delivery.updated_at,
+  category: delivery.category,
+  urgent: delivery.urgent,
+  reason: delivery.evidence_code,
+});
 
 /** Exported for its test: the page's view of `explain_routing`'s evidence. */
 export function mailHandling(
@@ -50,7 +50,8 @@ export function mailHandling(
 ): MailHandling | null {
   const { dispatch, classifications } = explanation;
   const job = dispatch.job;
-  const action = dispatch.offers.find((offer) => offer.lane === "action") ?? null;
+  const notification =
+    dispatch.deliveries.find((delivery) => delivery.plugin_id === TAYORI_WEBHOOK_PLUGIN) ?? null;
   const decided = explanation.decided_by;
   const ruleId = decided.kind === "rule" ? decided.rule_id : (job?.rule_id ?? null);
   // The rule as the newest rule set has it now. A decision under another rule set may
@@ -59,7 +60,7 @@ export function mailHandling(
   const rule = ruleId ? rules?.find((item) => item.id === ruleId) : undefined;
   // A later run can keep an earlier notification. Compare the rule with the revision
   // recorded beside its ID, which can then differ from the last run's revision.
-  const revision = action?.rule_id === ruleId ? action.revision : decided.revision;
+  const revision = notification?.rule_id === ruleId ? notification.revision : decided.revision;
   const newest = ruleSet.stored?.id ?? null;
   const handling: MailHandling = {
     job: job && {
@@ -91,14 +92,18 @@ export function mailHandling(
               : null,
         }
       : null,
-    notification: action && lane(action),
-    owners: dispatch.offers
-      .filter((offer) => offer.lane.startsWith("owner:"))
-      .map((offer) => ({
-        ...lane(offer),
-        id: offer.lane.slice("owner:".length),
-        version: offer.manifest_version,
-      })),
+    notification: notification && notificationLane(notification),
+    owners: dispatch.offers.map((offer) => ({
+      state: offer.state,
+      failure: offer.failure_code,
+      attempts: offer.attempts,
+      at: offer.updated_at,
+      category: null,
+      urgent: null,
+      reason: null,
+      id: offer.lane.slice("owner:".length),
+      version: offer.manifest_version,
+    })),
     classifications: classifications.map((row) => {
       const current = policy === null ? null : row.policy_sha256 === policy.sha256;
       return {

@@ -53,7 +53,7 @@ async function completeMail(id = ID) {
     state: "complete",
     outcome: "notify",
     spam: 0,
-    action: { state: "accepted", ruleId: "synthetic-rule", category: "security" },
+    notification: { state: "handled", ruleId: "synthetic-rule", category: "security" },
     owner: { id: "synthetic-owner", state: "ready" },
   });
   await db().batch([
@@ -255,9 +255,8 @@ const VALUES: Record<string, unknown[]> = {
   "routing_dispatch_jobs.outcome": ["leave", "ignore", "unknown"],
   "routing_dispatch_jobs.spam": [1],
   "routing_dispatch_outbox.state": ["ready", "handled", "dead"],
-  "routing_dispatch_outbox.payload_json": [
-    '{"classification":{"category":"travel","evidenceCode":"model_travel"}}',
-  ],
+  "plugin_deliveries.state": ["pending", "not_applicable", "dead"],
+  "plugin_deliveries.result_json": ['{"category":"travel","evidenceCode":"model_travel"}'],
 };
 /** What a CHECK makes a writer change in the same statement. */
 const TOGETHER: Record<string, string> = {
@@ -270,11 +269,14 @@ const STARTS = {
   complete: "",
   headers: "DELETE FROM mail_extractions",
   unread: "DELETE FROM mail_extractions; DELETE FROM mail_identity",
+  owned: "DELETE FROM plugin_deliveries",
   // No notification, so the list shows the job's own outcome: as stored, and, for a job
   // from before that column, from its state.
-  ignored: `DELETE FROM routing_dispatch_outbox; UPDATE routing_dispatch_jobs
+  ignored: `DELETE FROM routing_dispatch_outbox; DELETE FROM plugin_deliveries;
+    UPDATE routing_dispatch_jobs
     SET state='ignored',failure_code='static_rule',rule_id='synthetic-quiet',outcome='ignore'`,
-  older: `DELETE FROM routing_dispatch_outbox; UPDATE routing_dispatch_jobs
+  older: `DELETE FROM routing_dispatch_outbox; DELETE FROM plugin_deliveries;
+    UPDATE routing_dispatch_jobs
     SET state='ignored',failure_code='static_rule',rule_id='synthetic-quiet',outcome=NULL`,
 };
 
@@ -296,7 +298,8 @@ const SHOWN: Record<string, string[]> = {
   mail_smime: ["result", "signature_sha256"],
   processing_jobs: ["state"],
   routing_dispatch_jobs: ["source_sha256", "state", "failure_code", "rule_id", "outcome", "spam"],
-  routing_dispatch_outbox: ["state", "rule_id", "payload_json"],
+  routing_dispatch_outbox: ["state"],
+  plugin_deliveries: ["plugin_id", "state", "result_json"],
 };
 const TABLES = Object.keys(SHOWN);
 /** Every column, not only those of SHOWN: one that the computation starts to read without
@@ -491,11 +494,11 @@ describe("bringing items up to date", () => {
     expect(await item(failed!)).toMatchObject({ extracting: 0, subject: null });
   });
 
-  it("computes an item whose notification payload is no JSON, and those beside it", async () => {
+  it("computes an item whose notification facts are no JSON, and those beside it", async () => {
     const broken = await completeMail();
     const other = await completeMail(NEXT);
     await db()
-      .prepare("UPDATE routing_dispatch_outbox SET payload_json='{bad' WHERE raw_key=?")
+      .prepare("UPDATE plugin_deliveries SET result_json='{bad' WHERE raw_key=?")
       .bind(broken)
       .run();
     expect(await repairMailListItems(env)).toEqual({ refreshed: 2, failed: 0 });

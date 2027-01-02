@@ -7,14 +7,24 @@
 import type { OfferResult } from "../routing/plugin-offer.ts";
 import type { ShadowCandidate } from "../routing/routing.ts";
 
-/** When a try without a final answer is made again. */
+/** When a try without a final answer is made again: the wait after each. The scheduled pass
+ * makes each retry, so up to five minutes later. */
 export const PLUGIN_RETRIES = {
   /** Never: what is late is worthless, or cannot be given twice. */
   none: [],
-  /** The scheduled pass makes each retry, so up to five minutes later; the last wait
-   * repeats until the delivery is a day old (`DELIVERIES.keepMs`). */
+  /** Four times, and then it is given up. It is not given up sooner however old it is, such
+   * as after a pause. */
+  short: [60_000, 4 * 60_000, 16 * 60_000, 60 * 60_000],
+  /** The last wait repeats until the delivery is a day old (`DELIVERIES.keepMs`). */
   long: [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000],
 } as const satisfies Record<string, readonly number[]>;
+
+/** The tries a delivery gets, the first one included. */
+export const PLUGIN_TRIES = {
+  none: 1,
+  short: PLUGIN_RETRIES.short.length + 1,
+  long: Number.POSITIVE_INFINITY,
+} as const satisfies Record<keyof typeof PLUGIN_RETRIES, number>;
 
 /** What routing knows of a message when a plugin may want it. */
 export interface PluginTrigger {
@@ -22,6 +32,8 @@ export interface PluginTrigger {
   candidates: readonly Pick<ShadowCandidate, "pluginId">[];
   /** Whether the deciding rule or a push-only rule has `push`. */
   push: boolean;
+  /** Whether routing decided `notify`. */
+  notify: boolean;
 }
 
 /** A plugin's answer to one try. */
@@ -29,7 +41,7 @@ export interface PluginAnswer {
   /** `retryable_error` and `uncertain` are tried again, as the plugin's `retry` says. */
   result: OfferResult;
   /** Facts for the delivery's row. Never mail content, an address or a token. */
-  facts?: Record<string, string | number>;
+  facts?: Record<string, string | number | boolean | null>;
 }
 
 export interface RoutingPlugin<Context = never> {

@@ -2,11 +2,9 @@
 // lookup of offers without a known outcome.
 import * as v from "valibot";
 import { requestFullScan } from "../shared/scan-schedule.ts";
-import { dispatchDigest, exchangeOffer, offerAdapterSchema } from "./plugin-offer.ts";
+import { adapterSchema, dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import {
-  ATTEMPTED_WEBHOOK,
-  MAX_ATTEMPTS,
   logExpiredSignInRows,
   logPluginError,
   saveReceipt,
@@ -103,17 +101,14 @@ export async function observe(
           "UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<? AND generation<?",
         )
         .bind(set.id, set.generation),
-      // An attempted webhook row stays bound to its generation: it is never revoked
-      // and rebuilt for another destination. It ends below once a newer generation
-      // is active.
       db
         .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='configuration_revoked',updated_at=?
-        WHERE state IN ('ready','retry') AND revision<? AND NOT (${ATTEMPTED_WEBHOOK})`)
+        WHERE state IN ('ready','retry') AND revision<? AND lane!='action'`)
         .bind(now, set.id),
       db
         .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,destination_sha256=?,accepting=1
         WHERE id=1 AND ${replaceable} AND (generation=? OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
-          WHERE state IN ('sending','uncertain')))`)
+          WHERE state IN ('sending','uncertain') AND lane!='action'))`)
         .bind(
           set.id,
           set.generation,
@@ -127,18 +122,7 @@ export async function observe(
         ),
     );
   }
-  statements.push(
-    // Checked on every observation, not only on the call that activates a newer
-    // generation: a row still `sending` during handoff may reach `retry` later. A row
-    // a policy ignore revoked could otherwise never be claimed again and would keep
-    // its job waiting forever.
-    db
-      .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='destination_changed',updated_at=?
-    WHERE state IN ('ready','retry','revoked') AND ${ATTEMPTED_WEBHOOK}
-    AND generation<(SELECT generation FROM routing_dispatch_control WHERE id=1)`)
-      .bind(now),
-    db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
-  );
+  statements.push(db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"));
   // One transaction: nobody sees dispatch between two of these statements.
   const observed = (await db.batch<Control>(statements)).at(-1);
   const active = observed?.results[0];
@@ -191,7 +175,8 @@ export async function activateRoutingDispatch(
   if (state === "draining" || state === "stale") return state;
   const update = await db
     .prepare(`UPDATE routing_dispatch_control SET accepting=1,paused=0 WHERE id=1 AND configuration_sha256=?
-    AND NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox WHERE state IN ('sending','uncertain'))`)
+    AND NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
+      WHERE state IN ('sending','uncertain') AND lane!='action')`)
     .bind(config.configurationSha256)
     .run();
   if (update.meta.changes === 0) return "draining";
@@ -208,7 +193,9 @@ export async function recordRoutingDispatchReceipt(
 ): Promise<void> {
   const db = database.withSession("first-primary");
   const row = await db
-    .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=? AND state='uncertain'")
+    .prepare(
+      "SELECT * FROM routing_dispatch_outbox WHERE operation_id=? AND state='uncertain' AND lane!='action'",
+    )
     .bind(receipt.operationId)
     .first<Outbox>();
   if (
@@ -220,10 +207,7 @@ export async function recordRoutingDispatchReceipt(
       row.attempt_expires_at > Date.now())
   )
     throw new Error("Invalid routing receipt");
-  const adapter = v.parse(offerAdapterSchema, JSON.parse(row.adapter_json) as unknown);
-  if (adapter.kind === "webhook" && !["handled", "rejected"].includes(receipt.result))
-    throw new Error("Webhook outcome requires verified evidence");
-  if (!(await saveReceipt(db, row, receipt, Date.now(), undefined, adapter.kind === "webhook")))
+  if (!(await saveReceipt(db, row, receipt, Date.now())))
     throw new Error("Routing receipt no longer current");
 }
 
@@ -254,11 +238,18 @@ export async function routingDispatchStatus(database: D1Database) {
       }
     : null;
   const counts = await db
-    .prepare("SELECT state,COUNT(*) AS count FROM routing_dispatch_outbox GROUP BY state")
+    .prepare(
+      "SELECT state,COUNT(*) AS count FROM routing_dispatch_outbox WHERE lane!='action' GROUP BY state",
+    )
     .all<{ state: string; count: number }>();
   const held = await db
     .prepare(`SELECT operation_id,request_sha256,lane,generation,state,failure_code FROM routing_dispatch_outbox
-    WHERE state IN ('dead','rejected','uncertain') ORDER BY updated_at,operation_id LIMIT 20`)
+    WHERE state IN ('dead','rejected','uncertain') AND lane!='action' ORDER BY updated_at,operation_id LIMIT 20`)
+    .all();
+  const deliveries = await db
+    .prepare(
+      "SELECT plugin_id,state,failure_code,COUNT(*) AS count FROM plugin_deliveries GROUP BY plugin_id,state,failure_code",
+    )
     .all();
   const heldJobs = await db
     .prepare(`SELECT raw_key,state,failure_code,revision FROM routing_dispatch_jobs
@@ -274,6 +265,7 @@ export async function routingDispatchStatus(database: D1Database) {
     control,
     counts: counts.results,
     held: held.results,
+    deliveries: deliveries.results,
     heldJobs: heldJobs.results,
     jobCounts: jobCounts.results,
   };
@@ -290,59 +282,40 @@ export async function reconcileRoutingDispatch(
   const transport = transportFor(env, runtime);
   // One batch, one round trip: D1 runs the statements in order, in one transaction.
   const sweep = await db.batch<Outbox>([
-    // A signed webhook resend reuses its `webhook-id`, so an interrupted attempt is
-    // retried rather than held for manual reconciliation.
-    db
-      .prepare(`UPDATE routing_dispatch_outbox SET state=CASE WHEN attempts>=? THEN 'dead' ELSE 'retry' END,
-    failure_code=CASE WHEN attempts>=? THEN 'retry_exhausted' ELSE 'interrupted_attempt' END,
-    lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=? WHERE state='sending' AND lease_until<=?
-    AND json_extract(adapter_json,'$.kind')='webhook' AND (? IS NULL OR raw_key=?)`)
-      .bind(MAX_ATTEMPTS, MAX_ATTEMPTS, now, now, now, rawKey ?? null, rawKey ?? null),
     db
       .prepare(`UPDATE routing_dispatch_outbox SET state='uncertain',failure_code='interrupted_attempt',lease_token=NULL,
     lease_until=0 WHERE operation_id IN (SELECT operation_id FROM routing_dispatch_outbox
-      WHERE state='sending' AND lease_until<=? AND (? IS NULL OR raw_key=?) ORDER BY lease_until,operation_id LIMIT ?)
+      WHERE state='sending' AND lane!='action' AND lease_until<=? AND (? IS NULL OR raw_key=?) ORDER BY lease_until,operation_id LIMIT ?)
     RETURNING raw_key,lane,target_id,attempts`)
       .bind(now, rawKey ?? null, rawKey ?? null, PASS_LIMIT),
     // After the interrupted attempts above became `uncertain`, so they are scrubbed now.
     ...signInExpiry(db, now),
     db
-      .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lease_until<=?
+      .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lane!='action' AND lease_until<=?
     AND next_attempt_at<=? AND attempt_expires_at<=? AND reconciliation_attempts<? AND (? IS NULL OR raw_key=?)
     ORDER BY next_attempt_at,operation_id LIMIT ?`)
       .bind(now, now, now, MAX_RECONCILIATIONS, rawKey ?? null, rawKey ?? null, PASS_LIMIT),
   ]);
-  for (const row of (sweep[1]?.results ?? []) as {
+  for (const row of (sweep[0]?.results ?? []) as {
     raw_key: string;
     lane: string;
     target_id: string;
     attempts: number;
   }[]) {
-    if (row.lane.startsWith("owner:"))
-      logPluginError({
-        rawKey: row.raw_key,
-        pluginId: row.target_id,
-        failureCode: "interrupted_attempt",
-        state: "uncertain",
-        attempts: row.attempts,
-      });
+    logPluginError({
+      rawKey: row.raw_key,
+      pluginId: row.target_id,
+      failureCode: "interrupted_attempt",
+      state: "uncertain",
+      attempts: row.attempts,
+    });
   }
-  logExpiredSignInRows(sweep[2]);
+  logExpiredSignInRows(sweep[1]);
   const rows = sweep.at(-1);
   if (!rows) throw new Error("Dispatch reconciliation unavailable");
   let checked = 0;
   for (const row of rows.results) {
-    const adapter = v.parse(offerAdapterSchema, JSON.parse(row.adapter_json) as unknown);
-    if (adapter.kind === "webhook") {
-      // oxlint-disable-next-line no-await-in-loop -- Generic providers have no status contract and require verified manual reconciliation.
-      await db
-        .prepare(
-          "UPDATE routing_dispatch_outbox SET failure_code='manual_reconciliation_required',next_attempt_at=? WHERE operation_id=? AND state='uncertain'",
-        )
-        .bind(Number.MAX_SAFE_INTEGER, row.operation_id)
-        .run();
-      continue;
-    }
+    const adapter = v.parse(adapterSchema, JSON.parse(row.adapter_json) as unknown);
     if (!ready(adapter, transport)) continue;
     // The old operation must be queried using its original account credential,
     // never a new token repurposed under the same reference.
@@ -399,7 +372,7 @@ export async function reconcileRoutingDispatch(
           row.operation_id,
         )
         .run();
-      if (exhausted && recorded.meta.changes > 0 && row.lane.startsWith("owner:"))
+      if (exhausted && recorded.meta.changes > 0)
         logPluginError({
           rawKey: row.raw_key,
           pluginId: row.target_id,

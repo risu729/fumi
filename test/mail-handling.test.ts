@@ -123,12 +123,12 @@ describe("mail handling", () => {
     const key = await insertMail(env.MAIL_CATALOG, "synthetic-handled");
     await insertOutcome(env.MAIL_CATALOG, key, {
       state: "complete",
-      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+      notification: { state: "handled", ruleId: "synthetic-sign-in", category: "security" },
     });
     await env.MAIL_CATALOG.batch([
-      env.MAIL_CATALOG.prepare(
-        "UPDATE routing_dispatch_outbox SET failure_code='http_acceptance_only',attempts=1,updated_at=? WHERE lane='action'",
-      ).bind(Date.parse("2026-12-11T06:31:00.000Z")),
+      env.MAIL_CATALOG.prepare("UPDATE plugin_deliveries SET attempts=1,updated_at=?").bind(
+        Date.parse("2026-12-11T06:31:00.000Z"),
+      ),
       // An owner that took no part (fumi's own decline) and one that declined.
       lane(key, "owner:synthetic-codes", "not_applicable", {}, { failure: "no_sign_in" }),
       lane(
@@ -160,7 +160,7 @@ describe("mail handling", () => {
         ruleSets: null,
       },
       notification: {
-        state: "accepted",
+        state: "handled",
         failure: "http_acceptance_only",
         attempts: 1,
         at: "2026-12-11T06:31:00.000Z",
@@ -244,7 +244,7 @@ describe("mail handling", () => {
     const key = await insertMail(env.MAIL_CATALOG, "synthetic-prior");
     await insertOutcome(env.MAIL_CATALOG, key, {
       state: "complete",
-      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+      notification: { state: "handled", ruleId: "synthetic-sign-in", category: "security" },
     });
     // The job retained an accepted notification from version 1 on a later run.
     await activate(2);
@@ -366,7 +366,7 @@ describe("mail handling", () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-unrouted");
     await insertOutcome(env.MAIL_CATALOG, key, {
       state: "complete",
-      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+      notification: { state: "handled", ruleId: "synthetic-sign-in", category: "security" },
     });
     expect(await readMailHandling(env, reader, "mail_synthetic-scoped")).toBeNull();
     expect(await readMailHandling(env, owner, "mail_synthetic-unrouted")).toBeNull();
@@ -423,7 +423,7 @@ describe("mail handling", () => {
     ]);
     await insertOutcome(env.MAIL_CATALOG, ruled!.rawKey, {
       state: "complete",
-      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+      notification: { state: "handled", ruleId: "synthetic-sign-in", category: "security" },
       owner: { id: "synthetic-owner", state: "not_applicable" },
     });
     await insertOutcome(env.MAIL_CATALOG, judged!.rawKey, {
@@ -457,7 +457,7 @@ describe("mail handling", () => {
       sender: null,
       handling: {
         rule: { id: "synthetic-sign-in", label: "Sign-in code", found: "configured" },
-        notification: { state: "accepted" },
+        notification: { state: "handled" },
         owners: [{ id: "synthetic-owner", state: "not_applicable" }],
         classifications: [],
       },

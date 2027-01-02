@@ -1,5 +1,4 @@
 import { offerSmsOwners } from "../routing/routing-dispatch-ingress.ts";
-import { routingRuntime } from "../routing/routing-runtime.ts";
 
 /**
  * Offers a newly stored SMS to its exclusive owners in the ingest request's `waitUntil`
@@ -11,7 +10,7 @@ export async function offerStoredSms(env: Env, rawKey: string, receivedAt: strin
   // `sms/<date>/<uuid>/raw.json` is the SMS `sms_<uuid>`: an identifier, not content.
   const smsId = `sms_${rawKey.split("/")[2] ?? ""}`;
   try {
-    const offered = await offerSmsOwners(env, rawKey, routingRuntime(env));
+    const offered = await offerSmsOwners(env, rawKey);
     if (offered.status === "no_owner" || offered.status === "inactive") return;
     const { firstSentAt, ...outcome } =
       offered.status === "offered" ? offered : { ...offered, firstSentAt: 0 };

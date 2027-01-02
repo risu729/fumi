@@ -2,6 +2,7 @@
 // writes with them.
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
+import type { NotificationFacts, SqlCondition } from "./routing-notification.ts";
 import type { RoutingOutcome } from "./routing-outcome.ts";
 
 /** The job lease of one source in a pass, which may wait for the classifier. */
@@ -13,11 +14,11 @@ export const INGRESS_LEASE = 45_000;
 
 /** What a pass decided about a source. */
 export interface JobDecision {
-  state: "waiting" | "held" | "ignored" | "complete" | "dead";
+  state: "waiting" | "held" | "ignored" | "complete";
   /** Why, as the job's `failure_code`. */
   reason: string | null;
   /** The static rule that decided this outcome, when the outcome is the job's own
-   * (ignored or held). A notification's rule is kept on its lane. */
+   * (ignored or held). A notification's rule is kept with its delivery. */
   ruleId?: string | null;
   /** The routing outcome (ADR 0017 item 7): by default `unknown` for a held job (no
    * decision yet) and none for any other, such as a job an owner ended. */
@@ -29,9 +30,11 @@ export interface JobDecision {
   /** The state's note: the sender note that allowed the classifier's ignore. */
   closeNote?: string | null;
   /** The spam flag (ADR 0021 decision 4): true or false for a decision, null while there
-   * is none (undecided), "keep" to leave the stored flag. By default a decision, an
-   * outcome or an owner that handled the mail, is not spam. */
-  spam?: boolean | null | "keep" | undefined;
+   * is none (undecided). By default a decision, an outcome or an owner that handled the mail, is not spam. */
+  spam?: boolean | null | undefined;
+  /** With `complete` and `notify`: the notification to add with the decision
+   * (src/routing/routing-notification.ts). */
+  notification?: NotificationFacts | undefined;
 }
 
 /** What holds a source's job row. */
@@ -84,6 +87,8 @@ export function jobStatements(
   item: RoutingDispatchSource,
   now: number,
   decision: JobDecision,
+  /** What must hold besides the lease. */
+  condition?: SqlCondition,
 ) {
   const { state, reason, ruleId = null, closeAs = null, closeNote = null } = decision;
   const { outcome = state === "held" ? "unknown" : null } = decision;
@@ -92,8 +97,8 @@ export function jobStatements(
   const { spam = decided ? false : null } = decision;
   const update = db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
-    failure_code=?,rule_id=?,outcome=?,spam=CASE WHEN ? THEN spam ELSE ? END,next_attempt_at=?,updated_at=?
-    WHERE raw_key=? AND lease_token=?`)
+    failure_code=?,rule_id=?,outcome=?,spam=?,next_attempt_at=?,updated_at=?
+    WHERE raw_key=? AND lease_token=?${condition ? ` AND ${condition.sql}` : ""}`)
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
@@ -102,12 +107,12 @@ export function jobStatements(
       reason,
       ruleId,
       outcome,
-      spam === "keep" ? 1 : 0,
-      spam === "keep" || spam === null ? null : spam ? 1 : 0,
+      spam === null ? null : spam ? 1 : 0,
       now + 30_000,
       now,
       item.rawKey,
       token,
+      ...(condition?.binds ?? []),
     );
   return closeAs === null
     ? [update]

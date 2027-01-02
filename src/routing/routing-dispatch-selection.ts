@@ -1,5 +1,4 @@
-// The sources a pass routes: those without a current job, and those whose job or notification
-// is due again.
+// The sources a pass routes: those without a current job, and those whose job is due again.
 import { PASS_LIMIT } from "./routing-dispatch-control.ts";
 import { DISPATCH_SOURCE_SQL, FAILED_SOURCE_SQL } from "./routing-dispatch-source.ts";
 
@@ -16,18 +15,13 @@ export interface SelectedRow {
   raw_sha256: string;
   updated_at: number;
 }
-type DueRow = SelectedRow & { due_at: number; retry_due: number };
+type DueRow = SelectedRow & { due_at: number };
 
 /** No job row, one for other bytes or another extraction, or an undecided (`waiting` or
  * `held`) job of an older configuration. A job decided under an older revision (`ignored`,
  * `complete` or `dead`) keeps its outcome; a new revision does not route it again
  * (owner, 2026-12-12 04:02 UTC). */
 const STALE_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=e.raw_sha256 OR j.extraction_updated_at!=e.updated_at OR (j.revision<? AND j.state IN ('waiting','held'))`;
-
-/** 1 for a source whose notification has a retry due: routing the source makes that
- * attempt. An owner's retry does not count, since a source may be past its owners. Takes
- * the current time; reads only the due `retry` rows, from their state index. */
-const RETRY_DUE_SQL = `COALESCE(j.raw_key,'') IN (SELECT raw_key FROM routing_dispatch_outbox WHERE state='retry' AND next_attempt_at<=? AND lane='action')`;
 
 /** A failed source's job records minus the failed job's `updated_at`; as for mail, only an
  * undecided job of an older configuration is routed again. */
@@ -47,12 +41,12 @@ const SMS_RECENT_MS = 24 * 60 * 60 * 1000;
 const failedRows = async ({ db, revision, now }: Selection, due: boolean) =>
   (
     await db
-      .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at,${RETRY_DUE_SQL} AS retry_due FROM processing_jobs p
+      .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM processing_jobs p
     CROSS JOIN archive_sources s ON s.raw_key=p.raw_key LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key
     WHERE ${FAILED_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=?
     AND (${STALE_FAILED_JOB_SQL}${due ? " OR (j.state IN ('waiting','held') AND j.next_attempt_at<=?)" : ""})
-    ORDER BY retry_due DESC,COALESCE(j.next_attempt_at,0),s.raw_key LIMIT ?`)
-      .bind(now, Date.now(), revision, ...(due ? [now] : []), PASS_LIMIT)
+    ORDER BY COALESCE(j.next_attempt_at,0),s.raw_key LIMIT ?`)
+      .bind(Date.now(), revision, ...(due ? [now] : []), PASS_LIMIT)
       .all<DueRow>()
   ).results;
 
@@ -75,18 +69,18 @@ const smsRows = async ({ db, revision, now }: Selection, scope: "recent" | "all"
         now,
         PASS_LIMIT,
       )
-      .all<SelectedRow & { due_at: number }>()
+      .all<DueRow>()
   ).results;
 
 /** Due retries of SMS jobs, read from the job side like mail's. */
 const dueSmsRows = async ({ db, now }: Selection) =>
   (
     await db
-      .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,j.next_attempt_at AS due_at,${RETRY_DUE_SQL} AS retry_due FROM routing_dispatch_jobs j
+      .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j
     CROSS JOIN sms_messages m ON m.raw_key=j.raw_key
     WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=?
-    ORDER BY retry_due DESC,j.next_attempt_at,m.raw_key LIMIT ?`)
-      .bind(now, now, Date.now(), PASS_LIMIT)
+    ORDER BY j.next_attempt_at,m.raw_key LIMIT ?`)
+      .bind(now, Date.now(), PASS_LIMIT)
       .all<DueRow>()
   ).results;
 
@@ -167,35 +161,31 @@ export async function sweepSources(
   const stale = full
     ? (
         await db
-          .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,${RETRY_DUE_SQL} AS retry_due FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
+          .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=e.raw_key
     WHERE ${DISPATCH_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=? AND (${STALE_JOB_SQL})
-    ORDER BY retry_due DESC,COALESCE(j.next_attempt_at,0),e.raw_key LIMIT ?`)
-          .bind(now, Date.now(), revision, PASS_LIMIT)
+    ORDER BY COALESCE(j.next_attempt_at,0),e.raw_key LIMIT ?`)
+          .bind(Date.now(), revision, PASS_LIMIT)
           .all<SelectedRow>()
       ).results
     : [];
   const picked = new Set([...failed, ...stale].map((row) => row.raw_key));
   const due = (
     await db
-      .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at,${RETRY_DUE_SQL} AS retry_due FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
+      .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
     CROSS JOIN archive_sources s ON s.raw_key=e.raw_key
     WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=? AND ${DISPATCH_SOURCE_SQL}
     ${full ? `AND NOT (${STALE_JOB_SQL})` : ""}
-    ORDER BY retry_due DESC,j.next_attempt_at,e.raw_key LIMIT ?`)
+    ORDER BY j.next_attempt_at,e.raw_key LIMIT ?`)
       // A full pass already reads the stale jobs (an older revision's held jobs are both
       // stale and due): leaving them out here keeps them from filling the retries.
-      .bind(now, now, Date.now(), ...(full ? [revision] : []), PASS_LIMIT)
+      .bind(now, Date.now(), ...(full ? [revision] : []), PASS_LIMIT)
       .all<DueRow>()
   ).results;
-  // Due failures and due SMS share the retries with due extractions: first a mail whose
-  // notification has a retry due, then the oldest.
+  // Due failures and due SMS share the retries with due extractions, the oldest first.
   const retries = [...due, ...(await failedRows(selection, true)), ...(await dueSmsRows(selection))]
     .filter((row) => !picked.has(row.raw_key))
-    .sort(
-      (a, b) =>
-        b.retry_due - a.retry_due || a.due_at - b.due_at || (a.raw_key < b.raw_key ? -1 : 1),
-    );
+    .sort((a, b) => a.due_at - b.due_at || (a.raw_key < b.raw_key ? -1 : 1));
   // On a full pass one slot stays with the first due retry, so a backlog of sources
   // without a current job (after an outage, or a new revision that re-routes many held
   // jobs) cannot hold a live mail's retry for hours, and held retries take at most the

@@ -315,7 +315,7 @@ const written = [
 const outcomes = [
   {
     state: "complete",
-    action: ["security", "static_rule", "synthetic-sign-in"],
+    notification: ["security", "static_rule", "synthetic-sign-in"],
     // Owners whose conditions matched: one fumi sent nothing (no code or link) and one
     // that said the mail was not for it.
     declined: [
@@ -323,7 +323,7 @@ const outcomes = [
       ["synthetic-login", null],
     ],
   },
-  { state: "complete", action: ["schedule", "model_action_required"] },
+  { state: "complete", notification: ["schedule", "model_action_required"] },
   { state: "ignored", failureCode: "model_policy_exclusion", outcome: "leave" },
   {
     state: "ignored",
@@ -445,29 +445,42 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               // Decided a little after it arrived, as the mail page shows.
               receivedAt + 20_000,
             ),
+          ...(outcome.notification
+            ? [
+                catalog
+                  .prepare(
+                    `INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,state,attempts,next_attempt_at,result_json,created_at,updated_at)
+                     VALUES(?,?,?,'tayori-webhook',1,'handled',1,0,?,0,?)`,
+                  )
+                  .bind(
+                    `${id}#notification`,
+                    rawKey,
+                    "a".repeat(64),
+                    JSON.stringify({
+                      category: outcome.notification[0],
+                      urgent: false,
+                      evidenceCode: outcome.notification[1],
+                      ruleId: outcome.notification[2] ?? null,
+                    }),
+                    receivedAt + 15_000,
+                  ),
+              ]
+            : []),
           ...[
-            outcome.action && [
-              "action",
-              "accepted",
-              { classification: { category: outcome.action[0], evidenceCode: outcome.action[1] } },
-              outcome.action[2] ?? null,
-              "http_acceptance_only",
-            ],
-            outcome.owner && [`owner:${outcome.owner}`, "handled", {}, null],
+            outcome.owner && [`owner:${outcome.owner}`, "handled", {}],
             ...(outcome.declined ?? []).map(([owner, failure]) => [
               `owner:${owner}`,
               "not_applicable",
               failure ? {} : { manifestVersion: "2026-12-03" },
-              null,
               failure,
             ]),
           ]
             .filter(Boolean)
-            .map(([lane, state, payload, ruleId, failure = null]) =>
+            .map(([lane, state, payload, failure = null]) =>
               catalog
                 .prepare(
-                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,failure_code,created_at,updated_at)
-                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,?,0,?)`,
+                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,failure_code,created_at,updated_at)
+                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,?)`,
                 )
                 .bind(
                   `${id}#${lane}`,
@@ -476,7 +489,6 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
                   "a".repeat(64),
                   JSON.stringify(payload),
                   "a".repeat(64),
-                  ruleId,
                   state,
                   failure,
                   receivedAt + 15_000,

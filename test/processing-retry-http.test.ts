@@ -441,7 +441,7 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
     expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
     await routing("ignored", Date.now() + 60_000);
     expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
-    // An offer or notification that is not settled yet.
+    // An offer that is not settled yet.
     await routing("complete", 0);
     const unsettled = async (state: string) => {
       await env.MAIL_CATALOG.exec("DELETE FROM routing_dispatch_outbox");
@@ -460,7 +460,7 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
     );
     expect(await job()).toMatchObject({ state: "complete", attempt: 0 });
     // Settled, it may start.
-    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_outbox SET state='accepted'");
+    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_outbox SET state='handled'");
     expect(
       (await handleProcessingRetry(reextract(), { ...env, MAIL_PROCESSING: workflow() }, operator))
         .status,

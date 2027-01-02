@@ -547,25 +547,29 @@ phone does not show.
 
 It comes with the row from the [list table](archive-catalog.md#the-list-table),
 which keeps what the [routing dispatch](routing-dispatch.md)'s own records say:
-the mail's row in `routing_dispatch_jobs`, the `action` lane of
-`routing_dispatch_outbox` (the notification) and an `owner:<plugin>` lane in
-state `handled`. `mailOutcome` in `src/mail/mail-outcome.ts` turns them into
-`outcome`, which the MCP `read_email`, `batch_read_email` and
-`read_email_thread` tools also return as `routing_outcome` in full and metadata.
-The owner asked, on seeing how the mail page shows how fumi handled a mail and
-its DKIM results, for the MCP read to show them too (2026-12-11 15:33 UTC: "make
-replies and so on show in the MCP response too, as related mail? DKIM and the
-like too"); the read carries the list's summary, not the `mail:routing` details:
+the mail's row in `routing_dispatch_jobs`, its
+[notification](routing-dispatch.md#notifications) in `plugin_deliveries` and an
+`owner:<plugin>` lane of `routing_dispatch_outbox` in state `handled`.
+`mailOutcome` in `src/mail/mail-outcome.ts` turns them into `outcome`, which the
+MCP `read_email`, `batch_read_email` and `read_email_thread` tools also return
+as `routing_outcome` in full and metadata. The owner asked, on seeing how the
+mail page shows how fumi handled a mail and its DKIM results, for the MCP read
+to show them too (2026-12-11 15:33 UTC: "make replies and so on show in the MCP
+response too, as related mail? DKIM and the like too"); the read carries the
+list's summary, not the `mail:routing` details:
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
-| the `action` lane is `accepted` or `handled` | `notified` | "Notified", the category, who decided |
+| the notification is `handled` | `notified` | "Notified", the category, who decided |
 | otherwise an owner lane is `handled` | `owner` | "Handled by" and the plugin's ID |
 | otherwise the job's [outcome](routing-dispatch.md#outcomes) is `leave` | `left` | "Left", who decided or why |
 | the job's outcome is `ignore` | `ignored` | "Ignored", who decided |
 | the job's outcome is `unknown` (it is `held`) | `unknown` | "Undecided", who decided or why |
-| the job is `waiting`, or `held` with outcome `notify` (its notification is on its way) | `pending` | "Pending" and the job's code |
-| the job is `dead` | `failed` | "Failed" and the job's code, unless it is `notification_pending` |
+| the notification is `pending` | `pending` | "Pending" (`notification_pending`) |
+| the notification is `dead` | `failed` | "Failed" |
+| the notification is `not_applicable` (withdrawn, and its job not decided again yet) | `left` | "Left" and why |
+| the job is `waiting` or `held` | `pending` | "Pending" and the job's code |
+| the job is `dead` (only before migration 0086) | `failed` | "Failed" and the job's code, unless it is `notification_pending` |
 
 Whatever the result, the answer's `spam` is true when the decision marked the
 mail as spam (`routing_dispatch_jobs.spam`,
@@ -573,24 +577,24 @@ mail as spam (`routing_dispatch_jobs.spam`,
 classifier's spam answer), and the line then reads "Spam" in place of the
 result, in the colour of a problem, as in "Spam by the classifier".
 
-The lanes are read before the job's state: a receipt settles a lane at once, and
-the job is restated only on the next routing pass.
+The notification and the owner lanes are read before the job's state: an answer
+settles one at once, and the job of an owner's is restated only on the next
+routing pass.
 
-- **Who decided** comes from the evidence code: the `action` lane's
-  classification for a notification, the job's `failure_code` otherwise.
+- **Who decided** comes from the evidence code: the
+  notification's own (`result_json`), the job's `failure_code` otherwise.
   `static_rule` is a rule (`by: "rule"`), a code starting with `model_` is the
   classifier (`by: "model"`, the rest of the code as `reason`, such as
   `policy_exclusion` or `action_required`), and any other code is shown as the
   reason in words (`received_before_cutoff`, `copy_notified`,
   `notification_not_configured`).
 - **The rule.** The dispatch keeps the ID of the static rule that decided
-  (migration 0035, from this change on): on the `action` lane
-  (`routing_dispatch_outbox.rule_id`) for a notification, written with the
-  payload that was built under that rule, and on the job
+  (migration 0035, from this change on): in the delivery's `result_json` for a
+  notification, and on the job
   (`routing_dispatch_jobs.rule_id`) when the rule ended the routing without one.
   "rule" without an ID means the configuration's default decided, or the row was
   written before the ID was kept. A job that is decided again forgets its rule
-  unless a rule decides again; a lane keeps its rule as long as its payload.
+  unless a rule decides again; a notification that was sent keeps its rule.
 - **The rule's name.** The line names the rule by its `label`, a readable name
   the rule may carry in the private configuration ("Payment failed or overdue"),
   else by its ID in words ("security alert a"): the owner chose readable names

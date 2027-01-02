@@ -478,10 +478,10 @@ describe("web mail list", () => {
         "notified-rule",
         {
           state: "complete",
-          // A notification's rule is the one on its lane.
+          // A notification's rule is the one on its delivery.
           ruleId: "synthetic-other",
-          action: {
-            state: "accepted",
+          notification: {
+            state: "handled",
             ruleId: "synthetic-alerts",
             category: "security",
             evidence: "static_rule",
@@ -494,7 +494,11 @@ describe("web mail list", () => {
         {
           state: "complete",
           failureCode: "prior_routing_outcome",
-          action: { state: "handled", category: "schedule", evidence: "model_action_required" },
+          notification: {
+            state: "handled",
+            category: "schedule",
+            evidence: "model_action_required",
+          },
         },
         {
           ...none,
@@ -509,7 +513,7 @@ describe("web mail list", () => {
         "notified-failure",
         {
           state: "complete",
-          action: { state: "accepted", category: "owner_failed", evidence: "owner_failed" },
+          notification: { state: "handled", category: "owner_failed", evidence: "owner_failed" },
         },
         { ...none, result: "notified", reason: "owner_failed" },
       ],
@@ -519,7 +523,11 @@ describe("web mail list", () => {
         {
           state: "waiting",
           failureCode: "notification_pending",
-          action: { state: "accepted", category: "security", evidence: "model_security_alert" },
+          notification: {
+            state: "handled",
+            category: "security",
+            evidence: "model_security_alert",
+          },
         },
         {
           ...none,
@@ -590,7 +598,11 @@ describe("web mail list", () => {
         {
           state: "ignored",
           failureCode: "source_already_notified",
-          action: { state: "revoked", ruleId: "synthetic-alerts", category: "security" },
+          notification: {
+            state: "not_applicable",
+            ruleId: "synthetic-alerts",
+            category: "security",
+          },
         },
         { ...none, result: "left", reason: "source_already_notified" },
       ],
@@ -611,13 +623,17 @@ describe("web mail list", () => {
           state: "held",
           failureCode: "prior_routing_outcome",
           outcome: "notify",
-          action: { state: "uncertain" },
+          notification: { state: "pending" },
         },
-        { ...none, result: "pending", reason: "prior_routing_outcome" },
+        { ...none, result: "pending", reason: "notification_pending" },
       ],
       [
         "pending",
-        { state: "waiting", failureCode: "notification_pending", action: { state: "retry" } },
+        {
+          state: "waiting",
+          failureCode: "notification_pending",
+          notification: { state: "pending" },
+        },
         { ...none, result: "pending", reason: "notification_pending" },
       ],
       [
@@ -631,7 +647,7 @@ describe("web mail list", () => {
       ],
       [
         "failed",
-        { state: "dead", failureCode: "notification_pending", action: { state: "rejected" } },
+        { state: "complete", notification: { state: "dead" } },
         { ...none, result: "failed" },
       ],
       [
@@ -644,8 +660,8 @@ describe("web mail list", () => {
         "hostile",
         {
           state: "complete",
-          action: {
-            state: "accepted",
+          notification: {
+            state: "handled",
             ruleId: "<b>Rule</b>",
             category: "<b>Category</b>",
             evidence: "model_<script>",
@@ -683,7 +699,7 @@ describe("web mail list", () => {
       // Decided for other bytes than the catalog holds now.
       [
         "stale",
-        { state: "complete", sourceSha256: "b".repeat(64), action: { state: "accepted" } },
+        { state: "complete", sourceSha256: "b".repeat(64), notification: { state: "handled" } },
         null,
       ],
       // Complete without a notification or an owner that took it says nothing.
@@ -740,10 +756,11 @@ describe("web mail list", () => {
         job_rule_id: null,
         job_outcome: null,
         job_spam: null,
-        action_state: null,
-        action_rule_id: null,
-        action_category: null,
-        action_evidence: null,
+        notification_state: null,
+        notification_failure_code: null,
+        notification_rule_id: null,
+        notification_category: null,
+        notification_evidence: null,
         owner: null,
       }),
     ).toBeNull();
@@ -888,18 +905,21 @@ describe("web mail list", () => {
 
   it("narrows the list to mail that was not notified, an owner's included (-outcome:notified)", async () => {
     const outcomes: [string, Parameters<typeof insertOutcome>[2] | null][] = [
-      ["notified", { state: "complete", action: { state: "accepted" } }],
-      ["handled", { state: "complete", action: { state: "handled" } }],
-      ["notified-early", { state: "waiting", action: { state: "accepted" } }],
+      ["notified", { state: "complete", notification: { state: "handled" } }],
+      ["handled", { state: "complete", notification: { state: "handled" } }],
+      ["notified-early", { state: "waiting", notification: { state: "handled" } }],
       ["owner", { state: "complete", owner: { id: "synthetic-owner", state: "handled" } }],
       ["ignored", { state: "ignored", failureCode: "model_policy_exclusion" }],
       ["declined", { state: "ignored", owner: { id: "synthetic-owner", state: "not_applicable" } }],
-      ["gated", { state: "ignored", action: { state: "revoked" } }],
+      ["gated", { state: "ignored", notification: { state: "not_applicable" } }],
       ["held", { state: "held", failureCode: "body_not_supported" }],
-      ["pending", { state: "waiting", action: { state: "retry" } }],
-      ["failed", { state: "dead", action: { state: "rejected" } }],
+      ["pending", { state: "complete", notification: { state: "pending" } }],
+      ["failed", { state: "complete", notification: { state: "dead" } }],
       // A notification of other bytes than the catalog holds now does not count.
-      ["stale", { state: "complete", sourceSha256: "b".repeat(64), action: { state: "accepted" } }],
+      [
+        "stale",
+        { state: "complete", sourceSha256: "b".repeat(64), notification: { state: "handled" } },
+      ],
       [
         "stale-owner",
         {
@@ -969,7 +989,7 @@ describe("web mail list", () => {
     }));
     await insertManyMail(env.MAIL_CATALOG, "email_routing", quiet);
     await env.MAIL_CATALOG.exec(
-      "DELETE FROM routing_dispatch_outbox WHERE raw_key LIKE 'synthetic/synthetic-quiet-%'",
+      "DELETE FROM plugin_deliveries WHERE raw_key LIKE 'synthetic/synthetic-quiet-%'",
     );
     const ids: string[] = [];
     let page: string | null = null;
@@ -1334,8 +1354,8 @@ describe("web mail list", () => {
     });
     await insertOutcome(env.MAIL_CATALOG, key, {
       state: "complete",
-      action: {
-        state: "accepted",
+      notification: {
+        state: "handled",
         ruleId: "synthetic-sign-in",
         category: "security",
         evidence: "static_rule",
@@ -2085,7 +2105,7 @@ describe("web mail list with SMS", () => {
     ]);
     await insertOutcome(env.MAIL_CATALOG, code!.rawKey, {
       state: "complete",
-      action: { state: "accepted", evidence: "model_security", category: "security" },
+      notification: { state: "handled", evidence: "model_security", category: "security" },
     });
     const rows = ready(await mail().list(null)).rows;
     expect(rows.map((row) => row.id)).toEqual([
@@ -2339,7 +2359,7 @@ describe("web mail search", () => {
     await indexed("synthetic-other", "Nothing to see here.");
     await insertOutcome(env.MAIL_CATALOG, live, {
       state: "complete",
-      action: { state: "accepted", ruleId: "synthetic-rule", evidence: "static_rule" },
+      notification: { state: "handled", ruleId: "synthetic-rule", evidence: "static_rule" },
     });
     const result = found(await mail().search("invoice 4821", null));
     expect(result).toMatchObject({

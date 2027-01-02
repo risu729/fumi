@@ -27,7 +27,8 @@ The code is in [`src/routing/`](../src/routing), by what each file does
 | --- | --- |
 | `routing-dispatch.ts` | the passes: the scheduled one and the Workflow hook, which route each source under a lease |
 | `routing-dispatch-selection.ts` | which sources a pass routes: those without a current job, and due retries |
-| `routing-dispatch-engine.ts` | one source: its prior outcomes, its owners, the rules and the classifier, and its notification, as one decision |
+| `routing-dispatch-engine.ts` | one source: its prior outcomes, its owners, the rules and the classifier, as one decision |
+| `routing-notification.ts` | the transaction that writes the decision, and with `notify` the delivery of its [notification](#notifications) |
 | `routing-dispatch-control.ts` | the configuration in force, drain and activation, the status, and the lookup of offers without a known outcome |
 | `routing-dispatch-ingress.ts` | offers to exclusive owners at receipt, for mail and SMS |
 | `routing-dispatch-delivery.ts` | one offer: whether it may be sent, its row, the claim that lets one worker send it, and its answer |
@@ -49,12 +50,9 @@ outbox as `repairRoutingDispatch(env, runtime)`, the bounded Cron repair path.
 Between full passes at the
 [scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
 configuration revision also starts, Cron reads only the `waiting` and `held`
-jobs that are due, oldest first. A job whose notification has a retry due goes
-before them, on a full pass too: a source that stays undecided for good, such as
-one held while the classifier is turned off, is due on every pass, and by age
-alone a notification's retry would wait for more passes the more such sources
-there are. Unless the pass has used up its three sends, such a turn uses one of
-the notification's five attempts, so the others still get theirs. On a full pass
+jobs that are due, oldest first. A notification's retry is no turn of its job:
+the plugin that notifies makes it ([notifications](#notifications)), so no
+source that stays undecided can delay it. On a full pass
 one of its three slots stays with the first due retry, so a backlog of past
 sources cannot hold a live mail's retry: on 2026-12-12 a backlog of about 1,000
 past sources took every slot for 29 hours, and a mail held as `model_uncertain`
@@ -66,7 +64,7 @@ the next Cron pass after that. An owner whose code request has expired by then
 declines durably and ordinary routing goes ahead, instead of the budget running
 out inside the window. An owner that still answers `retryable_error` to the
 fifth offer exhausts the budget, its lane ends `dead`, and the source goes on as
-after any [owner failure](#owner-failures). Other lanes keep their backoff.
+after any [owner failure](#owner-failures).
 The hook waits in place for a retry that is due within four seconds, and for up
 to four seconds when another pass holds the source's lease, at most four times.
 Neither helper starts a promise of its own; the only background work is the
@@ -149,7 +147,7 @@ proceed independently of another source's asynchronous classification. At most
 three sources, three offers and three status lookups are processed per repair
 invocation; the targeted path reconciles only its own source. Each adapter call
 is capped at five seconds, response data at 4 KiB, and injected asynchronous
-classification at 45 seconds and gating at ten seconds per call.
+classification at 45 seconds.
 
 Specialist matches run first in deterministic CEL priority order. `handled`
 stops the exclusive lane. `not_applicable`, `rejected`, and guaranteed-no-effect
@@ -192,9 +190,9 @@ forcing synthetic notifications.
     and fall through to ordinary CEL rules and the classifier.
   - No synthetic `owner_failed` notification is generated, and `owner_failed` is
     no longer reserved. The source receives the exact outcome ordinary CEL
-    rules, classifier, notification gate, cutoff, and Web Push rules would give
-    without the failing owner (and a source whose MIME processing failed keeps
-    its `extraction_failed` classification).
+    rules, classifier, cutoff, and Web Push rules would give without the failing
+    owner (and a source whose MIME processing failed keeps its
+    `extraction_failed` classification).
 - **Operational error reporting.** Owner failures emit a structured
   `console.error` entry
   (`{"event":"plugin_error","mode":"exclusive","ingestId":...,"pluginId":...,"failureCode":...,"state":...}`)
@@ -205,15 +203,16 @@ forcing synthetic notifications.
   `explain_routing`.
 - **A notification already sent.** Once a source's ordinary notification has
   been sent at least once, it is the source's one notification: it keeps
-  retrying with its own classification while no owner lane is handled or still
-  in flight, an owner adopted afterwards is not offered the source, and an owner
-  lane that ended without handling it neither holds it nor alters it. While it
-  waits for a retry, a rule set, a classifier policy or a classifier answer that
-  changed since decides nothing about it: a new `ignore` or `leave` rule, or
-  another category, does not stop or alter it. A webhook body carries nothing
-  read from the extraction, so an extraction written again from the same
-  original bytes does not stop it either. The [cutoff](#notification-cutoff), a
-  new destination generation and an owner that handled the source still end it.
+  retrying with its own classification while no owner lane is handled, an owner
+  adopted afterwards is not offered the source, and an owner lane that ended
+  without handling it neither holds it nor alters it. While it waits for a
+  retry, a rule set, a classifier policy or a classifier answer that changed
+  since decides nothing about it: a new `ignore` or `leave` rule, or another
+  category, does not stop or alter it. A webhook body carries nothing read from
+  the extraction, so an extraction written again from the same original bytes
+  does not stop it either. The [cutoff](#notification-cutoff), an owner that
+  handled the source, and a [copy](#copies-of-one-message) that an owner handled
+  or that was notified still end it.
 - **Afterwards.** The owner rows keep their states, and status reconciliation of
   an unknown row goes on. If it later finds that the owner handled the source
   after the ordinary notification was delivered, both the owner's action and the
@@ -290,18 +289,19 @@ Each source ends in one of four outcomes
 
 | Outcome | Job state | Written when |
 | --- | --- | --- |
-| `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier or a [failure](#failed-mime-processing) starts the notification |
-| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), the notification gate, an owner result that asked to suppress the notification, or a [copy](#copies-of-one-message) that already notified (`copy_notified`) |
+| `notify` | `complete` | a `notify` rule, the classifier or a [failure](#failed-mime-processing) decided it; its [notification](#notifications) is added in the same transaction |
+| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), or a [copy](#copies-of-one-message) that already notified (`copy_notified`) |
 | `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`), or a [copy](#copies-of-one-message) an owner handled (`copy_handled`) |
 | `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
 
-A job whose notification is already out keeps `notify` when a later pass finds
-that lane (`prior_routing_outcome`), even while it is `held` waiting for the
-receipt to settle. A job an owner ended (`complete` after `handled`) or that
-died before any decision has no outcome. Rules and settings take `notify`,
-`leave`, `ignore` and `unresolved`. Migration 0084 rewrote the names from before
-ADR 0017 in rule sets, classifier answers and jobs, so no reader knows them any
-more. Only the notification payload still says
+A job whose notification left fumi keeps `notify`, with no code: what becomes of
+the notification is on its delivery, and changes nothing here. A job an owner
+ended (`complete` after `handled`) has no outcome, and neither has one that died
+before any decision. Jobs are no longer written `dead`; those from before
+migration 0086 are jobs whose notification was given up. Rules and settings take
+`notify`, `leave`, `ignore` and `unresolved`. Migration 0084 rewrote the names
+from before ADR 0017 in rule sets, classifier answers and jobs, so no reader
+knows them any more. Only the notification payload still says
 `classification.outcome: "review"`, so a payload built earlier keeps its bytes
 on retry.
 
@@ -311,8 +311,8 @@ when a rule with `spam: true` decided or the classifier answered reason code
 `spam` (whatever outcome that gave: `ignore`, `leave`, or `notify` for an urgent
 answer), 0 for any other decision, an owner's included, and NULL while the
 outcome is `unknown` and for jobs decided before the column. A later pass that
-finds the notification already out (`prior_routing_outcome`) keeps the flag it
-was sent with. A Worker older than the column leaves it as it is.
+finds the notification already out keeps the flag it was sent with. A Worker
+older than the column leaves it as it is.
 
 `leave` and `ignore` look the same to dispatch; they differ in the
 [mail state](mail-state.md#routing-closes-mail). An `ignore` rule writes `done`
@@ -320,29 +320,22 @@ with actor `rule:<id>`, and an owner that answers `handled` writes `done` with
 actor `owner:<pluginId>`, on a [copy](#copies-of-one-message) too, in the same
 batch as the job update. Everything else
 leaves the state alone: `leave`, `notify`, `unknown`, an `ignore` fallback (no
-rule decided it), the cutoff, the gate and dead jobs.
+rule decided it) and the cutoff.
 
 Ordinary `notify` rules may attach a bounded generic `category` identifier and
 urgency. The default has no category and is nonurgent. These values are evidence
 for the receiver, never a destination, account or bot selection. Other rules
 cannot set a category or urgency. Unresolved mail invokes the trusted optional
 `resolveFallback(source, decision)` callback.
-`gateNotification(source, resolution, operationId)` runs after asynchronous
-resolution and again after the final source/configuration read, immediately
-before the atomic sending claim. It holds a notification whose mail original
-changed since it was resolved; absent gating holds notifications. Case and
-acknowledgement context was removed on 2026-12-12 02:33 UTC
-([routing policy](routing-policy.md#operator-status-and-the-notification-gate)).
 Mail/model content cannot configure the callback, grant itself authority, or
 choose an endpoint or credential.
 
-Existing handled, HTTP-accepted and uncertain outcomes are checked before new
-owner offers, including after adoption upgrades. An ordinary notification cannot
-be retroactively rerouted to a newly adopted owner. A gate's `ignore` result
-records a terminal ignored job and revokes a ready/no-effect retry outbox; Cron
-does not repeatedly query ignored sources. Explicit targeted re-evaluation after
-a new source revision or a new configuration revision can reconsider a policy
-ignore. Completed and uncertain operations stay protected.
+Existing handled and uncertain outcomes are checked before new owner offers,
+including after adoption upgrades. A source whose notification left fumi cannot
+be retroactively rerouted to a newly adopted owner. Cron does not repeatedly
+query ignored sources. Explicit targeted re-evaluation after a new source
+revision or a new configuration revision can reconsider a policy ignore.
+Completed and uncertain operations stay protected.
 
 ### Copies of one message
 
@@ -375,17 +368,17 @@ keeps that outcome.
   | --- | --- |
   | An owner answered `handled` | `ignored`, outcome `ignore`, code `copy_handled`; the same owner closes it |
   | Its notification was accepted | `ignored`, outcome `leave`, code `copy_notified`; its [state](mail-state.md) stays as it is |
-  | An offer is being sent (`sending`) | `waiting`, code `copy_pending`; a later pass looks again |
-  | An offer was sent and waits for a retry or a receipt | The same, until 15 minutes after this mail's receipt or until nothing will look it up again; then it notifies |
+  | An offer or a notification is being sent | `waiting`, code `copy_pending`; a later pass looks again |
+  | One was sent and waits for a retry or a receipt | The same, until 15 minutes after this mail's receipt or until nothing will look it up again; then it notifies |
   | Anything else: held, never sent, declined, refused, given up, left or ignored | It notifies |
 
   A notification of a [failed extraction](#failed-mime-processing) neither
   counts for another copy nor looks for one: it says nothing about the message.
 
-- **Two copies at once.** A copy can start sending after this mail looked, so
-  the sending claim checks the stored identities, senders and offers again in
-  its own statement. D1 runs one claim after the other, and the second is
-  refused and waits.
+- **Two copies at once.** A copy can be notified after this mail looked, so the
+  statement that adds a notification and the claim of each try check the stored
+  identities, senders and offers again. D1 runs one after the other, and the
+  second is refused: its source waits and is decided again.
 
 - **Order of work.** The receipt workflow indexes the copy group beside routing,
   so routing writes this mail's identity itself when it is still missing, and
@@ -495,8 +488,8 @@ removed with the R2 readers afterwards.
   dispatch as `stale` until the next rule change. A test holds known digests. A
   new column adds to that text only when it is set. The claim itself checks that
   the control row still has that hash and accepts, and that no newer set exists.
-  A notification that passes a gate is checked the same way before the gate is
-  asked again. `list_routing_rules` shows any stored set by id
+  A notification is added, and each of its tries claimed, only under the same
+  condition on the newest set. `list_routing_rules` shows any stored set by id
   ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
 - A Worker version from before migration 0044's readers, deployed again, would
   read the R2 object, which was deleted on 2026-12-12 at 09:00 UTC once D1 was
@@ -776,9 +769,9 @@ them.
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID
 of the static rule that decided the ordinary routing (a `notify`, `leave` or
 `ignore` rule, not the configuration's default and not the classifier) is kept
-too (migration 0035): on the `action` lane's row in `rule_id` when the rule
-sends a notification, beside the payload built under it, and on the job's row in
-`rule_id` when the rule ends the routing without one. Every other write of a
+too (migration 0035): with the notification's facts (`result_json`) when the
+rule sends one, and on the job's row in `rule_id` when the rule ends the routing
+without one. Every other write of a
 job's outcome clears the job's `rule_id`. The web client's list reads these
 ([web client: outcome](web-client.md#outcome)).
 
@@ -786,12 +779,12 @@ With `destination: null`, adopted owners still receive only their granted
 inputs. An owner claim remains exclusive; declined or unmatched mail is durably
 held with `notification_not_configured`, also when it was received before an
 optional [notification cutoff](#notification-cutoff), which applies once a
-destination is set. No classifier, notification gate or ordinary webhook is
-called. This permits owner adoption while a receiver remains deferred, without
-inventing an endpoint or forwarding unmatched mail to the owner. Activation and
-status responses expose the observed `mode`: `owner_only`,
-`configured_destination`, or `unobserved` before a control row exists. This is
-configuration evidence, not proof of delivery or owner readiness.
+destination is set. No classifier or notification webhook is called. This
+permits owner adoption while a receiver remains deferred, without inventing an
+endpoint or forwarding unmatched mail to the owner. Activation and status
+responses expose the observed `mode`: `owner_only`, `configured_destination`, or
+`unobserved` before a control row exists. This is configuration evidence, not
+proof of delivery or owner readiness.
 
 Adding or removing a destination still requires a newer revision and generation.
 Prior accepted/handled and uncertain operations retain their original
@@ -860,7 +853,8 @@ serialization/RPC wiring; it does not exercise a production owner.
 
 Webhook signing secrets and RPC binding identities are fingerprinted privately
 without persisting their values. The fingerprint participates in active
-destination generation identity and is frozen with each outbox operation. A
+destination generation identity, and an owner's is frozen with its outbox
+operation. A
 changed RPC identity under the same reference cannot query an old operation's
 status or reoffer it (`credentials_changed`), and rotating a webhook signing
 secret likewise changes `destination_sha256`. Keep separate immutable references
@@ -870,38 +864,62 @@ Private RPC binding targets are opaque capabilities and must retain their
 operator-verified identity per reference; replacing their endpoint/owner
 identity requires the same deliberate generation handoff.
 
-The notification destination is `{kind: "webhook", url, authRef, timeoutMs}`. It
-consumes the bounded notification JSON without the owner receipt protocol
-([ADR 0003](adr/0003-signed-notification-webhooks.md)):
+## Notifications
 
+A notification is one delivery of the built-in [plugin](plugins.md)
+`tayori-webhook` (`src/plugins/tayori-webhook.ts`,
+[ADR 0032](adr/0032-give-side-effects-one-plugin-registry.md)), for a mail and
+an SMS alike. Routing decides that a source is notified and adds the delivery to
+`plugin_deliveries`; from then on the two are apart, and no answer of the
+receiver changes the outcome or the mail's state.
+
+- **With the decision.** `recordDecision`
+  (`src/routing/routing-notification.ts`) writes the job and adds the delivery
+  in one D1 transaction, while the turn still holds the source as it read it,
+  the rule set is the newest, no owner handled the source and no
+  [copy](#copies-of-one-message) was or may be notified. Otherwise the job waits
+  (`notification_pending`) and the next pass decides again. The same turn then
+  makes the first try.
+- **Before the first try** the delivery belongs to its decision: a source that
+  is decided again loses it, and gets a new one if it is still notified. Once
+  tried, it is the source's one notification ([owner
+  failures](#owner-failures)).
+- **Each try** is claimed while dispatch accepts and is not paused, the worker
+  holds the newest rule set, the original is still the one it was made from and
+  not before the [cutoff](#notification-cutoff), and no owner or copy settled
+  the message. What ends it for good is recorded as `not_applicable` with its
+  code (`owner_handled`, `received_before_cutoff`, `copy_handled`,
+  `copy_notified`, `source_changed`), and its source is decided again.
+- **Retry.** A non-2xx response, a timeout, a transport failure or an
+  interrupted try resends the same body with the same `webhook-id`, after 1, 4,
+  16 and then 60 minutes (the scheduled pass runs every five minutes, up to five
+  notifications each time, whatever routing has to do). After five tries the
+  delivery ends `dead` with `retry_exhausted`. It does not grow too old: one
+  that waits while dispatch is paused is sent afterwards. Receivers must
+  deduplicate by `webhook-id` for at least 24 hours.
+- **Acceptance.** HTTP 2xx records `handled`, meaning HTTP acceptance only; it
+  does not establish delivery, reading or durable downstream processing.
+- **Logs.** One `plugin_delivery` line for each try ([plugins:
+  deliveries](plugins.md#deliveries)).
+- **Destination.** `{kind: "webhook", url, authRef, timeoutMs}` of the newest
+  rule set, read at each try. A webhook is the only kind
+  ([ADR 0003](adr/0003-signed-notification-webhooks.md)).
 - **Signing.** `authRef` resolves to a `whsec_` secret (24 to 64 random bytes).
   Each POST carries Standard Webhooks headers: `webhook-id` (the stable
   `operationId`), `webhook-timestamp` and `webhook-signature` over the exact
-  frozen body. There is no bearer header. A reference whose value is not a valid
-  `whsec_` secret holds the notification.
+  frozen body. There is no bearer header. Under a reference whose value is not a
+  valid `whsec_` secret nothing is sent, and the delivery waits.
 - **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
   `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
   the classification, with `input: {}`. A destination with `offerFields` is
   invalid. The receiver reads mail through fumi's MCP tools.
-- **Acceptance.** HTTP 2xx records the terminal state `accepted`, meaning HTTP
-  acceptance only; it does not establish delivery, reading or durable downstream
-  processing.
-- **Retry.** A non-2xx response, a timeout, a transport failure or an
-  interrupted attempt resends the same body with the same `webhook-id`. The
-  attempt budget is the same five attempts as other lanes, 1, 4, 16 and then 60
-  minutes apart (repair runs every five minutes). An exhausted row ends `dead`
-  with `retry_exhausted`. Receivers must deduplicate by `webhook-id` for at
-  least 24 hours.
-- **Handoff.** A webhook row that was attempted stays bound to the destination
-  generation that received it. A revision without a new generation keeps
-  retrying it to the same destination. It is never revoked and rebuilt for
-  another destination. Once a newer generation is active, it ends `dead` with
-  `destination_changed` instead of re-targeting it to a receiver without the old
-  deduplication state. Only webhook bodies carry `messageId`; an owner's offer
-  keeps its protocol body.
 
-Rows written before this change keep their frozen body; a legacy `uncertain`
-webhook row still needs a verified manual `handled` or `rejected` receipt.
+Until migration 0086 (2027-01) a notification was the `routing_dispatch_outbox`
+row with the lane `action`. Its rows are only read by the trigger that copies
+what an older Worker still writes, and go with the last step of
+[#806](https://github.com/risu729/fumi/issues/806). An attempted one was bound
+to its destination generation then, and ended `destination_changed` under a
+newer one; now a retry goes to the destination in force.
 
 Decision (owner, 2026-11-12 22:50 UTC): the receiver for Grok Bot notifications
 is a webhook proxy that the Grok Bot side builds and operates. The proxy, not
@@ -1011,18 +1029,13 @@ hours, with a classifier call for each unresolved one.
   be shown to be newer and is ignored too; on 2026-11-28 no live source lacked
   one.
 - **What stays.** Owner offers (such as the OTP owner) run before the check and
-  are unchanged. A notification that already reached `sending`, `uncertain` or
-  `accepted` keeps its outcome. A `ready` or `retry` notification row for a
-  source before the cutoff, attempted webhook rows included, is revoked with the
-  same code, as a gate `ignore` revokes it, also when an `ignore` rule decides
-  the source.
-- **No classifier or gate call** is made for an ignored source. Cron does not
+  are unchanged. An accepted notification keeps its outcome. One that waits for
+  a try, tried before or not, is withdrawn with the same code when the try is
+  due, and the next pass decides its source under the cutoff, or by an `ignore`
+  rule.
+- **No classifier call** is made for an ignored source. Cron does not
   select `ignored` jobs again; a targeted hook or admin retry re-checks one and
   ignores it again.
-- **Older generations.** An attempted webhook row revoked by the cutoff or by a
-  gate `ignore` ends `dead` with `destination_changed` once a newer generation
-  is active, like its `ready` and `retry` rows, since no later pass may claim
-  it.
 - **Changing it.** The cutoff is part of the rule set, so changing it needs a
   new revision. A revision does not route decided jobs again
   ([decided mail under a new revision](#decided-mail-under-a-new-revision)), so
@@ -1128,8 +1141,8 @@ MIME outcome, success or failure, and a failure is always notified.
   writing an extraction row, and a lost Workflow the processing repair has ended
   `failed`. A job that is still `pending` or `running` is not an outcome and is
   not selected.
-- **Always notified.** No CEL rule, owner, classifier or gate runs. The
-  classification is
+- **Always notified.** No CEL rule, owner or classifier runs. The classification
+  is
   `{outcome: "review", category: null, urgent: false, evidenceCode: "extraction_failed"}`.
   Its notification has no input fields, as any other. The cutoff and a `null`
   destination still apply.
@@ -1139,20 +1152,18 @@ MIME outcome, success or failure, and a failure is always notified.
   current job through the `processing_jobs` state index, ahead of the full-pass
   sources. Their due retries share the leftover slots with due extractions, in
   the same order, so held failures cannot keep a full pass from finishing.
-- **Identity.** The operation ID is the source's ordinary `action` ID. The
-  routing job and outbox row of a failure store minus the failed job's
-  `updated_at` as `extraction_updated_at` and `mime-v1:failed` as
-  `manifest_key`. The send claim checks that the job is still that failed job
-  and that no complete extraction has appeared, so a retry that completes first
-  wins.
-- **A later success.** An accepted failure notification ends the source. One
-  sent at least once and not yet accepted keeps retrying its frozen body and
-  `webhook-id`, checked only against the same original bytes, before any owner
-  or rule runs, also when an ingress owner's answer never came; an owner found
-  handled still ends it. One never sent is rebuilt from the completed extraction
-  and routed as usual, as is the source of one that ended `dead` or `rejected`.
-  While an operator retry runs, the source is not a failure, and a pending
-  failure retry waits for the new outcome.
+- **Identity.** The operation ID is that of any notification of the source. The
+  routing job of a failure stores minus the failed job's `updated_at` as
+  `extraction_updated_at`, and the delivery the evidence code
+  `extraction_failed`. The delivery is added only while the job is still that
+  failed job and no complete extraction has appeared, so a retry that completes
+  first wins.
+- **A later success.** A failure notification that was sent at least once is the
+  source's notification: it keeps retrying its frozen body and `webhook-id`
+  before any owner or rule runs, also when an ingress owner's answer never came;
+  an owner found handled still ends it. One never sent goes, and the completed
+  extraction is routed as usual. While an operator retry runs, the source is not
+  a failure.
 - **Receiver.** The body has only the ID and classification. `read_email`
   returns the header fields of a mail without extraction metadata, from its
   `mail_identity` row, with `metadata_source: "headers"`
@@ -1169,7 +1180,7 @@ Decision (owner, 2026-12-10 13:55 UTC:
 "if SMS does not go through the filters and webhook sending like mail, make it;
 treat it basically like mail";
 [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS
-from the owner's phone goes through the same rules, classifier, gate, cutoff and
+from the owner's phone goes through the same rules, classifier, cutoff and
 destination as live mail.
 
 - **Source.** A row of `sms_messages` (its R2 key `sms/<day>/<uuid>/raw.json` is
@@ -1195,7 +1206,7 @@ destination as live mail.
   SMS whose line number is unknown is offered to no owner. Owners come first in
   priority order, as for mail; a `not_applicable`, `rejected`, or `dead` owner
   lets the SMS continue to the next exclusive owner and then to rules, the
-  classifier, the gate and the destination, while a timed-out `uncertain` owner
+  classifier and the destination, while a timed-out `uncertain` owner
   skips subsequent exclusive owners and still falls through to ordinary rules
   and the classifier ([owner failures](#owner-failures)).
 - **Owners at once.** After the ingest endpoint answers `stored`, the same
@@ -1407,26 +1418,26 @@ only `authenticatedDomain`:
 
 Migration `0010_routing_dispatch.sql` adds private control, source job and
 outbox tables. Logical IDs are SHA-256 of JSON arrays:
-`['fumi-routing-v1', rawKey, lane]`, where the ordinary lane is `action` and
-specialist lanes are `owner:<pluginId>`. They do not contain manifest version,
-config hash, generation or retry number. An accepted operation therefore cannot
-replay when a plugin or endpoint is upgraded. The first bounded payload and its
-request hash are frozen before any network call. Retries reuse them. A changed
-source revision or grant is held when it conflicts with an attempted payload; it
-cannot silently send stale content or mutate the meaning of an idempotency key.
-A changed decision never conflicts with an attempted notification, which keeps
-[its own](#owner-failures). A frozen payload that no attempt has claimed has
-never left fumi; it is rebuilt from the current revision, source, grant,
-decision and credentials instead of being held. The sending claim compares the
-stored request hash, source identity and grant with the row the worker read, so
-a row another worker rebuilt meanwhile is held, not sent under a hash or source
-D1 does not keep, and the next pass rebuilds or sends it. Likewise, a worker
-holds instead of sending a row it did not check: one another worker inserted
-first with a different request hash, or one that reappeared after this worker
-deleted it for a rebuild. The next pass sends that row if the decision is
-unchanged and rebuilds it if the decision or credentials changed and no attempt
-has claimed it. Current source revisions are retained in the source job even
-when such a conflict is held.
+`['fumi-routing-v1', rawKey, lane]`, where a notification uses the name `action`
+and specialist lanes are `owner:<pluginId>`. They do not contain manifest
+version, config hash, generation or retry number. An accepted operation
+therefore cannot replay when a plugin or endpoint is upgraded. The first bounded
+payload and its request hash are frozen before any network call. Retries reuse
+them. A changed source revision or grant is held when it conflicts with an
+attempted payload; it cannot silently send stale content or mutate the meaning
+of an idempotency key. A changed decision never conflicts with an attempted
+notification, which keeps [its own](#owner-failures). A frozen payload that no
+attempt has claimed has never left fumi; it is rebuilt from the current
+revision, source, grant, decision and credentials instead of being held. The
+sending claim compares the stored request hash, source identity and grant with
+the row the worker read, so a row another worker rebuilt meanwhile is held, not
+sent under a hash or source D1 does not keep, and the next pass rebuilds or
+sends it. Likewise, a worker holds instead of sending a row it did not check:
+one another worker inserted first with a different request hash, or one that
+reappeared after this worker deleted it for a rebuild. The next pass sends that
+row if the decision is unchanged and rebuilds it if the decision or credentials
+changed and no attempt has claimed it. Current source revisions are retained in
+the source job even when such a conflict is held.
 
 An immutable owner request contains `schemaVersion: 1`, `kind: "owner"`,
 `operationId`, `source: {eventId, rawSha256, receivedAt}`, `pluginId`, manifest
@@ -1459,8 +1470,8 @@ The host stamps expiry before the D1 sending claim and delays unknown-result
 reconciliation until expiry has passed. This prevents a paused old Worker from
 later committing an old-target request after a generation switch. An existing
 durable receipt may be returned regardless of attempt expiry. A generic webhook
-does not claim this stronger receipt contract: its accepted/uncertain behavior
-and blocked ambiguous handoff apply instead.
+does not claim this stronger receipt contract
+([notifications](#notifications)).
 
 Receipts have exactly `schemaVersion: 1`, `operationId`, `requestSha256`, and
 `result`:
@@ -1484,9 +1495,8 @@ consumption.
 ## Handoff, revocation and recovery
 
 Observing a new desired revision is one D1 batch, so nobody sees dispatch
-halfway. Ready/retry operations from the old revision are revoked without
-action, except attempted generic webhook rows, which stay bound to their
-generation as described above. A revision with the same generation and
+halfway. Ready/retry offers from the old revision are revoked without action. A
+revision with the same generation and
 destination becomes active in that batch, whatever is in flight, and acceptance
 never closes: an operation that is `sending` or `uncertain` keeps its lane, so
 the source it belongs to is neither offered nor notified past it, and its
@@ -1525,8 +1535,8 @@ must drain before changing an endpoint or revoking an adoption: rule set writes
 are observed asynchronously and cannot recall an already authorized in-flight
 attempt. Status returns bounded counts and held operations/jobs, not payloads.
 Manual receipt recording requires independently verified receipt evidence
-matching the stored operation/hash; it cannot invent a missing result or blindly
-reset an uncertain operation.
+matching the stored operation/hash, of an owner's offer only; it cannot invent a
+missing result or blindly reset an uncertain operation.
 
 The application mounts these controls after same-origin and Access JWT
 validation: `GET /api/admin/routing/status`, and bodyless `POST` requests to
@@ -1560,11 +1570,12 @@ the test in turn:
   expired, a rule set that ignores, leaves or notifies with another category, a
   new destination generation, or the extraction written again.
 
-Undisturbed scheduled passes then run until the source is decided, and the test
-checks what the receiver got: one `webhook-id`, one body, one receiver, and one
-accepted delivery. A source may end without one only when the rules in force
-before its first attempt do not notify it, or when it was attempted and then the
-destination changed (`destination_changed`). A resend with the same ID and body
+Undisturbed scheduled passes then run until the source is decided and its
+notification ended, and the test
+checks what the receiver got: one `webhook-id`, one body, one receiver (two when
+the destination changed between two tries), and one accepted delivery. A source
+may end without one only when the rules in force before its first attempt do not
+notify it. A resend with the same ID and body
 is allowed, since the receiver deduplicates by `webhook-id`.
 
 It covers one disturbance per run, not combinations, and not what is lost by

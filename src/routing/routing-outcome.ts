@@ -15,11 +15,13 @@ export const NOTE_IGNORE_PREFIX = "model_note_";
 export const SPAM_EVIDENCE = "model_spam";
 /** The evidence code of a notification for mail the classifier could not judge. */
 export const CLASSIFICATION_FAILED_EVIDENCE = "classification_failed";
+/** The evidence code of a notification for mail whose MIME processing failed (ADR 0007). */
+export const EXTRACTION_FAILED_EVIDENCE = "extraction_failed";
 /** The evidence code of a mail whose copy an owner handled, and of one whose copy notified
  * (docs/routing-dispatch.md, "Copies of one message"). */
 export const COPY_HANDLED_EVIDENCE = "copy_handled";
 export const COPY_NOTIFIED_EVIDENCE = "copy_notified";
-/** The `manifest_key` of a failure notification's outbox row: there is no manifest. */
+/** The `manifest_key` of a source whose MIME processing failed: there is no manifest. */
 export const FAILED_MANIFEST = "mime-v1:failed";
 
 /** `routing_dispatch_jobs.outcome` as an outcome; null for a job that has none, as one an

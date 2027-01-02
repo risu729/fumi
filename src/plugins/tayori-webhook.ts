@@ -1,0 +1,258 @@
+/**
+ * The built-in plugin `tayori-webhook`: the notification of a mail or an SMS that routing
+ * decided `notify`, a signed webhook to tayori, the relay that wakes the owner's bot
+ * ([ADR 0003](../../docs/adr/0003-signed-notification-webhooks.md),
+ * [ADR 0032](../../docs/adr/0032-give-side-effects-one-plugin-registry.md),
+ * [routing dispatch: notifications](../../docs/routing-dispatch.md#notifications)).
+ *
+ * Routing adds the delivery in the transaction that records its decision
+ * (src/routing/routing-notification.ts) and has the first try made at once; the scheduled
+ * pass makes the others. No answer changes what routing decided. Only what a retry finds
+ * out about the message itself goes back to routing: an owner or a copy settled it
+ * meanwhile, or the cutoff moved past it.
+ */
+import { TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
+import { canonicalOfferJson, dispatchDigest, exchangeWebhook } from "../routing/plugin-offer.ts";
+import { copyRoutedSql, copySettledSql } from "../routing/routing-copies.ts";
+import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
+import { routingOperationId } from "../routing/routing-dispatch-outbox.ts";
+import { LIVE_SOURCE_SQL } from "../routing/routing-dispatch-source.ts";
+import { ready, transportFor } from "../routing/routing-dispatch-transport.ts";
+import { beforeNotifyCutoff, type NotificationSink } from "../routing/routing-notification.ts";
+import {
+  COPY_HANDLED_EVIDENCE,
+  COPY_NOTIFIED_EVIDENCE,
+  EXTRACTION_FAILED_EVIDENCE,
+} from "../routing/routing-outcome.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
+import type { OfferTransport, WebhookAdapter } from "../routing/plugin-offer.ts";
+import type {
+  RoutingDispatchEnvironment,
+  RoutingDispatchRuntime,
+} from "../routing/routing-dispatch-transport.ts";
+import {
+  claimDelivery,
+  DELIVERY_COLUMNS,
+  insertDelivery,
+  logDelivery,
+  recordAnswer,
+  type PluginDelivery,
+} from "./deliveries.ts";
+import type { RoutingPlugin } from "./plugin.ts";
+
+/** Notifications one scheduled pass tries again. */
+const RETRY_BATCH = 5;
+
+type Runtime = Pick<RoutingDispatchRuntime, "transport" | "now">;
+type Session = D1DatabaseSession;
+
+interface WebhookContext {
+  adapter: WebhookAdapter;
+  transport: OfferTransport;
+  delivery: PluginDelivery;
+}
+
+export const tayoriWebhookPlugin: RoutingPlugin<WebhookContext> = {
+  id: TAYORI_WEBHOOK_PLUGIN,
+  mode: "observer",
+  stage: "post-routing",
+  source: "builtin",
+  retry: "short",
+  wants: ({ notify }) => notify,
+  /** Anything but a 2xx, a timeout included, is a retry: `webhook-id` and the body are the
+   * same for each, so tayori drops one it already has. */
+  async deliver({ adapter, transport, delivery }) {
+    const answer = await exchangeWebhook(
+      adapter,
+      transport,
+      delivery.operation_id,
+      delivery.payload_json!,
+    );
+    return { result: answer === "accepted" ? "handled" : "retryable_error" };
+  },
+};
+
+const clock = (runtime: Runtime) => runtime.now?.() ?? Date.now();
+
+/** How routing notifies (src/plugins/routing-runtime.ts). */
+export const tayoriNotifications: NotificationSink = {
+  async insert(db, item, facts, ruleSetId, condition, now) {
+    // `action` is the name the notification had in routing; `webhook-id` still comes from it.
+    const operationId = await routingOperationId(item.rawKey, "action");
+    const { category, urgent, evidenceCode } = facts;
+    const payload = canonicalOfferJson({
+      schemaVersion: 1,
+      kind: "notification",
+      operationId,
+      messageId: item.messageId,
+      source: {
+        eventId: await dispatchDigest(JSON.stringify(["fumi-event-v1", item.rawKey])),
+        rawSha256: item.rawSha256,
+        receivedAt: item.receivedAt,
+      },
+      // The wire keeps the name `notify` had before ADR 0017.
+      classification: { outcome: "review", category, urgent, evidenceCode },
+      input: {},
+    });
+    return insertDelivery(db, tayoriWebhookPlugin, {
+      operationId,
+      rawKey: item.rawKey,
+      rawSha256: item.rawSha256,
+      ruleSetId,
+      payload,
+      requestSha256: await dispatchDigest(payload),
+      facts: { ...facts },
+      condition,
+      now,
+    });
+  },
+
+  async send(env, config, rawKey, runtime) {
+    try {
+      const db = env.MAIL_CATALOG.withSession("first-primary");
+      const delivery = await db
+        .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
+          WHERE raw_key=? AND plugin_id=? AND state='pending' AND next_attempt_at<=?`)
+        .bind(rawKey, TAYORI_WEBHOOK_PLUGIN, clock(runtime))
+        .first<PluginDelivery>();
+      if (delivery) await tryNotification(env, db, config, delivery, runtime);
+    } catch (error) {
+      // The delivery is there: the scheduled pass tries it.
+      logDelivery(rawKey, TAYORI_WEBHOOK_PLUGIN, "deferred", 0, undefined, safeErrorSummary(error));
+    }
+  },
+};
+
+/** The notifications that are due, each tried once. The number of tries made. */
+export async function retryNotifications(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  runtime: Runtime,
+): Promise<number> {
+  const due = await db
+    .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
+      WHERE plugin_id=? AND state='pending' AND next_attempt_at<=? ORDER BY next_attempt_at LIMIT ?`)
+    .bind(TAYORI_WEBHOOK_PLUGIN, clock(runtime), RETRY_BATCH)
+    .all<PluginDelivery>();
+  const tried = await Promise.all(
+    due.results.map((delivery) => tryNotification(env, db, config, delivery, runtime)),
+  );
+  return tried.filter(Boolean).length;
+}
+
+/** The mail or SMS the delivery was made from is still there. */
+const SOURCE_SQL = `(EXISTS(SELECT 1 FROM archive_sources s WHERE s.raw_key=plugin_deliveries.raw_key
+      AND ${LIVE_SOURCE_SQL} AND s.raw_sha256=plugin_deliveries.raw_sha256)
+    OR EXISTS(SELECT 1 FROM sms_messages m WHERE m.raw_key=plugin_deliveries.raw_key
+      AND m.raw_sha256=plugin_deliveries.raw_sha256))`;
+const OWNER_HANDLED_SQL = `EXISTS(SELECT 1 FROM routing_dispatch_outbox o
+    WHERE o.raw_key=plugin_deliveries.raw_key AND o.lane!='action' AND o.state='handled')`;
+/** A failure notification (ADR 0007) says nothing about the message, so its copies do not
+ * matter. */
+const COPIES_COUNT_SQL = `json_extract(plugin_deliveries.result_json,'$.evidenceCode')!='${EXTRACTION_FAILED_EVIDENCE}'`;
+
+/** One try of a notification that is due; false when none was made. */
+async function tryNotification(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  delivery: PluginDelivery,
+  runtime: Runtime,
+): Promise<boolean> {
+  const { destination } = config.stored;
+  const transport = transportFor(env, runtime);
+  if (!destination || !ready(destination.adapter, transport)) return false;
+  const now = clock(runtime);
+  const { receivedAt } = (
+    JSON.parse(delivery.payload_json!) as { source: { receivedAt: string | null } }
+  ).source;
+  const copies = copyRoutedSql("plugin_deliveries.raw_key", false, now);
+  // Nothing leaves while dispatch is paused or off, or once the decision is no longer the one
+  // in force: a delivery that never left waits for its job (`recordDecision`).
+  const claimed =
+    !beforeNotifyCutoff(config, receivedAt) &&
+    (await claimDelivery(db, tayoriWebhookPlugin, delivery, now, {
+      sql: `(SELECT max(id) FROM routing_rule_sets)=?
+        AND EXISTS(SELECT 1 FROM routing_dispatch_control c
+          WHERE c.id=1 AND c.accepting=1 AND c.paused=0)
+        AND (attempts>0 OR EXISTS(SELECT 1 FROM routing_dispatch_jobs j
+          WHERE j.raw_key=plugin_deliveries.raw_key AND j.state='complete' AND j.outcome='notify'))
+        AND ${SOURCE_SQL} AND NOT ${OWNER_HANDLED_SQL}
+        AND NOT (${COPIES_COUNT_SQL} AND ${copies.sql})`,
+      binds: [config.stored.id, ...copies.binds],
+    }));
+  if (!claimed) {
+    await withdraw(db, config, delivery, receivedAt, now);
+    return false;
+  }
+  const { result } = await tayoriWebhookPlugin.deliver({
+    adapter: destination.adapter,
+    transport,
+    delivery,
+  });
+  const ended = clock(runtime);
+  const attempts = delivery.attempts + 1;
+  logDelivery(
+    delivery.raw_key,
+    TAYORI_WEBHOOK_PLUGIN,
+    result,
+    attempts,
+    receivedAt === null ? undefined : ended - Date.parse(receivedAt),
+  );
+  const recorded = await recordAnswer(db, tayoriWebhookPlugin, delivery, { result }, ended);
+  if (recorded === "exhausted")
+    logDelivery(delivery.raw_key, TAYORI_WEBHOOK_PLUGIN, "retry_exhausted", attempts);
+  return true;
+}
+
+/**
+ * Ends a notification that must not be sent any more, and has routing decide its source again:
+ * an owner that handled it closes the mail, and one that never left becomes a decision without
+ * a notification. A refused claim without such a reason waits for its next try.
+ */
+async function withdraw(
+  db: Session,
+  config: DispatchConfiguration,
+  delivery: PluginDelivery,
+  receivedAt: string | null,
+  now: number,
+): Promise<void> {
+  const found = await db
+    .prepare(`SELECT ${SOURCE_SQL} AS present,${OWNER_HANDLED_SQL} AS owner,
+      ${COPIES_COUNT_SQL} AND ${copySettledSql("plugin_deliveries.raw_key", "owner")} AS copy_handled,
+      ${COPIES_COUNT_SQL} AND ${copySettledSql("plugin_deliveries.raw_key", "notification")} AS copy_notified
+      FROM plugin_deliveries WHERE operation_id=? AND state='pending' AND attempts=?`)
+    .bind(delivery.operation_id, delivery.attempts)
+    .first<Record<"present" | "owner" | "copy_handled" | "copy_notified", number>>();
+  if (!found) return;
+  const reason = !found.present
+    ? "source_changed"
+    : found.owner
+      ? "owner_handled"
+      : beforeNotifyCutoff(config, receivedAt)
+        ? "received_before_cutoff"
+        : found.copy_handled
+          ? COPY_HANDLED_EVIDENCE
+          : found.copy_notified
+            ? COPY_NOTIFIED_EVIDENCE
+            : null;
+  if (reason === null) return;
+  await db.batch([
+    db
+      .prepare(`UPDATE plugin_deliveries SET state='not_applicable',failure_code=?,
+        payload_json=NULL,updated_at=? WHERE operation_id=? AND state='pending' AND attempts=?`)
+      .bind(reason, now, delivery.operation_id, delivery.attempts),
+    // A source that is gone has nothing left to decide.
+    ...(found.present
+      ? [
+          db
+            .prepare(`UPDATE routing_dispatch_jobs SET state='waiting',failure_code=?,
+              next_attempt_at=?,updated_at=?
+              WHERE changes()>0 AND raw_key=? AND state='complete' AND outcome='notify'`)
+            .bind(reason, now, now, delivery.raw_key),
+        ]
+      : []),
+  ]);
+  logDelivery(delivery.raw_key, TAYORI_WEBHOOK_PLUGIN, "not_applicable", delivery.attempts);
+}

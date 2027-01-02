@@ -157,16 +157,17 @@ export type MailListResult =
   | { status: "invalid"; reason: "operator" }
   | { status: "not_allowed" | "page_gone" | "unavailable" };
 
-/** A lane of the routing dispatch: the notification's, or an owner plugin's offer. */
+/** What a plugin was given: the notification, or an owner's offer. */
 export interface MailHandlingLane {
-  /** `accepted`, `handled`, `not_applicable`, `rejected`, `revoked`, `dead`, `retry`, … */
+  /** The notification's `pending`, `handled`, `not_applicable` or `dead`; an owner's `handled`,
+   * `not_applicable`, `rejected`, `revoked`, `dead`, `retry`, … */
   state: string;
   /** Its failure code, such as `http_acceptance_only` or `no_sign_in`. */
   failure: string | null;
   attempts: number;
-  /** When the lane last changed (ISO 8601). */
+  /** When it last changed (ISO 8601). */
   at: string;
-  /** The classification its payload carries: category, urgency and evidence code. */
+  /** The notification's classification: category, urgency and evidence code. */
   category: string | null;
   urgent: boolean | null;
   reason: string | null;
@@ -197,7 +198,7 @@ export interface MailHandling {
    * rule whose dispatch decision has another revision (rule set id) than the newest set,
    * which may hold another version of it, the decision's and the newest set's ids; null
    * otherwise. The revision is recorded beside the rule ID on the notification or
-   * job. A notification retry may itself update that revision.
+   * job.
    */
   rule: {
     id: string;

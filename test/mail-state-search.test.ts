@@ -295,7 +295,7 @@ describe("searching by routing outcome", () => {
   it("selects live mail by the result its outcome line shows", async () => {
     await insertOutcome(env.MAIL_CATALOG, rawKey(KEPT), {
       state: "complete",
-      action: { state: "accepted", evidence: "static_rule" },
+      notification: { state: "handled", evidence: "static_rule" },
     });
     await insertOutcome(env.MAIL_CATALOG, rawKey(DONE), {
       state: "ignored",

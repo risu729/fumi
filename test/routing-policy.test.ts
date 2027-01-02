@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  gateRoutingNotification,
   resolveRoutingPolicy as resolvePolicy,
   type PolicySource,
 } from "../src/routing/routing-policy.ts";
@@ -191,14 +190,6 @@ describe("bounded private routing policy in workerd", () => {
     expect(
       await resolveRoutingPolicy(modelEnv(), changed, { fetch: fetcher, now: () => now }),
     ).toMatchObject({ outcome: "unknown", evidenceCode: "source_changed" });
-    expect(await gateRoutingNotification(modelEnv(), input)).toEqual({
-      outcome: "allow",
-      evidenceCode: "current_source",
-    });
-    expect(await gateRoutingNotification(modelEnv(), changed)).toEqual({
-      outcome: "hold",
-      evidenceCode: "source_changed",
-    });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("reclassifies a new immutable MIME snapshot after the old lease finishes", async () => {
@@ -1489,12 +1480,6 @@ describe("bounded private routing policy in workerd", () => {
         })
       ).outcome,
     ).toBe("unknown");
-  });
-  it("allows a current mail original", async () => {
-    expect(await gateRoutingNotification(env, await source())).toEqual({
-      outcome: "allow",
-      evidenceCode: "current_source",
-    });
   });
   it("drops the unused routing context table when applying migrations", async () => {
     expect(

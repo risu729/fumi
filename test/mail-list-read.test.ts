@@ -135,7 +135,7 @@ describe("rows of the inbox list", () => {
       state: "complete",
       outcome: "notify",
       spam: 1,
-      action: { state: "accepted", ruleId: "synthetic-rule", category: "security" },
+      notification: { state: "handled", ruleId: "synthetic-rule", category: "security" },
     });
     const done = await insertMail(env.MAIL_CATALOG, "synthetic-done", {
       receivedAt: "2026-12-11T04:00:00.000Z",

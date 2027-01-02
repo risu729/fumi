@@ -1,12 +1,12 @@
 # ADR 0003: Signed notification webhooks with identifiers only
 
 Status: accepted, implemented for the routing webhook (points 1 to 3); amended
-2026-11-20, 2026-12-31 and 2027-01-01 (see Amendments). On 2026-11-16 the owner
-asked, at 12:00 UTC, that MCP Events subscriptions carry only the
-routing-filtered result. In the same minute they asked that both webhook senders
-share their sending code ("if both send webhooks in the end, that part should be
-shared"). At 12:01 UTC they asked that subscribe tools be made permanent if
-`events/subscribe` cannot be used.
+2026-11-20, 2026-12-31, 2027-01-01 and 2027-01-02 (see Amendments). On
+2026-11-16 the owner asked, at 12:00 UTC, that MCP Events subscriptions carry
+only the routing-filtered result. In the same minute they asked that both
+webhook senders share their sending code ("if both send webhooks in the end,
+that part should be shared"). At 12:01 UTC they asked that subscribe tools be
+made permanent if `events/subscribe` cannot be used.
 
 On 2026-11-20 at 17:13 UTC the owner accepted the re-verified recommendations
 below ("yes, do that"). This ADR amends the routing dispatch decision of
@@ -189,3 +189,18 @@ Point 3 kept strict notification adapters with granted mail fields beside the
 `webhook` adapter. None was ever used in production, so
 [#799](https://github.com/risu729/fumi/issues/799) removed them: a destination
 is a webhook without `offerFields`. Owner lanes keep their granted `input`.
+
+## Amendment 2027-01-02: the webhook is a built-in plugin
+
+Accepted by the owner in [#806](https://github.com/risu729/fumi/issues/806), and
+decided in [ADR 0032](0032-give-side-effects-one-plugin-registry.md): the
+notification is sent by the built-in plugin `tayori-webhook`, and its state is
+in `plugin_deliveries`. Signing, body, `webhook-id` and the times of the retries
+are unchanged ([notifications](../routing-dispatch.md#notifications)).
+
+This replaces the amendment of 2026-11-20: an attempted notification is no
+longer bound to a destination generation and no longer ends
+`destination_changed`. A retry goes to the destination that is configured by
+then. There has been one receiver since the webhook was first configured, and it
+deduplicates by `webhook-id`; a change of receiver between two tries may notify
+once on each.

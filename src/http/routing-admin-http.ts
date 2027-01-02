@@ -12,7 +12,7 @@ import {
 } from "../shared/http.ts";
 import { notifyMailLiveLater } from "../mail/mail-live.ts";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
-import { routingRuntime } from "../routing/routing-runtime.ts";
+import { routingRuntime } from "../plugins/routing-runtime.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,

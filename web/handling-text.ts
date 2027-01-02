@@ -27,6 +27,7 @@ const jobStates = new Map([
   ["complete", "Routing finished"],
   ["waiting", "Routing in progress"],
   ["held", "Routing on hold"],
+  // Only before migration 0086: its notification was given up.
   ["dead", "Routing stopped after a failure"],
   ["ignored", "No bot alert"],
 ]);
@@ -48,32 +49,39 @@ export function rulesUsed(job: Job) {
   return `${used} The latest version is ${job.newestRevision}.`;
 }
 
-const laneStates = new Map([
+const notificationStates = new Map([
+  ["handled", "Request accepted"],
+  ["not_applicable", "Request withdrawn"],
+  ["dead", "No more attempts"],
+]);
+
+const ownerStates = new Map([
   ["ready", "Queued to send"],
   ["sending", "Sending"],
   ["retry", "Waiting to retry"],
   ["uncertain", "Result unknown"],
-  ["accepted", "Request accepted"],
-  ["handled", "Receiver confirmed handling"],
-  ["not_applicable", "Declined"],
+  ["handled", "Plugin handled the message"],
+  ["not_applicable", "Declined by owner"],
   ["rejected", "Request rejected"],
   ["revoked", "Request withdrawn"],
   ["dead", "No more attempts"],
 ]);
 
 export function offerState(lane: MailHandlingLane, owner: boolean) {
-  if (owner) {
-    // fumi can decline locally without ever asking the plugin.
-    if (
-      lane.failure === "no_sign_in" ||
-      lane.failure === "input_unavailable" ||
-      lane.failure === "owner_unavailable_timeout"
-    )
-      return "Not sent";
-    if (lane.state === "not_applicable") return "Declined by owner";
-    if (lane.state === "handled") return "Plugin handled the message";
+  if (!owner) {
+    if (lane.state !== "pending") return notificationStates.get(lane.state) ?? lane.state;
+    if (lane.attempts === 0) return "Queued to send";
+    // A try under way has no failure yet.
+    return lane.failure === null ? "Sending" : "Waiting to retry";
   }
-  return laneStates.get(lane.state) ?? lane.state;
+  // fumi can decline locally without ever asking the plugin.
+  if (
+    lane.failure === "no_sign_in" ||
+    lane.failure === "input_unavailable" ||
+    lane.failure === "owner_unavailable_timeout"
+  )
+    return "Not sent";
+  return ownerStates.get(lane.state) ?? lane.state;
 }
 
 // Explanations of the recorded codes, never guesses about the message or model text.
@@ -120,12 +128,11 @@ const reasons = new Map([
   ["notification_not_configured", "No notification destination was set."],
   ["notification_pending", "fumi has no confirmation that the request was accepted."],
   ["http_acceptance_only", "HTTP acceptance does not confirm delivery to the bot."],
-  ["webhook_not_accepted", "The notification service did not confirm acceptance."],
+  ["retryable_error", "The notification service did not confirm acceptance."],
   ["adapter_rejected", "The receiver refused the request."],
   ["sign_in_expired", "The time limit for sending sign-in details expired."],
   ["retry_exhausted", "The retry limit was reached."],
   ["reconciliation_exhausted", "The limit for checking the result was reached."],
-  ["manual_reconciliation_required", "The receiver's result needs a manual check."],
   ["outcome_uncertain", "The receiver's result could not be confirmed."],
   ["configuration_revoked", "The routing configuration changed."],
   ["destination_changed", "The notification destination changed."],
@@ -138,6 +145,7 @@ const reasons = new Map([
   ["owner_unavailable_timeout", "A plugin could not be reached within the time limit."],
   ["owner_pending", "Waiting for a plugin to handle the message."],
   ["owner_uncertain", "A plugin's result could not be confirmed."],
+  ["owner_handled", "A plugin handled the message before the alert was accepted."],
   ["owner_declined", "The plugin did not take this message on arrival."],
   ["owner_revoked", "The plugin is no longer enabled."],
   ["prior_owner_claim", "An earlier plugin request took priority."],

@@ -27,7 +27,13 @@ import {
 } from "../src/routing/routing-dispatch-control.ts";
 import { offerOwnerAtIngress, offerSmsOwners } from "../src/routing/routing-dispatch-ingress.ts";
 import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
-import { dispatchRoutingSource, repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
+import {
+  dispatchRoutingSource,
+  repairRoutingDispatch as routePass,
+} from "../src/routing/routing-dispatch.ts";
+import { repairPluginDeliveries } from "../src/plugins/post-routing.ts";
+import { tayoriNotifications } from "../src/plugins/tayori-webhook.ts";
+import type { RoutingDispatchSource } from "../src/routing/routing-dispatch-source.ts";
 import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-transport.ts";
 import { resolveRoutingPolicy } from "../src/routing/routing-policy.ts";
 import { indexMailIdentity } from "../src/catalog/mail-identity.ts";
@@ -319,9 +325,48 @@ function runtime(bindings: Record<string, RoutingOfferService>): RoutingDispatch
         return new Response(null, { status: answer.result === "handled" ? 202 : 503 });
       },
     },
-    gateNotification: async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" }),
+    notification: tayoriNotifications,
   };
 }
+/** Runs `step` between the decision to notify a source and its record. */
+function beforeNotification(
+  run: RoutingDispatchRuntime,
+  step: (item: RoutingDispatchSource) => Promise<unknown>,
+) {
+  run.notification = {
+    ...tayoriNotifications,
+    async insert(...args) {
+      await step(args[1]);
+      return tayoriNotifications.insert(...args);
+    },
+  };
+}
+/** A sink for a test in which nothing may be notified. */
+const noNotification = () => ({ insert: vi.fn(), send: vi.fn() });
+/** Adds the delivery that another worker made and tried once. */
+async function sentElsewhere(item: RoutingDispatchSource, category: string) {
+  const statement = await tayoriNotifications.insert(
+    env.MAIL_CATALOG.withSession("first-primary"),
+    item,
+    { category, urgent: false, evidenceCode: "synthetic_elsewhere", ruleId: null },
+    1,
+    { sql: "TRUE", binds: [] },
+    clock,
+  );
+  await statement.run();
+  await env.MAIL_CATALOG.prepare(
+    "UPDATE plugin_deliveries SET attempts=1,failure_code='retryable_error' WHERE raw_key=?",
+  )
+    .bind(item.rawKey)
+    .run();
+}
+/** The state, code and outcome of every job. */
+const jobStates = async () =>
+  (
+    await env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code,outcome FROM routing_dispatch_jobs ORDER BY raw_key",
+    ).all<{ state: string; failure_code: string | null; outcome: string | null }>()
+  ).results.map((row) => [row.state, row.failure_code, row.outcome]);
 /** The bindings the build writes for one named RPC owner. */
 const nativeOwner = (binding: RoutingOfferService, identity = "synthetic", ref = "owner") => ({
   MAIL_ARCHIVE: env.MAIL_ARCHIVE,
@@ -339,10 +384,16 @@ function sleeping(run: RoutingDispatchRuntime) {
   };
   return waits;
 }
+/** What left or may leave fumi: the notification's delivery as the lane `notification`, then
+ * the offer of each owner. */
 async function rows() {
   return (
-    await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox ORDER BY lane").all<{
+    await env.MAIL_CATALOG.prepare(`SELECT operation_id,raw_key,'notification' AS lane,state,payload_json,request_sha256,
+        plugin_id AS target_id,0 AS generation,attempts,rule_set_id AS revision,failure_code FROM plugin_deliveries
+      UNION ALL SELECT operation_id,raw_key,lane,state,payload_json,request_sha256,target_id,generation,attempts,
+        revision,failure_code FROM routing_dispatch_outbox ORDER BY lane`).all<{
       operation_id: string;
+      raw_key: string;
       lane: string;
       state: string;
       payload_json: string;
@@ -354,6 +405,12 @@ async function rows() {
       failure_code: string | null;
     }>()
   ).results;
+}
+/** One scheduled pass: routing, and then the retries of its notifications. */
+async function repairRoutingDispatch(...args: Parameters<typeof routePass>) {
+  const result = await routePass(...args);
+  await repairPluginDeliveries(args[0], args[1]);
+  return result;
 }
 async function advance() {
   clock += 100_000;
@@ -464,20 +521,13 @@ function raceOnce(prefix: string, inject: () => Promise<unknown>, after = false)
   });
   return { catalog, raced: () => raced };
 }
-async function insertRow(row: Record<string, unknown>) {
-  const columns = Object.keys(row);
-  await env.MAIL_CATALOG.prepare(
-    `INSERT INTO routing_dispatch_outbox(${columns.join(",")}) VALUES(${columns.map(() => "?").join(",")})`,
-  )
-    .bind(...columns.map((column) => row[column]))
-    .run();
-}
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   clock = Date.now();
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox"),
+    env.MAIL_CATALOG.prepare("DELETE FROM plugin_deliveries"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
@@ -572,7 +622,7 @@ describe("durable routing dispatch in workerd", () => {
       const run: RoutingDispatchRuntime = {
         now: () => clock,
         resolveFallback: vi.fn(),
-        gateNotification: vi.fn(),
+        notification: noNotification(),
       };
       await repairRoutingDispatch(nativeOwner(oldOwner.binding, "synthetic-old-owner"), run);
       await advance();
@@ -583,7 +633,7 @@ describe("durable routing dispatch in workerd", () => {
       expect(newOwner.requests).toHaveLength(0);
       expect((await rows()).map((row) => row.state)).toEqual([outcome]);
       expect(run.resolveFallback).not.toHaveBeenCalled();
-      expect(run.gateNotification).not.toHaveBeenCalled();
+      expect(run.notification?.insert).not.toHaveBeenCalled();
       if (outcome === "uncertain")
         expect(
           await env.MAIL_CATALOG.prepare(
@@ -832,7 +882,7 @@ describe("durable routing dispatch in workerd", () => {
     const owner = service();
     const run = runtime({ owner: owner.binding });
     run.resolveFallback = vi.fn();
-    run.gateNotification = vi.fn();
+    run.notification = noNotification();
     const fetch = vi.fn();
     run.transport!.fetch = fetch;
     expect(await activateRoutingDispatch(env, run)).toBe("active");
@@ -845,7 +895,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(1);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
     expect(run.resolveFallback).not.toHaveBeenCalled();
-    expect(run.gateNotification).not.toHaveBeenCalled();
+    expect(run.notification?.insert).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
   it.each(["declined", "unmatched"] as const)(
@@ -865,7 +915,7 @@ describe("durable routing dispatch in workerd", () => {
         unused = service();
       const run = runtime({ owner: owner.binding, "active-a": unused.binding });
       run.resolveFallback = vi.fn();
-      run.gateNotification = vi.fn();
+      run.notification = noNotification();
       run.transport!.fetch = vi.fn();
       await dispatchRoutingSource(env, item.rawKey, run);
       await advance();
@@ -873,7 +923,7 @@ describe("durable routing dispatch in workerd", () => {
       expect(owner.requests).toHaveLength(kind === "declined" ? 1 : 0);
       expect(unused.requests).toHaveLength(0);
       expect(run.resolveFallback).not.toHaveBeenCalled();
-      expect(run.gateNotification).not.toHaveBeenCalled();
+      expect(run.notification?.insert).not.toHaveBeenCalled();
       expect(run.transport!.fetch).not.toHaveBeenCalled();
       expect((await rows()).every((row) => row.state === "not_applicable")).toBe(true);
       expect(
@@ -1047,7 +1097,6 @@ describe("durable routing dispatch in workerd", () => {
     const dropped = await source(2, { subject: "Drop" });
     const asked = await source(3, { subject: "Ask" });
     await source(4, { subject: "Another" });
-    const gated = await source(5, { subject: "Gated" });
     await source(6, { subject: "Leave" });
     const destination = service(),
       run = runtime({ "active-a": destination.binding });
@@ -1057,10 +1106,6 @@ describe("durable routing dispatch in workerd", () => {
       urgent: false,
       evidenceCode: "synthetic_model",
     });
-    run.gateNotification = async (item) =>
-      item.rawKey === gated.rawKey
-        ? { outcome: "ignore", evidenceCode: "synthetic_gate" }
-        : { outcome: "allow", evidenceCode: "synthetic_allowed" };
     const pass = async () => {
       await repairRoutingDispatch(env, run);
       await advance();
@@ -1080,7 +1125,7 @@ describe("durable routing dispatch in workerd", () => {
     const lanes = async () =>
       (
         await env.MAIL_CATALOG.prepare(
-          "SELECT raw_key,state,rule_id FROM routing_dispatch_outbox WHERE lane='action' ORDER BY raw_key",
+          "SELECT raw_key,state,json_extract(result_json,'$.ruleId') AS rule_id FROM plugin_deliveries ORDER BY raw_key",
         ).all()
       ).results;
     await pass();
@@ -1090,14 +1135,11 @@ describe("durable routing dispatch in workerd", () => {
       ["ignored", "static_rule", "synthetic-drop", "ignore"],
       ["complete", null, null, "notify"],
       ["ignored", "synthetic_model", null, "leave"],
-      // The gate decided against the notification, not the rule that asked for it.
-      ["ignored", "synthetic_gate", null, "leave"],
       ["ignored", "static_rule", "synthetic-leave", "leave"],
     ]);
     expect(await lanes()).toEqual([
-      { raw_key: notified.rawKey, state: "accepted", rule_id: "synthetic-notify" },
-      { raw_key: asked.rawKey, state: "accepted", rule_id: null },
-      { raw_key: gated.rawKey, state: "revoked", rule_id: "synthetic-notify" },
+      { raw_key: notified.rawKey, state: "handled", rule_id: "synthetic-notify" },
+      { raw_key: asked.rawKey, state: "handled", rule_id: null },
     ]);
     expect(destination.requests).toHaveLength(2);
 
@@ -1114,7 +1156,7 @@ describe("durable routing dispatch in workerd", () => {
     // The notification keeps the rule it was sent under.
     expect((await lanes())[0]).toEqual({
       raw_key: notified.rawKey,
-      state: "accepted",
+      state: "handled",
       rule_id: "synthetic-notify",
     });
 
@@ -1494,7 +1536,7 @@ describe("durable routing dispatch in workerd", () => {
           .all()
       ).results,
     ).toEqual([
-      { failure_code: "prior_routing_outcome", outcome: "notify", spam: 1 },
+      { failure_code: null, outcome: "notify", spam: 1 },
       { failure_code: "prior_routing_outcome", outcome: null, spam: 0 },
     ]);
   });
@@ -1795,7 +1837,7 @@ describe("durable routing dispatch in workerd", () => {
       return new Response(null, { status: 503 });
     });
     await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+    expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 1 });
     config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
     config.revision = 2;
     await configure(config);
@@ -1805,7 +1847,7 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run, item.rawKey);
     expect(sent).toHaveLength(1);
     expect((await rows())[0]).toMatchObject({
-      state: "revoked",
+      state: "not_applicable",
       failure_code: "received_before_cutoff",
     });
   });
@@ -1905,7 +1947,7 @@ describe("durable routing dispatch in workerd", () => {
       return new Response(null, { status: 503 });
     });
     await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+    expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 1 });
     config.routing.configJson = JSON.stringify({
       schemaVersion: 1,
       adoptions: [],
@@ -1917,19 +1959,12 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     clock += 3_600_000;
     await repairRoutingDispatch(env, run);
-    // The rule decides at once, although the notification was attempted.
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
-      )
-        .bind(item.rawKey)
-        .first("failure_code"),
-    ).toBe("static_rule");
+    // The retry finds the cutoff, and the next pass has the rule decide.
     clock += 3_600_000;
     await repairRoutingDispatch(env, run, item.rawKey);
     expect(sent).toHaveLength(1);
     expect((await rows())[0]).toMatchObject({
-      state: "revoked",
+      state: "not_applicable",
       failure_code: "received_before_cutoff",
     });
     expect(
@@ -2089,39 +2124,6 @@ describe("durable routing dispatch in workerd", () => {
         .first(),
     ).toEqual({ state: "ignored", revision: 2 });
   });
-  it("ends a cutoff-revoked attempted webhook dead once a newer generation is active", async () => {
-    const config = artifact();
-    config.destination.adapter = webhookAdapter("https://old.example.com/notify");
-    await configure(config);
-    const item = await source();
-    const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 503 });
-    });
-    await repairRoutingDispatch(env, run);
-    config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
-    config.revision = 2;
-    await configure(config);
-    clock += 3_600_000;
-    await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "revoked", attempts: 1 });
-    config.destination.adapter = webhookAdapter("https://new.example.com/notify");
-    config.notifyReceivedAfter = "2026-11-01T00:00:00.000Z";
-    config.revision = 3;
-    config.generation = 2;
-    await configure(config);
-    clock += 3_600_000;
-    await repairRoutingDispatch(env, run);
-    expect(sent).toHaveLength(1);
-    expect((await rows())[0]).toMatchObject({ state: "dead", failure_code: "destination_changed" });
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_jobs WHERE raw_key=?")
-        .bind(item.rawKey)
-        .first(),
-      // The cutoff decided the job under revision 2; revision 3 does not route it again.
-    ).toEqual({ state: "ignored" });
-  });
   it("is absent-config disabled and cannot create or send historical notifications", async () => {
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
@@ -2154,7 +2156,7 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(1);
-    expect((await rows())[0]?.state).toBe("accepted");
+    expect((await rows())[0]?.state).toBe("handled");
   });
   it("reads only due jobs between full scheduled passes", async () => {
     await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
@@ -2237,108 +2239,45 @@ describe("durable routing dispatch in workerd", () => {
         .first("updated_at"),
     ).toBe(clock);
   });
-  describe("retries beside sources that stay held", () => {
-    const held = [2, 3, 4, 5, 6, 7];
-    const action = async () => (await rows()).find((row) => row.lane === "action");
-    /** Six sources no rule or classifier decides, then one whose notification is refused. */
-    async function setUp(kind: "mail" | "failed mail" | "SMS" = "mail") {
-      const config = artifact();
-      config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
-      config.routing.configJson = JSON.stringify({
-        schemaVersion: 1,
-        adoptions: [],
-        rules: [
-          {
-            id: "synthetic-one",
-            priority: 1,
-            match: 'subject == "one" || channel == "sms"',
-            outcome: "notify",
-          },
-        ],
-        fallback: "unresolved",
-      });
-      await configure(config);
-      const receiver = { status: 503 };
-      const run = webhookRuntime(
-        { synthetic: signingSecret },
-        async () => new Response(null, { status: receiver.status }),
-      );
-      run.resolveFallback = async () => ({
-        outcome: "unknown",
-        category: null,
-        urgent: false,
-        evidenceCode: "synthetic_unknown",
-      });
-      const scheduled = () => repairRoutingDispatch(env, run, undefined, true);
-      // No scan is due until a case starts one.
-      await scheduled();
-      for (const n of held) {
-        // oxlint-disable-next-line no-await-in-loop -- Sources share the catalog.
-        const item = await source(n);
-        // oxlint-disable-next-line no-await-in-loop -- As above.
-        await repairRoutingDispatch(env, run, item.rawKey);
-      }
-      clock += 1000;
-      if (kind === "SMS") {
-        await sms("synthetic");
-        await scheduled();
-      } else {
-        const live = await source(1, { subject: "one" });
-        if (kind === "failed mail") await processing(live.rawKey, "failed", "blocked");
-        await repairRoutingDispatch(env, run, live.rawKey);
-      }
-      expect(await action()).toMatchObject({ state: "retry", attempts: 1 });
-      // The held sources are due before the notification.
-      await env.MAIL_CATALOG.prepare(
-        "UPDATE routing_dispatch_jobs SET next_attempt_at=? WHERE state='held'",
-      )
-        .bind(clock - 1000)
-        .run();
-      receiver.status = 202;
-      return { config, scheduled };
+  it("tries a due notification again in a pass whose sources all stay held", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [{ id: "synthetic-one", priority: 1, match: 'subject == "one"', outcome: "notify" }],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    let status = 503;
+    const run = webhookRuntime(
+      { synthetic: signingSecret },
+      async () => new Response(null, { status }),
+    );
+    run.resolveFallback = async () => ({
+      outcome: "unknown",
+      category: null,
+      urgent: false,
+      evidenceCode: "synthetic_unknown",
+    });
+    await source(1, { subject: "one" });
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 1 });
+    for (const n of [2, 3, 4, 5, 6, 7]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sources share the catalog.
+      const item = await source(n);
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      await routePass(env, run, item.rawKey);
     }
-    const heldNow = () =>
-      env.MAIL_CATALOG.prepare(
-        "SELECT count(*) AS n FROM routing_dispatch_jobs WHERE state='held' AND updated_at=?",
-      )
-        .bind(clock)
-        .first("n");
-    it.each([
-      ["mail", "between full passes"],
-      ["mail", "on a full pass"],
-      ["mail", "on a new revision"],
-      ["failed mail", "between full passes"],
-      ["SMS", "between full passes"],
-    ] as const)("serves a due notification of %s first, %s", async (kind, when) => {
-      const { config, scheduled } = await setUp(kind);
-      if (when === "on a full pass")
-        await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
-      if (when === "on a new revision") {
-        config.revision = 2;
-        await configure(config);
-      }
-      clock += 300_000;
-      expect((await scheduled()).processed).toBe(3);
-      expect(await action()).toMatchObject({ state: "accepted", attempts: 2 });
-      expect(await heldNow()).toBe(2);
-    });
-    it("does not serve a notification first while its retry is not due", async () => {
-      const { scheduled } = await setUp();
-      await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET next_attempt_at=?")
-        .bind(clock + 3_600_000)
-        .run();
-      // An owner lane that is due, which the attempted notification has left behind.
-      await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,
-        revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,
-        payload_json,request_sha256,grant_fields_json,state,attempts,next_attempt_at,created_at,updated_at)
-        SELECT 'synthetic-owner-lane',raw_key,'owner:synthetic-owner',revision,generation,source_sha256,
-        extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,
-        grant_fields_json,'retry',1,0,created_at,updated_at FROM routing_dispatch_outbox`).run();
-      clock += 300_000;
-      expect((await scheduled()).processed).toBe(3);
-      expect(await heldNow()).toBe(3);
-      expect(await action()).toMatchObject({ state: "retry", attempts: 1 });
-    });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_jobs SET next_attempt_at=? WHERE state='held'",
+    )
+      .bind(clock)
+      .run();
+    status = 202;
+    clock += 300_000;
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
   });
   it("an unrelated OTP owner's not_applicable result falls through to ordinary routing", async () => {
     await configure(await withOwner(artifact()));
@@ -2351,7 +2290,7 @@ describe("durable routing dispatch in workerd", () => {
     );
     expect(owner.requests).toHaveLength(1);
     expect(destination.requests).toHaveLength(1);
-    expect((await rows()).map((row) => row.state)).toEqual(["accepted", "not_applicable"]);
+    expect((await rows()).map((row) => row.state)).toEqual(["handled", "not_applicable"]);
   });
   it("takes its leases and claims when a trigger writes rows of its own (fumi#769)", async () => {
     await configure(await withOwner(artifact()));
@@ -2372,7 +2311,7 @@ describe("durable routing dispatch in workerd", () => {
     try {
       await dispatchRoutingSource(env, swept.rawKey, run);
       expect(destination.requests).toHaveLength(1);
-      expect((await rows()).map((row) => row.state)).toEqual(["accepted", "not_applicable"]);
+      expect((await rows()).map((row) => row.state)).toEqual(["handled", "not_applicable"]);
       // The webhook's answer settled the job too, not only its row.
       expect(
         await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_jobs WHERE raw_key=?")
@@ -2402,9 +2341,9 @@ describe("durable routing dispatch in workerd", () => {
       await advance();
       await reconcileRoutingDispatch(env, run);
       expect(owner.lookups).toHaveLength(1);
-      expect((await rows()).filter((row) => row.lane !== "action").map((row) => row.state)).toEqual(
-        expect.arrayContaining(["not_applicable", "handled"]),
-      );
+      expect(
+        (await rows()).filter((row) => row.lane !== "notification").map((row) => row.state),
+      ).toEqual(expect.arrayContaining(["not_applicable", "handled"]));
     } finally {
       await env.MAIL_CATALOG.batch([
         ...tables.map((table) => env.MAIL_CATALOG.prepare(`DROP TRIGGER synthetic_${table}`)),
@@ -2450,19 +2389,27 @@ describe("durable routing dispatch in workerd", () => {
     },
   );
   it("terminal policy ignore stops Cron polling until explicit targeted reconsideration", async () => {
-    await configure(artifact());
+    const config = artifact();
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [],
+      fallback: "unresolved",
+    });
+    await configure(config);
     const item = await source();
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
-    let gates = 0;
-    run.gateNotification = async () => {
-      gates++;
-      return { outcome: "ignore", evidenceCode: "acknowledged_case" };
+    let asked = 0;
+    const answer = { category: null, urgent: false, evidenceCode: "synthetic_policy" };
+    run.resolveFallback = async () => {
+      asked++;
+      return { ...answer, outcome: "leave" };
     };
     await repairRoutingDispatch(env, run);
     await advance();
     await repairRoutingDispatch(env, run);
-    expect(gates).toBe(1);
+    expect(asked).toBe(1);
     expect(destination.requests).toHaveLength(0);
     expect(
       await env.MAIL_CATALOG.prepare(
@@ -2470,11 +2417,8 @@ describe("durable routing dispatch in workerd", () => {
       )
         .bind(item.rawKey)
         .first(),
-    ).toEqual({ state: "ignored", failure_code: "acknowledged_case" });
-    run.gateNotification = async () => ({
-      outcome: "allow",
-      evidenceCode: "operator_reconsidered",
-    });
+    ).toEqual({ state: "ignored", failure_code: "synthetic_policy" });
+    run.resolveFallback = async () => ({ ...answer, outcome: "notify" });
     await repairRoutingDispatch(env, run, item.rawKey);
     expect(destination.requests).toHaveLength(1);
   });
@@ -2525,7 +2469,7 @@ describe("durable routing dispatch in workerd", () => {
         },
         {
           now: () => clock,
-          gateNotification: async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" }),
+          notification: tayoriNotifications,
         },
       );
     } finally {
@@ -2535,10 +2479,9 @@ describe("durable routing dispatch in workerd", () => {
       [through, "POST", url],
     ]);
     const row = (await rows())[0]!;
-    expect(row.state).toBe("accepted");
-    expect(await verifiedWebhook(sent[0]!.request, signingSecret, row.operation_id)).toBe(
-      row.payload_json,
-    );
+    expect(row.state).toBe("handled");
+    const body = await verifiedWebhook(sent[0]!.request, signingSecret, row.operation_id);
+    expect(await dispatchDigest(body)).toBe(row.request_sha256);
   });
   it("routes a notification in a bounded number of D1 round trips", async () => {
     const config = artifact();
@@ -2613,7 +2556,7 @@ describe("durable routing dispatch in workerd", () => {
       run,
     );
     expect(result).toMatchObject({ status: "complete", processed: 1 });
-    expect((await rows())[0]?.state).toBe("accepted");
+    expect((await rows())[0]?.state).toBe("handled");
     // 16 before ADR 0020: the dispatch configuration and the classifier policy are now
     // read from D1 rows. One more finds copies of the same message.
     expect(trips).toBeLessThanOrEqual(19);
@@ -2633,9 +2576,9 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run);
     expect(sent).toHaveLength(1);
     const row = (await rows())[0]!;
-    expect(row).toMatchObject({ state: "accepted", failure_code: "http_acceptance_only" });
+    expect(row).toMatchObject({ state: "handled", failure_code: null, payload_json: null });
     const body = await verifiedWebhook(sent[0]!, signingSecret, row.operation_id);
-    expect(body).toBe(row.payload_json);
+    expect(await dispatchDigest(body)).toBe(row.request_sha256);
     const payload = JSON.parse(body) as Record<string, unknown>;
     expect(payload).toMatchObject({
       kind: "notification",
@@ -2686,7 +2629,7 @@ describe("durable routing dispatch in workerd", () => {
     });
     expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "complete" });
     expect(sent).toHaveLength(0);
-    expect(await rows()).toEqual([]);
+    expect(await rows()).toMatchObject([{ state: "pending", attempts: 0 }]);
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT destination_sha256 FROM routing_dispatch_control",
@@ -2740,7 +2683,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(0);
     expect(sent).toHaveLength(1);
     const row = (await rows())[0]!;
-    expect(row).toMatchObject({ state: "accepted" });
+    expect(row).toMatchObject({ state: "handled" });
     const body = await verifiedWebhook(sent[0]!, signingSecret, row.operation_id);
     expect(JSON.parse(body)).toMatchObject({
       kind: "notification",
@@ -2799,7 +2742,7 @@ describe("durable routing dispatch in workerd", () => {
     expect((await scheduled()).processed).toBe(1);
     expect(sent).toEqual([recent.id, old.id]);
   });
-  it("holds an SMS notification when its row changes during gating", async () => {
+  it("does not notify an SMS whose row changes while it is decided", async () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
@@ -2810,17 +2753,14 @@ describe("durable routing dispatch in workerd", () => {
       sent.push(request);
       return new Response(null, { status: 202 });
     });
-    await repairRoutingDispatch(env, {
-      ...base,
-      gateNotification: async () => {
-        await env.MAIL_CATALOG.prepare("UPDATE sms_messages SET raw_sha256=? WHERE raw_key=?")
-          .bind("d".repeat(64), stored.rawKey)
-          .run();
-        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-      },
-    });
+    beforeNotification(base, () =>
+      env.MAIL_CATALOG.prepare("UPDATE sms_messages SET raw_sha256=? WHERE raw_key=?")
+        .bind("d".repeat(64), stored.rawKey)
+        .run(),
+    );
+    await repairRoutingDispatch(env, base);
     expect(sent).toHaveLength(0);
-    expect((await rows()).map((row) => row.state)).toEqual(["ready"]);
+    expect(await rows()).toHaveLength(0);
   });
   it("resends a failed webhook with the same id and body until accepted", async () => {
     const config = artifact();
@@ -2836,24 +2776,25 @@ describe("durable routing dispatch in workerd", () => {
     });
     await repairRoutingDispatch(env, run);
     expect((await rows())[0]).toMatchObject({
-      state: "retry",
+      state: "pending",
       attempts: 1,
-      failure_code: "webhook_not_accepted",
+      failure_code: "retryable_error",
     });
     status = 0;
     await advance();
     await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 2 });
+    expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 2 });
     status = 200;
     clock += 300_000;
     await repairRoutingDispatch(env, run);
     const row = (await rows())[0]!;
-    expect(row).toMatchObject({ state: "accepted", attempts: 3 });
+    expect(row).toMatchObject({ state: "handled", attempts: 3 });
     expect(sent).toHaveLength(3);
     const bodies = await Promise.all(
       sent.map((request) => verifiedWebhook(request, signingSecret, row.operation_id)),
     );
-    expect(new Set(bodies)).toEqual(new Set([row.payload_json]));
+    expect(new Set(bodies).size).toBe(1);
+    expect(await dispatchDigest(bodies[0]!)).toBe(row.request_sha256);
   });
   it("ends an unaccepted webhook dead after the attempt budget", async () => {
     const config = artifact();
@@ -2890,13 +2831,13 @@ describe("durable routing dispatch in workerd", () => {
     });
     await repairRoutingDispatch(env, run);
     await env.MAIL_CATALOG.prepare(
-      "UPDATE routing_dispatch_outbox SET state='sending',lease_token='lost',lease_until=1 WHERE state='retry'",
+      "UPDATE plugin_deliveries SET failure_code=NULL WHERE state='pending'",
     ).run();
     accept = true;
     clock += 600_000;
     await repairRoutingDispatch(env, run);
     expect(calls).toBe(2);
-    expect((await rows())[0]).toMatchObject({ state: "accepted", attempts: 2 });
+    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
   });
   it("keeps an attempted webhook on its destination across a rule revision", async () => {
     const config = artifact();
@@ -2916,68 +2857,11 @@ describe("durable routing dispatch in workerd", () => {
     clock += 600_000;
     await repairRoutingDispatch(env, run);
     expect(hosts).toEqual(["notification.example.com", "notification.example.com"]);
-    expect((await rows())[0]).toMatchObject({ state: "accepted", attempts: 2 });
+    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
   });
-  it("never re-targets an attempted webhook to a new destination generation", async () => {
+  it("sends a notification that never left to the destination in force by then", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://old.example.com/notify");
-    await configure(config);
-    await source();
-    const hosts: string[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
-      hosts.push(new URL(request.url).host);
-      return new Response(null, { status: 500 });
-    });
-    await repairRoutingDispatch(env, run);
-    config.revision = 2;
-    config.generation = 2;
-    config.destination.adapter = webhookAdapter("https://new.example.com/notify");
-    await configure(config);
-    clock += 600_000;
-    await repairRoutingDispatch(env, run);
-    clock += 600_000;
-    await repairRoutingDispatch(env, run);
-    expect(hosts).toEqual(["old.example.com"]);
-    expect((await rows())[0]).toMatchObject({
-      state: "dead",
-      failure_code: "destination_changed",
-    });
-  });
-  it("ends an attempted webhook that reaches retry after a newer generation activated", async () => {
-    const config = artifact();
-    config.destination.adapter = webhookAdapter("https://old.example.com/notify");
-    await configure(config);
-    await source();
-    const hosts: string[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
-      hosts.push(new URL(request.url).host);
-      return new Response(null, { status: 500 });
-    });
-    await repairRoutingDispatch(env, run);
-    // Model the race: the observation that activates generation 2 does not see the
-    // row as retry, and the old attempt's result lands as retry afterwards.
-    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET state='accepted'").run();
-    config.revision = 2;
-    config.generation = 2;
-    config.destination.adapter = webhookAdapter("https://new.example.com/notify");
-    await configure(config);
-    await repairRoutingDispatch(env, run);
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT generation FROM routing_dispatch_control").first(),
-    ).toEqual({ generation: 2 });
-    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET state='retry'").run();
-    clock += 600_000;
-    await repairRoutingDispatch(env, run);
-    expect(hosts).toEqual(["old.example.com"]);
-    expect((await rows())[0]).toMatchObject({
-      state: "dead",
-      generation: 1,
-      failure_code: "destination_changed",
-    });
-  });
-  it("rebuilds a never-attempted webhook row for a new destination generation", async () => {
-    const config = artifact();
-    config.destination.adapter = webhookAdapter("https://old.example.com/notify");
+    config.destination.adapter = webhookAdapter("https://old.example.com/notify", "missing");
     await configure(config);
     await source();
     const hosts: string[] = [];
@@ -2985,22 +2869,16 @@ describe("durable routing dispatch in workerd", () => {
       hosts.push(new URL(request.url).host);
       return new Response(null, { status: 202 });
     });
-    let gate = false;
-    run.gateNotification = async () =>
-      gate
-        ? { outcome: "allow", evidenceCode: "synthetic_allow" }
-        : { outcome: "hold", evidenceCode: "synthetic_hold" };
     await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "ready", attempts: 0 });
+    expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 0 });
     config.revision = 2;
     config.generation = 2;
     config.destination.adapter = webhookAdapter("https://new.example.com/notify");
     await configure(config);
-    gate = true;
     await advance();
     await repairRoutingDispatch(env, run);
     expect(hosts).toEqual(["new.example.com"]);
-    expect((await rows())[0]).toMatchObject({ state: "accepted", generation: 2 });
+    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 1 });
   });
   it("holds a webhook whose secret is not a whsec signing secret", async () => {
     const config = artifact();
@@ -3014,7 +2892,7 @@ describe("durable routing dispatch in workerd", () => {
     });
     await repairRoutingDispatch(env, run);
     expect(calls).toBe(0);
-    expect(await rows()).toHaveLength(0);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["pending", 0]]);
   });
   // A reference names only an entry the trusted map defines itself. `constructor`
   // passes the reference syntax but is an inherited Object.prototype member.
@@ -3039,23 +2917,20 @@ describe("durable routing dispatch in workerd", () => {
       ).toEqual({ state: "waiting", failure_code: "owner_pending" });
     },
   );
-  it("keeps an immutable per-invocation credential snapshot across asynchronous gates", async () => {
+  it("keeps an immutable per-invocation credential snapshot across the decision", async () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://adapter.example.com/notify", "active");
     await configure(config);
     await source();
     const auth: Record<string, string> = { active: signingSecret };
     let sent: globalThis.Request | undefined;
-    const run: RoutingDispatchRuntime = {
-      ...webhookRuntime(auth, async (request) => {
-        sent = request;
-        return new Response(null, { status: 202 });
-      }),
-      gateNotification: async () => {
-        auth["active"] = otherSigningSecret;
-        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-      },
-    };
+    const run = webhookRuntime(auth, async (request) => {
+      sent = request;
+      return new Response(null, { status: 202 });
+    });
+    beforeNotification(run, async () => {
+      auth["active"] = otherSigningSecret;
+    });
     await repairRoutingDispatch(env, run);
     const row = (await rows())[0]!;
     await verifiedWebhook(sent!, signingSecret, row.operation_id);
@@ -3197,7 +3072,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(first.requests).toHaveLength(1);
     expect(second.requests).toHaveLength(1);
     expect((await rows()).map((row) => [row.lane, row.state, row.generation])).toEqual([
-      ["action", "accepted", 2],
+      ["notification", "handled", 0],
       ["owner:synthetic-owner", "handled", 1],
     ]);
   });
@@ -3340,32 +3215,30 @@ describe("durable routing dispatch in workerd", () => {
     expect(await race(winner, loser)).toBe("stale");
     expect(await control()).toEqual({ revision: 3, generation: 2, accepting: 1 });
   });
-  it("revocation during asynchronous gating prevents the pending notification", async () => {
+  it("revocation while a source is decided prevents its notification", async () => {
     const config = artifact();
     await configure(config);
     await source();
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
-    run.gateNotification = async () => {
+    beforeNotification(run, async () => {
       config.revision = 2;
       config.enabled = false;
       await configure(config);
-      return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-    };
+    });
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(0);
   });
-  it("source provenance changes during gating prevent dispatch", async () => {
+  it("does not notify a source whose provenance changes while it is decided", async () => {
     await configure(artifact());
     const item = await source();
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
-    run.gateNotification = async () => {
-      await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=0 WHERE raw_key=?")
+    beforeNotification(run, () =>
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=0 WHERE raw_key=?")
         .bind(item.rawKey)
-        .run();
-      return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-    };
+        .run(),
+    );
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(0);
   });
@@ -3529,7 +3402,7 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(1);
   });
-  it("unresolved classification can only choose generic classifications and is gated again before action", async () => {
+  it("unresolved classification can only choose generic classifications", async () => {
     const config = artifact();
     config.routing.configJson = JSON.stringify({
       schemaVersion: 1,
@@ -3541,42 +3414,39 @@ describe("durable routing dispatch in workerd", () => {
     await source();
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
-    let gates = 0;
     run.resolveFallback = async () => ({
       outcome: "notify",
       category: "security",
       urgent: true,
       evidenceCode: "synthetic_classified",
     });
-    run.gateNotification = async () => {
-      gates++;
-      return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-    };
     await repairRoutingDispatch(env, run);
     expect(destination.requests[0]).toMatchObject({
       classification: { outcome: "review", category: "security", urgent: true },
     });
-    expect(gates).toBe(2);
   });
-  it("holds ordinary notifications when no trusted gate has been provided", async () => {
+  it("holds notifications when the caller has nothing that carries them", async () => {
     await configure(artifact());
     await source();
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
-    delete run.gateNotification;
+    delete run.notification;
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(0);
+    expect(await jobStates()).toEqual([["held", "notification_not_configured", "unknown"]]);
   });
-  it("rebuilds a never-attempted notification after its classification changes", async () => {
+  /** Every source is left to the classifier. */
+  const unresolved = JSON.stringify({
+    schemaVersion: 1,
+    adoptions: [],
+    rules: [],
+    fallback: "unresolved",
+  });
+  it("decides an unsent notification again with its source, and never sends the old one", async () => {
     const config = artifact();
-    config.routing.configJson = JSON.stringify({
-      schemaVersion: 1,
-      adoptions: [],
-      rules: [],
-      fallback: "unresolved",
-    });
+    config.routing.configJson = unresolved;
     await configure(config);
-    await source();
+    const item = await source();
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
     let category = "billing";
@@ -3586,28 +3456,46 @@ describe("durable routing dispatch in workerd", () => {
       urgent: false,
       evidenceCode: "synthetic_classified",
     });
-    let gate: "hold" | "allow" = "hold";
-    run.gateNotification = async () => ({ outcome: gate, evidenceCode: "synthetic_gate" });
-    await repairRoutingDispatch(env, run);
+    // The Worker stops between the decision and the first try.
+    run.notification = { ...tayoriNotifications, send: async () => undefined };
+    await routePass(env, run);
+    expect(await jobStates()).toEqual([["complete", null, "notify"]]);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["pending", 0]]);
+    // Its mail is extracted again, and another pass is deciding it.
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET updated_at=2 WHERE raw_key=?").bind(
+        item.rawKey,
+      ),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_jobs SET state='waiting' WHERE raw_key=?",
+      ).bind(item.rawKey),
+    ]);
+    await repairPluginDeliveries(env, run);
     expect(destination.requests).toHaveLength(0);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
-    // A later policy revision reclassifies the unsent mail before the gate allows it.
     category = "finance";
-    gate = "allow";
+    run.notification = tayoriNotifications;
     await advance();
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(1);
-    expect(destination.requests[0]?.classification).toMatchObject({ category: "finance" });
-    expect((await rows())[0]?.state).toBe("accepted");
+    await routePass(env, run, item.rawKey);
+    expect(destination.requests.map((request) => request.classification?.category)).toEqual([
+      "finance",
+    ]);
+    expect((await rows())[0]?.state).toBe("handled");
   });
-  it("claims only the exact payload it read when another worker rebuilds the row", async () => {
+  it("sends by schedule a notification whose first try was never made", async () => {
+    await configure(artifact());
+    await source();
+    const destination = service();
+    const run = runtime({ "active-a": destination.binding });
+    run.notification = { ...tayoriNotifications, send: async () => undefined };
+    await routePass(env, run);
+    expect(destination.requests).toHaveLength(0);
+    await repairPluginDeliveries(env, run);
+    expect(destination.requests).toHaveLength(1);
+    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 1 });
+  });
+  it("keeps the decision of a notification that another worker sent while this one decided", async () => {
     const config = artifact();
-    config.routing.configJson = JSON.stringify({
-      schemaVersion: 1,
-      adoptions: [],
-      rules: [],
-      fallback: "unresolved",
-    });
+    config.routing.configJson = unresolved;
     await configure(config);
     await source();
     const destination = service();
@@ -3618,152 +3506,32 @@ describe("durable routing dispatch in workerd", () => {
       urgent: false,
       evidenceCode: "synthetic_classified",
     });
-    let rebuilt = false;
-    run.gateNotification = async () => {
-      if (!rebuilt) {
-        // A worker whose source lease expired classifies differently and rebuilds
-        // the never-attempted row between this worker's read and its claim.
-        rebuilt = true;
-        const [row] = await rows();
-        const body = JSON.parse(row!.payload_json) as { classification: { category: string } };
-        body.classification.category = "finance";
-        const json = canonicalOfferJson(body);
-        await env.MAIL_CATALOG.prepare(
-          "UPDATE routing_dispatch_outbox SET payload_json=?,request_sha256=? WHERE operation_id=?",
-        )
-          .bind(json, await dispatchDigest(json), row!.operation_id)
-          .run();
-      }
-      return { outcome: "allow", evidenceCode: "synthetic_gate" };
-    };
-    await repairRoutingDispatch(env, run);
+    beforeNotification(run, (item) => sentElsewhere(item, "finance"));
+    await routePass(env, run);
     expect(destination.requests).toHaveLength(0);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
+    expect(await jobStates()).toEqual([["waiting", "notification_pending", "notify"]]);
     await advance();
     await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(1);
-    expect(destination.requests[0]?.classification).toMatchObject({ category: "billing" });
-    const [row] = await rows();
-    expect(row?.state).toBe("accepted");
-    expect(row?.request_sha256).toBe(destination.requests[0]?.requestSha256);
-  });
-  it("holds a notification whose insert lost to another worker's differently classified row", async () => {
-    const config = artifact();
-    config.routing.configJson = JSON.stringify({
-      schemaVersion: 1,
-      adoptions: [],
-      rules: [],
-      fallback: "unresolved",
-    });
-    await configure(config);
-    await source();
-    const destination = service();
-    const run = runtime({ "active-a": destination.binding });
-    let category = "billing";
-    run.resolveFallback = async () => ({
-      outcome: "notify",
-      category,
-      urgent: false,
-      evidenceCode: "synthetic_classified",
-    });
-    let gate: "hold" | "allow" = "hold";
-    run.gateNotification = async () => ({ outcome: gate, evidenceCode: "synthetic_gate" });
-    // Record the row a worker with the older "billing" classification writes.
-    await repairRoutingDispatch(env, run);
-    const [stale] = await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox")
-      .all<Record<string, unknown>>()
-      .then((result) => result.results);
-    await env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox").run();
-    // This worker classifies as "finance". Between its read (no row) and its insert,
-    // a worker whose source lease expired inserts the stale "billing" row.
-    category = "finance";
-    gate = "allow";
-    const race = raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", () => insertRow(stale!));
-    await advance();
-    await repairRoutingDispatch(
-      { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: race.catalog },
-      run,
-    );
-    expect(race.raced()).toBe(true);
-    expect(destination.requests).toHaveLength(0);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
-    // The next pass rebuilds the never-attempted row from the current decision.
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(1);
-    expect(destination.requests[0]?.classification).toMatchObject({ category: "finance" });
-    expect((await rows())[0]?.state).toBe("accepted");
-  });
-  it("holds a row another worker reinserted after this worker deleted it for a rebuild", async () => {
-    const config = artifact();
-    await configure(config);
-    await source();
-    const destination = service();
-    const run = runtime({ "active-a": destination.binding });
-    let gate: "hold" | "allow" = "hold";
-    run.gateNotification = async () => ({ outcome: gate, evidenceCode: "synthetic_gate" });
-    await repairRoutingDispatch(env, run);
-    const [stale] = await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox")
-      .all<Record<string, unknown>>()
-      .then((result) => result.results);
-    expect(stale?.["revision"]).toBe(1);
-    // Revision 2 makes the never-attempted row rebuild. Right after this worker deletes
-    // it, a worker still on revision 1 whose source lease expired inserts it again.
-    config.revision = 2;
-    await configure(config);
-    gate = "allow";
-    const race = raceOnce(
-      "DELETE FROM routing_dispatch_outbox WHERE operation_id=? AND attempts=0",
-      () => insertRow(stale!),
-      true,
-    );
-    await advance();
-    await repairRoutingDispatch(
-      { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: race.catalog },
-      run,
-    );
-    expect(race.raced()).toBe(true);
-    expect(destination.requests).toHaveLength(0);
-    expect((await rows()).map((row) => [row.state, row.attempts, row.revision])).toEqual([
-      ["ready", 0, 1],
+    expect(await jobStates()).toEqual([["complete", null, "notify"]]);
+    expect(destination.requests.map((request) => request.classification?.category)).toEqual([
+      "finance",
     ]);
-    // The next pass rebuilds the row under revision 2 and sends it.
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(1);
-    expect((await rows()).map((row) => [row.state, row.revision])).toEqual([["accepted", 2]]);
   });
-  it("claims only the source identity it read when a rebuild keeps the same payload", async () => {
-    await configure(artifact());
+  it("does not decide against a notification that left while this worker decided", async () => {
+    const config = artifact();
+    config.routing.configJson = unresolved;
+    await configure(config);
     await source();
-    const destination = service("retryable_error");
-    const run = runtime({ "active-a": destination.binding });
-    let rebuilt = false;
-    run.gateNotification = async () => {
-      if (!rebuilt) {
-        // A worker whose source lease expired read an older extraction of the same
-        // raw message. Its rebuild yields identical payload bytes but records the
-        // older extraction identity on the never-attempted row.
-        rebuilt = true;
-        await env.MAIL_CATALOG.prepare(
-          "UPDATE routing_dispatch_outbox SET extraction_updated_at=0",
-        ).run();
-      }
-      return { outcome: "allow", evidenceCode: "synthetic_gate" };
+    const run = runtime({});
+    run.resolveFallback = async (item) => {
+      await sentElsewhere(item, "finance");
+      return { outcome: "leave", category: null, urgent: false, evidenceCode: "synthetic_leave" };
     };
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(0);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
+    await routePass(env, run);
+    expect(await jobStates()).toEqual([["waiting", null, null]]);
     await advance();
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(1);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["retry", 1]]);
-    destination.setOffer("handled");
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(2);
-    expect(destination.requests[1]?.requestSha256).toBe(destination.requests[0]?.requestSha256);
-    expect((await rows())[0]?.state).toBe("accepted");
+    await routePass(env, run);
+    expect(await jobStates()).toEqual([["complete", null, "notify"]]);
   });
   it("retries an attempted notification unchanged when its classification changes", async () => {
     const config = artifact();
@@ -3792,75 +3560,13 @@ describe("durable routing dispatch in workerd", () => {
     expect(destination.requests).toHaveLength(2);
     expect(destination.requests[1]?.requestSha256).toBe(destination.requests[0]?.requestSha256);
     expect(destination.requests[1]?.classification?.category).toBe("billing");
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["accepted", 2]]);
-  });
-  it("sends a real answer instead of a classifier failure that was never sent", async () => {
-    const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
-    config.routing.configJson = JSON.stringify({
-      schemaVersion: 1,
-      adoptions: [],
-      rules: [],
-      fallback: "unresolved",
-    });
-    await configure(config);
-    const item = await source();
-    const sent: string[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
-      sent.push(await request.text());
-      return new Response(null, { status: 202 });
-    });
-    let evidenceCode = "classification_failed";
-    run.resolveFallback = async () => ({
-      outcome: "notify",
-      category: null,
-      urgent: false,
-      evidenceCode,
-    });
-    run.gateNotification = async () => ({ outcome: "hold", evidenceCode: "synthetic_hold" });
-    await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "ready", attempts: 0 });
-    evidenceCode = "model_action_required";
-    run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
-    await repairRoutingDispatch(env, run, item.rawKey);
-    expect(sent.map((body) => JSON.parse(body).classification.evidenceCode)).toEqual([
-      "model_action_required",
-    ]);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 2]]);
   });
   const ignoreAll = JSON.stringify({
     schemaVersion: 1,
     adoptions: [],
     rules: [{ id: "synthetic-noise", priority: 1, match: 'channel != ""', outcome: "ignore" }],
     fallback: "unresolved",
-  });
-  it("does not take an attempted notification to a new destination that would not notify it", async () => {
-    const config = artifact();
-    await configure(config);
-    await source();
-    const first = service("retryable_error"),
-      second = service();
-    const run = runtime({ "active-a": first.binding, "active-b": second.binding });
-    await repairRoutingDispatch(env, run);
-    expect(first.requests).toHaveLength(1);
-    config.destination = {
-      ...config.destination,
-      id: "active-b",
-      adapter: destinationAdapter("active-b"),
-    };
-    config.routing.configJson = ignoreAll;
-    config.revision = 2;
-    config.generation = 2;
-    await configure(config);
-    await advance();
-    await repairRoutingDispatch(env, run);
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect(first.requests).toHaveLength(1);
-    expect(second.requests).toHaveLength(0);
-    expect((await rows())[0]).toMatchObject({
-      state: "dead",
-      failure_code: "destination_changed",
-    });
   });
   it("ends an attempted notification for good at a cutoff that is moved past its mail", async () => {
     const config = artifact();
@@ -3876,7 +3582,7 @@ describe("durable routing dispatch in workerd", () => {
     await advance();
     await repairRoutingDispatch(env, run);
     expect((await rows())[0]).toMatchObject({
-      state: "revoked",
+      state: "not_applicable",
       failure_code: "received_before_cutoff",
     });
     const outcome = () =>
@@ -3885,6 +3591,9 @@ describe("durable routing dispatch in workerd", () => {
       )
         .bind(item.rawKey)
         .first();
+    // Routing looks at it again: nothing tells whether tayori got it, and nothing more is sent.
+    await advance();
+    await repairRoutingDispatch(env, run);
     expect(await outcome()).toEqual({ state: "ignored", failure_code: "received_before_cutoff" });
     config.notifyReceivedAfter = before;
     config.routing.configJson = ignoreAll;
@@ -3894,28 +3603,6 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run, item.rawKey);
     expect(destination.requests).toHaveLength(1);
     expect(await outcome()).toEqual({ state: "ignored", failure_code: "static_rule" });
-  });
-  it("does not revive an attempted notification that the policy gate ended", async () => {
-    const config = artifact();
-    await configure(config);
-    const item = await source();
-    const destination = service("retryable_error");
-    const run = runtime({ "active-a": destination.binding });
-    await repairRoutingDispatch(env, run);
-    run.gateNotification = async () => ({ outcome: "ignore", evidenceCode: "acknowledged_case" });
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({
-      state: "revoked",
-      failure_code: "acknowledged_case",
-    });
-    run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
-    config.routing.configJson = ignoreAll;
-    config.revision = 2;
-    await configure(config);
-    await advance();
-    await repairRoutingDispatch(env, run, item.rawKey);
-    expect(destination.requests).toHaveLength(1);
   });
   it.each([
     { category: "https://attacker.example.com/webhook" },
@@ -4087,19 +3774,16 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     function failureSetup(status = 200) {
       const sent: { id: string | null; body: string }[] = [];
       let reply = status;
-      const gate = vi.fn(async () => ({ outcome: "ignore" as const, evidenceCode: "synthetic" }));
       const classify = vi.fn();
       const run: RoutingDispatchRuntime = {
         ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
           sent.push({ id: request.headers.get("webhook-id"), body: await request.clone().text() });
           return new Response(null, { status: reply });
         }),
-        gateNotification: gate,
         resolveFallback: classify,
       };
       return {
         sent,
-        gate,
         classify,
         run,
         reply: (value: number) => {
@@ -4126,7 +3810,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     }
 
     it.each(["blocked", "absent"] as const)(
-      "always notifies a failure once, with the extraction %s, without rules, owners, classifier or gate",
+      "always notifies a failure once, with the extraction %s, without rules, owners or the classifier",
       async (extraction) => {
         await failureConfig();
         const item = await source();
@@ -4153,7 +3837,6 @@ describe("authenticated fixed adapter protocol in workerd", () => {
           input: {},
         });
         expect(owner.requests).toHaveLength(0);
-        expect(setup.gate).not.toHaveBeenCalled();
         expect(setup.classify).not.toHaveBeenCalled();
         expect(await jobRow(item.rawKey)).toEqual({
           state: "complete",
@@ -4171,7 +3854,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
         // The notification already sent keeps the job's outcome.
         expect(await jobRow(item.rawKey)).toEqual({
           state: "complete",
-          failure_code: "prior_routing_outcome",
+          failure_code: null,
           outcome: "notify",
         });
       },
@@ -4211,7 +3894,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       };
       await repairRoutingDispatch(env, run, undefined, true);
       expect(setup.sent).toHaveLength(1);
-      expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+      expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 1 });
       clock += 1000;
       await processing(item.rawKey, "complete", "complete", clock);
       setup.reply(200);
@@ -4220,7 +3903,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       // The same webhook-id and body: the receiver deduplicates it as one notification.
       expect(setup.sent).toHaveLength(2);
       expect(setup.sent[1]).toEqual(setup.sent[0]);
-      expect((await rows())[0]).toMatchObject({ state: "accepted", attempts: 2 });
+      expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
       expect(owner.requests).toHaveLength(0);
       expect(await jobRow(item.rawKey)).toEqual({
         state: "complete",
@@ -4279,13 +3962,13 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       const item = await source();
       await processing(item.rawKey, "failed");
       const setup = failureSetup();
-      // The retry completes between the routing read and the send claim.
-      const race = raceOnce("UPDATE routing_dispatch_outbox SET state='sending'", () =>
-        processing(item.rawKey, "complete", "complete", clock + 1),
-      );
-      await dispatchRoutingSource({ ...env, MAIL_CATALOG: race.catalog }, item.rawKey, setup.run);
-      expect(race.raced()).toBe(true);
+      // The retry completes between the routing read and the record of its decision.
+      const step = vi.fn(() => processing(item.rawKey, "complete", "complete", clock + 1));
+      beforeNotification(setup.run, step);
+      await dispatchRoutingSource(env, item.rawKey, setup.run);
+      expect(step).toHaveBeenCalledOnce();
       expect(setup.sent).toHaveLength(0);
+      expect(await rows()).toEqual([]);
     });
     it("sends a failure without input", async () => {
       const config = artifact();
@@ -5265,7 +4948,7 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       // Fallback is static `notify`, so ordinary routing notifies without invoking the classifier.
       expect(run.resolveFallback).not.toHaveBeenCalled();
       expect(sent).toHaveLength(1);
-      const row = (await rows()).find((entry) => entry.lane === "action")!;
+      const row = (await rows()).find((entry) => entry.lane === "notification")!;
       expect(
         JSON.parse(await verifiedWebhook(sent[0]!, signingSecret, row.operation_id)),
       ).toMatchObject({
@@ -5362,10 +5045,6 @@ describe("owner failures fall through to ordinary routing and log Workers errors
   function watched(bindings: Record<string, RoutingOfferService>) {
     const run = runtime(bindings);
     run.resolveFallback = vi.fn();
-    run.gateNotification = vi.fn(async () => ({
-      outcome: "allow" as const,
-      evidenceCode: "synthetic_allowed",
-    }));
     return run;
   }
 
@@ -5384,9 +5063,8 @@ describe("owner failures fall through to ordinary routing and log Workers errors
         expect(destination.requests).toHaveLength(1);
         ordinaryNotification(destination.requests[0]!);
         expect(run.resolveFallback).not.toHaveBeenCalled();
-        expect(run.gateNotification).toHaveBeenCalled();
         expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
-          ["action", "accepted"],
+          ["notification", "handled"],
           ["owner:synthetic-owner", result === "rejected" ? "rejected" : "dead"],
         ]);
         const logged = errors.mock.calls.map(
@@ -5547,7 +5225,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     await passes(run, 2);
     expect(owner.requests).toHaveLength(1);
     expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
-      ["action", "accepted", "http_acceptance_only"],
+      ["notification", "handled", null],
       ["owner:synthetic-owner", "dead", "owner_settle_timeout"],
     ]);
     expect(destination.requests).toHaveLength(1);
@@ -5565,7 +5243,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
       clock += 15 * 60_000;
       await passes(run, 3);
       expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
-        ["action", "accepted", "http_acceptance_only"],
+        ["notification", "handled", null],
         ["owner:synthetic-owner", "dead", "owner_unavailable_timeout"],
       ]);
       expect(destination.requests).toHaveLength(1);
@@ -5592,13 +5270,13 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     await passes(watched({ owner: owner.binding, "active-a": destination.binding }), 2);
     expect(owner.requests).toHaveLength(0);
     expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
-      ["action", "accepted", "http_acceptance_only"],
+      ["notification", "handled", null],
       ["owner:synthetic-owner", "dead", "input_unavailable"],
     ]);
     expect(destination.requests).toHaveLength(1);
     ordinaryNotification(destination.requests[0]!);
   });
-  it("does not notify when a timed-out owner turns out to have handled the source during the gate", async () => {
+  it("does not notify when a timed-out owner turns out to have handled the source before the record", async () => {
     await configure(await withOwner(artifact()));
     const item = await source(1, atClock());
     const owner = service("uncertain"),
@@ -5606,15 +5284,15 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     const run = watched({ owner: owner.binding, "active-a": destination.binding });
     await repairRoutingDispatch(env, run);
     clock += 15 * 60_000;
-    run.gateNotification = vi.fn(async () => {
-      // A concurrent reconciliation records the owner's late answer.
-      await env.MAIL_CATALOG.prepare(
-        "UPDATE routing_dispatch_outbox SET state='handled',failure_code=NULL WHERE lane!='action'",
-      ).run();
-      return { outcome: "allow" as const, evidenceCode: "synthetic_allowed" };
-    });
+    // A concurrent reconciliation records the owner's late answer.
+    const step = vi.fn(() =>
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_outbox SET state='handled',failure_code=NULL",
+      ).run(),
+    );
+    beforeNotification(run, step);
     await passes(run, 3);
-    expect(run.gateNotification).toHaveBeenCalled();
+    expect(step).toHaveBeenCalled();
     expect(destination.requests).toHaveLength(0);
     expect(await jobState(item.rawKey)).toMatchObject({ state: "complete" });
   });
@@ -5659,16 +5337,12 @@ describe("owner failures fall through to ordinary routing and log Workers errors
       errors.mockRestore();
     }
   });
-  it("retries a pre-deploy owner_failed action row with empty grant_fields_json and skips the gate", async () => {
+  it("takes over a notification that the Worker before migration 0086 had tried", async () => {
     const config = artifact();
     await configure(config);
     const item = await source(1, atClock());
     const destination = service("handled");
     const run = watched({ "active-a": destination.binding });
-    run.gateNotification = vi.fn(async () => ({
-      outcome: "ignore" as const,
-      evidenceCode: "policy_ignore",
-    }));
     const operationId = await routingOperationId(item.rawKey, "action");
     const payload = canonicalOfferJson({
       schemaVersion: 1,
@@ -5691,7 +5365,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,
       source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,
       request_sha256,grant_fields_json,state,attempts,next_attempt_at,created_at,updated_at)
-      VALUES(?,?,'action',1,1,?,1,?,'active-a',?,?,?,?,'[]','retry',1,?,?,?)`)
+      VALUES(?,?,'action',1,1,?,1,?,'active-a',?,?,?,?,'[]','ready',0,?,?,?)`)
       .bind(
         operationId,
         item.rawKey,
@@ -5706,14 +5380,19 @@ describe("owner failures fall through to ordinary routing and log Workers errors
         clock,
       )
       .run();
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_outbox SET state='retry',attempts=1,failure_code='webhook_not_accepted'",
+    ).run();
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(1);
     expect(destination.requests[0]!.classification).toMatchObject({
       category: "owner_failed",
       evidenceCode: "owner_failed",
     });
-    expect(run.gateNotification).not.toHaveBeenCalled();
-    expect((await rows()).find((r) => r.lane === "action")?.state).toBe("accepted");
+    expect((await rows()).find((r) => r.lane === "notification")).toMatchObject({
+      state: "handled",
+      attempts: 2,
+    });
   });
   it("logs owner_unavailable_timeout and owner_settle_timeout once even when ordinary routing stays held", async () => {
     const config: Artifact = await withOwner(artifact());
@@ -5864,7 +5543,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
         expect(
           (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.attempts]),
         ).toEqual([
-          ["action", "accepted", "http_acceptance_only", 1],
+          ["notification", "handled", null, 1],
           ["owner:synthetic-owner", "dead", "input_unavailable", 0],
         ]);
         const logged = errors.mock.calls.map(
@@ -6082,7 +5761,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
       expect(destination.requests).toHaveLength(2);
       expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
       expect(run.resolveFallback).not.toHaveBeenCalled();
-      expect((await rows()).find((row) => row.lane === "action")?.state).toBe("accepted");
+      expect((await rows()).find((row) => row.lane === "notification")?.state).toBe("handled");
     },
   );
   it("keeps a notification that already left fumi on its own classification", async () => {
@@ -6092,7 +5771,6 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     const owner = service("rejected"),
       destination = service("retryable_error");
     const run = watched({ owner: owner.binding, "active-a": destination.binding });
-    run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(1);
     // An owner adopted afterwards is not offered the source: the notification in flight
@@ -6106,7 +5784,9 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     expect(owner.requests).toHaveLength(0);
     expect(destination.requests).toHaveLength(2);
     expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
-    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([["action", "accepted"]]);
+    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
+      ["notification", "handled"],
+    ]);
   });
   it.each([
     ["never sent", 0, 0],
@@ -6709,9 +6389,28 @@ describe("copies of one message", () => {
     lane: string,
     state: string,
     attempts = 1,
-    manifestKey = "synthetic",
+    evidenceCode = "synthetic",
   ) {
     await indexMailIdentity(env, rawKey);
+    if (lane === "notification") {
+      await env.MAIL_CATALOG.prepare(`INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,
+        state,failure_code,attempts,next_attempt_at,result_json,created_at,updated_at)
+        VALUES(?,?,?,'tayori-webhook',?,?,?,?,?,?,?)`)
+        .bind(
+          await routingOperationId(rawKey, "action"),
+          rawKey,
+          rawSha,
+          state === "sending" ? "pending" : state,
+          state === "sending" ? null : "retryable_error",
+          attempts,
+          clock + 86_400_000,
+          JSON.stringify({ evidenceCode }),
+          clock,
+          clock,
+        )
+        .run();
+      return;
+    }
     await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,
       source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,
       state,attempts,created_at,updated_at) VALUES(?,?,?,1,1,?,1,?,'synthetic','{}','{}','','[]',?,?,?,?)`)
@@ -6720,7 +6419,7 @@ describe("copies of one message", () => {
         rawKey,
         lane,
         rawSha,
-        manifestKey,
+        "synthetic",
         state,
         attempts,
         clock,
@@ -6783,16 +6482,10 @@ describe("copies of one message", () => {
     const { first, second } = await copies();
     const destination = service("handled");
     const run = runtime({ "active-a": destination.binding });
-    let gates = 0;
-    await dispatchRoutingSource(env, first.rawKey, {
-      ...run,
-      gateNotification: async () => {
-        // The other copy is notified after this one looked for copies.
-        if (++gates === 2) await dispatchRoutingSource(env, second.rawKey, run);
-        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-      },
-    });
-    expect(gates).toBe(2);
+    const racing = runtime({ "active-a": destination.binding });
+    // The other copy is notified after this one looked for copies.
+    beforeNotification(racing, () => dispatchRoutingSource(env, second.rawKey, run));
+    await dispatchRoutingSource(env, first.rawKey, racing);
     expect(destination.requests).toHaveLength(1);
     expect(await job(first.rawKey)).toMatchObject({ state: "waiting" });
     await advance();
@@ -6802,38 +6495,29 @@ describe("copies of one message", () => {
       state: "ignored",
       failure_code: "copy_notified",
     });
-    expect((await rows()).map((row) => [row.state, row.attempts]).toSorted()).toEqual([
-      ["accepted", 1],
-      ["revoked", 0],
+    expect((await rows()).map((row) => [row.raw_key, row.state, row.attempts])).toEqual([
+      [second.rawKey, "handled", 1],
     ]);
   });
 
-  it("is refused by the claim while the other copy is being sent", async () => {
+  it("is not recorded while the other copy is being sent", async () => {
     await configure(artifact());
     const { first, second } = await copies();
     const destination = service("handled");
-    let gates = 0;
-    await dispatchRoutingSource(env, first.rawKey, {
-      ...runtime({ "active-a": destination.binding }),
-      gateNotification: async () => {
-        if (++gates === 2) {
-          await routingSignals(env, second.rawKey, second.sha);
-          await offer(second.rawKey, "action", "sending");
-        }
-        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
-      },
+    const run = runtime({ "active-a": destination.binding });
+    beforeNotification(run, async () => {
+      await routingSignals(env, second.rawKey, second.sha);
+      await offer(second.rawKey, "notification", "sending");
     });
-    expect(gates).toBe(2);
+    await dispatchRoutingSource(env, first.rawKey, run);
     expect(destination.requests).toHaveLength(0);
-    expect((await rows()).map((row) => [row.state, row.attempts]).toSorted()).toEqual([
-      ["ready", 0],
-      ["sending", 1],
+    expect((await rows()).map((row) => [row.raw_key, row.state, row.attempts])).toEqual([
+      [second.rawKey, "pending", 1],
     ]);
   });
 
   it.each([
-    ["action", "retry"],
-    ["action", "uncertain"],
+    ["notification", "pending"],
     ["owner:synthetic-owner", "retry"],
     ["owner:synthetic-owner", "uncertain"],
   ])("waits at most 15 minutes for a copy whose %s offer is %s", async (lane, state) => {
@@ -6858,7 +6542,7 @@ describe("copies of one message", () => {
   it("does not notify while a copy is being sent, however long ago it was received", async () => {
     await configure(artifact());
     const { first, second } = await copies();
-    await offer(first.rawKey, "action", "sending");
+    await offer(first.rawKey, "notification", "sending");
     clock += 60 * 60_000;
     const destination = service("handled");
     await dispatchRoutingSource(env, second.rawKey, runtime({ "active-a": destination.binding }));
@@ -6867,7 +6551,7 @@ describe("copies of one message", () => {
   });
 
   it.each([
-    ["was never sent", "action", "ready", 0, "synthetic"],
+    ["was never sent", "notification", "pending", 0, "synthetic"],
     [
       "has a result nothing looks up again",
       "owner:synthetic-owner",
@@ -6876,17 +6560,17 @@ describe("copies of one message", () => {
       "synthetic",
       "reconciliation_exhausted",
     ],
-    ["was given up", "action", "dead", 5, "synthetic"],
-    ["was refused", "action", "rejected", 1, "synthetic"],
-    ["was withdrawn", "action", "revoked", 1, "synthetic"],
+    ["was given up", "notification", "dead", 5, "synthetic"],
+    ["was refused", "notification", "rejected", 1, "synthetic"],
+    ["was withdrawn", "notification", "not_applicable", 1, "synthetic"],
     ["was declined by an owner", "owner:synthetic-owner", "not_applicable", 1, "synthetic"],
-    ["only notified its failed extraction", "action", "accepted", 1, "mime-v1:failed"],
+    ["only notified its failed extraction", "notification", "handled", 1, "extraction_failed"],
   ])(
     "notifies when the other copy %s",
-    async (_name, lane, state, attempts, manifestKey, failure?: string) => {
+    async (_name, lane, state, attempts, evidenceCode, failure?: string) => {
       await configure(artifact());
       const { first, second } = await copies();
-      await offer(first.rawKey, lane, state, attempts, manifestKey);
+      await offer(first.rawKey, lane, state, attempts, evidenceCode);
       if (failure)
         await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET failure_code=?")
           .bind(failure)

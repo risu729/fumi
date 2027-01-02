@@ -11,7 +11,7 @@
  * retries what is due and looks once an hour for mail the step left. Only fixed states,
  * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
-import { BUILTIN_PLUGIN_IDS } from "../routing/builtin-plugins.ts";
+import { BUILTIN_PLUGIN_IDS, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
 import { dispatchDigest } from "../routing/plugin-offer.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import {
@@ -49,6 +49,7 @@ import {
 } from "./deliveries.ts";
 import { adoptedPlugins, BUILTIN_PLUGINS } from "./registry.ts";
 import { observerPayload, type RpcObserver } from "./rpc-observer.ts";
+import { retryNotifications } from "./tayori-webhook.ts";
 
 export const POST_ROUTING = {
   /** Deliveries one scheduled pass retries, and mails it gives for the first time. */
@@ -81,7 +82,7 @@ function wanted(config: DispatchConfiguration, metadata: RoutingMetadata) {
   // Only the candidates are read, and a manifest's match has no expiry.
   const { candidates } = config.router.evaluate(metadata, "live", null);
   const plugins = adoptedPlugins(config).filter((plugin) =>
-    plugin.wants({ candidates, push: false }),
+    plugin.wants({ candidates, push: false, notify: false }),
   );
   return { candidates, plugins };
 }
@@ -219,7 +220,7 @@ async function send(
         WHERE s.raw_key=plugin_deliveries.raw_key AND ${LIVE_SOURCE_SQL}
         AND s.raw_sha256=plugin_deliveries.raw_sha256)
       AND NOT ${ownerLaneSql("plugin_deliveries.raw_key", `(${TAKEN_SQL} OR o.state IN ('sending','uncertain'))`)}`,
-    values: [config.stored.id, config.configurationSha256],
+    binds: [config.stored.id, config.configurationSha256],
   });
   if (!claimed) return false;
   const answer = await plugin.deliver({ env, runtime, config, delivery });
@@ -238,10 +239,10 @@ async function send(
 }
 
 /**
- * The scheduled pass: ends deliveries that are too old, whose plugin is no longer adopted
- * or whose mail an exclusive owner took, retries the due ones, and once an hour (or at once
- * after a new rule set, a pause or an unsettled owner) looks for mail of the last day that a
- * plugin wants and has not got.
+ * The scheduled pass: retries the notifications that are due, ends deliveries that are too
+ * old, whose plugin is no longer adopted or whose mail an exclusive owner took, retries the
+ * other due ones, and once an hour (or at once after a new rule set, a pause or an unsettled
+ * owner) looks for mail of the last day that a plugin wants and has not got.
  */
 export async function repairPluginDeliveries(
   env: RoutingDispatchEnvironment,
@@ -255,13 +256,8 @@ export async function repairPluginDeliveries(
         updated_at=? WHERE state='pending' AND ${condition}`)
       .bind(failureCode, now, ...values)
       .run();
-  const onceOnly = BUILTIN_PLUGINS.filter((plugin) => plugin.retry === "none");
   const counts = {
-    expired: await expireDeliveries(
-      db,
-      onceOnly.map((plugin) => plugin.id),
-      now,
-    ),
+    expired: await expireDeliveries(db, BUILTIN_PLUGINS, now),
     retried: 0,
     given: 0,
   };
@@ -272,6 +268,19 @@ export async function repairPluginDeliveries(
     return { status: "invalid_config", ...counts };
   }
   if (!config?.stored.enabled) return { status: "disabled", ...counts };
+  try {
+    counts.retried = await retryNotifications(env, db, config, runtime);
+  } catch (error) {
+    // The next pass tries again, and the observers do not wait for it.
+    console.error(
+      JSON.stringify({
+        event: "plugin_delivery",
+        pluginId: TAYORI_WEBHOOK_PLUGIN,
+        result: "deferred",
+        ...safeErrorSummary(error),
+      }),
+    );
+  }
   const adopted = new Map(adoptedPlugins(config).map((plugin) => [plugin.id, plugin]));
   await end(
     "observer_removed",
@@ -317,7 +326,7 @@ export async function repairPluginDeliveries(
       send(env, db, config, adopted.get(delivery.plugin_id)!, delivery, runtime),
     ),
   );
-  counts.retried = results.filter(Boolean).length;
+  counts.retried += results.filter(Boolean).length;
 
   const fingerprint = String(config.stored.id);
   const window = await openScan(db, "mail_observers", fingerprint, now);

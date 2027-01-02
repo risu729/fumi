@@ -163,6 +163,7 @@ beforeEach(async () => {
     [
       "routing_classifications",
       "routing_dispatch_outbox",
+      "plugin_deliveries",
       "routing_dispatch_jobs",
       "routing_dispatch_control",
       "processing_jobs",
@@ -780,6 +781,7 @@ describe("routing_rule_usage", () => {
         NOW,
       ),
       offer(b.rawKey, "owner:synthetic-owner", "handled", { input: { subject: SECRET } }),
+      notification(a.rawKey, "pending"),
       processingJob(b.rawKey, "failed"),
     ]);
     const report = await usage();
@@ -821,6 +823,9 @@ describe("routing_rule_usage", () => {
         { state: "held", reason: "notification_not_configured", count: 1 },
       ],
       offers: [{ lane: "owner:synthetic-owner", state: "handled", count: 1 }],
+      scanned_deliveries: 1,
+      deliveries_truncated: false,
+      deliveries: [{ plugin_id: "tayori-webhook", state: "pending", count: 1 }],
     });
     expect(JSON.stringify(report)).not.toContain(SECRET);
     const capped = await usage({ max_decisions: 1 });
@@ -895,6 +900,22 @@ function offer(rawKey: string, lane: string, state: string, payload: unknown) {
   );
 }
 
+/** The delivery of a source's notification, decided by a static rule. */
+function notification(rawKey: string, state: string, ruleId: string | null = null, attempts = 1) {
+  return env.MAIL_CATALOG.prepare(`INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,
+    rule_set_id,state,attempts,next_attempt_at,result_json,created_at,updated_at)
+    VALUES (?,?,?,'tayori-webhook',3,?,?,0,?,?,?)`).bind(
+    crypto.randomUUID(),
+    rawKey,
+    "a".repeat(64),
+    state,
+    attempts,
+    JSON.stringify({ category: "notice", urgent: false, evidenceCode: "static_rule", ruleId }),
+    NOW,
+    NOW,
+  );
+}
+
 describe("explain_routing", () => {
   it("rejects unknown and malformed message IDs with closed errors", async () => {
     await expect(explainRouting(env, "mail_missing")).rejects.toMatchObject({
@@ -919,7 +940,7 @@ describe("explain_routing", () => {
     expect(explained).toMatchObject({
       provenance: "live",
       decided_by: { kind: "not_evaluated", revision: null },
-      dispatch: { job: null, offers: [] },
+      dispatch: { job: null, offers: [], deliveries: [] },
       classifications: [],
     });
     const historical = await source(day(0), "alpha", { notify: 0 });
@@ -1014,15 +1035,7 @@ describe("explain_routing", () => {
         "a".repeat(64),
         NOW,
       ),
-      offer(message.rawKey, "action", "accepted", {
-        input: {},
-        classification: {
-          outcome: "review",
-          category: "notice",
-          urgent: false,
-          evidenceCode: "static_rule",
-        },
-      }),
+      notification(message.rawKey, "handled"),
     ]);
     const explained = await explainRouting(env, message.messageId);
     expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
@@ -1051,27 +1064,12 @@ describe("explain_routing", () => {
         "a".repeat(64),
         NOW,
       ),
-      offer(notified.rawKey, "action", "accepted", {
-        input: {},
-        classification: {
-          outcome: "review",
-          category: "notice",
-          urgent: false,
-          evidenceCode: "static_rule",
-        },
-      }),
+      notification(notified.rawKey, "handled", "synthetic-alpha", 2),
       offer(notified.rawKey, "owner:synthetic-owner", "not_applicable", {
         pluginId: "synthetic-owner",
         manifestVersion: "2.1.0",
         input: { subject: SECRET },
       }),
-      env.MAIL_CATALOG.prepare(
-        "UPDATE routing_dispatch_outbox SET rule_id=?,attempts=2 WHERE raw_key=? AND lane='action'",
-      ).bind("synthetic-alpha", notified.rawKey),
-      // A malformed stored ID reads as missing.
-      env.MAIL_CATALOG.prepare(
-        "UPDATE routing_dispatch_outbox SET rule_id='Not An ID' WHERE raw_key=? AND lane!='action'",
-      ).bind(notified.rawKey),
     ]);
     // The stored rule decides, under an older revision too.
     const explained = await explainRouting(env, notified.messageId);
@@ -1087,17 +1085,31 @@ describe("explain_routing", () => {
     });
     expect(explained.dispatch.offers).toEqual([
       expect.objectContaining({
-        lane: "action",
-        rule_id: "synthetic-alpha",
-        attempts: 2,
-        manifest_version: null,
-      }),
-      expect.objectContaining({
         lane: "owner:synthetic-owner",
-        rule_id: null,
         attempts: 0,
         manifest_version: "2.1.0",
       }),
+    ]);
+    expect(explained.dispatch.deliveries).toEqual([
+      {
+        plugin_id: "tayori-webhook",
+        state: "handled",
+        failure_code: null,
+        attempts: 2,
+        revision: 3,
+        category: "notice",
+        urgent: false,
+        evidence_code: "static_rule",
+        rule_id: "synthetic-alpha",
+        updated_at: new Date(NOW).toISOString(),
+      },
+    ]);
+    // A malformed stored ID reads as missing.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE plugin_deliveries SET result_json=json_set(result_json,'$.ruleId','Not An ID')",
+    ).run();
+    expect((await explainRouting(env, notified.messageId)).dispatch.deliveries).toEqual([
+      expect.objectContaining({ rule_id: null }),
     ]);
     expect(JSON.stringify(explained)).not.toContain(SECRET);
     const ignored = await explainRouting(env, quiet.messageId);
@@ -1110,7 +1122,7 @@ describe("explain_routing", () => {
     });
   });
 
-  it("explains a notification withdrawn for a copy of the message by the job, not by its offer", async () => {
+  it("explains a notification withdrawn for a copy of the message by the job, not by its delivery", async () => {
     const copy = await source(day(0), "copy");
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
@@ -1119,9 +1131,7 @@ describe("explain_routing", () => {
         "a".repeat(64),
         NOW,
       ),
-      offer(copy.rawKey, "action", "revoked", {
-        classification: { category: null, urgent: false, evidenceCode: "static_rule" },
-      }),
+      notification(copy.rawKey, "not_applicable"),
     ]);
     expect((await explainRouting(env, copy.messageId)).decided_by).toMatchObject({
       kind: "unresolved",

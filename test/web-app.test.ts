@@ -342,8 +342,8 @@ describe("web client", () => {
     });
     await insertOutcome(env.MAIL_CATALOG, plain, {
       state: "complete",
-      action: {
-        state: "accepted",
+      notification: {
+        state: "handled",
         ruleId: "synthetic-alerts",
         category: "security",
         evidence: "static_rule",

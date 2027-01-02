@@ -12,15 +12,14 @@ import type { RoutingMetadata } from "./routing.ts";
 export interface RoutingDispatchSource {
   /** What the source is routed on. `mime`: a complete current extraction. `failed`: its
    * MIME processing ended `failed` (ADR 0007); it is always notified, with no rules,
-   * owners, classifier or gate. `frozen`: a failure notification that was already sent
-   * at least once keeps retrying its own frozen identity. `sms`: an SMS from the owner's
-   * phone (ADR 0010), routed like mail by the same rules, classifier, gate and
-   * destination, and offered only to owners whose manifest reads `channel` (ADR 0014).
+   * owners or classifier. `sms`: an SMS from the owner's phone (ADR 0010), routed like
+   * mail by the same rules and classifier and notified the same way, and offered only to
+   * owners whose manifest reads `channel` (ADR 0014).
    * `ingress`: live mail offered to an
    * exclusive owner at receipt, before MIME processing (ADR 0012); its
    * metadata and text come from the original bytes in memory, and its rows are fenced
    * on those bytes alone. */
-  basis: "mime" | "failed" | "frozen" | "sms" | "ingress";
+  basis: "mime" | "failed" | "sms" | "ingress";
   rawKey: string;
   /** The `read_email` ID of this live message, `mail_<ingestId>`, or the `read_sms` ID
    * of an SMS, `sms_<uuid>`. */
@@ -335,8 +334,8 @@ async function failedSource(
 
 /** The condition, for job `j`, that the source routed is still the current one. A
  * complete extraction must still be the one read; a failure must still be the failed
- * job read, with no complete extraction since; a frozen failure notification and an owner
- * offer built at ingress need only the same original bytes; an SMS row must still hold the
+ * job read, with no complete extraction since; an owner offer built at ingress needs only the
+ * same original bytes; an SMS row must still hold the
  * same original bytes. */
 export function sourceFence(item: RoutingDispatchSource): {
   sql: string;

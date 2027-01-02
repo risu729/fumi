@@ -126,16 +126,16 @@ export async function insertManyMail(
       .bind(sha256, rows),
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
-         SELECT value->>'id','synthetic/'||(value->>'id'),'action',1,1,?,0,'synthetic/manifest','synthetic-destination','{}',
-         '{"classification":{"category":"security","evidenceCode":"static_rule"}}',?,'[]','synthetic-rule','accepted',0,0
+        `INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,state,attempts,next_attempt_at,result_json,created_at,updated_at)
+         SELECT value->>'id','synthetic/'||(value->>'id'),?,'tayori-webhook',1,'handled',1,0,
+         '{"category":"security","urgent":false,"evidenceCode":"static_rule","ruleId":"synthetic-rule"}',0,0
          FROM json_each(?) ORDER BY key`,
       )
-      .bind(sha256, sha256, rows),
+      .bind(sha256, rows),
   ]);
 }
 
-/** A routing dispatch job for an original, with its notification lane and owner lane. */
+/** A routing dispatch job for an original, with its notification and owner lane. */
 export interface SyntheticOutcome {
   state: "waiting" | "complete" | "ignored" | "held" | "dead";
   failureCode?: string | null;
@@ -147,8 +147,8 @@ export interface SyntheticOutcome {
   spam?: 0 | 1;
   /** The SHA-256 the job was decided for, when it is not the original's. */
   sourceSha256?: string;
-  /** The notification's lane: its state, its rule and the classification in its payload. */
-  action?: { state: string; ruleId?: string; category?: unknown; evidence?: unknown };
+  /** The notification's delivery: its state, its rule and its classification. */
+  notification?: { state: string; ruleId?: string; category?: unknown; evidence?: unknown };
   /** An owner plugin's lane. */
   owner?: { id: string; state: string };
 }
@@ -158,17 +158,11 @@ export async function insertOutcome(
   outcome: SyntheticOutcome,
 ) {
   const sha256 = "a".repeat(64);
-  const lane = (
-    name: string,
-    target: string,
-    state: string,
-    payload: unknown,
-    ruleId: string | null = null,
-  ) =>
+  const lane = (name: string, target: string, state: string, payload: unknown) =>
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
-         VALUES(?,?,?,1,1,?,0,'synthetic/manifest',?,'{}',?,?,'[]',?,?,0,0)`,
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
+         VALUES(?,?,?,1,1,?,0,'synthetic/manifest',?,'{}',?,?,'[]',?,0,0)`,
       )
       .bind(
         `${rawKey}#${name}`,
@@ -178,7 +172,6 @@ export async function insertOutcome(
         target,
         JSON.stringify(payload),
         sha256,
-        ruleId,
         state,
       );
   await catalog.batch([
@@ -204,24 +197,25 @@ export async function insertOutcome(
               : null),
         outcome.spam ?? null,
       ),
-    ...(outcome.action
+    ...(outcome.notification
       ? [
-          lane(
-            "action",
-            "synthetic-destination",
-            outcome.action.state,
-            {
-              // What a notification grants of the mail stays in the payload.
-              input: { subject: "Synthetic granted subject" },
-              classification: {
-                outcome: "review",
-                category: outcome.action.category ?? null,
+          catalog
+            .prepare(
+              `INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,state,attempts,next_attempt_at,result_json,created_at,updated_at)
+               VALUES(?,?,?,'tayori-webhook',1,?,1,0,?,0,0)`,
+            )
+            .bind(
+              `${rawKey}#action`,
+              rawKey,
+              sha256,
+              outcome.notification.state,
+              JSON.stringify({
+                category: outcome.notification.category ?? null,
                 urgent: true,
-                evidenceCode: outcome.action.evidence ?? "static_rule",
-              },
-            },
-            outcome.action.ruleId,
-          ),
+                evidenceCode: outcome.notification.evidence ?? "static_rule",
+                ruleId: outcome.notification.ruleId ?? null,
+              }),
+            ),
         ]
       : []),
     ...(outcome.owner
@@ -239,7 +233,7 @@ export const clearMail = (catalog: D1Database) => {
   // key never does: forget the image maps of earlier tests' mail too.
   clearImageMaps();
   return catalog.exec(
-    "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM sms_messages; DELETE FROM mail_bimi; DELETE FROM mail_smime;",
+    "DELETE FROM routing_dispatch_outbox; DELETE FROM plugin_deliveries; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM processing_jobs; DELETE FROM archive_sources; DELETE FROM sms_messages; DELETE FROM mail_bimi; DELETE FROM mail_smime;",
   );
 };
 
