@@ -11,107 +11,23 @@ import {
   startArchiveAudit,
 } from "../src/processing/archive-recovery.ts";
 import { smsInstanceId } from "../src/processing/sms-processing.ts";
-import { clearMail } from "./synthetic-live-mail.ts";
+import {
+  bindings,
+  clearArchive,
+  created,
+  putMail,
+  putSmsBody,
+  queued,
+  sources,
+  started,
+} from "./synthetic-archive.ts";
 
 // What the audits of the archive find and bring in (#778). Synthetic mail and SMS only.
-const bytes = new TextEncoder().encode("Subject: Synthetic\r\n\r\nBody\r\n");
 const DAY_MS = 24 * 60 * 60_000;
 /** Objects carry the time of their upload, so an audit at this time has passed the grace. */
 const later = () => Date.now() + AUDIT_GRACE_MS + 1000;
 const dayAt = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-const created = vi.fn(async (_instance: { id: string }) => ({}));
-const queued = vi.fn(async (_task: unknown, _options: unknown) => ({}));
-/** No Workflow runs here: each start is only noted. */
-const bindings = {
-  ...env,
-  MAIL_TASKS: { send: queued },
-  MAIL_PROCESSING: {
-    create: created,
-    createBatch: async ({ instances }: { instances: { id: string }[] }) => {
-      for (const instance of instances) void created(instance);
-      return { created: instances, errors: [] };
-    },
-    get: async () => ({ status: async () => ({ status: "queued" }) }),
-  },
-} as unknown as Env;
-
-async function digest(body: Uint8Array<ArrayBuffer>) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", body)).toHex();
-}
-
-/** A mail of a UTC day as its request leaves it in R2. */
-async function putMail(day: string, { receipt = true, id = crypto.randomUUID() as string } = {}) {
-  const prefix = `ingest/${day}/${id}`;
-  const rawKey = `${prefix}/raw.eml`;
-  const receivedAt = `${day}T00:00:00.000Z`;
-  const sha256 = await digest(bytes);
-  const envelope = { from: "sender@example.invalid", to: "recipient@example.invalid" };
-  await env.MAIL_ARCHIVE.put(rawKey, bytes, {
-    sha256: await crypto.subtle.digest("SHA-256", bytes),
-    customMetadata: {
-      schemaVersion: "1",
-      ingestId: id,
-      receivedAt,
-      sha256,
-      envelopeFrom: envelope.from,
-      envelopeTo: envelope.to,
-      eventNotifications: "1",
-    },
-  });
-  if (receipt)
-    await env.MAIL_ARCHIVE.put(
-      `${prefix}/receipt.json`,
-      JSON.stringify({
-        schemaVersion: 1,
-        ingestId: id,
-        receivedAt,
-        envelope,
-        reportedRawSize: bytes.byteLength,
-        archive: { status: "stored", key: rawKey, size: bytes.byteLength, sha256 },
-        forward: { status: "forwarded" },
-      }),
-    );
-  return rawKey;
-}
-
-/** The body of an SMS as its request stores it first, before the receipt and the row. */
-async function putSmsBody(envelopeId: string = crypto.randomUUID(), event = "sms:received") {
-  const receivedAt = new Date().toISOString();
-  const body = new TextEncoder().encode(
-    JSON.stringify({
-      deviceId: "synthetic-device",
-      event,
-      id: envelopeId,
-      payload: {
-        messageId: "synthetic-message",
-        message: "Synthetic text",
-        sender: "+81000000009",
-        recipient: "+817000000000",
-        simNumber: 1,
-        receivedAt: "2026-12-10T20:15:00.000+09:00",
-      },
-    }),
-  );
-  const rawKey = `sms/${receivedAt.slice(0, 10)}/${crypto.randomUUID()}/raw.json`;
-  await env.MAIL_ARCHIVE.put(rawKey, body, {
-    customMetadata: {
-      schemaVersion: "1",
-      receivedAt,
-      sha256: await digest(body),
-      signature: "verified",
-    },
-  });
-  return rawKey;
-}
-
-const sources = async () =>
-  (
-    await env.MAIL_CATALOG.prepare(
-      "SELECT raw_key,raw_state,receipt_state FROM archive_sources ORDER BY raw_key",
-    ).all<{ raw_key: string; raw_state: string; receipt_state: string }>()
-  ).results;
-const started = () => created.mock.calls.map(([{ id }]) => id);
 const logged = (spy: { mock: { calls: unknown[][] } }, event: string) =>
   spy.mock.calls
     .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
@@ -119,16 +35,7 @@ const logged = (spy: { mock: { calls: unknown[][] } }, event: string) =>
 const checkpoint = () => readCheckpoint(env.MAIL_CATALOG.withSession("first-primary"));
 
 beforeAll(() => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
-beforeEach(async () => {
-  const { objects } = await env.MAIL_ARCHIVE.list();
-  if (objects.length > 0) await env.MAIL_ARCHIVE.delete(objects.map(({ key }) => key));
-  await clearMail(env.MAIL_CATALOG);
-  await env.MAIL_CATALOG.exec(
-    "DELETE FROM archive_issues; UPDATE archive_scan SET cursor=NULL,revision=0,pass=0 WHERE id=1;",
-  );
-  created.mockClear();
-  queued.mockClear();
-});
+beforeEach(clearArchive);
 afterEach(() => {
   vi.restoreAllMocks();
 });

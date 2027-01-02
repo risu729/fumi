@@ -12,6 +12,9 @@ function isPipelineVersion(value: unknown): value is PipelineVersion {
 }
 export const PROCESSING_REPAIR_LIMIT = 10;
 export const PROCESSING_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+/** How long the claim of a caller that has not started a job yet holds it. Its own call has
+ * ended by then, and a second start of the same instance does nothing. */
+const START_CLAIM_MS = 50 * 1000;
 // Stop uncertain creation retries before the configured three-day retention can
 // expire. An old unacknowledged attempt requires investigation, not a fresh run.
 export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -334,8 +337,16 @@ async function dispatchJob(
   const claim = await db
     .prepare(`UPDATE processing_jobs SET next_check_at = ?
     WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
-      AND state IN ('pending', 'running') AND next_check_at <= ?`)
-    .bind(now + PROCESSING_CHECK_INTERVAL_MS, rawKey, pipelineVersion, job.instance_id, now)
+      AND state IN ('pending', 'running')
+      AND (next_check_at <= ? OR (dispatched_at IS NULL AND next_check_at <= ?))`)
+    .bind(
+      now + PROCESSING_CHECK_INTERVAL_MS,
+      rawKey,
+      pipelineVersion,
+      job.instance_id,
+      now,
+      now + PROCESSING_CHECK_INTERVAL_MS - START_CLAIM_MS,
+    )
     .run();
   if (!claim.meta.changes) return "deferred";
 

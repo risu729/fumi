@@ -56,7 +56,10 @@ Gmail forward first
 ([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). For
 most live mail that start is the [head start](#head-start) below, which also
 requests the Workflow. Neither D1 nor Workflows changes the forwarding result.
-This best-effort start is not the durable recovery mechanism: the hourly
+This best-effort start is not the durable recovery mechanism. R2 tells of each
+stored receipt, and the
+[consumer of these events](archive-catalog.md#archive-events) starts what was
+not started a minute later. The hourly
 [audit](archive-catalog.md#audits) brings in raw-only and receipt-only sources
 if invocation time runs out.
 Every scheduled invocation also discovers up to 10 catalog sources without jobs

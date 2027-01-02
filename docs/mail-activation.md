@@ -2,9 +2,10 @@
 
 The hostname `fumi.takuk.me` is managed in
 [risu729/infra](https://github.com/risu729/infra). The native configuration
-declares the consumers of two Queues and their dead-letter queues. This page
-sets up the one for delivery events. The other, `fumi-mail-tasks`, is created by
-infra ([mail tasks](mail-tasks.md#setup)). These declarations and a passing
+declares the consumers of three Queues and their dead-letter queues. This page
+sets up the one for delivery events. The others, `fumi-mail-tasks` and
+`fumi-archive-events`, are created by infra
+([mail tasks](mail-tasks.md#the-three-queues)). These declarations and a passing
 build do not prove that production resources or authentication are active. Keep
 account IDs, sender addresses, grants and acceptance evidence outside Git.
 
@@ -51,7 +52,7 @@ mise exec -- cf queues consumers create "$DELIVERY_QUEUE_ID" \
 This targets `POST /accounts/{account}/queues/{queue}/consumers`; it does not
 deploy unrelated triggers. Read back the consumer's Worker, batch size, retry
 limit and DLQ. Do not attach fumi as the DLQ consumer: its handler intentionally
-accepts only `fumi-delivery-events` and `fumi-mail-tasks`. Inspect and recover
+accepts only the three Queues themselves. Inspect and recover
 DLQ records separately; they are not retained indefinitely.
 
 ## Email Sending subscriptions
