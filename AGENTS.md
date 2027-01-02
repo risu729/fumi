@@ -114,10 +114,9 @@ HTTP routes are Hono routes
 ([#766](https://github.com/risu729/fumi/issues/766)):
 
 - Write the endpoints of one area as a Hono app in `src/http/`, and mount it in
-  [`src/http/http.ts`](src/http/http.ts) with `app.route`. That file checks the
-  origin and the Access JWT of everything mounted there.
-- Let Hono match the path and its parameters. Never read a request's `pathname`
-  in a handler.
+  [`src/http/http.ts`](src/http/http.ts) with `app.route`. Add its path to the
+  list there that checks the origin and the Access JWT: mounting alone does not.
+- Let Hono match the path and its parameters, never a `pathname` in a handler.
 - List the checks of [`src/shared/http.ts`](src/shared/http.ts) before the
   handler (`requireScope`, `allowMethods`, `noQueryParams`, `emptyBody`), and
   throw `HttpError` for a refusal. Take every method with `app.all`, because
@@ -125,9 +124,10 @@ HTTP routes are Hono routes
   after the sign-in, so that nobody else learns which methods a path has.
 - Hono decodes a parameter. Give each one a pattern without `%`.
 
-[`test/http-architecture.test.ts`](test/http-architecture.test.ts) enforces
-this, and that every API route is behind the Access JWT but for the three it
-names.
+[`test/http-architecture.test.ts`](test/http-architecture.test.ts) fails for a
+handler that reads the `pathname`, a second copy of a shared check, a route that
+does not take every method, and an API route that is not behind the Access JWT,
+but for the three it names.
 
 ## One mailbox
 

@@ -1,6 +1,7 @@
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { app } from "../src/http/http.ts";
-import { accessJwt, REST } from "../src/shared/http.ts";
+import { app, origin, unknownPath } from "../src/http/http.ts";
+import { accessJwt, apiSecurityHeaders, REST } from "../src/shared/http.ts";
 
 // How fumi's HTTP routes are written (AGENTS.md, "Use adopted libraries first"): Hono matches
 // the paths, and the shared checks of src/shared/http.ts stand before the handlers.
@@ -24,19 +25,50 @@ function readsRequestPath(text: string): boolean {
   if (new RegExp(String.raw`${REQUEST_URL}\s*\.pathname`).test(text)) return true;
   if (new RegExp(String.raw`\{[^{}]*\bpathname\b[^{}]*\}\s*=\s*${REQUEST_URL}`).test(text))
     return true;
-  return [...text.matchAll(new RegExp(String.raw`\b(\w+)\s*=\s*${REQUEST_URL}`, "g"))].some(
-    ([, name]) => new RegExp(String.raw`\b${name}\.pathname\b`).test(text),
-  );
+  return [
+    ...text.matchAll(new RegExp(String.raw`\b(\w+)(?:\s*:\s*URL)?\s*=\s*${REQUEST_URL}`, "g")),
+  ].some(([, name]) => new RegExp(String.raw`\b${name}\.pathname\b`).test(text));
 }
 
 const filesWhere = (matches: (text: string) => boolean) =>
   Object.keys(sources).filter((path) => matches(sources[path]!));
+
+/** The three routes whose credential is their own: a single-use token, or the phone's
+ * signature. */
+const WITHOUT_JWT = [
+  /^\/api\/uploads\/:id\{att_[^/]+\}$/,
+  /^\/api\/downloads\/:id\{dl_[^/]+\}$/,
+  /^\/api\/sms\/ingest$/,
+];
+
+/**
+ * The routes that answer without the Access JWT, and those that take only some methods: a
+ * guard on one method says nothing about another.
+ */
+function unguarded(routes: Hono["routes"]): string[] {
+  // Checks that answer nothing but a refusal, and the 404 of a path that no route matches.
+  const harmless: unknown[] = [origin, accessJwt, apiSecurityHeaders, unknownPath];
+  const guards = [...routes.entries()].filter(([, { handler }]) => handler === accessJwt);
+  return routes
+    .filter(({ path, method, handler }, index) => {
+      if (method !== "ALL") return true;
+      if (harmless.includes(handler) || WITHOUT_JWT.some((route) => route.test(path))) return false;
+      return !guards.some(
+        ([at, guard]) =>
+          at < index &&
+          (path === guard.path ||
+            (guard.path.endsWith(REST) && path.startsWith(guard.path.slice(0, -REST.length)))),
+      );
+    })
+    .map(({ method, path }) => `${method} ${path}`);
+}
 
 describe("HTTP routes (#766)", () => {
   it("finds code that reads a request's path", () => {
     for (const text of [
       "if (new URL(request.url).pathname !== path) return;",
       "const { host, pathname } = new URL(c.req.url);",
+      "const url: URL = new URL(request.url);\nif (url.pathname === path) return;",
       "const url = new URL(c.req.raw.url);\nconst match = route.exec(url.pathname);",
     ])
       expect(readsRequestPath(text), text).toBe(true);
@@ -58,27 +90,35 @@ describe("HTTP routes (#766)", () => {
     expect(filesWhere((text) => defines.test(text))).toEqual([SHARED]);
   });
 
-  it("puts every route of the API behind the Access JWT, but for the three named here", () => {
-    /** The credential of each is its own: a single-use token, or the phone's signature. */
-    const withoutJwt = [/^\/api\/uploads\//, /^\/api\/downloads\//, /^\/api\/sms\/ingest$/];
-    /** The headers of every answer, and the 404 of a path that no route matches. */
-    const everyPath = ["/mcp/*", "/api/*", `/.well-known/${REST}`];
-    const guards = [...app.routes.entries()].filter(([, { handler }]) => handler === accessJwt);
-    // The guard comes first: only the origin check of its own line stands before it.
-    const isGuarded = (path: string, index: number) =>
-      guards.some(([at, guard]) =>
-        path === guard.path
-          ? at <= index + 1
-          : guard.path.endsWith(REST) &&
-            path.startsWith(guard.path.slice(0, -REST.length)) &&
-            at < index,
-      );
-    const open = app.routes
-      .filter(({ path }, index) => !everyPath.includes(path) && !isGuarded(path, index))
-      .map(({ path }) => path);
-    expect(open.length).toBeGreaterThan(0);
-    expect(open.filter((path) => !withoutJwt.some((prefix) => prefix.test(path)))).toEqual([]);
-    // The catch-all of the web client is behind it too.
-    expect(guards.map(([, { path }]) => path)).toContain("/*");
+  it("finds a route without the sign-in", () => {
+    const answer = () => new Response("open");
+    const routes = (add: (added: Hono) => unknown) => {
+      const added = new Hono();
+      add(added);
+      return unguarded(added.routes);
+    };
+    expect(routes((added) => added.all("/api/x", origin, accessJwt, answer))).toEqual([]);
+    expect(
+      routes((added) => added.use(`/api/x/${REST}`, origin, accessJwt).all("/api/x/:id", answer)),
+    ).toEqual([]);
+    for (const add of [
+      (added) => added.all("/api/x", answer),
+      (added) => added.all("/api/x", answer, accessJwt),
+      (added) => added.all("/api/*", answer),
+      (added) => added.all("/api/uploads/list", answer),
+      (added) => added.get("/api/x", origin, accessJwt).post("/api/x", answer),
+      (added) => added.use(`/api/x/${REST}`, accessJwt).all("/api/xy", answer),
+      (added) => added.all("/api/x/:id", answer).use(`/api/x/${REST}`, accessJwt),
+    ] satisfies ((added: Hono) => unknown)[])
+      expect(routes(add), String(add)).not.toEqual([]);
+  });
+
+  it("puts every route behind the Access JWT, but for the three named here", () => {
+    expect(unguarded(app.routes as Hono["routes"])).toEqual([]);
+    for (const route of WITHOUT_JWT)
+      expect(
+        app.routes.some(({ path }) => route.test(path)),
+        String(route),
+      ).toBe(true);
   });
 });

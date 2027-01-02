@@ -54,8 +54,10 @@ function errorResponse(error: unknown): Response {
         ? [404, "mail_unavailable"]
         : [500, "internal_error"];
   if (status >= 500) {
+    // An HttpError that wraps a failure says nothing beyond its code: log the failure.
+    const failure = error instanceof HttpError ? (error.cause ?? error) : error;
     console.error(
-      JSON.stringify({ event: "http_error", status, code, ...safeErrorSummary(error) }),
+      JSON.stringify({ event: "http_error", status, code, ...safeErrorSummary(failure) }),
     );
   }
   return secured(Response.json({ error: { code } }, { status }));

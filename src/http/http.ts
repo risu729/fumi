@@ -27,10 +27,11 @@ import { routingAdminRoutes } from "./routing-admin-http.ts";
 
 type App = { Bindings: Env };
 
-/** Exported for the test that every route of the API is behind a sign-in or listed there. */
+// These three are exported for test/http-architecture.test.ts, which finds a route that is
+// not behind the sign-in.
 export const app = createApp<App>();
-
-const origin = sameOrigin();
+export const origin = sameOrigin();
+export const unknownPath = (c: Context<App>) => c.notFound();
 
 // The web client (ADR 0013): its pages, their files and its server functions under
 // /api/web/. The UI code is imported only here, for a request that has passed the origin
@@ -126,7 +127,7 @@ app.use(`/api/admin/routing/${REST}`, async (c, next) => {
 });
 app.route("/api/admin/routing", routingAdminRoutes);
 
-for (const path of API_PATHS) app.all(path, (c) => c.notFound());
+for (const path of API_PATHS) app.all(path, unknownPath);
 app.all("*", origin, accessJwt, webClient);
 
 export const handleHttp = (
