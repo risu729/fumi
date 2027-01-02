@@ -109,6 +109,16 @@ async function rowsFor(envelopeId: string) {
   return results;
 }
 
+/** The stored previews of the SMS of one UTC day. */
+async function previewsOf(date: string) {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    "SELECT raw_key,preview,code_value,code_expires_at FROM mail_previews WHERE raw_key LIKE ? ORDER BY raw_key",
+  )
+    .bind(`sms/${date}/%`)
+    .all();
+  return results;
+}
+
 /** The catalog's SMS sources under a UTC day. */
 async function sourcesOf(date: string) {
   const { results } = await env.MAIL_CATALOG.prepare(
@@ -257,6 +267,16 @@ describe("SMS ingest", () => {
       }),
     ];
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
+    // So is its preview, for the list.
+    const previews = [
+      {
+        raw_key: keys[0],
+        preview: "Synthetic code 000000",
+        code_value: null,
+        code_expires_at: null,
+      },
+    ];
+    expect(await previewsOf("2026-01-01")).toEqual(previews);
 
     // The app regenerates X-Timestamp and the signature on every attempt.
     // The stored SMS, and only it, is handed on to the owner offer (ADR 0014).
@@ -271,6 +291,7 @@ describe("SMS ingest", () => {
     expect(stored).toHaveBeenCalledTimes(1);
     expect(await rowsFor(envelopeId)).toHaveLength(1);
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
+    expect(await previewsOf("2026-01-01")).toEqual(previews);
     expect(await objects("2026-01-01")).toHaveLength(2);
   });
 
@@ -475,6 +496,7 @@ describe("SMS ingest", () => {
     ).first<{ n: number }>();
     expect(row?.n).toBe(0);
     expect(await sourcesOf("2026-01-05")).toEqual([]);
+    expect(await previewsOf("2026-01-05")).toEqual([]);
   });
 
   it("refuses bodies above 16 KiB, other methods and an unconfigured or invalid configuration", async () => {
@@ -782,6 +804,10 @@ describe("SMS reconcile", () => {
     );
     expect(received).toContain(row!["raw_key"]);
     expect(received).not.toContain(`${orphan}/raw.json`);
+    const previewed = (await previewsOf(orphan.split("/")[1]!)).map(
+      (preview) => preview["raw_key"],
+    );
+    expect(previewed).not.toContain(`${orphan}/raw.json`);
   });
 
   it("keeps a request's own row as stored when only its receipt is missing", async () => {

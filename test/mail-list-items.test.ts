@@ -9,6 +9,7 @@ import {
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
+import { smsPreviewStatement } from "../src/sms/sms-preview.ts";
 import {
   clearMail,
   insertMail,
@@ -162,8 +163,18 @@ describe("the list table", () => {
     await expectCurrent(1);
   });
 
-  it("holds the outcome and the state of an SMS, and no imported mail", async () => {
-    const [sms] = await insertSms(db(), [{ at: "2026-12-11T04:00:00.000Z" }]);
+  it("holds what the list shows of an SMS, and no imported mail", async () => {
+    const at = "2026-12-11T04:00:00.000Z";
+    const digits = "07".repeat(3);
+    const body = `Your verification code is ${digits}`;
+    const [sms] = await insertSms(db(), [
+      { at, sender: "SyntheticBank", line: "+817000000001", body },
+    ]);
+    await smsPreviewStatement(
+      db(),
+      { raw_key: sms!.rawKey, body, received_at: at },
+      Date.parse(at),
+    ).run();
     await insertOutcome(db(), sms!.rawKey, {
       state: "ignored",
       failureCode: "model_policy_exclusion",
@@ -177,6 +188,15 @@ describe("the list table", () => {
       external_id: sms!.id.slice("sms_".length),
       extracting: 0,
       subject: null,
+      from_name: null,
+      from_address: "SyntheticBank",
+      to_address: "+817000000001",
+      to_others: null,
+      preview: body,
+      code_value: digits,
+      code_display: digits,
+      code_expires_at: Date.parse(at) + 30 * 60_000,
+      code_lifetime_stated: 0,
       file_count: 0,
       outcome: "left",
       outcome_by: "model",
@@ -184,6 +204,16 @@ describe("the list table", () => {
       spam: 1,
       stored_state: null,
     });
+    // The line of a stored SMS changes only by hand, and its item follows.
+    await db()
+      .prepare("UPDATE sms_messages SET line_number=NULL WHERE raw_key=?")
+      .bind(sms!.rawKey)
+      .run();
+    await expectCurrent(1);
+    expect(await item(sms!.rawKey)).toMatchObject({ to_address: null });
+    await db().exec("UPDATE sms_messages SET sender='SyntheticShop'");
+    await expectCurrent(1);
+    expect(await item(sms!.rawKey)).toMatchObject({ from_address: "SyntheticShop" });
   });
 
   it("falls back to the headers and says while the mail is being read", async () => {

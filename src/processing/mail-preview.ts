@@ -12,7 +12,9 @@ import { DEFAULT_LIFETIME_MINUTES } from "../extraction/expiry.ts";
 import { htmlToText } from "../extraction/html-text.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
-import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
+import { previewText } from "../shared/preview-text.ts";
+import { closeScan, FULL_SCAN, openScan, type ScanWindow } from "../shared/scan-schedule.ts";
+import { type PreviewedSms, smsPreviewStatement } from "../sms/sms-preview.ts";
 import {
   extractVerificationCode,
   VERIFICATION_CODE_BODY_CHARACTERS,
@@ -81,10 +83,6 @@ async function sourceText(bucket: R2Bucket, source: PreviewSource) {
   return "";
 }
 
-export function previewText(text: string): string {
-  return Array.from(text.replace(/\s+/g, " ").trim()).slice(0, PREVIEW_CHARACTERS).join("");
-}
-
 async function build(env: PreviewEnvironment, source: PreviewSource, now: number) {
   const text = await sourceText(env.MAIL_ARCHIVE, source);
   // A missing body object is a lasting outcome, stored as a row without a preview so
@@ -114,7 +112,7 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
       source.raw_key,
       source.manifest_key,
       VERIFICATION_CODE_VERSION,
-      text === null ? null : previewText(text),
+      text === null ? null : previewText(text, PREVIEW_CHARACTERS),
       code?.value ?? null,
       code?.display ?? null,
       expiresAt,
@@ -152,10 +150,37 @@ export async function buildMailPreview(
   return { status, changed: status !== "unchanged" };
 }
 
+/** The same for SMS, whose text is in D1, so that one batch writes them all. */
+async function fillSmsPreviews(db: D1Database, window: ScanWindow, now: number) {
+  // The index or the rowid window, as the query of mail chooses.
+  const source = window.full ? `archive_sources s INDEXED BY ${KIND_INDEX}` : "archive_sources s";
+  const { results } = await db
+    .prepare(`SELECT m.raw_key,m.body,m.received_at FROM ${source}
+      CROSS JOIN sms_messages m ON m.raw_key=s.raw_key
+      LEFT JOIN mail_previews p ON p.raw_key=m.raw_key
+    WHERE ${window.full ? "" : "+"}s.source_kind='sms' AND s.rowid>? AND s.rowid<=?
+      AND (p.raw_key IS NULL OR (p.extractor_version<? AND s.received_at>=?))
+    ORDER BY s.received_at DESC LIMIT ?`)
+    .bind(
+      window.after,
+      window.through,
+      VERIFICATION_CODE_VERSION,
+      new Date(now - REBUILD_WINDOW_MS).toISOString(),
+      FILL_LIMIT,
+    )
+    .all<PreviewedSms>();
+  if (results.length === 0) return { selected: 0, built: 0 };
+  const written = await db.batch(results.map((sms) => smsPreviewStatement(db, sms, now)));
+  return {
+    selected: results.length,
+    built: written.reduce((count, { meta }) => count + Math.min(meta.changes, 1), 0),
+  };
+}
+
 /**
  * Scheduled fill: rows missing since PREVIEW_FILL_FROM, rows built from another
- * extraction, and rows of the last 7 days built by older patterns. A full pass
- * (scan-schedule.ts) reads all live mail; between full passes only sources added since
+ * extraction, and rows of the last 7 days built by older patterns; those of SMS too. A full pass
+ * (scan-schedule.ts) reads all live mail and SMS; between full passes only sources added since
  * the last clean pass. Newest mail first, at most FILL_LIMIT rows a run.
  */
 export async function repairMailPreviews(
@@ -164,7 +189,8 @@ export async function repairMailPreviews(
   scheduled = false,
 ) {
   const db = env.MAIL_CATALOG;
-  const fingerprint = `v${VERIFICATION_CODE_VERSION}`;
+  // `+sms`: the first pass that reads SMS reads all of them.
+  const fingerprint = `v${VERIFICATION_CODE_VERSION}+sms`;
   const window = scheduled ? await openScan(db, "mail_previews", fingerprint, now) : FULL_SCAN;
   // A full pass walks the email_routing sources through the kind index (named, since
   // with planner statistics SQLite prefers the rowid bounds and reads every source); a
@@ -204,7 +230,8 @@ export async function repairMailPreviews(
       deferred += 1;
     }
   }
-  if (scheduled && rows.length < FILL_LIMIT && deferred === 0)
+  const sms = await fillSmsPreviews(db, window, now);
+  if (scheduled && Math.max(rows.length, sms.selected) < FILL_LIMIT && deferred === 0)
     await closeScan(db, "mail_previews", fingerprint, window, now);
-  return { selected: rows.length, built, missing, deferred, full: window.full };
+  return { selected: rows.length, built, missing, deferred, sms: sms.built, full: window.full };
 }

@@ -63,6 +63,9 @@ Date: 2026-12-11
    writes the code and the list preview of each live (`email_routing`) mail into
    a new D1 table; a scheduled pass fills rows that are missing or built from an
    older extraction. SMS compute the code when read, from `sms_messages.body`.
+   (Since 2027-01-02, [#788](https://github.com/risu729/fumi/issues/788), an
+   SMS's row is stored with the SMS as well, so that one table holds what the
+   list shows.)
 3. **One field** on the web client's list rows, mail page and push:
    `"code": {"value": "236213", "display": "L-236213"}` or `null`. `value` is
    copied, `display` is shown. MCP tools do not get the field.

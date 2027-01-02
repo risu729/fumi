@@ -196,6 +196,13 @@ the preview hold it anyway, and readers apply the time themselves.
   the `archive_sources_search_kind_order` index (named with `INDEXED BY`), a
   cheap pass only the new rowid window; neither reads imported mail. A transient
   error keeps the scan open. It reads only stored derivatives and sends nothing.
+- **SMS.** An SMS has a row too, with `manifest_key` `sms-v1`
+  ([#788](https://github.com/risu729/fumi/issues/788)): its
+  [ingest](sms.md#storage) writes it in the same batch as the `sms_messages`
+  row, from the text there (`src/sms/sms-preview.ts`). The preview holds 300
+  characters, as an SMS's row shows two lines. The scheduled fill adds a missing
+  row of any age and rebuilds those of older patterns for the last 7 days
+  (`sms` in its result).
 - **Readers.** The web client's list rows read `preview` and `code`
   ([web client](web-client.md#mail-list)), and the mail page reads `code`
   ([web client](web-client.md#mail-page)), each with `expiresAt`, `stated` and

@@ -7,6 +7,7 @@
 
 import * as v from "valibot";
 import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
+import { smsPreviewStatement } from "./sms-preview.ts";
 
 declare global {
   namespace Cloudflare {
@@ -347,7 +348,12 @@ async function finalizeRaw(
         ON CONFLICT (source_kind, source_namespace, external_id) DO NOTHING`,
       )
       .bind(`${prefix}/receipt.json`, bytes.byteLength, id);
-    const [inserted] = await db.batch([message, source]);
+    const preview = smsPreviewStatement(
+      db,
+      { raw_key: rawKey, body: sms.message, received_at: receivedAt },
+      Date.now(),
+    );
+    const [inserted] = await db.batch([message, source, preview]);
     if (inserted!.meta.changes) receipt.status = "stored";
     else {
       const existing = await db
