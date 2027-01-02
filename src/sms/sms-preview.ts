@@ -4,10 +4,8 @@
 // adds a missing one and renews one of older patterns.
 import { codeExpiresAt } from "../extraction/code-expiry.ts";
 import { DEFAULT_LIFETIME_MINUTES } from "../extraction/expiry.ts";
-import {
-  extractVerificationCode,
-  VERIFICATION_CODE_VERSION,
-} from "../extraction/verification-code.ts";
+import { readSignIn } from "../extraction/sign-in-reading.ts";
+import { VERIFICATION_CODE_VERSION } from "../extraction/verification-code.ts";
 import { SMS_MANIFEST } from "../shared/mail-record.ts";
 import { previewText } from "../shared/preview-text.ts";
 
@@ -29,7 +27,13 @@ export function smsPreviewStatement(
   sms: PreviewedSms,
   now: number,
 ) {
-  const code = extractVerificationCode("", sms.body, "sms");
+  const { code } = readSignIn({
+    channel: "sms",
+    subject: "",
+    text: sms.body,
+    html: null,
+    complete: true,
+  });
   const received = Date.parse(sms.received_at);
   const receivedAt = Number.isFinite(received) ? received : now;
   const stated = code && codeExpiresAt("", sms.body, receivedAt);

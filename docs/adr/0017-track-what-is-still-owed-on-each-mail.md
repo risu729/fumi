@@ -225,7 +225,11 @@ Date: 2026-12-12
     The 10-minute window, expired codes and links, a copy already pushed and SMS
     stay conditions of the push itself. The live rule `hasCode || hasSignInLink`
     replaces the hard-coded push (agent's rollout: the inputs first, then the
-    rule, then the removal).
+    rule, then the removal). *Amended on 2027-01-02 (owner,
+    [#809](https://github.com/risu729/fumi/issues/809)):* every rule may read
+    `hasCode`, `hasSignInLink` and `signInLinkHost`; a rule with an outcome
+    reads them without regard to expiry
+    ([fields](../plugins.md#fields)).
 16. Other mail: a rule may set `push: true` with any outcome, for example one
     personal sender's mail as `leave` with push (owner, 2026-12-11 17:18 UTC).
     The classifier sets push only for a security notice the owner may not have

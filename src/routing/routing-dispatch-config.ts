@@ -9,20 +9,10 @@ import {
 } from "./routing.ts";
 import { LEGACY_DESTINATION } from "./builtin-plugins.ts";
 import { dispatchDigest } from "./plugin-offer.ts";
+import { fieldNeeds } from "./routing-fields.ts";
+import type { OfferField } from "./routing-fields.ts";
 import { newestRuleSet, readRuleSet, type StoredRuleSet } from "./routing-config-store.ts";
 
-export const offerFieldSchema = v.picklist([
-  "subject",
-  "from",
-  "to",
-  "hasAttachments",
-  "channel",
-  "envelope",
-  "text",
-  "signIn",
-  "authenticatedDomain",
-]);
-export type OfferField = v.InferOutput<typeof offerFieldSchema>;
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 /** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
 export const instant = v.pipe(
@@ -227,6 +217,7 @@ export async function compileRuleSet(stored: StoredRuleSet): Promise<DispatchCon
                 timeoutMs: OWNER_TIMEOUT_MS,
               },
               offerFields: [...adoption.offerInputFields],
+              choosesSignIn: fieldNeeds(adoption.inputFields).signIn,
             },
           ]
         : [],
@@ -244,6 +235,9 @@ export interface DispatchOwner {
   pluginId: string;
   adapter: { kind: "rpc"; serviceRef: string; timeoutMs: number };
   offerFields: OfferField[];
+  /** Its manifest reads `hasCode` or a field like it, so it says itself which messages
+   * without a code or link it wants: with `signIn` it is offered those too. */
+  choosesSignIn: boolean;
 }
 /** A rule set as dispatch runs it. */
 export interface DispatchConfiguration {

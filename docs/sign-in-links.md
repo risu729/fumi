@@ -8,10 +8,11 @@ field can use them
 Codes come from the [verification code](verification-codes.md) extractor
 instead.
 
-Status: the extractor (`extractSignInLinks` in `src/extraction/sign-in-link.ts`)
-is implemented and tested, and its links are offered in the `signIn` field to an
-owner granted both `signIn` and `authenticatedDomain`, only when the sender's
-domain is authenticated and its passing signatures sign `To`
+Status: the extractor (`readSignInLinks` in `src/extraction/sign-in-link.ts`,
+called only through the [one reading](plugins.md#fields)) is implemented and
+tested, and its links are offered in the `signIn` field to an owner granted both
+`signIn` and `authenticatedDomain`, only when the sender's domain is
+authenticated and its passing signatures sign `To`
 ([sender authentication](dkim.md),
 [sign-in offers](routing-dispatch.md#sign-in-offers)). No adopted owner manifest
 requests the field in production yet.

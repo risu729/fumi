@@ -106,3 +106,13 @@ Added by an agent and not confirmed by the owner:
   ([ADR 0003](0003-signed-notification-webhooks.md)), so the receiver would need
   the same credential.
 - **A lane in the owners' outbox.** See decision 9.
+
+## Amendment 2027-01-02: an observer's match reads what every match reads
+
+Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809). The
+`match` of an observer may read every field of the
+[one catalog](../plugins.md#fields), such as `authDomain` and `hasCode`. A mail
+whose fields cannot be read yet is looked at again later, as one whose text
+cannot be read is. The owner also approved ending decision 8 (no `channel`, no
+`signIn`) and letting a manifest choose its retries; those are separate changes
+of the same issue.

@@ -223,6 +223,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/** The preview of a mail cannot be written. */
+function failPreview(message: string) {
+  const prepare = env.MAIL_CATALOG.prepare.bind(env.MAIL_CATALOG);
+  return vi.spyOn(env.MAIL_CATALOG, "prepare").mockImplementation((sql) => {
+    if (sql.includes("INSERT INTO mail_previews")) throw new Error(message);
+    return prepare(sql);
+  });
+}
+
 describe("head start at receipt (ADR 0029)", () => {
   it("reads and pushes a code before the Workflow runs, and leaves the job to the Workflow", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -346,14 +355,7 @@ describe("head start at receipt (ADR 0029)", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const mail = await stored();
-    const get = env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE);
-    const failing = vi.spyOn(env.MAIL_ARCHIVE, "get").mockImplementation((async (
-      key: string,
-      options?: R2GetOptions,
-    ) => {
-      if (key.startsWith("derived/")) throw new Error("Synthetic outage");
-      return options ? get(key, options) : get(key);
-    }) as typeof env.MAIL_ARCHIVE.get);
+    const failing = failPreview("Synthetic outage");
     await headStart(bindings().whole, mail);
     failing.mockRestore();
     expect(await row("mail_extractions", mail.rawKey)).toMatchObject({ status: "complete" });
@@ -427,15 +429,7 @@ describe("head start at receipt (ADR 0029)", () => {
   it("does not spend the push when a reading failed", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const mail = await stored();
-    // The body object is missing when the preview reads it.
-    const get = env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE);
-    vi.spyOn(env.MAIL_ARCHIVE, "get").mockImplementation((async (
-      key: string,
-      options?: R2GetOptions,
-    ) => {
-      if (key.startsWith("derived/")) throw new Error("private object diagnostic");
-      return options ? get(key, options) : get(key);
-    }) as typeof env.MAIL_ARCHIVE.get);
+    failPreview("private object diagnostic");
     const { whole, createBatch } = bindings();
     await headStart(whole, mail);
     expect(line(error)).toMatchObject({ status: "deferred" });
@@ -444,7 +438,12 @@ describe("head start at receipt (ADR 0029)", () => {
     expect(await pushed(mail.rawKey)).toBeNull();
     expect(createBatch).toHaveBeenCalledOnce();
     // The sender's verdict was read beside the mail, not first when the push needs it.
-    expect(await row("routing_auth_domains", mail.rawKey)).not.toBeNull();
+    // So was what routing may know of the code, which the preview could not store.
+    expect(await row("routing_auth_domains", mail.rawKey)).toMatchObject({
+      has_code: 1,
+      has_sign_in_link: 0,
+      sign_in_link_host: "",
+    });
   });
 
   it("does not record a blocked extraction, and still requests the Workflow", async () => {

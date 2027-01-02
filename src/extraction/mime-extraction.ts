@@ -4,6 +4,8 @@ import { archiveCandidate } from "../catalog/archive-key.ts";
 import { readRawMetadata } from "../catalog/raw-metadata.ts";
 import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { readEscapePairs } from "./iso-2022-jp.ts";
+import { readSignIn } from "./sign-in-reading.ts";
+import type { SignInReading } from "./sign-in-reading.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
 export const MIME_LIMITS = {
@@ -432,13 +434,30 @@ export interface ParsedOnce {
   /** The parsed message, shared: do not change it. Rejects for mail that cannot be parsed
    * within the limits. */
   parsed: () => Promise<ParsedMail>;
+  /** The code and links of the parsed message, read once like it. */
+  signIn: () => Promise<SignInReading>;
 }
 
 export function parseOnce(original: Uint8Array): ParsedOnce {
   // A whole buffer of its own, as the parser reads it in place.
   const bytes = new Uint8Array(original);
   let parsing: Promise<ParsedMail> | undefined;
-  return { bytes, parsed: () => (parsing ??= parse(bytes)) };
+  let reading: Promise<SignInReading> | undefined;
+  const parsed = () => (parsing ??= parse(bytes));
+  return {
+    bytes,
+    parsed,
+    signIn: () =>
+      (reading ??= parsed().then(({ mail }) =>
+        readSignIn({
+          channel: "mail",
+          subject: mail.subject ?? "",
+          text: mail.text ?? null,
+          html: mail.html ?? null,
+          complete: true,
+        }),
+      )),
+  };
 }
 
 async function parseWithin(

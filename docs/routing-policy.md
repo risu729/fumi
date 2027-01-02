@@ -62,7 +62,11 @@ the mail's ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 3): `recipient`
 `X-CF-SpamH-Score` when exactly one such field of digits is in its run, else
 null; a weak hint, which a sender can write when Cloudflare wrote none, since
 its own field right below Cloudflare's joins the run), with empty values when
-unknown; the system prompt says so in one sentence. An SMS has none. The output
+unknown, and since [#809](https://github.com/risu729/fumi/issues/809) `hasCode`,
+`hasSignInLink` and `signInLinkHost`, as rules read them
+([fields](plugins.md#fields)), each null when fumi could not read the body: the
+mail is classified without them. The code and the link are not among them. The
+system prompt explains these fields. An SMS has only `hasCode`. The output
 is a strict schema of symbolic outcome, descriptive category, urgency,
 confidence and a fixed reason code. Validation rejects extra fields, refusal,
 partial output, invalid classification combinations and oversized responses. The

@@ -643,22 +643,6 @@ export interface SignInLinkReading {
 
 const NOTHING: SignInLinkReading = { links: [], candidates: [], crossDevice: null };
 
-/**
- * The sign-in links of a mail, at most three distinct ones, in the order they first
- * appear: HTML hyperlinks first, then URLs written in the text part. A URL is offered
- * when one occurrence qualifies and none is excluded. A URL that appears as an HTML
- * hyperlink qualifies by its hyperlinks only; its text occurrences can still exclude it.
- * None unless the subject has sign-in or code wording, and none when a part is over
- * 512 KiB or the mail has more than 128 URL occurrences: what is left unread could
- * refuse a URL.
- */
-export function extractSignInLinks(
-  subject: string,
-  body: { text: string | null; html: string | null },
-): SignInLink[] {
-  return readSignInLinks(subject, body).links;
-}
-
 /** Whether a subject passes rule 1, the subject gate: a mail that fails it has no link. */
 export function signInSubject(subject: string): boolean {
   if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return false;
@@ -670,7 +654,15 @@ export function signInSubject(subject: string): boolean {
   );
 }
 
-/** `extractSignInLinks`, with the looser candidates the mail page shows. */
+/**
+ * The sign-in links of a mail, at most three distinct ones, in the order they first
+ * appear: HTML hyperlinks first, then URLs written in the text part. A URL is offered
+ * when one occurrence qualifies and none is excluded. A URL that appears as an HTML
+ * hyperlink qualifies by its hyperlinks only; its text occurrences can still exclude it.
+ * None unless the subject has sign-in or code wording, and none when a part is over
+ * 512 KiB or the mail has more than 128 URL occurrences: what is left unread could
+ * refuse a URL. With them come the looser candidates the mail page shows.
+ */
 export function readSignInLinks(
   subject: string,
   body: { text: string | null; html: string | null },

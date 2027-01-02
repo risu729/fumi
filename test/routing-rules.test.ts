@@ -674,6 +674,36 @@ describe("routing_rule_usage", () => {
     ).toEqual({ auth_domain: "example.com", dmarc: "pass", spam_score: 1 });
   });
 
+  it("evaluates a rule on what fumi read in the mail, and counts mail it never read for it (#809)", async () => {
+    await configure({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [{ id: "synthetic-code", priority: 1, match: "hasCode", outcome: "leave" }],
+      fallback: "unresolved",
+    });
+    const values = { code: 1, none: 0, unread: null };
+    await Promise.all(
+      Object.entries(values).map(async ([name, hasCode]) => {
+        const { rawKey } = await source(day(0), name);
+        await env.MAIL_CATALOG.prepare(
+          "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at,has_code) VALUES(?,?,'','',0,?)",
+        )
+          .bind(rawKey, "a".repeat(64), hasCode)
+          .run();
+      }),
+    );
+    // The body of the third is stored: it is read here and counted.
+    const report = await usage();
+    expect(report.evaluation.rules).toMatchObject([{ rule_id: "synthetic-code", matches: 1 }]);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT count(*) AS n FROM routing_auth_domains WHERE has_code IS NULL",
+        ).first<{ n: number }>()
+      )?.n,
+    ).toBe(0);
+  });
+
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {
     await configure(config, 3);
     await configure(newerConfig, 4);

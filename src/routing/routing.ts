@@ -1,6 +1,16 @@
 import * as v from "valibot";
 import { BUILTIN_PLUGIN_IDS } from "./builtin-plugins.ts";
 import { ROUTING_RPC_OWNER_REF } from "./routing-rpc-owners.ts";
+import {
+  allNeeds,
+  fieldNeeds,
+  MATCH_FIELDS,
+  OFFER_FIELDS,
+  RULE_FIELDS,
+  SIGN_IN_FIELDS,
+} from "./routing-fields.ts";
+import type { FieldNeeds, MatchField, OfferField, RuleField } from "./routing-fields.ts";
+import type { SignInFacts } from "../extraction/sign-in-reading.ts";
 
 export const ROUTING_VERSION = "shadow-cel-v1";
 export const ROUTING_LIMITS = {
@@ -14,68 +24,12 @@ export const ROUTING_LIMITS = {
   fieldBytes: 4096,
 } as const;
 
-const fieldSchema = v.picklist(["subject", "from", "to", "hasAttachments", "channel"]);
-type Field = v.InferOutput<typeof fieldSchema>;
-/**
- * What an ordinary rule may read (ADR 0017 item 9): the owner fields, and `authDomain`,
- * the From domain when Cloudflare's verdict at receipt authenticates it (the value owners
- * get as `authenticatedDomain`), else empty. A rule is evaluated for an SMS only when it
- * names `channel`, so a mail rule never decides an SMS by accident. `recipient`, the
- * address the mail was delivered to, and `dmarc`, Cloudflare's DMARC result word, are the
- * spam signals of ADR 0021 decision 2 (empty when unknown). `receivedAt` is when fumi
- * received the mail or SMS, read only as a time of day in a named zone:
- * `receivedAt.timeIn("Asia/Tokyo") >= "01:54"`.
- */
-const RULE_FIELDS = [
-  "subject",
-  "from",
-  "to",
-  "hasAttachments",
-  "channel",
-  "authDomain",
-  "recipient",
-  "dmarc",
-  "receivedAt",
-] as const;
-/**
- * What a push-only rule (no outcome, `push: true`) may read besides: `hasCode`, an
- * unexpired verification code the mail list shows, and `hasSignInLink`, the sign-in link
- * the mail list shows (ADR 0017 item 15, as amended). Only the push step knows them, after the
- * code and sign-in link steps; routing reads them as `false`, which is why a rule that
- * decides an outcome may not name them.
- */
-const PUSH_RULE_FIELDS = [...RULE_FIELDS, "hasCode", "hasSignInLink"] as const;
-export type RuleField = (typeof PUSH_RULE_FIELDS)[number];
 const idSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const versionSchema = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/));
-const fieldsSchema = v.pipe(v.array(fieldSchema), v.maxLength(5));
-const offerFieldSchema = v.picklist([
-  "subject",
-  "from",
-  "to",
-  "hasAttachments",
-  "channel",
-  "envelope",
-  "text",
-  "signIn",
-  "authenticatedDomain",
-]);
-type OfferField = v.InferOutput<typeof offerFieldSchema>;
+const fieldsSchema = v.pipe(v.array(v.picklist(MATCH_FIELDS)), v.maxLength(MATCH_FIELDS.length));
 const offerFieldsSchema = v.pipe(
-  v.array(
-    v.picklist([
-      "subject",
-      "from",
-      "to",
-      "hasAttachments",
-      "channel",
-      "envelope",
-      "text",
-      "signIn",
-      "authenticatedDomain",
-    ]),
-  ),
-  v.maxLength(9),
+  v.array(v.picklist(OFFER_FIELDS)),
+  v.maxLength(OFFER_FIELDS.length),
 );
 const prioritySchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const matchSchema = v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.expressionBytes));
@@ -135,7 +89,7 @@ export interface RoutingAdoption {
   mode: "exclusive" | "observer";
   version: string;
   manifestSha256: string;
-  inputFields: Field[];
+  inputFields: MatchField[];
   offerInputFields: OfferField[];
 }
 /** A notification category that a rule or the classifier may set. */
@@ -194,15 +148,13 @@ const metadataSchema = v.strictObject({
   hasAttachments: v.boolean(),
   /** `"sms"` for an SMS (ADR 0014); mail may leave it out. */
   channel: v.optional(v.picklist(["mail", "sms"]), "mail"),
-  /** The authenticated From domain for rules (ADR 0017 item 9); empty when none. */
+  /** The fields below are described in routing-fields.ts. */
   authDomain: v.optional(v.string(), ""),
-  /** The delivered-to address, lowercase, and Cloudflare's DMARC result word (ADR 0021
-   * decision 1); empty when unknown. */
   recipient: v.optional(v.string(), ""),
   dmarc: v.optional(v.string(), ""),
-  /** For push-only rules: only the push step supplies them. */
   hasCode: v.optional(v.boolean(), false),
   hasSignInLink: v.optional(v.boolean(), false),
+  signInLinkHost: v.optional(v.string(), ""),
 });
 export type RoutingMetadata = v.InferInput<typeof metadataSchema>;
 type ParsedMetadata = v.InferOutput<typeof metadataSchema>;
@@ -280,16 +232,19 @@ export interface ShadowRouter {
   config: RoutingConfig;
   /** The adoptions in configuration order, as the router reads them. */
   adoptions: readonly RoutingAdoption[];
-  /** Whether any rule names `authDomain` or `dmarc`, so a reader must read the
-   * original's signals (`routingSignals`) and supply them. */
-  readsSignals: boolean;
+  /** What the matches of the rules, and of the enabled plugins of each mode, read besides
+   * the message's own headers, so that a caller reads and supplies it. */
+  needs: Readonly<Record<"rules" | RoutingAdoption["mode"], FieldNeeds>>;
   /** `receivedAt` is when fumi received the mail or SMS (milliseconds), null when
    * unknown: a rule with `expiresAt` applies only to mail received before it, and one
-   * that names `receivedAt` only when it is known. */
+   * that names `receivedAt` only when it is known. Push-only rules read `shown` in place
+   * of the metadata's sign-in fields: a push carries the code or link that the mail list
+   * shows now, so they ask for that one. */
   evaluate(
     metadata: unknown,
     provenance: "live" | "historical",
     receivedAt: number | null,
+    shown?: SignInFacts,
   ): ShadowDecision;
 }
 
@@ -332,6 +287,7 @@ function adopt(
     candidate: ShadowCandidate;
     /** Only a manifest that reads `channel` is evaluated for an SMS (ADR 0014). */
     channel: boolean;
+    used: ReadonlySet<RuleField>;
     matches: (mail: PredicateInput) => boolean;
   }[] = [];
   const adoptions: RoutingAdoption[] = [];
@@ -347,8 +303,8 @@ function adopt(
     // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
     if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
       throw new RoutingConfigError();
-    // An observer is given copies of mail only, never of an SMS, and codes and sign-in
-    // links stay with the exclusive owners (ADR 0031).
+    // Observers are not given copies of an SMS or of a code yet
+    // (https://github.com/risu729/fumi/issues/809).
     if (
       manifest.mode === "observer" &&
       (manifest.inputFields.includes("channel") || requestedOffer.includes("signIn"))
@@ -366,6 +322,7 @@ function adopt(
       offerInputFields: requestedOffer,
     });
     if (!adoption.enabled) continue;
+    const used = new Set<RuleField>();
     plugins.push({
       id: adoption.pluginId,
       priority: adoption.priority,
@@ -375,7 +332,8 @@ function adopt(
         mode: manifest.mode,
       },
       channel: manifest.inputFields.includes("channel"),
-      matches: compilePredicate(manifest.match, manifest.inputFields),
+      used,
+      matches: compilePredicate(manifest.match, manifest.inputFields, used),
     });
   }
   return { plugins: plugins.sort(order), adoptions };
@@ -418,12 +376,11 @@ export async function compileShadowRouter(
     const compiled = config.rules
       .map((rule) => {
         const used = new Set<RuleField>();
-        const matches = compilePredicate(
-          rule.match,
-          rule.outcome === undefined ? PUSH_RULE_FIELDS : RULE_FIELDS,
-          used,
-        );
-        for (const field of used) ruleFields.add(field);
+        const matches = compilePredicate(rule.match, RULE_FIELDS, used);
+        for (const field of used)
+          // A push-only rule reads what the list shows instead (`shown`).
+          if (rule.outcome !== undefined || !SIGN_IN_FIELDS.some((shown) => shown === field))
+            ruleFields.add(field);
         const expires = rule.expiresAt === undefined ? null : Date.parse(rule.expiresAt);
         return {
           ...rule,
@@ -457,15 +414,26 @@ export async function compileShadowRouter(
           : { version: ROUTING_VERSION, config },
       ),
     );
+    const pluginNeeds = (mode: RoutingAdoption["mode"]) =>
+      allNeeds(
+        ...plugins
+          .filter(({ candidate }) => candidate.mode === mode)
+          .map(({ used }) => fieldNeeds(used)),
+      );
     return Object.freeze({
       configurationSha256,
       config: { ...config, rules: [...config.rules].sort(order) },
       adoptions: Object.freeze(adoptions.map((adoption) => Object.freeze(adoption))),
-      readsSignals: ruleFields.has("authDomain") || ruleFields.has("dmarc"),
+      needs: Object.freeze({
+        rules: fieldNeeds(ruleFields),
+        exclusive: pluginNeeds("exclusive"),
+        observer: pluginNeeds("observer"),
+      }),
       evaluate(
         metadata: unknown,
         provenance: "live" | "historical",
         receivedAt: number | null,
+        shown?: SignInFacts,
       ): ShadowDecision {
         const decision: ShadowDecision = {
           version: ROUTING_VERSION,
@@ -487,6 +455,7 @@ export async function compileShadowRouter(
             parsed.output.authDomain,
             parsed.output.recipient,
             parsed.output.dmarc,
+            parsed.output.signInLinkHost,
           ].some(
             (value) =>
               value.length > ROUTING_LIMITS.fieldBytes ||
@@ -526,11 +495,12 @@ export async function compileShadowRouter(
           // A push-only rule pushes whatever decided the outcome, except `ignore` without
           // `push`, a rule's or the fallback's: noise is not woken (ADR 0017 item 17).
           // Its own error is no match: it never holds the decision.
+          const pushed = shown ? { ...input, ...shown } : input;
           const pushOnly =
             parsed.output.channel === "mail" &&
             pushRules.some((item) => {
               try {
-                return item.activeFor(receivedAt) && item.matches(input);
+                return item.activeFor(receivedAt) && item.matches(pushed);
               } catch {
                 return false;
               }
@@ -560,15 +530,11 @@ export function suppressesPushOnlyRules(rule: Pick<RoutingRule, "outcome" | "pus
 }
 
 /** Whether one ordinary rule expression is inside the supported CEL subset and its
- * bounds, checked by the same compiler as the whole configuration. A push-only rule may
- * also read `hasCode` and `hasSignInLink`. */
-export async function isValidRoutingRuleMatch(
-  expression: string,
-  pushOnly = false,
-): Promise<boolean> {
+ * bounds, checked by the same compiler as the whole configuration. */
+export async function isValidRoutingRuleMatch(expression: string): Promise<boolean> {
   const { compilePredicate } = await predicates();
   try {
-    compilePredicate(expression, pushOnly ? PUSH_RULE_FIELDS : RULE_FIELDS);
+    compilePredicate(expression, RULE_FIELDS);
     return true;
   } catch {
     return false;

@@ -2,8 +2,10 @@
 import * as v from "valibot";
 import { htmlToText } from "../extraction/html-text.ts";
 import { DispatchDecodeError, dispatchDigest, readDispatchBytes } from "./plugin-offer.ts";
-import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
-import type { OfferField } from "./routing-dispatch-config.ts";
+import { neededMetadata, signInReading } from "./routing-dispatch-source.ts";
+import { fieldNeeds } from "./routing-fields.ts";
+import type { MatchField, OfferField } from "./routing-fields.ts";
+import { routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { RoutingDispatchEnvironment } from "./routing-dispatch-transport.ts";
 import type { SignInSource } from "./sign-in-offer.ts";
@@ -36,6 +38,21 @@ async function readGrantedBytes(body: ReadableStream<Uint8Array>, limit: number)
   }
 }
 
+/** What an offer says of a field that the source lacks, as a match reads it. */
+const MISSING: Record<MatchField, string | boolean> = {
+  subject: "",
+  from: "",
+  to: "",
+  hasAttachments: false,
+  channel: "mail",
+  authDomain: "",
+  recipient: "",
+  dmarc: "",
+  hasCode: false,
+  hasSignInLink: false,
+  signInLinkHost: "",
+};
+
 /** The granted input of an owner or notification offer, or `null` when an owner
  * granted `signIn` must not be offered the source: it has no code, no sign-in link and
  * no subject that names a code (ADR 0014 decision 8 and its amendment of 2026-12-30).
@@ -45,22 +62,25 @@ export async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
   fields: readonly OfferField[],
+  /** The plugin's match reads `hasCode` or a field like it (`SignInGrants`). */
+  choosesSignIn = false,
 ): Promise<Record<string, unknown> | null> {
+  const metadata = await neededMetadata(env, item, fieldNeeds(fields));
   const input: Record<string, unknown> = {};
   for (const field of fields) {
     if (field === "envelope") {
       // The receipt can still arrive after the raw object, so this is retried.
       if (!item.envelope || !item.receivedAt) throw new Error("Trusted envelope unavailable");
       input[field] = { ...item.envelope, receivedAt: item.receivedAt };
-    } else if (field === "channel") input[field] = item.metadata.channel ?? "mail";
-    else if (field !== "text" && field !== "signIn" && field !== "authenticatedDomain")
-      input[field] = item.metadata[field];
+    } else if (field !== "text" && field !== "signIn" && field !== "authenticatedDomain")
+      input[field] = metadata[field] ?? MISSING[field];
   }
   if (fields.includes("signIn") || fields.includes("authenticatedDomain")) {
     const material = signInSource(env, item);
     const granted = {
       signIn: fields.includes("signIn"),
       authenticatedDomain: fields.includes("authenticatedDomain"),
+      chosen: choosesSignIn,
     };
     const signIn = material
       ? await signInFields(material, granted)
@@ -160,50 +180,22 @@ async function grantedMailText(env: RoutingDispatchEnvironment, item: RoutingDis
   return grantedHtmlText(value);
 }
 
-/** What the `signIn` and `authenticatedDomain` fields read: the stored text and HTML
- * parts and the original of a complete extraction, the parts and bytes decoded at
- * ingress, or an SMS's text. A failed source has none. */
+/** What the `signIn` and `authenticatedDomain` fields read: the message's one reading, and
+ * the original for the sender check. A failed source has neither. */
 function signInSource(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
 ): SignInSource | null {
-  if (item.basis === "sms") {
-    const text = item.sms?.text ?? null;
-    return {
-      channel: "sms",
-      subject: "",
-      body: async () => (text === null ? null : { text, html: null, complete: true }),
-      original: async () => null,
-    };
-  }
-  if (item.basis === "ingress") {
-    const mail = item.ingressMail;
-    if (!mail) return null;
-    return {
-      channel: "mail",
-      subject: item.metadata.subject,
-      // Decoded whole from at most 256 KiB of original bytes.
-      body: async () => ({ text: mail.text, html: mail.html, complete: true }),
-      original: async () => mail.raw,
-    };
-  }
-  if (item.basis !== "mime") return null;
+  if (item.basis === "failed") return null;
   return {
-    channel: "mail",
-    subject: item.metadata.subject,
-    body: async () => {
-      const [text, html] = await Promise.all([
-        readSignInPart(env.MAIL_ARCHIVE, item.bodyTextKey),
-        readSignInPart(env.MAIL_ARCHIVE, item.bodyHtmlKey),
-      ]);
-      if (text === undefined || html === undefined) return null;
-      return {
-        text: text?.value ?? null,
-        html: html?.value ?? null,
-        complete: (text?.whole ?? true) && (html?.whole ?? true),
-      };
-    },
-    // Only the original whose SHA-256 the source fence checks is read.
-    original: () => routedOriginal(env.MAIL_ARCHIVE, item.rawKey, item.rawSha256),
+    channel: item.basis === "sms" ? "sms" : "mail",
+    reading: () => signInReading(env, item),
+    original: async () =>
+      item.basis === "sms"
+        ? null
+        : item.basis === "ingress"
+          ? (item.ingressRaw ?? null)
+          : // Only the original whose SHA-256 the source fence checks is read.
+            routedOriginal(env.MAIL_ARCHIVE, item.rawKey, item.rawSha256),
   };
 }

@@ -27,6 +27,8 @@ import {
   signInLinkJoin,
 } from "../extraction/sign-in-link-view.ts";
 import type { SignInLinkRow } from "../extraction/sign-in-link-view.ts";
+import type { SignInFacts } from "../extraction/sign-in-reading.ts";
+import { allNeeds, fieldNeeds } from "../routing/routing-fields.ts";
 import type { ShadowRouter } from "../routing/routing.ts";
 import {
   clip,
@@ -132,7 +134,7 @@ export interface GateConfiguration {
    * newest. */
   stored: { enabled: boolean; id?: number };
   owners: readonly { pluginId: string }[];
-  router: Pick<ShadowRouter, "evaluate" | "readsSignals">;
+  router: Pick<ShadowRouter, "evaluate" | "needs">;
 }
 
 const hex = (bytes: ArrayBuffer) =>
@@ -179,7 +181,8 @@ async function gateInputs(
     const live = await liveRoutingMetadata(
       db,
       rawKey,
-      config.router.readsSignals ? env : undefined,
+      env,
+      allNeeds(config.router.needs.exclusive, config.router.needs.rules),
     );
     return live && { config, live };
   } catch (error) {
@@ -202,8 +205,8 @@ async function routingGate(
   /** What was read while an owner was asked, if anything; else it is read here. */
   ahead: Promise<GateInputs> | undefined,
   read: () => Promise<GateInputs>,
-  /** What push-only rules may read besides routing's inputs (ADR 0017 item 15). */
-  pushInputs: { hasCode: boolean; hasSignInLink: boolean },
+  /** The code or link the mail list shows, which push-only rules read (ADR 0017 item 15). */
+  shown: SignInFacts,
 ): Promise<Gate> {
   const reading = ahead ?? unread(read());
   // A session of its own: it must see the answer of an owner that was waited for, and the
@@ -223,11 +226,7 @@ async function routingGate(
     inputs = await read();
   if (!inputs) return { status: "push", rulePush: false };
   const { config, live } = inputs;
-  const decision = config.router.evaluate(
-    { ...live.metadata, ...pushInputs },
-    "live",
-    live.receivedAt,
-  );
+  const decision = config.router.evaluate(live.metadata, "live", live.receivedAt, shown);
   if (decision.status !== "shadow") return { status: "push", rulePush: false };
   const { candidates, fallback } = decision;
   return {
@@ -245,7 +244,7 @@ async function routingGate(
       notify: fallback.outcome === "notify",
     }),
     ruleSetId: config.stored.id,
-    ...(config.router.readsSignals ? { authDomain: live.metadata.authDomain } : {}),
+    authDomain: live.metadata.authDomain,
   };
 }
 
@@ -296,7 +295,11 @@ export async function pushMail(
     rawKey,
     early?.gate,
     () => gateInputs(env, db, rawKey, (!early && options.configuration) || load),
-    { hasCode: pushCode !== null, hasSignInLink: pushLink !== null },
+    {
+      hasCode: pushCode !== null,
+      hasSignInLink: pushLink !== null,
+      signInLinkHost: pushLink?.host ?? "",
+    },
   );
   if (gate.status === "owner_handled") return { status: "owner_handled" };
   if (gate.status === "owner_pending" && !options.final && gate.rulePush)
@@ -387,7 +390,7 @@ async function authenticatedSender(
   if (known !== undefined) return known !== "" && known === domain;
   let live;
   try {
-    live = await liveRoutingMetadata(db, rawKey, env);
+    live = await liveRoutingMetadata(db, rawKey, env, fieldNeeds(["authDomain"]));
   } catch (error) {
     if (error instanceof AuthDomainUnavailableError) return false;
     throw error;

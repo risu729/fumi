@@ -35,7 +35,9 @@ no longer force an `owner_failed` notification; they fall through to ordinary
 CEL rules and the classifier and are reported as Workers Logs / Workers Issues
 errors. Since 2027-01-01 ([#799](https://github.com/risu729/fumi/issues/799)) no
 unfinished row used `default` (decision 1), so it is removed: every RPC owner is
-an entry of `FUMI_ROUTING_RPC_OWNERS`.
+an entry of `FUMI_ROUTING_RPC_OWNERS`. Amended on 2027-01-02 by the owner
+([#809](https://github.com/risu729/fumi/issues/809)): the code and the links are
+read once, and matches may read that there are some.
 
 Date: 2026-12-11
 
@@ -527,3 +529,22 @@ they end, a Workflow instance runs the rest of the routing through the same
 function as a mail's, and the scheduled pass only repairs what that did not
 finish
 ([processing](../processing-workflows.md#sms)).
+
+## Amendment 2027-01-02: one reading, and matches may use it (owner)
+
+Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809).
+
+- **One reading.** fumi reads the code and the sign-in links of a message once,
+  before routing. The offer carries that result instead of one that the offer
+  code extracts again, so an owner, the web client and a rule cannot see
+  different codes.
+- **Matches may use it.** Every rule and manifest may read `hasCode`,
+  `hasSignInLink` and `signInLinkHost` ([fields](../plugins.md#fields)), and the
+  classifier gets them in `fumiChecks`. A code or a link's address is still
+  never in a match, a log or a notification. This also ends the limit of
+  [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) item 15 that only a
+  push-only rule reads `hasCode` and `hasSignInLink`.
+- **Amends decision 8** (an agent's choice, not confirmed by the owner): an
+  owner whose own `match` names one of these fields is offered fresh mail
+  without a code or a link too, with empty lists. fumi's decline (`no_sign_in`)
+  is for owners that cannot say this themselves.

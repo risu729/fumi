@@ -18,7 +18,8 @@ import {
 import { INGRESS_MANIFEST, sourceFence } from "./routing-dispatch-source.ts";
 import { credentialIdentity, ready, transportFor } from "./routing-dispatch-transport.ts";
 import type { OfferTransport, PluginAdapter } from "./plugin-offer.ts";
-import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import type { OfferField } from "./routing-fields.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type {
@@ -47,6 +48,7 @@ export interface RoutingOffer {
   adapter: PluginAdapter;
   /** The fields its receiver was granted. */
   fields: OfferField[];
+  choosesSignIn: boolean;
   payloadExtra: Record<string, unknown>;
   /** The lane's row, when the caller read it (null for none) under the turn's lease. */
   known?: Outbox | null;
@@ -65,6 +67,7 @@ export function ownerOffer(
     targetId: pluginId,
     adapter: owner.adapter,
     fields: owner.offerFields,
+    choosesSignIn: owner.choosesSignIn,
     payloadExtra: { pluginId, manifestVersion },
   };
 }
@@ -269,9 +272,12 @@ async function endOverdue(
  * a structured error, and falls through to any next owner and ordinary rules instead of
  * being held and retried for good. The ingress pass checks its fields first and leaves
  * such an owner to this pass. */
-async function offerInput(env: RoutingDispatchEnvironment, { item, fields }: RoutingOffer) {
+async function offerInput(
+  env: RoutingDispatchEnvironment,
+  { item, fields, choosesSignIn }: RoutingOffer,
+) {
   try {
-    return await projectedInput(env, item, fields);
+    return await projectedInput(env, item, fields, choosesSignIn);
   } catch (error) {
     if (!(error instanceof GrantUnavailableError)) throw error;
     if (item.basis !== "mime" && item.basis !== "sms") throw error;

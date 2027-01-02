@@ -20,8 +20,8 @@ request.
 The strict manifest v1 contract contains `schemaVersion: 1`, `pluginId`,
 `version`, `protocol: "fumi-offer-v1"`, `mode`, `inputFields`, optional
 `offerInputFields`, `capabilities: ["offer"]`, and a CEL `match` expression.
-`inputFields` name at most five of `subject`, `from`, `to`, `hasAttachments` and
-`channel`; a manifest is evaluated for an SMS only when it lists `channel`
+`inputFields` name any fields of the [catalog](plugins.md#fields); a manifest is
+evaluated for an SMS only when it lists `channel`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), and must then
 also request `channel` as an offer field. For an SMS, `from` is the number the
 phone reported, which anyone can choose; a manifest that reads `channel` guards
@@ -68,16 +68,16 @@ the supported AST and types itself, and uses Buf's reusable evaluation plan.
 This does not claim support for the full CEL specification or for arbitrary
 upstream CEL programs.
 
-Supported inputs are flat `subject`, `from`, `to` strings and `hasAttachments`
-boolean; owners may also read `channel`, and ordinary rules `channel`,
-`authDomain`, `recipient`, `dmarc` and `receivedAt`. All but `authDomain`,
-`dmarc` and `receivedAt` describe normalized message metadata, not verified
-sender identity. A subject or address match cannot establish an active OTP
-request or authorize an action. `authDomain` is the From domain when
-Cloudflare's verdict at receipt authenticates it, the same value owners get as
-`authenticatedDomain` ([sender authentication](dkim.md)), and empty otherwise
-and for SMS ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
-9). Routing reads it from the original's header only when a rule names it, keeps
+Supported inputs are the flat strings and booleans of the one
+[field catalog](plugins.md#fields), the same for rules and manifests, and
+`receivedAt` for ordinary rules. `subject`, `from`, `to` and `hasAttachments`
+describe normalized message metadata, not verified sender identity. A subject or
+address match cannot establish an active OTP request or authorize an action.
+`authDomain` is the From domain when Cloudflare's verdict at receipt
+authenticates it, the same value owners get as `authenticatedDomain`
+([sender authentication](dkim.md)), and empty otherwise and for SMS
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9). Routing
+reads it from the original's header only when a rule or manifest names it, keeps
 it in `routing_auth_domains` (migration 0049) for those bytes, and holds the
 mail (`auth_domain_unavailable`) when the original cannot be read. A rule that
 decides by sender should name `authDomain`, because `from` can be forged. A rule
@@ -96,7 +96,9 @@ text could join it). A sender can therefore make `dmarc` empty, never `pass`: a
 rule should test `dmarc == "pass"` or `dmarc != "pass"`, not `dmarc == "fail"`.
 `dmarc` is read and kept with `authDomain` (migration 0053 adds `dmarc` and
 `spam_score` to `routing_auth_domains`; a row written before them is read
-again), so a rule naming either reads the original. No body, attachment bytes,
+again), so a rule naming either reads the original. `hasCode`, `hasSignInLink`
+and `signInLinkHost` are read and kept in the same way (migration 0094), from
+what fumi found in the body. No body, code, link address, attachment bytes,
 headers, object references, secrets, tools or other host functions are exposed.
 Owner activations contain only explicitly granted fields.
 
@@ -251,14 +253,15 @@ times are the messages' `received_at`. A message with no rule match counts as
 `mime-v1` processing job failed without a complete current extraction (dispatch
 notifies it as a failure, never by a rule), `extraction_pending` other mail with
 no complete extraction of its current bytes yet, `auth_domain_unread` mail whose
-`authDomain` and `dmarc` are not stored yet (counted only when a rule names one;
-they are read from `routing_auth_domains`, and each call reads and stores up to
-50 missing ones from their originals, five at a time, since mail decided before
-such a rule is not routed again), and `invalid_metadata` or `evaluation_error`
-stored metadata the router refuses (dispatch holds such mail). Classifier
-outcomes come from `routing_classifications.result_json`, grouped by state,
-outcome, category and evidence code, one row per message and policy. Dispatch
-states come from `routing_dispatch_jobs` and the outbox lanes.
+`authDomain` and `dmarc`, or whose `hasCode`, `hasSignInLink` and
+`signInLinkHost`, are not stored yet (counted only when a rule or manifest names
+one; they are read from `routing_auth_domains`, and each call reads and stores
+up to 50 missing ones from their originals, five at a time, since mail decided
+before such a rule is not routed again), and `invalid_metadata` or
+`evaluation_error` stored metadata the router refuses (dispatch holds such
+mail). Classifier outcomes come from `routing_classifications.result_json`,
+grouped by state, outcome, category and evidence code, one row per message and
+policy. Dispatch states come from `routing_dispatch_jobs` and the outbox lanes.
 
 Bounds. Raw keys are `ingest/<UTC receipt day>/<id>/raw.eml` for live and
 imported mail, and every table read here has a primary-key or unique index that

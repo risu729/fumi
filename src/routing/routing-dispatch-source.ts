@@ -3,9 +3,13 @@
 import * as v from "valibot";
 import { parseReceipt } from "../catalog/receipt-schema.ts";
 import { inboundMessageId, SMS_MANIFEST } from "../shared/mail-record.ts";
-import { routingSignals } from "./routing-auth.ts";
+import { readSignIn, signInFacts } from "../extraction/sign-in-reading.ts";
+import type { SignInReading } from "../extraction/sign-in-reading.ts";
+import { routingSignals, routingSignIn } from "./routing-auth.ts";
 import { FAILED_MANIFEST } from "./routing-outcome.ts";
 import { ROUTING_LIMITS, routingReceivedAt } from "./routing.ts";
+import type { FieldNeeds } from "./routing-fields.ts";
+import { storedSignIn } from "./sign-in-offer.ts";
 import type { RoutingAuthEnvironment } from "./routing-auth.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
@@ -44,9 +48,11 @@ export interface RoutingDispatchSource {
   /** An `ingress` source's body text, decoded from the original bytes in memory, or null
    * when there is none within the owner text bound. */
   ingressText?: string | null;
-  /** An `ingress` source's decoded text and HTML parts and its original bytes, for the
-   * `signIn` and `authenticatedDomain` fields. */
-  ingressMail?: { text: string | null; html: string | null; raw: Uint8Array };
+  /** An `ingress` source's original bytes, for the sender check. */
+  ingressRaw?: Uint8Array;
+  /** The code and links fumi read in it, from the first time a match or an offer needed
+   * them (`signInReading`). */
+  signIn?: Promise<SignInReading | null>;
 }
 
 interface SourceRow {
@@ -269,6 +275,13 @@ export async function smsSource(
       received_at: string;
     }>();
   if (!row) return null;
+  const reading = readSignIn({
+    channel: "sms",
+    subject: "",
+    text: row.body,
+    html: null,
+    complete: true,
+  });
   return {
     basis: "sms",
     rawKey: row.raw_key,
@@ -282,6 +295,7 @@ export async function smsSource(
       to: boundedAddress(row.line_number ?? undefined),
       hasAttachments: false,
       channel: "sms",
+      ...signInFacts(reading, null),
     },
     metadataJson: "{}",
     bodyJsonKey: "",
@@ -292,6 +306,7 @@ export async function smsSource(
       ? { from: boundedAddress(row.sender), to: boundedAddress(row.line_number) }
       : null,
     sms: { text: row.body },
+    signIn: Promise.resolve(reading),
   };
 }
 
@@ -361,24 +376,91 @@ export function sourceFence(item: RoutingDispatchSource): {
   return { sql: `EXISTS(SELECT 1 FROM archive_sources s WHERE ${live})`, binds: [item.rawSha256] };
 }
 
+/** What fumi reads in the source's body, once for every match and offer of this pass.
+ * `null` when it has none that can be read. */
+export function signInReading(
+  env: Pick<RoutingAuthEnvironment, "MAIL_ARCHIVE">,
+  item: RoutingDispatchSource,
+): Promise<SignInReading | null> {
+  return (item.signIn ??=
+    item.basis === "mime"
+      ? storedSignIn(env.MAIL_ARCHIVE, {
+          subject: item.metadata.subject,
+          textKey: item.bodyTextKey,
+          htmlKey: item.bodyHtmlKey,
+        })
+      : Promise.resolve(null));
+}
+
+/** The source's metadata with the fields in `needs` that are not in the message's headers.
+ * Throws `AuthDomainUnavailableError` when the mail cannot be read for them now. The other
+ * sources hold theirs from the start: an SMS has its text, and a mail at ingress is in
+ * memory. */
+export async function neededMetadata(
+  env: RoutingAuthEnvironment,
+  item: RoutingDispatchSource,
+  needs: FieldNeeds,
+  now?: number,
+): Promise<RoutingMetadata> {
+  if (item.basis !== "mime") return item.metadata;
+  const { rawKey, rawSha256 } = item;
+  const metadata = { ...item.metadata };
+  if (needs.sender && metadata.authDomain === undefined) {
+    const { authDomain, dmarc } = await routingSignals(env, rawKey, rawSha256, now);
+    Object.assign(metadata, { authDomain, dmarc });
+  }
+  if (needs.signIn && metadata.hasCode === undefined)
+    Object.assign(
+      metadata,
+      await routingSignIn(env, rawKey, rawSha256, { reading: () => signInReading(env, item) }, now),
+    );
+  return metadata;
+}
+
+/** A mail's receipt and what routing stored of it, as a query of many mails reads them from
+ * `archive_sources` and `routing_auth_domains`. */
+export interface StoredFields extends ReceiptRow {
+  auth_domain: string | null;
+  dmarc: string | null;
+  has_code: number | null;
+  has_sign_in_link: number | null;
+  sign_in_link_host: string | null;
+}
+
+/** The fields of `neededMetadata` as far as they are stored; null when one that `needs`
+ * names was never read. */
+export function storedFields(row: StoredFields, needs: FieldNeeds) {
+  if (
+    (needs.sender && (row.auth_domain === null || row.dmarc === null)) ||
+    (needs.signIn && row.has_code === null)
+  )
+    return null;
+  return {
+    recipient: routingRecipient(row),
+    authDomain: row.auth_domain ?? "",
+    dmarc: row.dmarc ?? "",
+    hasCode: row.has_code === 1,
+    hasSignInLink: row.has_sign_in_link === 1,
+    signInLinkHost: row.sign_in_link_host ?? "",
+  };
+}
+
 /** The metadata the router reads for a live mail, or null when it is not a complete
- * current live mail that may notify (src/plugins/web-push.ts). With `auth`, `authDomain` is read
- * too, and `AuthDomainUnavailableError` is thrown when the original cannot be read. */
+ * current live mail that may notify (src/plugins/web-push.ts). `auth` reads what its `needs`
+ * name too, and `AuthDomainUnavailableError` is thrown when the original cannot be read. */
 export async function liveRoutingMetadata(
   db: D1DatabaseSession,
   rawKey: string,
-  auth?: RoutingAuthEnvironment,
+  auth: RoutingAuthEnvironment,
+  needs: FieldNeeds,
 ): Promise<{ metadata: RoutingMetadata; receivedAt: number | null } | null> {
-  if (rawKey.startsWith(SMS_PREFIX)) return null;
-  const item = await source(db, rawKey);
-  if (item?.basis !== "mime") return null;
-  const receivedAt = routingReceivedAt(item.receivedAt);
-  if (!auth) return { metadata: item.metadata, receivedAt };
-  const signals = await routingSignals(auth, item.rawKey, item.rawSha256);
-  return {
-    metadata: { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc },
-    receivedAt,
-  };
+  const item = await liveMailSource(db, rawKey);
+  return (
+    item && {
+      metadata: await neededMetadata(auth, item, needs),
+      receivedAt: routingReceivedAt(item.receivedAt),
+    }
+  );
 }
 
 /** A live mail as routing reads it, or null when it is not a complete current live mail

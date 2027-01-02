@@ -6,6 +6,7 @@ import {
   RoutingConfigError,
   shadowClaimState,
 } from "../src/routing/routing.ts";
+import { MATCH_FIELDS } from "../src/routing/routing-fields.ts";
 
 const mail = {
   subject: "お支払い確認 12345",
@@ -135,7 +136,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       },
       [],
     );
-    expect(router.readsSignals).toBe(true);
+    expect(router.needs.rules.sender).toBe(true);
     // Without a value, authDomain is empty and a domain rule does not match.
     expect(router.evaluate(mail, "live", null).fallback.ruleId).toBe("catch-all");
     expect(router.evaluate({ ...mail, authDomain: "example.com" }, "live", null).fallback).toEqual({
@@ -155,9 +156,9 @@ describe("bounded shadow CEL routing in workerd", () => {
         null,
       ).status,
     ).toBe("invalid_metadata");
-    expect((await compileShadowRouter(baseConfig, [])).readsSignals).toBe(false);
+    expect((await compileShadowRouter(baseConfig, [])).needs.rules.sender).toBe(false);
     expect(await isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
-    // An owner manifest still cannot read authDomain: owners are offered authenticatedDomain.
+    // A manifest's match reads only what its inputFields name.
     await expect(
       (await adopted({}, { inputFields: ["subject"], match: 'authDomain == "x"' })).router(),
     ).rejects.toBeInstanceOf(RoutingConfigError);
@@ -177,7 +178,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       },
       [],
     );
-    expect(router.readsSignals).toBe(true);
+    expect(router.needs.rules.sender).toBe(true);
     const sent = { ...mail, recipient: "service@example.test" };
     expect(router.evaluate({ ...sent, dmarc: "fail" }, "live", null).fallback.ruleId).toBe(
       "service-spam",
@@ -195,8 +196,8 @@ describe("bounded shadow CEL routing in workerd", () => {
           },
           [],
         )
-      ).readsSignals,
-    ).toBe(false);
+      ).needs.rules,
+    ).toEqual({ sender: false, signIn: false, recipient: true });
     expect(await isValidRoutingRuleMatch('dmarc == "none"')).toBe(true);
     expect(
       router.evaluate(
@@ -269,13 +270,11 @@ describe("bounded shadow CEL routing in workerd", () => {
       outcome: "ignore",
       ruleId: null,
     });
-    // A rule without an outcome must push and say nothing else; only it reads the inputs.
+    // A rule without an outcome must push and say nothing else.
     const refused = [
       [{ id: "bare", priority: 1, match: "hasCode" }],
       [{ id: "bare", priority: 1, match: "hasCode", push: false }],
       [{ id: "bare", priority: 1, match: "hasCode", push: true, urgent: true }],
-      [{ id: "bare", priority: 1, match: "hasCode", outcome: "leave" }],
-      [{ id: "bare", priority: 1, match: "hasSignInLink", outcome: "notify", push: true }],
     ];
     await Promise.all(
       refused.map((rules) =>
@@ -284,8 +283,74 @@ describe("bounded shadow CEL routing in workerd", () => {
         ),
       ),
     );
-    expect(await isValidRoutingRuleMatch("hasCode")).toBe(false);
-    expect(await isValidRoutingRuleMatch("hasCode && !hasSignInLink", true)).toBe(true);
+    expect(await isValidRoutingRuleMatch("hasCode && !hasSignInLink")).toBe(true);
+  });
+  it("lets every rule read what fumi found in the message, and a push rule what the list shows", async () => {
+    const router = await compileShadowRouter(
+      {
+        ...baseConfig,
+        rules: [
+          {
+            id: "link",
+            priority: 1,
+            match: 'hasSignInLink && signInLinkHost == "app.example.com"',
+            outcome: "leave",
+          },
+          { id: "code", priority: 2, match: "hasCode", outcome: "ignore", push: true },
+          { id: "push", priority: 3, match: "hasCode || hasSignInLink", push: true },
+        ],
+      },
+      [],
+    );
+    expect(router.needs.rules).toEqual({ sender: false, signIn: true, recipient: false });
+    const link = { hasCode: false, hasSignInLink: true, signInLinkHost: "app.example.com" };
+    const none = { hasCode: false, hasSignInLink: false, signInLinkHost: "" };
+    expect(router.evaluate({ ...mail, ...link }, "live", null, none).fallback).toEqual({
+      outcome: "leave",
+      ruleId: "link",
+    });
+    expect(router.evaluate({ ...mail, ...link }, "live", null, link).fallback.push).toBe(true);
+    // What the list shows decides nothing but the push.
+    expect(router.evaluate(mail, "live", null, { ...none, hasCode: true }).fallback).toEqual({
+      outcome: "unresolved",
+      ruleId: null,
+      push: true,
+    });
+    expect(
+      router.evaluate(
+        { ...mail, signInLinkHost: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) },
+        "live",
+        null,
+      ).status,
+    ).toBe("invalid_metadata");
+    // A push-only rule alone needs nothing read: the push step has it.
+    const pushOnly = { id: "push", priority: 1, match: "hasCode", push: true };
+    expect(
+      (await compileShadowRouter({ ...baseConfig, rules: [pushOnly] }, [])).needs.rules.signIn,
+    ).toBe(false);
+  });
+  it("lets a manifest of either mode read and ask for any field of the catalog", async () => {
+    await Promise.all(
+      (["exclusive", "observer"] as const).map(async (mode) => {
+        const fields = MATCH_FIELDS.filter((field) => mode === "exclusive" || field !== "channel");
+        const setup = await adopted(
+          {},
+          {
+            mode,
+            inputFields: fields,
+            offerInputFields: fields,
+            match: 'hasCode && authDomain == "example.com" && recipient == "a@example.com"',
+          },
+        );
+        const router = await setup.router();
+        expect(router.needs[mode]).toEqual({ sender: true, signIn: true, recipient: true });
+        const metadata = { ...mail, authDomain: "example.com", recipient: "a@example.com" };
+        expect(router.evaluate(metadata, "live", null).candidates).toEqual([]);
+        expect(
+          router.evaluate({ ...metadata, hasCode: true }, "live", null).candidates,
+        ).toHaveLength(1);
+      }),
+    );
   });
   it("marks spam only by an ignore rule (ADR 0021 decisions 2 and 4)", async () => {
     const router = await compileShadowRouter(
@@ -414,7 +479,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     const jst = 'receivedAt.timeIn("Asia/Tokyo")';
 
     const reboot = await compile(`hasAttachments && ${jst} >= "01:54" && ${jst} < "02:00"`);
-    expect(reboot.readsSignals).toBe(false);
+    expect(reboot.needs.rules.sender).toBe(false);
     for (const [time, expected] of [
       ["2026-12-31T16:53:59.999Z", false],
       ["2026-12-31T16:54:00.000Z", true],
@@ -494,7 +559,6 @@ describe("bounded shadow CEL routing in workerd", () => {
     "hasAttachments >= false",
   ])("rejects a time of day outside its one form: %s", async (match) => {
     expect(await isValidRoutingRuleMatch(match)).toBe(false);
-    expect(await isValidRoutingRuleMatch(match, true)).toBe(false);
   });
   it("does not let an owner manifest read the receive time", async () => {
     const match = 'receivedAt.timeIn("Asia/Tokyo") < "06:00"';

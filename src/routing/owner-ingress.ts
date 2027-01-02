@@ -1,12 +1,15 @@
 // Exclusive owner offers at receipt (ADR 0012), made by src/ingress/receipt-runner.ts. Mail content stays untrusted
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import type { ParsedOnce } from "../extraction/mime-extraction.ts";
-import { ingressOwnerMatches, offerOwnerAtIngress } from "./routing-dispatch-ingress.ts";
+import { signInFacts } from "../extraction/sign-in-reading.ts";
+import { senderSignals } from "../security/dkim.ts";
+import { earlyOwnerMatches, offerOwnerAtIngress } from "./routing-dispatch-ingress.ts";
 import { GRANTED_HTML_BYTES, grantedHtmlText } from "./routing-dispatch-input.ts";
 import { addressList, boundedAddress, boundedRecipients } from "./routing-dispatch-source.ts";
 import type { IngressOwnerResult } from "./routing-dispatch-ingress.ts";
 import type { RoutingDispatchRuntime } from "./routing-dispatch-transport.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import { allNeeds, fieldNeeds } from "./routing-fields.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
 export const INGRESS_OWNER_LIMITS = {
@@ -29,9 +32,9 @@ export type PreparedOwnerOffer =
       config: DispatchConfiguration;
       metadata: RoutingMetadata;
       text: string | null;
-      /** The decoded parts and the original bytes, for `signIn` and
+      /** Its code and links and the original bytes, for `signIn` and
        * `authenticatedDomain`. */
-      mail: { text: string | null; html: string | null; raw: Uint8Array };
+      mail: { signIn: ParsedOnce["signIn"]; raw: Uint8Array };
     }
   | {
       status: "skipped";
@@ -70,8 +73,19 @@ export async function prepareOwnerOffer(
     to: boundedRecipients(addressList(mail.to ?? [])),
     hasAttachments: mail.attachments.length > 0,
   };
-  const matches = ingressOwnerMatches(config, metadata);
-  if (!matches.length) return { status: "skipped", reason: "no_match" };
+  // What an owner's match or offer names beside the headers, from the bytes in memory.
+  const needs = allNeeds(
+    config.router.needs.exclusive,
+    ...config.owners.map((owner) => fieldNeeds(owner.offerFields)),
+  );
+  if (needs.sender || needs.signIn) {
+    const sender = await senderSignals(original.bytes);
+    metadata.authDomain = sender.domain ?? "";
+    metadata.dmarc = sender.dmarc;
+    if (needs.signIn) Object.assign(metadata, signInFacts(await original.signIn(), sender));
+  }
+  const matches = earlyOwnerMatches(config, metadata);
+  if (matches?.length === 0) return { status: "skipped", reason: "no_match" };
   // As for a text grant from the extraction: the text part, or for mail without one the
   // text a reader of its HTML part sees.
   let text: string | null = null;
@@ -88,14 +102,14 @@ export async function prepareOwnerOffer(
     }
   // An offer without every granted field would be refused by the owner for good under
   // the operation ID the Workflow uses too, so it is left to the Workflow.
-  if (matches[0]!.owner.offerFields.includes("text") && text === null)
+  if (matches?.[0]!.owner.offerFields.includes("text") && text === null)
     return { status: "skipped", reason: "text_unavailable" };
   return {
     status: "ready",
     config,
     metadata,
     text,
-    mail: { text: mail.text ?? null, html: mail.html ?? null, raw: original.bytes },
+    mail: { signIn: original.signIn, raw: original.bytes },
   };
 }
 

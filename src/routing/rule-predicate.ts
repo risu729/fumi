@@ -1,31 +1,30 @@
 // The predicates of rules and owner manifests, in the CEL subset that fumi allows.
 // routing.ts imports this file when it compiles one.
 import { CelScalar, celEnv, celMethod, parse, plan } from "@bufbuild/cel";
-import {
-  type PredicateInput,
-  ROUTING_LIMITS,
-  RoutingConfigError,
-  type RuleField,
-} from "./routing.ts";
+import { RULE_FIELDS, RULE_FIELD_TYPES } from "./routing-fields.ts";
+import type { RuleField } from "./routing-fields.ts";
+import { type PredicateInput, ROUTING_LIMITS, RoutingConfigError } from "./routing.ts";
 
 type Expr = ReturnType<typeof parse>["expr"];
 /** `instant` is `receivedAt` itself and `time` what `timeIn` reads from it; neither mixes
  * with other values, so a time is compared with an `HH:MM` literal only. */
 type ValueType = "string" | "bool" | "instant" | "time";
 const encoder = new TextEncoder();
-const fieldTypes: Record<RuleField, ValueType> = {
-  subject: "string",
-  from: "string",
-  to: "string",
-  hasAttachments: "bool",
-  channel: "string",
-  authDomain: "string",
-  recipient: "string",
-  dmarc: "string",
-  receivedAt: "instant",
-  hasCode: "bool",
-  hasSignInLink: "bool",
-};
+/** The words an expression may hold outside its strings. */
+const WORDS = new Set<string>([
+  ...RULE_FIELDS,
+  "true",
+  "false",
+  "contains",
+  "startsWith",
+  "endsWith",
+  "timeIn",
+]);
+const CEL_TYPES = { string: CelScalar.STRING, bool: CelScalar.BOOL, instant: CelScalar.INT };
+/** The fields as the interpreter declares them. */
+const VARIABLES = Object.fromEntries(
+  RULE_FIELDS.map((field) => [field, CEL_TYPES[RULE_FIELD_TYPES[field]]]),
+);
 
 // A deliberately restricted CEL token alphabet bounds parser recursion before parsing.
 // Strings are double quoted literals whose escapes mean the same in JSON and CEL
@@ -50,29 +49,7 @@ function preflight(expression: string) {
     const value = match[0];
     offset = token.lastIndex;
     if (/^\s+$/.test(value)) continue;
-    if (
-      /^[a-zA-Z]/.test(value) &&
-      ![
-        "subject",
-        "from",
-        "to",
-        "hasAttachments",
-        "channel",
-        "authDomain",
-        "recipient",
-        "dmarc",
-        "receivedAt",
-        "hasCode",
-        "hasSignInLink",
-        "true",
-        "false",
-        "contains",
-        "startsWith",
-        "endsWith",
-        "timeIn",
-      ].includes(value)
-    )
-      throw new RoutingConfigError();
+    if (/^[a-zA-Z]/.test(value) && !WORDS.has(value)) throw new RoutingConfigError();
     count++;
     if (count > ROUTING_LIMITS.expressionNodes * 3) throw new RoutingConfigError();
     if (value === "(") depth++;
@@ -126,7 +103,7 @@ export function compilePredicate(
       const name = node.value.name;
       if (!allowed.some((field) => field === name)) throw new RoutingConfigError();
       used?.add(name as RuleField);
-      return fieldTypes[name as RuleField];
+      return RULE_FIELD_TYPES[name as RuleField];
     }
     if (node.case === "callExpr") {
       const call = node.value;
@@ -194,19 +171,7 @@ export function compilePredicate(
   if (check(ast.expr, 0) !== "bool") throw new RoutingConfigError();
   const evaluate = plan(
     celEnv({
-      variables: {
-        subject: CelScalar.STRING,
-        from: CelScalar.STRING,
-        to: CelScalar.STRING,
-        hasAttachments: CelScalar.BOOL,
-        channel: CelScalar.STRING,
-        authDomain: CelScalar.STRING,
-        recipient: CelScalar.STRING,
-        dmarc: CelScalar.STRING,
-        receivedAt: CelScalar.INT,
-        hasCode: CelScalar.BOOL,
-        hasSignInLink: CelScalar.BOOL,
-      },
+      variables: VARIABLES,
       funcs: [
         celMethod(
           "timeIn",
