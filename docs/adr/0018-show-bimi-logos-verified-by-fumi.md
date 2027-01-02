@@ -208,3 +208,19 @@ Date: 2026-12-12
   polyfill; fumi writes those checks with `pkijs` and `asn1js`.
 - **A Public Suffix List** for the organizational domain: RFC 9989 replaced it
   with a DNS tree walk.
+
+## Amendment 2027-01-02: logos in R2
+
+The owner approved moving the PNGs out of D1 (2027-01-01 16:42 UTC,
+[#774](https://github.com/risu729/fumi/issues/774)). A drawn logo is stored in
+the private bucket as `derived/bimi-v1/logo/<sha256>.png` before any row names
+it, and the logo route reads it there, with the same checks and headers. D1 had
+85 logos, 516 kB in all, on that day.
+
+They are content-addressed and never change, so there is no reading from both
+places. The stored ones are copied before the version that reads R2 goes live,
+and once more after it for those drawn in between. A later migration then drops
+`bimi_logos`. A logo that is missing in between shows as no picture, and nothing
+else depends on it. A version from before this reads D1 alone, so after going
+back to one, the logos drawn since then show no picture until they are copied
+back.

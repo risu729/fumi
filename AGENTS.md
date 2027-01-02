@@ -297,6 +297,9 @@ agents
   and state in the shared tables. Never clone a shared table for a channel, and
   filter queries that need mail with `MAIL_SOURCE_SQL`
   ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
+- Binary data goes in R2 (`MAIL_ARCHIVE`), never in a `BLOB` column: what fumi
+  derives from a mail under a key with its SHA-256, written before the D1 row
+  that names it ([what D1 holds](docs/archive-catalog.md#what-d1-holds)).
 - The inbox list's table `mail_list_items` is derived: D1 triggers mark its
   rows, and `src/mail/mail-list-items.ts` alone computes them. Call
   `freshMailListItems` before you read it. Change what the list shows there,
