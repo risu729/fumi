@@ -237,12 +237,10 @@ interface Images {
 
 /**
  * How a frame shows remote images (ADR 0019 decision 5): `load` through fumi's route,
- * `held` not at all (a mail treated as spam, or one whose stored images R2 has deleted), or,
- * after the owner asked for them, through paths marked `?shown` that the route asks for
- * then: `shown` for spam, whose senders are never asked by the browser itself, and `again`
- * for deleted ones.
+ * `held` not at all (a mail treated as spam), or `shown` after the owner pressed "Show
+ * images" on such a mail, through paths marked `?shown` that the route asks for then.
  */
-export type RemoteImages = "load" | "held" | "shown" | "again";
+export type RemoteImages = "load" | "held" | "shown";
 
 /** Marks an image path of a held mail's frame that the owner asked to show. */
 export const SHOWN_IMAGE = "shown";
@@ -259,7 +257,7 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
   if (images.remote === "held") return null;
   const key = await imageKey(address);
   if (
-    images.remote !== "shown" &&
+    images.remote === "load" &&
     images.refused.has(key) &&
     directImage(address) &&
     (images.direct.has(address) || images.direct.size < DIRECT_IMAGES.perFrame)
@@ -268,7 +266,9 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
     return address;
   }
   images.found.set(key, address);
-  return mailImagePrefix(images.mailId) + key + (images.remote === "load" ? "" : `?${SHOWN_IMAGE}`);
+  return (
+    mailImagePrefix(images.mailId) + key + (images.remote === "shown" ? `?${SHOWN_IMAGE}` : "")
+  );
 }
 
 /** `src` of an image that stays: one written into the mail itself, or a remote one. */

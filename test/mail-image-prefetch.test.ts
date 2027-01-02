@@ -183,11 +183,6 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     await recordRefusal(settings, rawKey, key, address("a"), "http_403", true);
     expect(await refusedImages(settings, "mail_synthetic-prefetch")).toEqual(new Set([key]));
     expect((await receiptImage(settings, rawKey, key)).kind).toBe("failed");
-    // By its size and time, the gate still knows that the image was stored once.
-    const row = await env.MAIL_CATALOG.prepare(
-      "SELECT size,fetched_at FROM mail_remote_images",
-    ).first();
-    expect(row).toEqual({ size: 12, fetched_at: received + 1 });
   });
 
   it("serves an image stored between the two reads of an opening", async () => {

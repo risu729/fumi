@@ -24,11 +24,8 @@ import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-liv
 
 // Whether a mail may load its remote images by itself; the spam boolean that decides it
 // in production does not exist yet (ADR 0019 decision 5).
-const gate = vi.hoisted(() => ({ load: true, expired: false }));
-vi.mock("../src/mail/remote-image-gate.ts", () => ({
-  mayLoadRemoteImages: async () => gate.load,
-  storedImagesExpired: async () => gate.expired,
-}));
+const gate = vi.hoisted(() => ({ load: true }));
+vi.mock("../src/mail/remote-image-gate.ts", () => ({ mayLoadRemoteImages: async () => gate.load }));
 
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
@@ -1404,6 +1401,59 @@ describe("web client", () => {
     }
   });
 
+  it("fetches an image that R2 has deleted again, and keeps a refusal then", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    const kept = "https://img.example.com/mail/kept.png";
+    const refused = "https://img.example.com/mail/refused.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/expired-html",
+      `<p><img src="${kept}"><img src="${refused}"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-expired", {
+      bodyHtmlKey: "synthetic/web-app/expired-html",
+    });
+    // Both were stored at receipt, and neither object is there any more.
+    const rawKey = "ingest/2026-12-11/synthetic-expired/raw.eml";
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at)
+        VALUES(?,?,'stored','image/png',16,0),(?,?,'stored','image/png',16,0)`,
+    )
+      .bind(rawKey, await imageKey(kept), rawKey, await imageKey(refused))
+      .run();
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      return String(url) === refused
+        ? new Response(null, { status: 403 })
+        : new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const image = async (address: string) =>
+      (
+        await send(`/api/web/mail/mail_synthetic-expired/image/${await imageKey(address)}`, {
+          as: "reader",
+          headers: { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" },
+        })
+      ).response.status;
+    try {
+      expect(await image(kept)).toBe(200);
+      expect(await image(refused)).toBe(502);
+      // The frame names the sender that refused fumi, as for an image never stored.
+      const frame = await send("/api/web/mail/mail_synthetic-expired/html", {
+        as: "reader",
+        headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+      });
+      expect(frame.text).toContain(`<img src="${refused}" loading="lazy">`);
+    } finally {
+      warn.mockRestore();
+      fetched.mockImplementation(certs);
+      await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    }
+  });
+
   it("lets the frame load an image whose sender refused fumi (ADR 0016)", async () => {
     await clearMail(env.MAIL_CATALOG);
     await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
@@ -1468,77 +1518,6 @@ describe("web client", () => {
       }
     } finally {
       gate.load = true;
-      warn.mockRestore();
-      fetched.mockImplementation(certs);
-      await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
-    }
-  });
-
-  it("asks a sender for images that R2 has deleted only when the owner does", async () => {
-    await clearMail(env.MAIL_CATALOG);
-    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
-    const kept = "https://img.example.com/mail/kept.png";
-    const refused = "https://img.example.com/mail/refused.png";
-    await env.MAIL_ARCHIVE.put(
-      "synthetic/web-app/expired-html",
-      `<p><img src="${kept}"><img src="${refused}"></p>`,
-    );
-    await insertMail(env.MAIL_CATALOG, "synthetic-expired", {
-      bodyHtmlKey: "synthetic/web-app/expired-html",
-    });
-    // Both were stored at receipt, and neither object is there any more.
-    const rawKey = "ingest/2026-12-11/synthetic-expired/raw.eml";
-    await env.MAIL_CATALOG.prepare(
-      `INSERT INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at)
-        VALUES(?,?,'stored','image/png',16,0),(?,?,'stored','image/png',16,0)`,
-    )
-      .bind(rawKey, await imageKey(kept), rawKey, await imageKey(refused))
-      .run();
-    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
-    const asFrame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
-    const path = async (address: string) =>
-      `/api/web/mail/mail_synthetic-expired/image/${await imageKey(address)}`;
-    const image = async (address: string, query = "") =>
-      (await send(`${await path(address)}${query}`, { as: "reader", headers: asImage })).response
-        .status;
-    const frame = async (query = "") =>
-      send(`/api/web/mail/mail_synthetic-expired/html${query}`, { as: "reader", headers: asFrame });
-    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
-    const fetched = vi.mocked(globalThis.fetch);
-    const certs = fetched.getMockImplementation()!;
-    const asked: string[] = [];
-    fetched.mockImplementation(async (url, init) => {
-      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
-      asked.push(String(url));
-      return String(url) === refused
-        ? new Response(null, { status: 403 })
-        : new Response(png, { headers: { "Content-Type": "image/png" } });
-    });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    gate.expired = true;
-    try {
-      // Opening it asks nobody: the frame names no image, and the route refuses its path.
-      const held = await frame();
-      expect(held.text).not.toContain("/image/");
-      expect(held.response.headers.get("content-security-policy")).not.toContain("/image/");
-      expect(await image(kept)).toBe(502);
-      expect(asked).toEqual([]);
-      const page = await send("/m/mail_synthetic-expired", { as: "reader" });
-      expect(page.text).toContain("Images are no longer stored.");
-      expect(page.text).toContain("Load from sender");
-
-      // The button loads the frame again, whose images are fetched now.
-      const shown = await frame("?images=shown");
-      expect(shown.text).toContain(`<img src="${await path(kept)}?shown" loading="lazy">`);
-      expect(await image(kept, "?shown")).toBe(200);
-      expect(await image(refused, "?shown")).toBe(502);
-      expect(asked).toEqual([kept, refused]);
-      // A sender that refuses fumi now is remembered: the owner's browser asks it next.
-      const next = await frame("?images=shown");
-      expect(next.text).toContain(`<img src="${refused}" loading="lazy">`);
-      expect(next.response.headers.get("content-security-policy")).toContain(` ${refused};`);
-    } finally {
-      gate.expired = false;
       warn.mockRestore();
       fetched.mockImplementation(certs);
       await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
