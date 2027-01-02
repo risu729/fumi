@@ -11,6 +11,7 @@
  * retries what is due and looks once an hour for mail the step left. Only fixed states,
  * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
+import { BUILTIN_PLUGIN_IDS } from "../routing/builtin-plugins.ts";
 import { dispatchDigest } from "../routing/plugin-offer.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import {
@@ -254,7 +255,6 @@ export async function repairPluginDeliveries(
         updated_at=? WHERE state='pending' AND ${condition}`)
       .bind(failureCode, now, ...values)
       .run();
-  const builtin = BUILTIN_PLUGINS.map((plugin) => plugin.id);
   const onceOnly = BUILTIN_PLUGINS.filter((plugin) => plugin.retry === "none");
   const counts = {
     expired: await expireDeliveries(
@@ -276,7 +276,8 @@ export async function repairPluginDeliveries(
   await end(
     "observer_removed",
     "plugin_id NOT IN (SELECT value FROM json_each(?))",
-    JSON.stringify([...builtin, ...adopted.keys()]),
+    // Also a built-in plugin this Worker lacks: the next one may have left its row.
+    JSON.stringify([...BUILTIN_PLUGIN_IDS, ...adopted.keys()]),
   );
   if (!adopted.size) return { status: "no_observer", ...counts };
   const external = "plugin_id IN (SELECT value FROM json_each(?))";

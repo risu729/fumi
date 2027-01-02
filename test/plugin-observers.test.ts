@@ -10,7 +10,7 @@ import {
 } from "../src/plugins/post-routing.ts";
 import { BUILTIN_PLUGINS } from "../src/plugins/registry.ts";
 import { webPushPlugin } from "../src/plugins/web-push.ts";
-import { BUILTIN_PLUGIN_IDS } from "../src/routing/builtin-plugins.ts";
+import { BUILTIN_PLUGIN_IDS, TAYORI_WEBHOOK_PLUGIN } from "../src/routing/builtin-plugins.ts";
 import { canonicalOfferJson, dispatchDigest } from "../src/routing/plugin-offer.ts";
 import type {
   OfferResult,
@@ -851,6 +851,29 @@ describe("the scheduled look for mail without a copy", () => {
       failure_code: "outcome_uncertain",
       attempts: 1,
     });
+  });
+
+  it("leaves the delivery of a built-in plugin that only a newer Worker has", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey, rawSha256 } = await mail();
+    await insertDelivery(
+      env.MAIL_CATALOG.withSession("first-primary"),
+      { id: TAYORI_WEBHOOK_PLUGIN, retry: "long" },
+      {
+        operationId: "synthetic-webhook",
+        rawKey,
+        rawSha256,
+        ruleSetId: 1,
+        payload: "{}",
+        now: clock,
+      },
+    ).run();
+    await repairPluginDeliveries(env, runtime({ [OBSERVER.pluginId]: plugin() }));
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,attempts FROM plugin_deliveries WHERE operation_id='synthetic-webhook'",
+      ).first(),
+    ).toEqual({ state: "pending", attempts: 0 });
   });
 
   it("does not adopt a plugin with the ID of a built-in one", async () => {
