@@ -6,6 +6,10 @@
 import type { SmimeSigner } from "./smime.ts";
 import type { MailSmime } from "../shared/mail-facts.ts";
 
+/** What `attachments_json` of an extraction is LIKE when it has a PKCS #7 signature part:
+ * only such mail is checked. */
+export const SIGNATURE_PART = "%pkcs7-signature%";
+
 /**
  * Results whose signature part is the one checked: the mail is a top-level
  * `multipart/signed` whose two parts fumi read as the MIME extraction did, so that part

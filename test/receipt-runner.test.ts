@@ -296,6 +296,9 @@ describe("head start at receipt (ADR 0029)", () => {
     const parse = vi.spyOn(PostalMime.prototype, "parse");
     const get = vi.spyOn(env.MAIL_ARCHIVE, "get");
     const notices = vi.spyOn(env.MAIL_LIVE, "getByName");
+    // What follows the processing is not what this counts.
+    const started = { created: [{ id: "synthetic" }], errors: [] } as unknown;
+    vi.spyOn(env.MAIL_ENRICHMENT, "createBatch").mockResolvedValue(started as WorkflowInstance[]);
     await using instance = await introspectWorkflowInstance(
       env.MAIL_PROCESSING,
       processingInstanceId(mail.rawKey),
@@ -316,8 +319,8 @@ describe("head start at receipt (ADR 0029)", () => {
     await instance.waitForStatus("complete");
     expect(parse).not.toHaveBeenCalled();
     expect(get.mock.calls.filter(([key]) => key.endsWith("/receipt.json"))).toEqual([]);
-    // Routing, and the sender's logo.
-    expect(notices).toHaveBeenCalledTimes(2);
+    // Routing alone.
+    expect(notices).toHaveBeenCalledOnce();
   });
 
   it("tells the lists of a code when reading the sign-in link failed (#773)", async () => {
