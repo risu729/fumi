@@ -36,6 +36,7 @@ export default defineConfig({
     // The build replaces this name with the plugin's serverFns.base; Vitest does not.
     env: { TSS_SERVER_FN_BASE: "/api/web/fn/" },
     include: ["test/**/*.test.ts"],
+    setupFiles: ["test/setup.ts"],
     // MIME/Gmail files allocate bounded raw buffers and isolated D1 runtimes.
     // Avoid competing file runtimes while retaining every case and its deadline: with 4
     // files at a time on a GitHub runner, a case ran past its own. CI splits the files over
