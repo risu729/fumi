@@ -284,6 +284,17 @@ agents
   that the five-minute cron polls. The cron may only repair a wake that was lost
   ([ADR 0025](docs/adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm),
   [#772](https://github.com/risu729/fumi/issues/772)).
+- Work that is done later or tried again is a delayed message of the Queue
+  `fumi-mail-tasks`, never a new stage that a cron polls. The hourly sweep only
+  finds what a lost message left. A message holds IDs, and the row in D1 says
+  what is still to be done
+  ([mail tasks](docs/mail-tasks.md#adding-a-task),
+  [#775](https://github.com/risu729/fumi/issues/775)).
+- A Queue that a provider writes to, such as `fumi-delivery-events`, never
+  carries fumi's own tasks, and no event from outside goes into
+  `fumi-mail-tasks`. Each new source gets its own Queue and dead letter queue,
+  and the `queue` handler refuses a name it does not know
+  ([the two Queues](docs/mail-tasks.md#the-two-queues)).
 - Keep one catalog for every channel: a message's original goes in
   `archive_sources`, what only its channel has in one side table, and routing
   and state in the shared tables. Never clone a shared table for a channel, and

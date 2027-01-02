@@ -8,7 +8,6 @@ import {
   replyLinkIds,
 } from "../src/mail/mail-reply-links.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
-import { projectSentReplyParents } from "../src/outbound/outbound-sent.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
@@ -274,57 +273,14 @@ describe("sent reply parents", () => {
       "reply",
     );
     const fresh = await sendMail(ctx, owner, message, "fresh");
-    const stored = async () =>
-      (
-        await env.MAIL_CATALOG.prepare(
-          "SELECT operation_id,reply_parent_message_id FROM outbound_operations ORDER BY operation_id",
-        ).all<{ operation_id: string; reply_parent_message_id: string | null }>()
-      ).results;
-    const expected = [
-      { operation_id: reply.operation_id, reply_parent_message_id: "<parent@example.invalid>" },
-      { operation_id: fresh.operation_id, reply_parent_message_id: "" },
-    ].sort((a, b) => String(a.operation_id).localeCompare(String(b.operation_id)));
-    expect(await stored()).toEqual(expected);
-
-    // Rows a Worker without the column inserted, and one whose input is gone.
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE outbound_operations SET reply_parent_message_id=NULL",
-    ).run();
-    await env.MAIL_ARCHIVE.delete(`outbound/sent/${String(reply.operation_id)}/input.json`);
-    expect(await projectSentReplyParents(env)).toEqual({
-      projected: 2,
-      replies: 0,
-      unavailable: 1,
-    });
-    expect(await projectSentReplyParents(env)).toEqual({
-      projected: 0,
-      replies: 0,
-      unavailable: 0,
-    });
-    expect((await stored()).map((row) => row.reply_parent_message_id)).toEqual(["", ""]);
-  });
-
-  it("projects the parent of a reply stored without it", async () => {
-    const parent = await insert("parent2", { messageId: "<parent2@example.invalid>" });
-    const reply = await sendMail(
-      context(),
-      owner,
-      { ...message, reply_message_id: parent, quote: false },
-      "reply2",
+    const stored = await env.MAIL_CATALOG.prepare(
+      "SELECT operation_id,reply_parent_message_id FROM outbound_operations ORDER BY operation_id",
+    ).all();
+    expect(stored.results).toEqual(
+      [
+        { operation_id: reply.operation_id, reply_parent_message_id: "<parent@example.invalid>" },
+        { operation_id: fresh.operation_id, reply_parent_message_id: "" },
+      ].sort((a, b) => String(a.operation_id).localeCompare(String(b.operation_id))),
     );
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE outbound_operations SET reply_parent_message_id=NULL",
-    ).run();
-    expect(await projectSentReplyParents(env)).toEqual({
-      projected: 1,
-      replies: 1,
-      unavailable: 0,
-    });
-    const row = await env.MAIL_CATALOG.prepare(
-      "SELECT reply_parent_message_id FROM outbound_operations WHERE operation_id=?",
-    )
-      .bind(reply.operation_id)
-      .first();
-    expect(row).toEqual({ reply_parent_message_id: "<parent2@example.invalid>" });
   });
 });

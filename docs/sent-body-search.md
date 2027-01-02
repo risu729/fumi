@@ -35,9 +35,10 @@ statements and counts.
 - The send path indexes a send's plain-text body from its SHA-256-verified
   `input.json` as soon as the send settles, before it answers
   ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md),
-  2026-12-18). A scheduled, bounded repair indexes what that missed (a failed
-  index, a send that ended `unknown` or `rejected` before acceptance, sends from
-  before 2026-12-18), five operations per five-minute run, newest first.
+  2026-12-18). A [mail task](mail-tasks.md) a minute after the send indexes what
+  that missed (a failed index, a send that ended `unknown` or `rejected` before
+  acceptance), and the hourly sweep what the task missed, five operations per
+  run, newest first. Until 2027-01-02 the five-minute cron did this.
 - `search_mail_semantic` stays archive-only. Managed AI Search cannot isolate
   one principal's bodies inside fumi's single shared instance (see
   [semantic search](#semantic-search)).
@@ -58,7 +59,7 @@ design.
 - A send stores its composed message once, at
   `outbound/sent/<operation_id>/input.json` in R2, and its SHA-256 as
   `outbound_operations.input_hash`. Readers fetch it with a 6 MiB bound and
-  compare the digest (`getSentMailImpl` and `projectSentSearch` in
+  compare the digest (`getSentMailImpl` in
   `src/outbound/outbound-sent.ts`). The object is never rewritten.
 
 - `input.json` holds the composed message: a reply's Gmail-style quote and a
@@ -293,15 +294,15 @@ The send path calls `indexSentBody` for its operation once the acceptance (or
 the `unknown` state after a missing receipt) is stored, waits for it at most 5
 seconds, and logs `{"event":"sent_body_search","status":"deferred"}` (or
 `"timeout"`) when it does not finish; the steps below then run for that one
-operation. A scheduled repair, `sent_body_search` (`indexSentBodies`), runs in
-the five-minute scheduled handler after `sent_search_projection`, with its own
-`try` block: its failure marks the run failed but does not skip later stages. It
-logs only counts:
+operation. The task `settle_send` calls it again 60 seconds after the send and
+is itself tried again while it fails ([mail tasks](mail-tasks.md)). A repair,
+`sent_body_search` (`indexSentBodies`), runs in the
+[hourly sweep](mail-tasks.md#the-hourly-sweep). It logs only counts:
 `{"event":"sent_body_search","indexed":3,"unavailable":0,"skipped":1,"deferred":0}`,
 where `skipped` counts `rejected` rows marked `not_sent`.
 
-1. Select at most five operations, newest first, so a send the send path missed
-   is indexed in the next run even while older sends are being backfilled:
+1. The repair selects at most five operations, newest first, so a send that was
+   missed is indexed in the next run even while older ones wait:
 
    ```sql
    SELECT operation_id, input_key, input_hash, state FROM outbound_operations
@@ -313,7 +314,7 @@ where `skipped` counts `rejected` rows marked `not_sent`.
 2. A `rejected` row gets `not_sent` without reading R2.
 
 3. Otherwise read `input.json` with the 6 MiB bound and compare its SHA-256 with
-   `input_hash`, as `sentSearchFields` does. Missing, oversized, mismatched or
+   `input_hash`. Missing, oversized, mismatched or
    malformed input gets `unavailable` and is not read again.
 
 4. Chunk `payload.text` with the archive's chunking: `chunks()` in
@@ -341,10 +342,9 @@ where `skipped` counts `rejected` rows marked `not_sent`.
   failed, so repeated failures are visible. A row that keeps failing takes one
   of the five places per run: newer sends still come first, but five such rows
   would stop the backfill of older sends until they succeed.
-- **Latency.** Five operations per five-minute run: a burst of 15 sends is
-  indexed within about three runs, and the first backfill of 1,000 earlier sends
-  takes about 200 runs (about 17 hours). `pending` in coverage shows the
-  remainder.
+- **Latency.** A send is indexed before it answers, or about a minute later. The
+  sends from before 2026-12-18 were backfilled by the repair while it ran every
+  five minutes. `pending` in coverage shows what is not indexed.
 - **Bounds.** Each operation reads one object of at most 6 MiB and writes at
   most 31 chunks (100,000 units at a 3,300-unit stride), one operation in memory
   at a time.
@@ -356,10 +356,7 @@ where `skipped` counts `rejected` rows marked `not_sent`.
   `body_search_json` to `NULL` for older versions in its own migration; the
   stage then rebuilds them, five per run.
 
-Indexing at send time is not proposed. The send path would gain D1 writes after
-the provider accepted the message, and an indexing failure must never turn an
-accepted send into an error. The cost is a delay of at least one scheduled run,
-more during bursts or backfill (see the latency bullet above; question 5).
+An indexing failure never turns an accepted send into an error.
 
 ## API
 

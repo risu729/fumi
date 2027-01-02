@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index.ts";
 import type { MailPushEnvironment } from "../src/push/mail-text.ts";
 import { pushFailedSends, SEND_PUSH } from "../src/push/send-push.ts";
+import { HOURLY_CRON } from "../worker-runtime.ts";
 import { openPush, pushDevice, vapidPair } from "./push-device.ts";
 
 // Synthetic sends and subscriptions only.
@@ -230,6 +231,34 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     expect(await pushFailedSends(configured)).toMatchObject({ failed: 1, pushed: 1 });
   });
 
+  it("queues a task for what a pass leaves", async () => {
+    pushService();
+    const queue = { send: vi.fn(async () => ({}) as QueueSendResponse) };
+    const queued = { ...configured, MAIL_TASKS: queue };
+    const task = { task: "push_failed_sends" };
+    await send("send_a", { "a@example.invalid": "bounced", "b@example.invalid": "pending" });
+    expect(await pushFailedSends(queued)).toMatchObject({ pushed: 1 });
+    expect(queue.send).not.toHaveBeenCalled();
+
+    // Another recipient fails soon after: its push waits for the rest of the five minutes.
+    await deliver("send_a", "b@example.invalid", "bounced");
+    expect(await pushFailedSends(queued, () => Date.now() + 60_000)).toMatchObject({ failed: 0 });
+    expect(queue.send).toHaveBeenCalledExactlyOnceWith(task, { delaySeconds: expect.any(Number) });
+    const [, options] = queue.send.mock.calls[0] as unknown as [unknown, QueueSendOptions];
+    expect(options.delaySeconds).toBeGreaterThan(230);
+    expect(options.delaySeconds).toBeLessThanOrEqual(240);
+    const later = () => Date.now() + SEND_PUSH.againMs;
+    expect(await pushFailedSends(queued, later)).toMatchObject({ pushed: 1 });
+    expect(queue.send).toHaveBeenCalledOnce();
+
+    // A pass that ran out of time has the next one follow at once.
+    queue.send.mockClear();
+    await Promise.all(["b", "c"].map((id) => send(id, { "a@example.invalid": "bounced" })));
+    let time = Date.now();
+    await pushFailedSends(queued, () => (time += SEND_PUSH.passMs / 2));
+    expect(queue.send).toHaveBeenCalledExactlyOnceWith(task, { delaySeconds: 0 });
+  });
+
   it("does not push what had failed before the migration", async () => {
     const sent = pushService();
     await send("send_old", { "a@example.invalid": "bounced", "b@example.invalid": "failed" });
@@ -244,15 +273,15 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("runs in the scheduled handler, also without a delivery event", async () => {
+  it("runs in the hourly sweep, also without a delivery event", async () => {
     const sent = pushService();
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await held("send_late", "too_late");
-    // Other stages have no configuration here and mark the run failed.
-    await worker
-      .scheduled(createScheduledController(), { ...env, ...configured })
-      .catch(() => undefined);
+    await worker.scheduled(createScheduledController({ cron: HOURLY_CRON }), {
+      ...env,
+      ...configured,
+    });
     expect(await Promise.all(sent)).toEqual([
       expect.objectContaining({ title: "Scheduled mail not sent", tag: "send:send_late" }),
     ]);

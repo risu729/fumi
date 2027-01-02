@@ -1,4 +1,5 @@
 /** A push for mail that was sent and could not be delivered, whoever sent it (ADR 0030). */
+import { queueMailTask, type MailTaskEnvironment } from "../shared/mail-tasks.ts";
 import {
   clip,
   PUSH_TEXT,
@@ -9,7 +10,7 @@ import {
 import { pushToDevices, type PushNotification } from "./web-push.ts";
 
 export const SEND_PUSH = {
-  /** Sends handled by one pass; the next pass takes the rest. */
+  /** Sends handled by one pass; the next one, right after it, takes the rest. */
   page: 20,
   /** How long the push service keeps it: a failure still matters the next morning. */
   ttlSeconds: 24 * 60 * 60,
@@ -86,10 +87,14 @@ function notification(failure: Failure): PushNotification {
 
 /**
  * Tells every device that may read the mailbox about each send that failed since the last
- * pass, whoever sent it (ADR 0008). Runs after each batch of delivery events and in the
- * scheduled handler, which also finds what an event's own pass missed.
+ * pass, whoever sent it (ADR 0008). Runs after each batch of delivery events, as a mail task
+ * after a send was refused or held, and in the hourly sweep, which finds what those missed. What
+ * it leaves for later becomes a task of its own.
  */
-export async function pushFailedSends(env: MailPushEnvironment, now: () => number = Date.now) {
+export async function pushFailedSends(
+  env: MailPushEnvironment & MailTaskEnvironment,
+  now: () => number = Date.now,
+) {
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const start = now();
   const { results } = await db
@@ -97,15 +102,34 @@ export async function pushFailedSends(env: MailPushEnvironment, now: () => numbe
     .bind(start - SEND_PUSH.againMs, SEND_PUSH.page)
     .all<Failure>();
   const totals = { failed: results.length, pushed: 0, accepted: 0 };
+  let left = results.length === SEND_PUSH.page;
   for (const failure of results) {
-    if (now() - start >= SEND_PUSH.passMs) break;
+    if (now() - start >= SEND_PUSH.passMs) {
+      left = true;
+      break;
+    }
     // oxlint-disable-next-line no-await-in-loop -- A few sends at most, each claimed on its own.
     const sent = await pushFailure(env, db, failure, now());
     if (!sent) continue;
     totals.pushed += 1;
     totals.accepted += sent.accepted;
   }
+  const held = left ? start : await heldBack(db);
+  if (held !== null)
+    await queueMailTask(env, { task: "push_failed_sends" }, left ? 0 : held - now());
   return totals;
+}
+
+/** When the next push may go about a send of which more recipients failed since its last one;
+ * null when there is none. */
+async function heldBack(db: D1DatabaseSession): Promise<number | null> {
+  const last = await db
+    .prepare(`SELECT MIN(p.created_at) AS at FROM (SELECT operation_id,COUNT(*) AS failed
+      FROM outbound_recipients WHERE state IN ('bounced','rejected','suppressed','failed')
+      GROUP BY operation_id) f
+      JOIN send_failure_pushes p ON p.operation_id=f.operation_id WHERE f.failed>p.failed`)
+    .first<number>("at");
+  return last === null ? null : last + SEND_PUSH.againMs;
 }
 
 /** Null when another pass has pushed it. */

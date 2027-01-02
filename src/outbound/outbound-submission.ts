@@ -18,10 +18,15 @@ import { compose, forwarded, forwardParent } from "./outbound-message.ts";
 import { type Operation, replyParent } from "./outbound-sent.ts";
 import { indexSentBody } from "../search/sent-body-search.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { queueMailTask } from "../shared/mail-tasks.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 
 /** How long a send waits to index its body before answering (ADR 0022). */
 const SEND_INDEX_TIMEOUT_MS = 5000;
+
+/** How long after its claim a send is looked at again (src/outbound/outbound-settle.ts): after
+ * the provider's 15 seconds and the indexing. */
+export const SEND_SETTLE_MS = 60_000;
 
 /** What fumi writes to R2 when Cloudflare accepted a send. */
 const acceptanceReceipt = v.pipe(
@@ -502,6 +507,9 @@ export async function deliverClaimed(
   hash: string,
   receiptKey: string,
 ) {
+  // Beside the call, which does not wait for it: a Worker that stops from here on leaves a send
+  // that only its receipt can settle.
+  const settling = queueMailTask(ctx, { task: "settle_send", operationId }, SEND_SETTLE_MS);
   let providerId: string;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -541,6 +549,7 @@ export async function deliverClaimed(
           ]
         : []),
     ]);
+    await settling;
     return getSendStatus(ctx, principal, operationId);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -583,7 +592,8 @@ export async function deliverClaimed(
       .run();
   }
   // Index the sent body now (ADR 0022), for at most a few seconds so a slow store cannot
-  // hold the answer to a send that succeeded; what it leaves, the scheduled repair indexes.
+  // hold the answer to a send that succeeded; what it leaves, the look at the send a minute later
+  // indexes.
   let indexTimer: ReturnType<typeof setTimeout> | undefined;
   const indexed = await Promise.race([
     indexSentBody(ctx, operationId).catch(() => "deferred" as const),
@@ -594,15 +604,18 @@ export async function deliverClaimed(
   clearTimeout(indexTimer);
   if (indexed === "deferred" || indexed === "timeout")
     console.error(JSON.stringify({ event: "sent_body_search", status: indexed }));
+  await settling;
   return getSendStatus(ctx, principal, operationId);
 }
 
 /** Recover acceptance receipts without ever resubmitting a claimed operation. */
-async function reconcileOutboundReceiptsImpl(ctx: OutboundContext) {
+async function reconcileOutboundReceiptsImpl(ctx: OutboundContext, operationId?: string) {
   const session = db(ctx);
   const rows = await session
     .prepare(`SELECT * FROM outbound_operations WHERE state IN ('submitting','unknown')
+    ${operationId === undefined ? "" : "AND operation_id = ?"}
     ORDER BY receipt_checked_at,created_at LIMIT 25`)
+    .bind(...(operationId === undefined ? [] : [operationId]))
     .all<Operation>();
   for (const operation of rows.results) {
     // oxlint-disable-next-line no-await-in-loop -- Bounded recovery rotates each durable operation.

@@ -2077,14 +2077,15 @@ and sign-in links ([verification codes: push](verification-codes.md#push), ADR
   reason, and a tap opens its [page](#sent), where it can be sent again. A
   complaint pushes nothing (the mail arrived), and neither does a submission
   whose outcome is unknown: it may have been sent, and Sent says so.
-  `src/push/send-push.ts` looks for failures after each batch of delivery events
-  and every five minutes. D1 `send_failure_pushes` (migration 0066) holds how
-  many failed recipients were pushed, written before the request leaves: a send
-  pushes once, and again in place of the older notification (`tag`) when more of
-  its recipients have failed, at most every five minutes. The push service keeps
-  it for 24 hours. A push it does not accept is not repeated. The text names a
-  recipient and the subject, which is why it goes only to those who may read
-  mail.
+  `src/push/send-push.ts` looks for failures after each batch of delivery
+  events, after each send and when a scheduled one is held
+  ([mail tasks](mail-tasks.md)), and in the hourly sweep. D1
+  `send_failure_pushes` (migration 0066) holds how many failed recipients were
+  pushed, written before the request leaves: a send pushes once, and again in
+  place of the older notification (`tag`) when more of its recipients have
+  failed, at most every five minutes. The push service keeps it for 24 hours. A
+  push it does not accept is not repeated. The text names a recipient and the
+  subject, which is why it goes only to those who may read mail.
 
 A real subscription and delivery through Chrome's push service cannot be checked
 from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC

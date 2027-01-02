@@ -62,8 +62,8 @@ function sentBody(json: string) {
 }
 
 /**
- * The scheduled repair: index the plain-text bodies of up to five operations, newest
- * first, that the send path did not index (ADR 0022), and backfill older sends. A
+ * The hourly repair: index the plain-text bodies of up to five operations, newest first,
+ * that neither the send nor its task indexed (ADR 0022, docs/mail-tasks.md). A
  * rejected operation is marked not_sent without reading R2; an input that can never be
  * read is marked unavailable and not read again. A D1 or R2 request failure leaves the
  * row for the next run.

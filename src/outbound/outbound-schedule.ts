@@ -19,6 +19,7 @@ import {
   type ScheduledStatus,
 } from "./outbound-submission.ts";
 import { logStageError } from "../shared/error-summary.ts";
+import { queueMailTask } from "../shared/mail-tasks.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
@@ -560,6 +561,8 @@ export async function dispatchScheduledSends(
     }
     if (results.length < PAGE) break;
   }
+  // Its owner hears of a held send at once.
+  if (totals.held) await queueMailTask(ctx, { task: "push_failed_sends" });
   const abandoned = await db
     .prepare(`SELECT operation_id,input_key FROM outbound_schedules
     WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review')
