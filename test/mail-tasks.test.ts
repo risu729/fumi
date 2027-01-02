@@ -15,6 +15,7 @@ import { applyProviderEvent } from "../src/outbound/outbound-events.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { settleSend } from "../src/outbound/outbound-settle.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
+import * as messageLook from "../src/processing/message-look.ts";
 import * as sendPush from "../src/push/send-push.ts";
 import { parseMailTask, queueMailTask, type MailTask } from "../src/shared/mail-tasks.ts";
 import { HOURLY_CRON, MAIL_TASKS_QUEUE } from "../worker-runtime.ts";
@@ -118,6 +119,25 @@ beforeEach(async () => {
   );
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe("the look at a message", () => {
+  it("queues the next look with the time of the first one", async () => {
+    const task: MailTask = {
+      task: "look_at_message",
+      rawKey: "sms/2027-01-02/01234567-89ab-4def-8123-456789abcdef/raw.json",
+      since: 1,
+    };
+    const look = vi.spyOn(messageLook, "lookAtMessage").mockResolvedValueOnce(MINUTE);
+    const [first, last] = [message(task), message(task)];
+    await deliver([first]);
+    expect(look).toHaveBeenCalledExactlyOnceWith(bindings, task.rawKey, 1);
+    expect(queue.send).toHaveBeenCalledExactlyOnceWith(task, { delaySeconds: 60 });
+    look.mockResolvedValueOnce(null);
+    await deliver([last]);
+    expect(queue.send).toHaveBeenCalledTimes(1);
+    expect([first, last].map(({ ack }) => ack.mock.calls.length)).toEqual([1, 1]);
+  });
+});
 
 describe("the messages", () => {
   it("are only tasks that fumi knows, without anything else in them", () => {

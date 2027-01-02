@@ -11,8 +11,10 @@ start the [enrichment](#enrichment) of the mail last. See
 [MIME extraction](mime-extraction.md) for limits and rollout, and
 [agent mail](agent-mail.md) for outbound sending and delivery evidence. Beside
 routing, `copy-observers-v1-<n>` gives a live mail to the adopted
-[observers](routing-dispatch.md#observers); no other step waits for it, and the
-scheduled pass repairs it.
+[observers](routing-dispatch.md#observers); no other step waits for it. The last
+step of a live mail, `queue-look-v1`, queues
+[a look at it](mail-tasks.md#a-look-at-one-message) when its routing or a plugin
+has to be tried again.
 
 Two Workflows run on a mail (owner, 2027-01-01 17:53 UTC,
 [#773](https://github.com/risu729/fumi/issues/773)):
@@ -161,16 +163,15 @@ from 2026-12-24 15:43 UTC, when both were live, to 2026-12-26 13:00 UTC.
 
 ### Enrichment
 
-`start-enrichment-v1`, the last step of a completed processing attempt that
-starts anything, creates one `MailEnrichment` instance and does not wait for it.
-It follows routing, whose decision the images and links need, and the lexical
-index, which a converted attachment writes again. The code is
+`start-enrichment-v1`, the last processing step of a completed processing
+attempt that starts anything, creates one `MailEnrichment` instance and does not
+wait for it. It follows routing, whose decision the images and links need, and
+the lexical index, which a converted attachment writes again. The code is
 [`mail-enrichment.ts`](../src/processing/mail-enrichment.ts), which the
 Workflow's class in
 [`enrichment-workflow.ts`](../src/processing/enrichment-workflow.ts) loads when
-an instance runs
-([cold starts](architecture.md#what-a-cold-start-evaluates)). Its stages run one
-after another, and each catches its own failure:
+an instance runs ([cold starts](architecture.md#what-a-cold-start-evaluates)).
+Its stages run one after another, and each catches its own failure:
 
 | Stage | Steps | When it did not run |
 | --- | --- | --- |
@@ -368,7 +369,7 @@ A newly stored [SMS](sms.md) has a `MailProcessing` instance too
 ([#788](https://github.com/risu729/fumi/issues/788)), with one step:
 
 ```text
-POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1
+POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1 - queue-look-v1
 ```
 
 - `dispatch-routing-v1` is the step a live mail has: rules, the classifier and
@@ -377,13 +378,14 @@ POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1
   ([`src/processing/sms-processing.ts`](../src/processing/sms-processing.ts)).
 - The instance starts when the request's offer to the exclusive owners ends
   ([routing dispatch](routing-dispatch.md#sms)), because routing waits for them.
-  While an owner has given no final answer, routing leaves the SMS waiting and
-  the scheduled pass finishes it.
+  While an owner has given no final answer, routing leaves the SMS waiting, and
+  [a look at it](mail-tasks.md#a-look-at-one-message), which `queue-look-v1`
+  queues, finishes it.
   Its ID is `sms-v1-<day>-<uuid>`, so a second start does nothing. An SMS that
   the scheduled reconcile stored starts one as well.
 - An SMS has no row in `processing_jobs`: it is complete when it is stored. When
-  its instance could not be created (`sms_processing_dispatch` in the log) or
-  its step failed, the scheduled routing pass takes the SMS.
+  its instance could not be created (`sms_processing_dispatch` in the log), the
+  scheduled routing pass takes the SMS.
 
 ### Where instances run
 

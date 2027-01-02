@@ -37,7 +37,9 @@ async function holdInvalidSource(
     .run();
 }
 
-/** Scheduler mount: absent/disabled private configuration never starts external IO. */
+/** Scheduler mount: absent/disabled private configuration never starts external IO. A
+ * `scheduled` pass never routes a decided source again: across all sources it reads at the scan
+ * cadence, and with `rawKey` it is the look at one message. */
 export async function repairRoutingDispatch(
   env: RoutingDispatchEnvironment,
   runtime: RoutingDispatchRuntime = {},
@@ -96,7 +98,9 @@ export async function repairRoutingDispatch(
   const { rows, uncovered } = sweep
     ? await sweepSources(selection, window.full)
     : {
-        rows: await (rawKey === undefined ? dueSources(selection) : namedSource(selection, rawKey)),
+        rows: await (rawKey === undefined
+          ? dueSources(selection)
+          : namedSource(selection, rawKey, scheduled)),
         uncovered: 0,
       };
   for (const row of rows) {
@@ -146,8 +150,10 @@ export async function dispatchRoutingSource(
   env: RoutingDispatchEnvironment,
   rawKey: string,
   runtime: RoutingDispatchRuntime = {},
+  /** As in `repairRoutingDispatch`: a decided source keeps its outcome. */
+  scheduled = false,
 ) {
-  let result = await repairRoutingDispatch(env, runtime, rawKey);
+  let result = await repairRoutingDispatch(env, runtime, rawKey, scheduled);
   for (let retries = 0; retries < MAX_ATTEMPTS - 1; retries++) {
     if (result.status !== "complete") break;
     const db = env.MAIL_CATALOG.withSession("first-primary");
@@ -172,7 +178,7 @@ export async function dispatchRoutingSource(
     // oxlint-disable-next-line no-await-in-loop -- Each wait is at most four seconds, with no detached work.
     await (runtime.sleep ?? sleep)(Math.max(0, wait));
     // oxlint-disable-next-line no-await-in-loop -- Retry the same durable operation/body, never blind replay of uncertainty.
-    result = await repairRoutingDispatch(env, runtime, rawKey);
+    result = await repairRoutingDispatch(env, runtime, rawKey, scheduled);
   }
   return result;
 }

@@ -85,22 +85,31 @@ const dueSmsRows = async ({ db, now }: Selection) =>
       .all<DueRow>()
   ).results;
 
-/** The SMS that its Workflow names: one without a current job, or whose job is undecided. */
-const namedSms = async ({ db, revision }: Selection, rawKey: string) =>
+/** The SMS that a hook names: one without a current job, or whose job is undecided (`again`). */
+const namedSms = async (db: D1DatabaseSession, again: string, binds: unknown[]) =>
   (
     await db
       .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at FROM sms_messages m
     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
     WHERE m.raw_key=? AND COALESCE(j.lease_until,0)<=?
-    AND (${STALE_SMS_JOB_SQL} OR j.state IN ('waiting','held'))`)
-      .bind(rawKey, Date.now(), revision)
+    AND (${STALE_SMS_JOB_SQL} OR ${again}) LIMIT ?`)
+      .bind(...binds)
       .all<SelectedRow>()
   ).results;
 
-/** The one source that a Workflow hook names, when it may be routed again. */
-export async function namedSource(selection: Selection, rawKey: string): Promise<SelectedRow[]> {
-  if (rawKey.startsWith(SMS_PREFIX)) return namedSms(selection, rawKey);
-  const { db, revision } = selection;
+/** The one source that a hook names, when it may be routed again. With `undecided`, as for a
+ * scheduled pass, a decided source keeps its outcome and a held one waits until it is due. */
+export async function namedSource(
+  { db, revision, now }: Selection,
+  rawKey: string,
+  undecided: boolean,
+): Promise<SelectedRow[]> {
+  const sms = rawKey.startsWith(SMS_PREFIX);
+  const again = undecided
+    ? "j.state='waiting' OR (j.state='held' AND j.next_attempt_at<=?)"
+    : `j.state IN ('waiting','held'${sms ? "" : ",'ignored'"})`;
+  const binds = [rawKey, Date.now(), revision, ...(undecided ? [now] : []), PASS_LIMIT];
+  if (sms) return namedSms(db, again, binds);
   // Read by key. A `? IS NULL OR e.raw_key=?`
   // filter cannot use the key and read every extraction for each hook call.
   const rows = (
@@ -108,9 +117,9 @@ export async function namedSource(selection: Selection, rawKey: string): Promise
       .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=e.raw_key
     WHERE e.raw_key=? AND ${DISPATCH_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=?
-    AND (${STALE_JOB_SQL} OR j.state IN ('waiting','held','ignored'))
+    AND (${STALE_JOB_SQL} OR ${again})
     LIMIT ?`)
-      .bind(rawKey, Date.now(), revision, PASS_LIMIT)
+      .bind(...binds)
       .all<SelectedRow>()
   ).results;
   // The same hook runs after a MIME failure (ADR 0007).
@@ -120,9 +129,9 @@ export async function namedSource(selection: Selection, rawKey: string): Promise
       .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at FROM processing_jobs p
     JOIN archive_sources s ON s.raw_key=p.raw_key LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key
     WHERE p.raw_key=? AND ${FAILED_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=?
-    AND (${STALE_FAILED_JOB_SQL} OR j.state IN ('waiting','held','ignored'))
+    AND (${STALE_FAILED_JOB_SQL} OR ${again})
     LIMIT ?`)
-      .bind(rawKey, Date.now(), revision, PASS_LIMIT)
+      .bind(...binds)
       .all<SelectedRow>()
   ).results;
 }

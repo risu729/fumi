@@ -60,11 +60,14 @@ on 12-11 was notified only after it. A guaranteed-no-effect owner answer
 (`retryable_error`, or `not_found` from a status query) is retried after 1, 2
 and 4 seconds, inside an OTP owner's sixty-second window. The fifth and last
 offer of the budget is due 60 seconds later, past the window, and goes out from
-the next Cron pass after that. An owner whose code request has expired by then
+the next look at the mail. An owner whose code request has expired by then
 declines durably and ordinary routing goes ahead, instead of the budget running
 out inside the window. An owner that still answers `retryable_error` to the
 fifth offer exhausts the budget, its lane ends `dead`, and the source goes on as
 after any [owner failure](#owner-failures).
+Retries of a live mail that are due later than the hook waits are made by
+[a look at that mail](mail-tasks.md#a-look-at-one-message), which calls the same
+hook when one is due. The Cron pass finds what no look was queued for.
 The hook waits in place for a retry that is due within four seconds, and for up
 to four seconds when another pass holds the source's lease, at most four times.
 Neither helper starts a promise of its own; the only background work is the
@@ -253,9 +256,9 @@ its rows apart from the executor above.
 - **Answers.** `handled`, `not_applicable` and `rejected` end the copy. After
   `retryable_error`, a timeout, a lost connection or an unreadable answer, the
   same body is sent again with the same operation ID after 1 minute, 5 minutes,
-  15 minutes, 1 hour and then every 3 hours, each up to 5 minutes late because
-  the scheduled pass sends it. A copy is given up 24 hours after it was made
-  (`retry_expired`).
+  15 minutes, 1 hour and then every 3 hours, by
+  [a look at the mail](mail-tasks.md#a-look-at-one-message). A copy is given up
+  24 hours after it was made (`retry_expired`).
 - **Turned off.** Each try is claimed only while dispatch runs exactly the
   newest rule set and is not paused, so a paused dispatch or a disabled adoption
   sends nothing more. An owner that handles the mail in the meantime ends its
@@ -263,8 +266,8 @@ its rows apart from the executor above.
   copy never tried is made again under a new rule set. Copies of an observer
   that is no longer adopted end as `observer_removed`, and one whose body has a
   field the manifest no longer asks for as `grant_changed`.
-- **The scheduled pass** (`repairPluginDeliveries`) gives up old copies, retries
-  up to five due ones, and at each full
+- **The scheduled pass** (`repairPluginDeliveries` without a raw key) gives up
+  old copies, retries up to five due ones, and at each full
   [scan](processing-workflows.md#scheduled-scan-cadence) copies up to five
   matching mails that have no copy, looking at 20 in full. A mail that cannot be
   read is looked at again in the next pass (`input_deferred` in the log); one
@@ -857,11 +860,12 @@ receiver changes the outcome or the mail's state.
   which leaves nothing to decide.
 - **Retry.** Any answer but `true`, a timeout, a failed call or an interrupted
   try repeats the same call with the same ID and body, after 1, 4,
-  16 and then 60 minutes (the scheduled pass runs every five minutes, up to five
-  notifications each time, whatever routing has to do). After five tries the
-  delivery ends `dead` with `retry_exhausted`. It does not grow too old: one
-  that waits while dispatch is paused is sent afterwards. The receiver must
-  deduplicate by the ID for at least 24 hours.
+  16 and then 60 minutes, by
+  [a look at the message](mail-tasks.md#a-look-at-one-message). The scheduled
+  pass sends up to five that are due each time, whatever routing has to do.
+  After five tries the delivery ends `dead` with `retry_exhausted`. It does not
+  grow too old: one that waits while dispatch is paused is sent afterwards. The
+  receiver must deduplicate by the ID for at least 24 hours.
 - **Acceptance.** `true` records `handled`: tayori forwarded the notification
   to its active target, now or at an earlier call with the same ID. It does not
   establish reading or durable downstream processing.

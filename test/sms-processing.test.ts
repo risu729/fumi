@@ -1,9 +1,12 @@
 import { env } from "cloudflare:workers";
+import type { WorkflowStep } from "cloudflare:workers";
 import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as messageLook from "../src/processing/message-look.ts";
 import { processingInstanceId } from "../src/processing/processing-jobs.ts";
 import {
   parseSmsParams,
+  processSms,
   smsInstanceId,
   startSmsProcessing,
 } from "../src/processing/sms-processing.ts";
@@ -60,6 +63,27 @@ afterEach(() => {
 });
 
 describe("SMS in the processing Workflow", () => {
+  it("has the SMS looked at again with what its routing came to (#775)", async () => {
+    const look = vi.spyOn(messageLook, "lookStep").mockResolvedValue();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const rawKey = `sms/2027-01-02/${crypto.randomUUID()}/raw.json`;
+    const step = (answer: () => Promise<unknown>) => ({ do: answer }) as unknown as WorkflowStep;
+    await processSms(
+      env,
+      step(async () => ({ status: "paused" })),
+      rawKey,
+    );
+    expect(look).toHaveBeenLastCalledWith(env, expect.anything(), rawKey, "paused");
+    await processSms(
+      env,
+      step(async () => {
+        throw new Error("synthetic");
+      }),
+      rawKey,
+    );
+    expect(look).toHaveBeenLastCalledWith(env, expect.anything(), rawKey, null);
+  });
+
   it("routes the SMS at once, without a job in the processing ledger", async () => {
     const [sms, other] = await insertSms(env.MAIL_CATALOG, [
       { at: new Date().toISOString() },

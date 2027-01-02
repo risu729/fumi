@@ -32,6 +32,18 @@ const mailTaskSchema = v.variant("task", [
   }),
   /** Pushes about the sends that failed (src/push/send-push.ts). */
   v.strictObject({ task: v.literal("push_failed_sends") }),
+  /** Routes a message again and tries its plugin deliveries again, whichever are due
+   * (src/processing/message-look.ts). */
+  v.strictObject({
+    task: v.literal("look_at_message"),
+    /** The key of its original in R2. */
+    rawKey: v.pipe(
+      v.string(),
+      v.regex(/^(ingest|sms)\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/raw\.(eml|json)$/),
+    ),
+    /** When the first of these looks was queued: they come further apart as it ages. */
+    since: time,
+  }),
   /** Does one stage of one mail again (src/processing/mail-stages.ts). */
   v.strictObject({
     task: v.literal("retry_stage"),

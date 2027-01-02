@@ -1,4 +1,10 @@
+import { env } from "cloudflare:workers";
 import { afterAll, vi } from "vitest";
+
+// The local Queue hands a task to the Worker a moment later, so a task that one test queued
+// would run in the middle of the next. Tests call the consumer themselves, and
+// test/artifact.mjs has the real Queue.
+env.MAIL_TASKS.send = async () => ({}) as never;
 
 // A Workflow or a Durable Object that a test started may still be loading a module with
 // `import()` when the file ends. The runner then closes the file's socket, and a late

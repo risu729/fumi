@@ -35,7 +35,8 @@ interface Control {
  * looks up, at most. */
 export const PASS_LIMIT = 3;
 
-const MAX_RECONCILIATIONS = 5;
+/** The lookups of an offer without a known outcome before it is given up. */
+export const MAX_RECONCILIATIONS = 5;
 
 /**
  * Moves dispatch to the rule set of `config` when it is newer than the one in force, and

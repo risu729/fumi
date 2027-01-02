@@ -12,7 +12,7 @@
  * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
 import { BUILTIN_PLUGIN_IDS, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
-import { safeErrorSummary } from "../shared/error-summary.ts";
+import { logStageError, safeErrorSummary } from "../shared/error-summary.ts";
 import {
   ownerLaneSql,
   ownerStanding,
@@ -241,21 +241,26 @@ async function send(
  * old, whose plugin is no longer adopted or whose mail an exclusive owner took, retries the
  * other due ones, and once an hour (or at once after a new rule set, a pause or an unsettled
  * owner) looks for mail of the last day that a plugin wants and has not got.
+ *
+ * With `rawKey` it does all this for that message alone.
  */
 export async function repairPluginDeliveries(
   env: RoutingDispatchEnvironment,
   runtime: Runtime = {},
+  rawKey?: string,
 ) {
   const now = clock(runtime);
   const db = env.MAIL_CATALOG.withSession("first-primary");
+  const ofMessage = rawKey === undefined ? "" : "AND raw_key=?";
+  const message = rawKey === undefined ? [] : [rawKey];
   const end = (failureCode: string, condition: string, ...values: unknown[]) =>
     db
       .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code=?,payload_json=NULL,
-        updated_at=? WHERE state='pending' AND ${condition}`)
-      .bind(failureCode, now, ...values)
+        updated_at=? WHERE state='pending' AND ${condition} ${ofMessage}`)
+      .bind(failureCode, now, ...values, ...message)
       .run();
   const counts = {
-    expired: await expireDeliveries(db, BUILTIN_PLUGINS, now),
+    expired: await expireDeliveries(db, BUILTIN_PLUGINS, now, rawKey),
     retried: 0,
     given: 0,
   };
@@ -267,7 +272,7 @@ export async function repairPluginDeliveries(
   }
   if (!config?.stored.enabled) return { status: "disabled", ...counts };
   try {
-    counts.retried = await retryNotifications(env, db, config, runtime);
+    counts.retried = await retryNotifications(env, db, config, runtime, rawKey);
   } catch (error) {
     // The next pass tries again, and the observers do not wait for it.
     console.error(
@@ -306,8 +311,8 @@ export async function repairPluginDeliveries(
   // full look that a new rule set brings.
   await db
     .prepare(`DELETE FROM plugin_deliveries
-      WHERE state='pending' AND attempts=0 AND rule_set_id<? AND ${external}`)
-    .bind(config.stored.id, ids)
+      WHERE state='pending' AND attempts=0 AND rule_set_id<? AND ${external} ${ofMessage}`)
+    .bind(config.stored.id, ids, ...message)
     .run();
 
   const transport = transportFor(env, runtime);
@@ -315,8 +320,8 @@ export async function repairPluginDeliveries(
   const due = await db
     .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
       WHERE state='pending' AND next_attempt_at<=? AND ${external}
-      ORDER BY next_attempt_at LIMIT ?`)
-    .bind(now, JSON.stringify(bound.map((plugin) => plugin.id)), POST_ROUTING.batch)
+      ${ofMessage} ORDER BY next_attempt_at LIMIT ?`)
+    .bind(now, JSON.stringify(bound.map((plugin) => plugin.id)), ...message, POST_ROUTING.batch)
     .all<PluginDelivery>();
   // At once, so that plugins that do not answer cost the pass one timeout, not five.
   const results = await Promise.all(
@@ -325,20 +330,30 @@ export async function repairPluginDeliveries(
     ),
   );
   counts.retried += results.filter(Boolean).length;
+  if (rawKey !== undefined) {
+    try {
+      await givePostRouting(env, rawKey, runtime, config);
+      return { status: "complete", ...counts };
+    } catch (error) {
+      // A plugin could not be given the message. The others do not wait for it.
+      logStageError("mail_observers", "deferred", error);
+      return { status: "deferred", ...counts };
+    }
+  }
 
   const fingerprint = String(config.stored.id);
   const window = await openScan(db, "mail_observers", fingerprint, now);
   if (!window.full) return { status: "complete", ...counts };
   const mails = await ungiven(db, config, now);
   let left = mails.length > POST_ROUTING.lookLimit;
-  for (const rawKey of mails.slice(0, POST_ROUTING.lookLimit)) {
+  for (const key of mails.slice(0, POST_ROUTING.lookLimit)) {
     if (counts.given >= POST_ROUTING.batch) {
       left = true;
       break;
     }
     try {
       // oxlint-disable-next-line no-await-in-loop -- At most five mails with an offer each.
-      const { status } = await givePostRouting(env, rawKey, runtime, config);
+      const { status } = await givePostRouting(env, key, runtime, config);
       if (status === "given") counts.given++;
       else if (status === "owner_pending" || status === "inactive") left = true;
     } catch {

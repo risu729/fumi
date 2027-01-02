@@ -24,6 +24,7 @@ import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare
 import type { ProcessingParams } from "./processing-jobs.ts";
 import { indexReadings } from "./archive-indexing.ts";
 import { startEnrichment } from "./enrichment-start.ts";
+import { lookStep } from "./message-look.ts";
 import { stagesStep } from "./mail-stages.ts";
 import { logDeferred, previewRetry, redacted, retry, shown } from "./mail-steps.ts";
 import { parseSmsParams, processSms, smsInstanceId } from "./sms-processing.ts";
@@ -107,8 +108,8 @@ export class MailProcessing extends WorkflowEntrypoint<
   }
 
   /** Asks again after each wait while an exclusive owner may still take the mail; the
-   * scheduled pass looks at one that is unsettled after the last. */
-  private async observerSteps(step: WorkflowStep, rawKey: string) {
+   * looks go on with one that is unsettled after the last. Answers whether it was settled. */
+  private async observerSteps(step: WorkflowStep, rawKey: string): Promise<boolean> {
     for (let round = 0; ; round++) {
       const stepName = `copy-observers-v1-${round}`;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
@@ -116,7 +117,8 @@ export class MailProcessing extends WorkflowEntrypoint<
         redacted(stepName, rawKey, () => givePostRouting(this.env, rawKey)),
       );
       const wait = MAIL_PUSH.ownerWaitsMs[round];
-      if (status !== "owner_pending" || wait === undefined) return;
+      if (status !== "owner_pending") return true;
+      if (wait === undefined) return false;
       // oxlint-disable-next-line no-await-in-loop -- The wait is the point of the loop.
       await step.sleep(`observer-wait-v1-${round}`, wait);
     }
@@ -204,6 +206,33 @@ export class MailProcessing extends WorkflowEntrypoint<
       }
     }
     await stagesStep(this.env, step, rawKey, failed);
+  }
+
+  /** Routes a mail whose processing failed. */
+  private async failureSteps(
+    step: WorkflowStep,
+    session: D1DatabaseSession,
+    rawKey: string,
+    instanceId: string,
+  ) {
+    try {
+      const { status } = await step.do(
+        "dispatch-routing-failure-v1",
+        { ...retry, timeout: "3 minutes" },
+        () =>
+          shown(this.env, "dispatch-routing-failure-v1", rawKey, async () => {
+            // Read here too: the attempt can fail before it was read above.
+            const { keepRouting, imported } = await readAttempt(session, rawKey, instanceId);
+            return keepRouting || imported
+              ? { status: "kept" as const }
+              : dispatchRoutingSource(this.env, rawKey, routingRuntime(this.env));
+          }),
+      );
+      if (status !== "kept") await lookStep(this.env, step, rawKey, status);
+    } catch (routingError) {
+      logDeferred("routing_dispatch", rawKey, routingError);
+      await lookStep(this.env, step, rawKey, null);
+    }
   }
 
   override async run(
@@ -296,23 +325,7 @@ export class MailProcessing extends WorkflowEntrypoint<
       // re-extraction left the complete extraction in place, and an imported mail is never
       // routed: nothing to notify.
       if (failed && !attempt.keepRouting && !attempt.imported) {
-        try {
-          await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
-            shown(this.env, "dispatch-routing-failure-v1", params.rawKey, async () => {
-              // Read here too: the attempt can fail before it was read above.
-              const { keepRouting, imported } = await readAttempt(
-                session,
-                params.rawKey,
-                event.instanceId,
-              );
-              return keepRouting || imported
-                ? { status: "kept" }
-                : dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env));
-            }),
-          );
-        } catch (routingError) {
-          logDeferred("routing_dispatch", params.rawKey, routingError);
-        }
+        await this.failureSteps(step, session, params.rawKey, event.instanceId);
       }
       throw new NonRetryableError(
         formatSafeError("Mail processing failed", safeErrorSummary(error)),
@@ -332,7 +345,7 @@ export class MailProcessing extends WorkflowEntrypoint<
     }
     // Everything below this is for mail that has just arrived.
     // Routing cannot turn a successfully archived/extracted message into a MIME failure.
-    // The durable routing ledger and Cron recover any failed delivery step independently.
+    // The last step has what it left undone looked at again (message-look.ts).
     // The list preview and verification code (ADR 0011) are built at the same time: neither
     // reads what the other writes, so the code shows without waiting for the classifier
     // and the notification webhook, and each step's failure stays its own. Both return
@@ -374,13 +387,18 @@ export class MailProcessing extends WorkflowEntrypoint<
           dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
         ),
       )
-      .catch((error) => {
-        logDeferred("routing_dispatch", params.rawKey, error);
-      });
+      .then(
+        ({ status }) => status,
+        (error) => {
+          logDeferred("routing_dispatch", params.rawKey, error);
+          return null;
+        },
+      );
     // Copies for observers (ADR 0031), beside routing: no other step reads or waits for
     // what this does, and it ends no later than the push above when an owner is slow.
     const observing = this.observerSteps(step, params.rawKey).catch((error) => {
       logDeferred("mail_observers", params.rawKey, error);
+      return false;
     });
     // The header identity and copy group (ADR 0004), now rather than at the next
     // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing,
@@ -403,7 +421,8 @@ export class MailProcessing extends WorkflowEntrypoint<
     // a converted attachment writes again.
     await this.enrichSteps(step, params, false, failed);
     await stagesStep(this.env, step, params.rawKey, failed);
-    await Promise.all([pushing, observing]);
+    await pushing;
+    await lookStep(this.env, step, params.rawKey, (await observing) ? await routing : null);
     return extracted;
   }
 }

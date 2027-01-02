@@ -155,14 +155,17 @@ export async function expireDeliveries(
   db: Session,
   builtin: readonly Plugin[],
   now: number,
+  /** Only this message's. */
+  rawKey?: string,
 ): Promise<number> {
   const ids = (retry: Plugin["retry"]) =>
     JSON.stringify(builtin.filter((plugin) => plugin.retry === retry).map(({ id }) => id));
   const end = (failureCode: string, condition: string, ...values: unknown[]) =>
     db
       .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code=?,payload_json=NULL,
-        updated_at=? WHERE state='pending' AND ${condition} RETURNING raw_key,plugin_id,attempts`)
-      .bind(failureCode, now, ...values);
+        updated_at=? WHERE state='pending' AND ${condition}
+        ${rawKey === undefined ? "" : "AND raw_key=?"} RETURNING raw_key,plugin_id,attempts`)
+      .bind(failureCode, now, ...values, ...(rawKey === undefined ? [] : [rawKey]));
   const listed = "plugin_id IN (SELECT value FROM json_each(?))";
   const [lost, exhausted, expired] = await db.batch<
     Pick<PluginDelivery, "raw_key" | "plugin_id" | "attempts">

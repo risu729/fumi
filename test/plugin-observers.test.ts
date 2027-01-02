@@ -18,6 +18,7 @@ import type {
   PluginOfferRequest,
   RoutingOfferService,
 } from "../src/routing/plugin-offer.ts";
+import { lookAtMessage } from "../src/processing/message-look.ts";
 import { activateRoutingDispatch } from "../src/routing/routing-dispatch-control.ts";
 import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { dispatchRoutingSource } from "../src/routing/routing-dispatch.ts";
@@ -698,6 +699,113 @@ describe("what an observer is not given", () => {
     await unread.putOriginal();
     expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 1 });
     expect(observer.requests[1]!.input).toMatchObject({ authenticatedDomain: "example.com" });
+  });
+});
+
+describe("looking at one message again (#775)", () => {
+  const look = (rawKey: string, since: number, run: RoutingDispatchRuntime) =>
+    lookAtMessage(env, rawKey, since, run);
+
+  it("makes only its retries, until the copy is taken", async () => {
+    await adopt([OBSERVER]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const [{ rawKey }, other] = [await mail(), await mail()];
+    await givePostRouting(env, rawKey, run);
+    await givePostRouting(env, other.rawKey, run);
+    expect(observer.requests).toHaveLength(2);
+    const since = clock;
+    // It was not routed before, and its copy is due in a minute.
+    expect(await look(rawKey, since, run)).toBe(MINUTE);
+    clock += MINUTE;
+    expect(await look(rawKey, since, run)).toBe(5 * MINUTE);
+    expect(observer.requests).toHaveLength(3);
+    observer.answer = "handled";
+    clock += 5 * MINUTE;
+    expect(await look(rawKey, since, run)).toBeNull();
+    const ids = observer.requests.map(({ operationId }) => operationId);
+    expect(ids.filter((id) => id === ids[0])).toHaveLength(3);
+  });
+
+  it("gives the copy once its owner has declined", async () => {
+    await adopt([OBSERVER, OWNER]);
+    const observer = plugin();
+    const owner = plugin("retryable_error");
+    const run = {
+      ...runtime({ [OBSERVER.pluginId]: observer, [OWNER.pluginId]: owner }),
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+    };
+    const { rawKey } = await mail();
+    const since = clock;
+    // The owner's last retry comes a minute after the fourth offer.
+    const wait = await look(rawKey, since, run);
+    expect(owner.requests).toHaveLength(4);
+    expect(observer.requests).toHaveLength(0);
+    expect(wait).toBe(MINUTE);
+    owner.answer = "not_applicable";
+    clock += MINUTE;
+    expect(await look(rawKey, since, run)).toBeNull();
+    expect(observer.requests).toHaveLength(1);
+  });
+
+  it("leaves a decided mail alone after a change of the rules", async () => {
+    await adopt([OBSERVER]);
+    const observer = plugin("retryable_error");
+    const owner = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer, [OWNER.pluginId]: owner });
+    const { rawKey } = await mail();
+    await dispatchRoutingSource(env, rawKey, run);
+    await givePostRouting(env, rawKey, run);
+    const jobs = await all("routing_dispatch_jobs");
+    expect(jobs).toMatchObject([{ state: "ignored", revision: 1 }]);
+    await adopt([OBSERVER, OWNER], 2);
+    clock += MINUTE;
+    await look(rawKey, clock, run);
+    expect(await all("routing_dispatch_jobs")).toEqual(jobs);
+    expect(owner.requests).toHaveLength(0);
+    expect(observer.requests).toHaveLength(2);
+  });
+
+  it("does not hold the other plugins for one that cannot be given the mail", async () => {
+    const reader = { ...OBSERVER, pluginId: "synthetic-reader" };
+    await adopt([{ ...OBSERVER, offerInputFields: ["subject"] }, reader]);
+    const observer = plugin("retryable_error");
+    const second = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer, [reader.pluginId]: second });
+    const unread = await mail({ withoutOriginal: true });
+    const since = clock;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await look(unread.rawKey, since, run)).toBe(MINUTE);
+    clock += MINUTE;
+    observer.answer = "handled";
+    expect(await look(unread.rawKey, since, run)).toBe(MINUTE);
+    expect(observer.requests).toHaveLength(2);
+    await unread.putOriginal();
+    clock += MINUTE;
+    expect(await look(unread.rawKey, since, run)).toBeNull();
+    expect(second.requests).toHaveLength(1);
+  });
+
+  it("is tried again when the configuration cannot be read", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    await env.MAIL_CATALOG.exec("UPDATE routing_owners SET manifest_json='{}'");
+    await env.MAIL_CATALOG.exec("UPDATE routing_rule_sets SET created_at=created_at+1");
+    await expect(look(rawKey, clock, runtime({}))).rejects.toThrow("could not be read");
+  });
+
+  it("stops while dispatch is paused", async () => {
+    await adopt([OBSERVER]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const { rawKey } = await mail();
+    await givePostRouting(env, rawKey, run);
+    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_control SET paused=1");
+    clock += MINUTE;
+    expect(await look(rawKey, clock, run)).toBeNull();
+    expect(observer.requests).toHaveLength(1);
   });
 });
 
