@@ -17,14 +17,17 @@ export const listedStateSql = (alias: string) =>
 
 /**
  * The condition that an item `alias` of `mail_list_items` holds `value`, ignoring copies,
- * written so that the index of the stored state and the time applies. Bound values: none.
+ * written so that the index of the stored state and the time applies, unless `indexed` is
+ * false. Bound values: none.
  */
-export function itemStateSql(alias: string, value: SearchState | "todo"): string {
+export function itemStateSql(alias: string, value: SearchState | "todo", indexed = true): string {
+  const stored = `${indexed ? "" : "+"}${alias}.stored_state`;
   if (value === "unmarked") return `${listedStateSql(alias)} IS NULL`;
   if (value === "new")
-    return `(${alias}.stored_state IS NULL AND COALESCE(${alias}.received_at,'')>=${START_SQL})`;
-  if (value === "todo") return `(${itemStateSql(alias, "kept")} OR ${itemStateSql(alias, "new")})`;
-  return `${alias}.stored_state='${value}'`;
+    return `(${stored} IS NULL AND COALESCE(${alias}.received_at,'')>=${START_SQL})`;
+  if (value === "todo")
+    return `(${itemStateSql(alias, "kept", indexed)} OR ${itemStateSql(alias, "new", indexed)})`;
+  return `${stored}='${value}'`;
 }
 
 /**

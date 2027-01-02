@@ -161,7 +161,7 @@ function batches(items: object[]): string[] {
  */
 async function refreshOnce(env: ListEnvironment, skip: ReadonlySet<string>) {
   const { results } = await env.MAIL_CATALOG.prepare(
-    // Named, or an index in the order of time could make SQLite walk every item to find none.
+    // Named, or SQLite walks every item in the order of time to find none marked.
     sourceSql(`SELECT raw_key,revision FROM mail_list_items INDEXED BY mail_list_items_projection
       WHERE projection_version<? AND raw_key NOT IN (SELECT value FROM json_each(?))
       ORDER BY COALESCE(received_at,'') DESC LIMIT ?`),

@@ -253,18 +253,57 @@ const webRow = (row: WebRow) => ({
   ...listedMail({ ...row, ...listedValues(row) }),
 });
 
-/** The order of the list, over items `li`: that of the indexes of `mail_list_items`. */
-export const itemOrder = (direction: "ASC" | "DESC") =>
-  `COALESCE(li.received_at,'') ${direction},li.external_id ${direction}`;
+/** An SMS as a list row shows it, from its item: who sent it, and the line it came to. */
+export const listedSms = (
+  values: ListedValues & { external_id: string; list_state: "new" | "kept" | "done" | null },
+) => ({
+  id: `sms_${values.external_id}`,
+  received_at: values.received_at,
+  sender: values.from_address,
+  line_number: values.to_address,
+  preview: values.preview,
+  code: storedCode(
+    values.code_value,
+    values.code_display,
+    values.code_expires_at,
+    values.code_lifetime_stated,
+  ),
+  outcome: listedOutcome(values),
+  state: values.list_state,
+  note: values.note,
+});
+
+export type ListedSms = ReturnType<typeof listedSms>;
+
+const ITEM_TIME = "COALESCE(li.received_at,'')";
 
 /**
- * A place in the list: the time and ID of a row. The list holds SMS too, and where a
- * mail and an SMS share a time the mail comes first (newest first), so a place at an SMS
- * has no mail ID (`null`): it lies below every mail of its time.
+ * The order of the list, over items `li`: by time, then a mail before an SMS of the same
+ * time (newest first), then by ID. It is that of the indexes of `mail_list_items`, and of
+ * `newestFirst` in src/web/list-order.ts.
  */
+export const itemOrder = (direction: "ASC" | "DESC") =>
+  `${ITEM_TIME} ${direction},li.source_kind ${direction === "DESC" ? "ASC" : "DESC"},li.external_id ${direction}`;
+
+/** A place in the list: the time and the ID (`mail_…` or `sms_…`) of a row. */
 export interface ListPosition {
   time: string;
-  id: string | null;
+  id: string;
+}
+
+/**
+ * The items below (`DESC`) or above (`ASC`) a place in that order. The first bound on the
+ * time lets the walk start in the index; the second places it among rows of the same time.
+ */
+export function itemsFrom(place: ListPosition, direction: "ASC" | "DESC") {
+  const [further, later] = direction === "DESC" ? ["<", ">"] : [">", "<"];
+  const kind = place.id.startsWith("sms_") ? "sms" : "email_routing";
+  const id = place.id.slice(place.id.indexOf("_") + 1);
+  return {
+    clause: `${ITEM_TIME}${further}=? AND (${ITEM_TIME}${further}? OR li.source_kind${later}?
+       OR (li.source_kind=? AND li.external_id${further}?))`,
+    values: [place.time, place.time, kind, kind, id],
+  };
 }
 
 /**

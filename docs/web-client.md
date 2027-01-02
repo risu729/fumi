@@ -326,7 +326,7 @@ search without a word.
 
 These are the rows the MCP tool `search_emails` returns for
 `archive_source: "email_routing"` with `expand_copies: true`, but the list has
-its own query (`listLiveMail` in `src/web/mail-queries.ts`). `searchMail` looks
+its own query (`listItems` in `src/web/mail-queries.ts`). `searchMail` looks
 up the copy group of every row before it returns it, which read about 6,000
 catalog rows for one page of 50 (measured on synthetic data in the review of the
 first version, 2026-12-11); this list is read again once a minute and shows no
@@ -774,32 +774,28 @@ its type filter (Mail and SMS, Mail, SMS) at 17:34 UTC. So the list holds the
 SMS from the owner's phone ([SMS](sms.md)) among the mail, newest first, for a
 sign-in with `mail:read`.
 
-- **Rows.** `listSmsRows` in `src/sms/sms-read.ts` reads them as `listLiveMail`
-  reads mail, with the outcome and state of each from the same table (an SMS is
-  routed as mail is, [routing dispatch](routing-dispatch.md#sms)), and
-  `src/web/web-mail.ts` merges the two. A row is a `MailListRow` with
+- **Rows.** `listItems` in `src/web/mail-queries.ts` reads mail and SMS with one
+  statement over [the list table](archive-catalog.md#the-list-table), the
+  outcome and state of each included (an SMS is routed as mail is,
+  [routing dispatch](routing-dispatch.md#sms)). A row is a `MailListRow` with
   `sms: { line }` (the owner's number of the line it came to, or null), the
   sender as the phone reported it in `from`, its first 300 characters with runs
-  of white space as one space in `preview`, the code the
-  [verification code](verification-codes.md) patterns find in its first 7,000
-  characters (as many as they read, so the row shows the code its page does),
-  and its outcome; it has no subject, To, attachments or sign-in link.
+  of white space as one space in `preview`, the
+  [verification code](verification-codes.md) stored with it, and its outcome; it
+  has no subject, To, attachments or sign-in link.
 - **Look.** A row like a mail's, with "SMS" beside the time and its text in the
   subject's place. Its link starts with "SMS from", the sender, the state, the
   time and the result for a screen reader.
 - **Order and pages.** Newest first by fumi's receive time; where a mail and an
-  SMS have the same time, the mail comes first, then by ID (`newestFirst` in
-  `src/web/list-order.ts`, which the browser uses too when it merges a fresh
-  page into the rows on screen). A position names a row of either kind
-  (`["<time>", "sms_<uuid>"]`); read from an SMS, the mail query starts below
-  every mail of that time, and read from a mail, the SMS query starts above
-  every SMS of it. Each query reads 51 rows from the position and the merged
-  page keeps
-  50. `-outcome:notified` leaves out notified SMS as it does notified mail.
+  SMS have the same time, the mail comes first, then by ID (`itemOrder` in
+  `src/mail/mail-list-rows.ts`, and `newestFirst` in `src/web/list-order.ts` for
+  the browser, which merges a fresh page into the rows on screen). A position
+  names a row of either kind (`["<time>", "sms_<uuid>"]`), and a list of one
+  kind reads on from a position at the other. `-outcome:notified` leaves out
+  notified SMS as it does notified mail.
 - **Type.** `?type=sms` lists the SMS alone and `?type=mail` the mail alone
   (`kind` of the list's server function and of `list` in `WebMail`; any other
-  value is both). The other kind's query is not run, and a position of either
-  kind is read as above. The words of SMS alone say SMS ("No SMS.", "Older SMS",
+  value is both). The words of SMS alone say SMS ("No SMS.", "Older SMS",
   "SMS could not be loaded"). "Older mail", "Newest mail", the refresh and "Try
   again" keep `type` beside `q`; the [conditions](#conditions) set it.
 - **Page.** `/sms/<id>` (`web/routes/_panes.sms.$id.tsx`, server function

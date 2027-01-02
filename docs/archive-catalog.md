@@ -101,15 +101,19 @@ It is derived data and never a source of truth:
   next read. With none marked that is one indexed lookup. The scheduled pass
   does the same for up to 1,000 (`mail_list_items` in the log). A failed write
   is logged and never fails the read.
-- **Who reads.** The inbox list (`listLiveMail`, `listSmsRows`), its count of
-  mail being read, `state` of `search_sms`, and the `is:`, `outcome:` and
-  `is:spam` operators everywhere (`src/search/query-parser.ts` defines each
-  once, over an item). Search results, the Sent list and conversations show
-  imported mail too, so they read the other tables, with the same functions
-  (`listedValues`).
+- **Who reads.** The inbox list (`listItems`, one statement for mail and SMS),
+  its count of mail being read, `state` of `search_sms`, and the `is:`,
+  `outcome:` and `is:spam` operators everywhere (`src/search/query-parser.ts`
+  defines each once, over an item). Search results, the Sent list and
+  conversations show imported mail too, so they read the other tables, with the
+  same functions (`listedValues`).
 - **Plans.** `test/mail-list-read.test.ts` fails when a filter of the list
-  sorts, scans or reads a table beside the items, other than the sign-in links
-  and, for `is:done`, the copies of each mail.
+  leaves its index or reads a table beside the items, other than the sign-in
+  links and, for `is:done`, the copies of each mail. The indexes hold the order
+  of the list (time, mail before SMS, ID) for all items, for one stored state
+  and for one outcome (migration `0091_one_list_order.sql`), so no filter sorts
+  but `is:todo`, which sorts the few kept and new items it finds. The index that
+  starts with the kind serves SMS alone and the count of mail being read.
 - **A change of the computation** raises `LIST_PROJECTION_VERSION`, and the
   scheduled pass computes every item again. So does
   `UPDATE mail_list_items SET projection_version=0`.

@@ -10,13 +10,13 @@ import { partsShownInFrame } from "../mail/mail-html.ts";
 import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
 import { readHandling, readMailHandling } from "./mail-handling.ts";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
-import { type ListedMail, readMailRows } from "../mail/mail-list-rows.ts";
+import { type ListedMail, type ListedSms, readMailRows } from "../mail/mail-list-rows.ts";
 import { readMailHtml } from "../mail/mail-resources.ts";
 import { searchMail } from "../search/mail-search.ts";
 import { listFilterSql } from "../search/query-parser.ts";
 import {
   countProcessingLiveMail,
-  listLiveMail,
+  listItems,
   readMailReservations,
   readMailPage,
   readMailSender,
@@ -32,7 +32,6 @@ import {
 } from "../mail/mail-conversation.ts";
 import { PREVIEW_CHARACTERS } from "../processing/mail-preview.ts";
 import { previewText } from "../shared/preview-text.ts";
-import { SMS_PREVIEW_CHARACTERS } from "../sms/sms-preview.ts";
 import type { NormalizedMail } from "../outbound/outbound-input.ts";
 import { sentMessageId, sentRecord } from "../outbound/outbound-sent.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
@@ -40,8 +39,7 @@ import { newerSend, waitingSend } from "../outbound/outbound-schedule.ts";
 import { whyHeld } from "../push/send-push.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import type { Reservation } from "../extraction/reservation.ts";
-import { newestFirst } from "./list-order.ts";
-import { listSmsRows, readSms } from "../sms/sms-read.ts";
+import { readSms, readSmsCode } from "../sms/sms-read.ts";
 import {
   MAIL_STATE_LIMITS,
   type MailState,
@@ -54,8 +52,7 @@ import {
   type SetResult,
 } from "../mail/mail-state.ts";
 import { notifyMailLiveLater, type MailLiveEnvironment } from "../mail/mail-live.ts";
-import { extractVerificationCode } from "../extraction/verification-code.ts";
-import { codeExpiresAt, codeView, type CodeView } from "../extraction/code-expiry.ts";
+import { codeView, type CodeView } from "../extraction/code-expiry.ts";
 import type {
   MailStateAsk,
   SetMailStateResult,
@@ -199,7 +196,6 @@ function listRow(
   };
 }
 
-type ListedSms = Awaited<ReturnType<typeof listSmsRows>>[number];
 /** A stored code as the page reads it at `now`: null once 12 hours past its expiry. */
 function webCode(
   code: { value: string; display: string; expires_at: number | null; stated: boolean } | null,
@@ -228,25 +224,6 @@ function viewed(code: CodeView | null) {
     }
   );
 }
-/**
- * The code an SMS asks to type, by the same patterns as a mail's (no subject), with the
- * expiry its text states, read at the time of the request.
- */
-function smsCode(body: string, receivedAt: string, now: number) {
-  const code = extractVerificationCode("", body, "sms");
-  if (code === null) return null;
-  const received = Date.parse(receivedAt);
-  const stated = Number.isFinite(received) ? codeExpiresAt("", body, received) : null;
-  return viewed(
-    codeView(
-      { value: code.value, display: code.display },
-      stated,
-      stated !== null,
-      receivedAt,
-      now,
-    ),
-  );
-}
 /** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
 function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): MailListRow {
   return {
@@ -255,8 +232,8 @@ function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): Ma
     from: sms.sender,
     to: null,
     subject: null,
-    preview: previewText(sms.text, SMS_PREVIEW_CHARACTERS),
-    code: smsCode(sms.text, sms.received_at, at),
+    preview: sms.preview,
+    code: webCode(sms.code, sms.received_at, at),
     signInLink: null,
     outcome: labelled(sms.outcome, labels),
     files: 0,
@@ -280,55 +257,29 @@ async function list(
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   if (query.length > WEB_MAIL_LIMITS.searchCharacters)
     return { status: "invalid", reason: "operator" };
-  const where = listFilterSql(query);
-  if (!where) return { status: "invalid", reason: "operator" };
+  const filter = listFilterSql(query);
+  if (!filter) return { status: "invalid", reason: "operator" };
   const at = page === null ? null : position(page);
   if (page !== null && !at) return { status: "page_gone" };
   const upwards = direction === "newer" && at !== null;
-  // Each query reads from the position as its own kind sees it (`ListPosition`).
-  const mailAt = at && { time: at.time, id: at.id.startsWith("mail_") ? at.id : null };
-  const smsAt = at && { time: at.time, id: at.id.startsWith("sms_") ? at.id : null };
   await freshMailListItems(env);
-  // One more than a page shows, to know whether the list goes on that way. SMS are read
-  // beside mail, and the two merged.
-  // The rules' labels are read beside the rows; without them rules show by ID. `kind`
-  // leaves one of the two out.
-  const [mailRows, smsRows, labels, start, processingCount] = await Promise.all([
-    kind === "sms"
-      ? []
-      : listLiveMail(env, principal, {
-          limit: WEB_MAIL_LIMITS.rows + 1,
-          before: upwards ? null : mailAt,
-          after: upwards ? mailAt : null,
-          where: where.mail,
-        }),
-    kind === "mail"
-      ? []
-      : listSmsRows(env, principal, {
-          limit: WEB_MAIL_LIMITS.rows + 1,
-          before: upwards ? null : smsAt,
-          after: upwards ? smsAt : null,
-          where: where.sms,
-        }),
+  // One more than a page shows, to know whether the list goes on that way. The rules' labels
+  // are read beside the rows; without them rules show by ID.
+  const [items, labels, start, processingCount] = await Promise.all([
+    listItems(env, principal, {
+      limit: WEB_MAIL_LIMITS.rows + 1,
+      kind,
+      [upwards ? "after" : "before"]: at,
+      where: filter.where,
+    }),
     readRuleLabels(env),
     canSetState(principal) ? safeStateStart(env) : null,
-    page === null && kind !== "sms" && where.showsProcessing
+    page === null && kind !== "sms" && filter.showsProcessing
       ? countProcessingLiveMail(env, principal)
       : 0,
   ]);
-  const found = [
-    ...mailRows.map((row) => ({
-      received_at: row.received_at,
-      id: row.id,
-      row: listRow(row, now(), labels),
-    })),
-    ...smsRows.map((row) => ({
-      received_at: row.received_at,
-      id: row.id,
-      row: smsListRow(row, now(), labels),
-    })),
-  ].toSorted((a, b) =>
-    newestFirst({ time: a.received_at, id: a.id }, { time: b.received_at, id: b.id }),
+  const found = items.map((item) =>
+    "sms" in item ? smsListRow(item.sms, now(), labels) : listRow(item.mail, now(), labels),
   );
   const more = found.length > WEB_MAIL_LIMITS.rows;
   // Upwards the extra row is the newest, so the page keeps the rows nearest the position.
@@ -338,10 +289,10 @@ async function list(
   const first = mails[0];
   const last = mails.at(-1);
   const of = (mail: typeof first) =>
-    mail ? encodePageToken([mail.received_at ?? "", mail.id]) : null;
+    mail ? encodePageToken([mail.receivedAt ?? "", mail.id]) : null;
   return {
     status: "ready",
-    rows: mails.map((mail) => mail.row),
+    rows: mails,
     // Downwards from a newer page, older mail always follows its last row; upwards, only
     // while rows remained beyond the page. A page that found nothing keeps the position.
     older: upwards ? (of(last) ?? page) : more ? of(last) : null,
@@ -974,9 +925,11 @@ async function smsPage(
   let sms: Awaited<ReturnType<typeof readSms>>;
   let state: MailState | null;
   let start: string | null;
+  let code: Awaited<ReturnType<typeof readSmsCode>>;
   try {
-    [sms, state, start] = await Promise.all([
+    [sms, code, state, start] = await Promise.all([
       readSms(env, principal, id),
+      readSmsCode(env, principal, id),
       safeStateOfSms(env, id),
       safeStateStart(env),
     ]);
@@ -992,7 +945,7 @@ async function smsPage(
       line: sms.line_number,
       receivedAt: sms.received_at,
       text: sms.text,
-      code: smsCode(sms.text, sms.received_at, now()),
+      code: webCode(code, sms.received_at, now()),
       outcome: sms.routing_outcome,
       state: webState(state, canSetState(principal), readsNew(sms.received_at, start)),
     },
