@@ -29,7 +29,7 @@ ADRs hold why each exists.
 
 | Path | Only credential | What it gives | Decided in |
 | --- | --- | --- | --- |
-| `PUT /api/uploads/<attachment_id>` | `X-Fumi-Upload-Token` from `create_attachment_upload`: 15 minutes, one stored file, ended by 5 refused PUTs | Stages one file with the size and SHA-256 declared before ([details](#uploading-attachment-bytes)) | [ADR 0009](adr/0009-attachment-upload-target.md) |
+| `PUT /api/uploads/<attachment_id>` | `X-Fumi-Upload-Token` from `create_attachment_upload`: 15 minutes, one stored file, ended by 5 counted failures | Stages one file with the size and SHA-256 declared before ([details](#uploading-attachment-bytes)) | [ADR 0009](adr/0009-attachment-upload-target.md) |
 | `GET /api/downloads/<download_id>` | `X-Fumi-Download-Token` from `create_attachment_download`: 5 minutes, one GET, no retry | Reads one file of a mail ([details](#downloading-attachment-bytes)) | [ADR 0028](adr/0028-attachment-download-target.md) |
 | `POST /api/sms/ingest` | `X-Signature`, the phone's HMAC-SHA256 over the body and `X-Timestamp`, within 5 minutes of the Worker's clock | Adds one SMS, from a listed device ([details](sms.md#ingest-contract)) | [ADR 0010](adr/0010-sms-from-the-owners-phone.md) |
 
@@ -620,9 +620,10 @@ The PUT handler:
   therefore gets 404; after a 5xx, check whether the attachment is stored with
   `preview_email` before creating a new upload;
 - counts a wrong token, a length other than the declared size (409
-  `size_mismatch`) and bytes with another SHA-256 (422 `content_mismatch`) as
-  failures; five end the upload. A failure does not consume the token. A storage
-  error or a dropped connection is a 500 and is not counted;
+  `size_mismatch`), bytes with another SHA-256 (422 `content_mismatch`) and 409
+  `upload_conflict` as failures; five end the upload. A failure does not consume
+  the token. A storage error or a dropped connection is a 500 and is not
+  counted;
 - re-resolves the creating principal's grant (403 `grant_required` if it no
   longer has `mail:draft` or `mail:send`);
 - streams the body to R2 `outbound/attachments/<attachment_id>` with the
@@ -637,12 +638,12 @@ The PUT handler:
 D1 table `outbound_uploads` (migration `0029`) keeps the pending rows with the
 token's SHA-256, never the token. A principal may have 16 unexpired uploads
 (`upload_limit`); `get_profile` reports `pending_uploads` and
-`upload_ttl_seconds`. Each call of the tool deletes up to 100 uploads that
-expired more than 15 minutes ago, with any R2 object they left, and a daily
-sweep at 03:17 UTC deletes those that no later call did. If that fails, the new
-upload is created all the same, and the next call or sweep tries again. An
-object of a pending upload has the same key as a stored attachment, so never put
-an R2 lifecycle rule on `outbound/attachments/`.
+`upload_ttl_seconds`. Each upload created deletes up to 100 uploads that expired
+more than 15 minutes ago, with any R2 object they left, and a daily sweep at
+03:17 UTC deletes those that no later upload did. If that fails, the new upload
+is created all the same, and the next one or the sweep tries again. An object of
+a pending upload has the same key as a stored attachment, so never put an R2
+lifecycle rule on `outbound/attachments/`.
 
 ## Downloading attachment bytes
 

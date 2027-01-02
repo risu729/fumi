@@ -136,7 +136,7 @@ function hex(buffer: ArrayBuffer | undefined) {
 /**
  * PUT /api/uploads/<attachment_id>, behind `transferRequest(UPLOAD)`. An unknown, expired,
  * exhausted or wrong-token upload looks the same (404). A refused PUT leaves the token
- * usable, up to `UPLOAD_LIMITS.failures` times.
+ * usable, but the last of `UPLOAD_LIMITS.failures` counted ones ends the upload.
  */
 export async function handleAttachmentUpload(
   request: Request,

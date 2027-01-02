@@ -179,7 +179,7 @@ The owner chose option B of
   for R2, but copies every file through the Worker.
 - Upload and download share one module for their tokens, the checks before
   storage and the second check of the grant. What differs on purpose stays
-  apart: an upload survives up to five refused PUTs in 15 minutes and needs
+  apart: an upload lasts 15 minutes, ends at the fifth counted failure and needs
   `mail:draft` or `mail:send`; a download lasts 5 minutes, is used up by its
   first GET and needs `mail:read` and an unchanged file.
 - The paths without Access are described in one place,
