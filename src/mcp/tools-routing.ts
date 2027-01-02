@@ -48,7 +48,7 @@ export const routingTools = {
     },
   },
   // These tools write the live rule set (ADR 0020). They need the same scope as the reads and
-  // the HTTP admin routes; the MCP Portal can turn them off for one client (#789).
+  // the HTTP admin routes (#789).
   propose_routing_rule: {
     scopes: { all: ["mail:routing"] },
     description: `Operator only (mail:routing). ${RULE_PUSH_NOTE} Add one ordinary rule (id, priority, match, outcome: notify, leave, ignore or unresolved for the classifier; optional category and urgent for notify; optional label: a readable name of at most 80 characters that the web client shows in place of the ID, also to mail:read principals; no decision reads it, and it never holds an address or a match term; draft it for the owner's approval; optional push: true requests Web Push for new mail the rule decides, with any outcome. A rule with push: true and no outcome is push-only. It requests a push for matching mail and leaves the decision to the first matching rule with an outcome or the fallback. An ignore fallback suppresses its request. For a push-only rule, hasCode means an unexpired code and hasSignInLink the sign-in link that the mail list shows; optional spam: true, only with outcome ignore, marks the mail it decides as spam (read_email routing_outcome.spam, is:spam); optional expires_at, a UTC time in toISOString form such as 2027-02-01T00:00:00.000Z and later than now, else rule_expiry_past: the rule then decides only mail received before it, and mail received at or after it is routed as if the rule were not there, with no cleanup needed; an expired rule stays in the set (list_routing_rules expired: true) until retire_routing_rule removes it) to the live rule set as a new rule set. ${RULE_CHANGE_NOTE}`,
