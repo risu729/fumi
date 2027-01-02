@@ -97,7 +97,8 @@ One run routes up to three messages, repeats up to five deliveries of each kind
 and gives up to five mails to the plugins that lack them. While a run is that
 full, the next one comes after 15 seconds, for 50 minutes at most; after 5
 minutes when none of its messages could be decided. The hourly sweep starts the
-same run.
+same run. What a run offered to a plugin and has no answer yet gets a
+[look](#a-look-at-one-message) of its own.
 
 ## A stage of a mail
 
@@ -149,15 +150,15 @@ of a stage reaches the whole archive that way.
 
 ## The hourly sweep
 
-The cron `41 * * * *` first compares the last days of the archive with the
+The cron `41 * * * *` first removes offered codes and links that are older than
+15 minutes (`sign_in_offers`), compares the last days of the archive with the
 catalog (`archive_audit`, [audits](archive-catalog.md#audits)) and checks the
 processing jobs that did not end (`processing_repair`,
 [processing Workflows](processing-workflows.md)). Then it does what a lost or
 given up message left undone: `message_sweep`
-([the sweep of messages](#the-sweep-of-messages)), `sign_in_offers` (codes and
-links older than 15 minutes), `outbound_reconcile`, `send_failure_push` and the
-[stages of a mail](#a-stage-of-a-mail). Three stages have no event to start
-them: `owner_manifest_repin` reads the owners' manifests
+([the sweep of messages](#the-sweep-of-messages)), `outbound_reconcile`,
+`send_failure_push` and the [stages of a mail](#a-stage-of-a-mail). Three stages
+have no event to start them: `owner_manifest_repin` reads the owners' manifests
 ([updates](routing-dispatch.md#owner-manifest-updates)), `mail_sign_in_links`
 clears [expired links](sign-in-links.md#in-the-web-client) and `mail_list_items`
 computes the list items that no reader has

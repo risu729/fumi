@@ -332,10 +332,10 @@ describe("the hourly sweep", () => {
     await hourly();
     expect(await read(id, "state")).toBe("accepted");
     expect(events(logged).slice(0, 7)).toEqual([
+      "sign_in_offers",
       "archive_audit",
       "processing_repair",
       "message_sweep",
-      "sign_in_offers",
       "owner_manifest_repin",
       "outbound_reconcile",
       "send_failure_push",

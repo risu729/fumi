@@ -63,16 +63,16 @@ not started a minute later. The hourly [audit](archive-catalog.md#audits) brings
 in raw-only and receipt-only sources if invocation time runs out. The hourly
 sweep also discovers up to 100 catalog sources without jobs (among sources added
 since the last clean pass, and across the whole catalog at the
-[scan cadence](#scheduled-scan-cadence)) and checks up to 100 due jobs
-(`processing_repair`). A failed scan does not suppress repair of known jobs.
-More generally, every stage of the scheduled handler is isolated: a failed stage
-logs only its event name, a fixed status, how long it took and the name and code
-of the error, later stages still run, and the run is reported failed. Failed
-dispatches move behind other due jobs before remote calls, with a five-minute
-check interval. These bounds are for the small live archive, not bulk import:
-the [Takeout import](gmail-import.md#google-takeout-transport) starts its own
-jobs in batches of up to 100 (`dispatchProcessingJobs`), and each of its steps
-first starts up to 100 due jobs that were never started
+[scan cadence](#scheduled-scan-cadence)) and checks up to 100 due jobs, for at
+most two minutes (`processing_repair`). A failed scan does not suppress repair
+of known jobs. More generally, every stage of the scheduled handler is isolated:
+a failed stage logs only its event name, a fixed status, how long it took and
+the name and code of the error, later stages still run, and the run is reported
+failed. Failed dispatches move behind other due jobs before remote calls, with a
+five-minute check interval. These bounds are for the small live archive, not
+bulk import: the [Takeout import](gmail-import.md#google-takeout-transport)
+starts its own jobs in batches of up to 100 (`dispatchProcessingJobs`), and each
+of its steps first starts up to 100 due jobs that were never started
 (`dispatchDueProcessingJobs`), so leftovers do not wait for these 100 an hour.
 That query reads only the partial index `processing_jobs_undispatched`
 (migration 0025), not the started jobs that wait for a Workflow slot.

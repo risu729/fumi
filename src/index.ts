@@ -76,7 +76,14 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
   ],
   // What a lost or given up task left undone (docs/mail-tasks.md#the-hourly-sweep).
   [HOURLY_CRON]: [
-    // First: what it finds is routed by its own Workflow, not by the sweep.
+    // First, as it is short. Codes and links leave D1 after 15 minutes through a look at their
+    // message (ADR 0014 decision 9); this is for a look that was lost.
+    stage("sign_in_offers", async (env) => {
+      const db = env.MAIL_CATALOG.withSession("first-primary");
+      await Promise.all([expireSignInRows(db, Date.now()), expireSignInDeliveries(db, Date.now())]);
+      return {};
+    }),
+    // Before the sweep: what it finds is routed by its own Workflow.
     stage("archive_audit", auditRecentArchive, ({ failed }) => failed > 0),
     stage("processing_repair", (env) =>
       repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true, (rawKey) =>
@@ -88,13 +95,6 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
       (env) => sweepMessages(env),
       ({ routing }) => routing === "invalid_config" || routing === "stale",
     ),
-    // Codes and links leave D1 after 15 minutes through a look at their message (ADR 0014
-    // decision 9). This is for a look that was lost.
-    stage("sign_in_offers", async (env) => {
-      const db = env.MAIL_CATALOG.withSession("first-primary");
-      await Promise.all([expireSignInRows(db, Date.now()), expireSignInDeliveries(db, Date.now())]);
-      return {};
-    }),
     // A refused manifest stays refused until the owner fixes it: an error log, but not a failed
     // run every hour. The sweep above reports a bad rule set.
     stage(

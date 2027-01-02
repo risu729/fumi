@@ -10,10 +10,10 @@ import entry from "../src/index.ts?raw";
 const ALLOWED = {
   DAILY_CRON: ["attachment_upload_cleanup"],
   HOURLY_CRON: [
+    "sign_in_offers",
     "archive_audit",
     "processing_repair",
     "message_sweep",
-    "sign_in_offers",
     "owner_manifest_repin",
     "outbound_reconcile",
     "send_failure_push",

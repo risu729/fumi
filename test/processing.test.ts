@@ -202,6 +202,30 @@ describe("mail processing Workflows in workerd", () => {
     ).toBe(keys.length);
   });
 
+  it("starts on no further job once the platform has been slow for two minutes", async () => {
+    const now = Date.now();
+    await env.MAIL_CATALOG.batch(
+      Array.from({ length: 4 }, () => `ingest/2026-11-10/${crypto.randomUUID()}/raw.eml`).map(
+        (key) =>
+          env.MAIL_CATALOG.prepare(
+            `INSERT INTO processing_jobs (raw_key, pipeline_version, instance_id, state, created_at, updated_at, next_check_at)
+       VALUES (?, ?, ?, 'pending', ?, ?, 0)`,
+          ).bind(key, PIPELINE_VERSION, processingInstanceId(key), now, now),
+      ),
+    );
+    let passed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now + passed);
+    const binding = {
+      createBatch: vi.fn(async ({ instances }) => {
+        passed += 60_000;
+        return { created: instances, errors: [] };
+      }),
+      get: vi.fn(),
+    };
+    await repairProcessing(env.MAIL_CATALOG, binding as never, now);
+    expect(binding.createBatch).toHaveBeenCalledTimes(2);
+  });
+
   it("asks each processing instance to run in APAC", async () => {
     const source = await putSource();
     await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);

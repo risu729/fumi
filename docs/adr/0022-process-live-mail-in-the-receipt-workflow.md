@@ -78,7 +78,8 @@ Date: 2026-12-18
   docs/attachment-conversion.md and revisited if cost grows.
 - The managed corpus (A-3) is moved but stays under its opt-in, which is off;
   turning it on is a separate owner decision.
-- The scheduled handler still runs every five minutes for repairs and timers.
+- The scheduled handler still runs every five minutes for repairs and timers
+  (see decision 3 for the change of 2027-01-02).
 
 ## Amendment (2026-12-31)
 

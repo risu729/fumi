@@ -93,9 +93,10 @@ Conditions that keep the two from disturbing each other:
   object takes is catalogued there, not only one that an owner rule matches.
 - When the object stops after it requested the Workflow, the Workflow does the
   work at today's speed. When it stops in the second or two before that, for
-  example because a deploy or a runtime update resets it, the scheduled repair
-  requests the Workflow, usually within five minutes. A push that was claimed
-  but not sent is lost, as it already was in the Workflow.
+  example because a deploy or a runtime update resets it, the event of its
+  receipt requests the Workflow about a minute later (the five-minute repair
+  before 2027-01-02). A push that was claimed but not sent is lost, as it
+  already was in the Workflow.
 - A Workflow that fails before its extraction can leave a mail that is already
   extracted and pushed. The mail is then readable, and routed or notified as a
   failed one as before.

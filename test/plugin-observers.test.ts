@@ -19,6 +19,8 @@ import type {
   RoutingOfferService,
 } from "../src/routing/plugin-offer.ts";
 import { lookAtMessage } from "../src/processing/message-look.ts";
+import { sweepMessages } from "../src/processing/message-sweep.ts";
+import type { MailTask } from "../src/shared/mail-tasks.ts";
 import { activateRoutingDispatch } from "../src/routing/routing-dispatch-control.ts";
 import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { dispatchRoutingSource } from "../src/routing/routing-dispatch.ts";
@@ -665,6 +667,33 @@ describe("an observer of SMS and codes (#809)", () => {
         payload_json: null,
       }),
     ]);
+  });
+
+  it("drops a code that the sweep offered, without waiting for the next one", async () => {
+    await adopt([CODES]);
+    const run = runtime({ [CODES.pluginId]: plugin("retryable_error") });
+    // Nothing looks at a message that came while dispatch was paused.
+    const rawKey = await sms("Your verification code is 482913");
+    const made = clock;
+    const send = vi.fn(async (_task: MailTask, _options?: QueueSendOptions) => ({}) as never);
+    const bindings = { ...env, MAIL_TASKS: { send } } as unknown as Env;
+    await sweepMessages(bindings, clock + HOUR, run);
+    const looks = send.mock.calls.filter(([{ task }]) => task === "look_at_message");
+    expect(looks).toEqual([
+      [{ task: "look_at_message", rawKey, since: made }, { delaySeconds: 60 }],
+    ]);
+    let wait: number | null = MINUTE;
+    while (wait !== null) {
+      // oxlint-disable-next-line no-await-in-loop -- As below.
+      expect((await copies())[0]!.payload_json).toContain("482913");
+      clock += wait;
+      // oxlint-disable-next-line no-await-in-loop -- Each look says when the next one is.
+      wait = await lookAtMessage(env, rawKey, made, run);
+      if (clock >= made + 15 * MINUTE) break;
+    }
+    expect(clock).toBe(made + 15 * MINUTE);
+    expect(wait).toBeNull();
+    expect((await copies())[0]!.payload_json).toBeNull();
   });
 
   it("records the answer to a try under way when its code turns 15 minutes old", async () => {

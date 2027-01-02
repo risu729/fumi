@@ -117,6 +117,20 @@ export async function nextLook(
   return waits.length ? Math.min(...waits) : null;
 }
 
+/** Queues a look for when something of the message is due, if anything is. False when the Queue
+ * did not take it. */
+export async function queueNextLook(
+  env: Pick<Env, "MAIL_CATALOG"> & MailTaskEnvironment,
+  rawKey: string,
+  /** What its routing answered. With `disabled`, only for a code or link that has to leave D1. */
+  status: RoutingStatus,
+  now = Date.now(),
+): Promise<boolean> {
+  const wait = await nextLook(env.MAIL_CATALOG, rawKey, now, now, status);
+  if (wait === null) return true;
+  return queueMailTask(env, { task: "look_at_message", rawKey, since: now }, wait);
+}
+
 /** One look. Answers in how many milliseconds the next one is to be made, or null. */
 export async function lookAtMessage(
   env: Env,

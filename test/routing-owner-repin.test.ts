@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations } from "cloudflare:test";
+import { applyD1Migrations, createScheduledController } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 import { readRuleSet, ruleSetStatements } from "../src/routing/routing-config-store.ts";
@@ -11,6 +11,8 @@ import {
 } from "../src/routing/routing-dispatch-control.ts";
 import { repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
 import { repinOwnerManifests } from "../src/routing/routing-owner-repin.ts";
+import worker from "../src/index.ts";
+import { HOURLY_CRON } from "../worker-runtime.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic owners only.
@@ -286,6 +288,30 @@ describe("owner manifest re-pin", () => {
       { pluginId: PLUGIN, outcome },
     ]);
     expect((await stored()).stored.id).toBe(before.stored.id);
+  });
+
+  it("logs a refused manifest as an error, and the hourly run goes on", async () => {
+    await configure();
+    const binding = owner(manifest({ mode: "observer" }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await worker.scheduled(createScheduledController({ cron: HOURLY_CRON }), {
+      ...env,
+      ...environment(binding),
+    } as unknown as Env);
+    const lines = (calls: unknown[][]) => calls.map(([line]) => JSON.parse(String(line)));
+    expect(lines(error.mock.calls)).toEqual([
+      {
+        event: "owner_manifest_repin",
+        status: "checked",
+        owners: [{ pluginId: PLUGIN, outcome: "refused_mode" }],
+        durationMs: expect.any(Number),
+      },
+    ]);
+    expect(lines(log.mock.calls)).toContainEqual(
+      expect.objectContaining({ event: "mail_list_items" }),
+    );
+    vi.restoreAllMocks();
   });
 
   it("pins an observer's update, and never makes an owner of it (ADR 0031)", async () => {

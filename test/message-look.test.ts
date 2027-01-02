@@ -60,14 +60,15 @@ const code = (state: string, age: number, lease = 0, input = '{"signIn":{},"text
       NOW - age,
     )
     .run();
-/** The same for an observer's copy, which was sent once without an answer. */
-const copy = (age: number) =>
+/** The same for an observer's copy, whose last try began `tried` ago and has no answer yet when
+ * `failure` is null. */
+const copy = (age: number, tried = age, failure: string | null = "synthetic") =>
   env.MAIL_CATALOG.prepare(
     `INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,state,attempts,
       failure_code,next_attempt_at,grant_fields_json,payload_json,request_sha256,created_at,updated_at)
-    VALUES(?,?,'synthetic','synthetic-observer',1,'pending',1,'synthetic',?,'["signIn"]','{}','synthetic',?,0)`,
+    VALUES(?,?,'synthetic','synthetic-observer',1,'pending',1,?,?,'["signIn"]','{}','synthetic',?,?)`,
   )
-    .bind(crypto.randomUUID(), KEY, NOW + 600 * MINUTE, NOW - age)
+    .bind(crypto.randomUUID(), KEY, failure, NOW + 600 * MINUTE, NOW - age, NOW - tried)
     .run();
 const payloads = async () =>
   (
@@ -166,6 +167,11 @@ describe("when a message is looked at again", () => {
     expect(await next(0, "disabled")).toBe(3 * MINUTE);
     await code("retry", 20 * MINUTE);
     expect(await next(MESSAGE_LOOK.endMs, "disabled")).toBe(MESSAGE_LOOK.gapMs);
+  });
+
+  it("leaves the code of a try under way to its answer, for a minute", async () => {
+    await copy(15 * MINUTE, MINUTE / 4, null);
+    expect(await next(0, "disabled")).toBe(0.75 * MINUTE);
   });
 
   it("only asks about offers that left while dispatch is paused", async () => {

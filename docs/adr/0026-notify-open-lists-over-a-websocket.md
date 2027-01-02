@@ -40,8 +40,9 @@ the transports and their cost.
   seconds.
 - A new writer has to send the notice too. One that forgets it shows its change
   at the next poll, up to 60 seconds later, with no error.
-- The scheduled five-minute repairs send no notice (agent): they write minutes
-  late in any case, and the poll shows their work.
+- The scheduled repairs (every five minutes, every hour since 2027-01-02) send
+  no notice (agent): they write minutes late in any case, and the poll shows
+  their work.
 - A grant removed from `MAIL_GRANTS` or a session revoked in Access does not
   close a connection that is open, which goes on receiving content-free notices
   until the JWT expires. Each read it causes is checked as usual.

@@ -21,6 +21,7 @@ import {
   recordRoutingDispatchReceipt,
 } from "../routing/routing-dispatch-control.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
+import { queueNextLook } from "../processing/message-look.ts";
 import { readRoutingOwnerManifest } from "../routing/routing-owner-manifest.ts";
 import { routingRpcOwnerBindings } from "../routing/routing-rpc-owners.ts";
 import { repinOwnerManifests } from "../routing/routing-owner-repin.ts";
@@ -108,6 +109,9 @@ routingAdminRoutes.all(
       .bind(c.req.param("mail").slice("mail_".length))
       .first<{ raw_key: string }>();
     if (!source) throw new HttpError(404, "not_found");
-    return Response.json(await dispatchRoutingSource(c.env, source.raw_key, routingRuntime(c.env)));
+    const result = await dispatchRoutingSource(c.env, source.raw_key, routingRuntime(c.env));
+    // An owner that has not answered is asked again.
+    await queueNextLook(c.env, source.raw_key, result.status);
+    return Response.json(result);
   },
 );

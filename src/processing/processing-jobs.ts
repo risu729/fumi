@@ -11,6 +11,9 @@ function isPipelineVersion(value: unknown): value is PipelineVersion {
   return value === PIPELINE_VERSION;
 }
 export const PROCESSING_REPAIR_LIMIT = 100;
+/** A repair starts on no further job after this long: a slow platform must not use up the time of
+ * the stages behind it. */
+const PROCESSING_REPAIR_MS = 2 * 60 * 1000;
 export const PROCESSING_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 /** How long the claim of a caller that has not started a job yet holds it. Its own call has
  * ended by then, and a second start of the same instance does nothing. */
@@ -222,7 +225,7 @@ export async function dispatchProcessingJobs(
 /**
  * Starts up to 100 due jobs that were never dispatched, whatever created them, with one
  * `createBatch`. A bulk importer calls it so that jobs a failed earlier attempt left
- * behind do not wait for the repair loop's ten per run.
+ * behind do not wait for the hourly repair.
  */
 export async function dispatchDueProcessingJobs(
   db: D1Database,
@@ -464,7 +467,9 @@ export async function repairProcessing(
     .all<{ raw_key: string; pipeline_version: PipelineVersion }>();
   let checked = 0;
   let deferred = 0;
+  const until = Date.now() + PROCESSING_REPAIR_MS;
   for (const job of pending.results) {
+    if (Date.now() >= until) break;
     // oxlint-disable-next-line no-await-in-loop -- Avoid burst creation and bound repair fanout.
     const outcome = await dispatchJob(session, workflow, job.raw_key, now, job.pipeline_version);
     if (outcome === "deferred") deferred++;
