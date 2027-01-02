@@ -509,9 +509,10 @@ older rule sets; a unique index allows only one in the newest, and one function
 
 **Migration.** Migration 0097 fills the new tables from the copies and stops if
 any rule set or policy would read differently. Views with the old names, and
-triggers behind them, let the Worker of before it keep writing copies, so it can
-run while the migration applies and can be rolled back to. A later migration
-drops these and the old tables; then no Worker from before 0097 can run.
+triggers behind them, let the Worker of before it keep writing copies, so it
+could run while the migration applied and could be rolled back to. Migration
+0098 drops these and the old tables, so a rollback cannot go past
+[#942](https://github.com/risu729/fumi/pull/942).
 
 **Alternatives.**
 
