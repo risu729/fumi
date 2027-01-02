@@ -568,8 +568,9 @@ each change is a new rule set whose principal and time are kept.
   ([#789](https://github.com/risu729/fumi/issues/789)). The descriptions ask for
   the owner's explicit instruction and the tools are annotated destructive. A
   change takes effect at once, so an injected instruction read in the same
-  session could hide alerts; the MCP Portal can turn the write tools off for a
-  client that reads untrusted mail (ADR 0020, Consequences).
+  session could hide alerts. Every change is recorded and one call rolls it
+  back; no client has the write tools turned off
+  ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2027-01-02-no-limits-in-the-mcp-portal)).
 - **Labels.** A rule's optional `label` is its readable name shown in the web
   client in place of the ID ([web client: outcome](web-client.md#outcome);
   owner, 2026-12-11 16:15 UTC): 1 to 80 UTF-16 code units, no control, direction

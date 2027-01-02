@@ -103,9 +103,9 @@ no rule's expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
 `read_email`, `batch_read_email` and `read_email_thread` tools return the same
 outcome as `routing_outcome` to any `mail:read` principal, service principals
 included (2026-12-11, with the owner's ask that the MCP read show what the mail
-page shows). To let a client read the rules but not change them, turn the change
-tools off for it in the MCP Portal
-([ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2027-01-02-one-routing-scope)).
+page shows). No client is limited to reading the rules. Such a limit would be a
+scope here, never a tool turned off in the MCP Portal
+([ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2027-01-02-no-limits-in-the-mcp-portal)).
 `mail:read` also
 reads the [SMS](sms.md) of the owner's phone, with the last SMS time in
 `get_profile`. Since 2026-12-28 `read_sms` returns the SMS's `routing_outcome`

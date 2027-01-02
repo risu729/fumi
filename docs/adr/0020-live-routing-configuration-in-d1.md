@@ -24,9 +24,11 @@ the rows are compiled directly, once per isolate
 rule change neither closes dispatch nor is refused while a row is `uncertain`
 ([amendment](#amendment-2027-01-01-rule-changes-never-close-dispatch)). Amended
 on 2027-01-02: `mail:routing` alone reads and changes the configuration
-([amendment](#amendment-2027-01-02-one-routing-scope)), and each rule is stored
-once per content instead of once per rule set
-([amendment](#amendment-2027-01-02-each-rule-once-per-content)). The owner's
+([amendment](#amendment-2027-01-02-one-routing-scope)), each rule is stored once
+per content instead of once per rule set
+([amendment](#amendment-2027-01-02-each-rule-once-per-content)), and no client
+is limited in the MCP Portal
+([amendment](#amendment-2027-01-02-no-limits-in-the-mcp-portal)). The owner's
 decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live
@@ -523,3 +525,17 @@ could run while the migration applied and could be rolled back to. Migration
   years.
 - **Keep the copies and delete old rule sets.** Loses rollback targets and the
   record of what decided a mail.
+
+## Amendment 2027-01-02: no limits in the MCP Portal
+
+Owner, 2027-01-02 10:12 UTC: tools are never turned on or off in the MCP Portal.
+A permission that needs a limit is limited upstream, here in fumi, and at
+present no single client is limited. The rule for every project is in the
+[handbook](https://github.com/risu729/handbook/blob/main/development/mcp-permissions.md).
+
+This replaces what this ADR says about the Portal: that restrictions belong
+there (the decision of 2026-12-12 03:37 UTC), that it can turn the write tools
+off for a client that reads untrusted mail (Consequences), and that what one
+client may use is set there
+([one routing scope](#amendment-2027-01-02-one-routing-scope)). `mail:routing`
+stays one scope for reading and changing the rules and the policy.
