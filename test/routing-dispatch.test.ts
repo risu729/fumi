@@ -93,6 +93,7 @@ async function withOwner<T extends Artifact>(
   match = 'subject.contains("確認")',
   inputFields = ["subject"],
   ref = "owner",
+  retry?: "none" | "short" | "long",
 ) {
   const manifest = {
     schemaVersion: 1,
@@ -104,6 +105,7 @@ async function withOwner<T extends Artifact>(
     offerInputFields: fields,
     capabilities: ["offer"],
     match,
+    ...(retry ? { retry } : {}),
   };
   const json = JSON.stringify(manifest);
   const rules = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
@@ -391,8 +393,8 @@ async function repairRoutingDispatch(...args: Parameters<typeof routePass>) {
   await repairPluginDeliveries(args[0], args[1]);
   return result;
 }
-async function advance() {
-  clock += 100_000;
+async function advance(wait = 100_000) {
+  clock += wait;
 }
 /** One notification as tayori gets it. */
 interface Notified {
@@ -645,6 +647,8 @@ describe("durable routing dispatch in workerd", () => {
         adapter: rpcAdapter("owner"),
         offerFields: ["subject", "envelope"],
         choosesSignIn: false,
+        readsSms: false,
+        retry: "short",
       },
     ]);
     expect(loaded?.adoptions[0]).toMatchObject({ version: "1.0.0", ref: "owner" });
@@ -2270,6 +2274,56 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run);
     expect(owner.requests).toHaveLength(1);
     expect(destination.requests).toHaveLength(0);
+  });
+  it.each([
+    ["none", []],
+    ["short", [1000, 2000, 4000, 60_000]],
+    ["long", [1000, 10_000, 120_000, 480_000]],
+  ] as const)("offers an owner with retry %s again after %j (#809)", async (retry, waits) => {
+    await configure(
+      await withOwner(artifact(), undefined, undefined, undefined, undefined, undefined, retry),
+    );
+    const { rawKey } = await source(1, atClock());
+    const owner = service("retryable_error"),
+      destination = service();
+    const run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run, rawKey);
+    for (const wait of waits) {
+      expect(destination.requests).toHaveLength(0);
+      // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
+      const row = await env.MAIL_CATALOG.prepare(
+        "SELECT state,retry,next_attempt_at FROM routing_dispatch_outbox",
+      ).first();
+      expect(row).toEqual({ state: "retry", retry, next_attempt_at: clock + wait });
+      // oxlint-disable-next-line no-await-in-loop
+      await advance(wait);
+      // oxlint-disable-next-line no-await-in-loop
+      await repairRoutingDispatch(env, run, rawKey);
+    }
+    // After the last, the rules decide.
+    expect(owner.requests).toHaveLength(waits.length + 1);
+    expect((await rows()).find(({ lane }) => lane !== "notification")).toMatchObject({
+      state: "dead",
+      failure_code: "retry_exhausted",
+    });
+    expect(destination.requests).toHaveLength(1);
+  });
+  it("still asks an owner with retry none what came of an offer without an answer", async () => {
+    await configure(
+      await withOwner(artifact(), undefined, undefined, undefined, undefined, undefined, "none"),
+    );
+    await source(1, atClock());
+    const owner = service("uncertain"),
+      destination = service();
+    owner.setStatus("not_found");
+    const run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    expect(await rows()).toMatchObject([{ state: "uncertain" }]);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    // It never took the offer, and is not offered the mail again.
+    expect(owner.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(1);
   });
   it.each(["retryable_error", "uncertain"] as const)(
     "sends an offer answered %s again as it was once the owner's manifest asks for more",

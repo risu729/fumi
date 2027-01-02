@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELIVERIES, insertDelivery } from "../src/plugins/deliveries.ts";
+import { DELIVERIES, expireSignInDeliveries, insertDelivery } from "../src/plugins/deliveries.ts";
 import { PLUGIN_RETRIES } from "../src/plugins/plugin.ts";
 import {
   givePostRouting,
@@ -34,6 +34,7 @@ type Plugin = {
   match?: string;
   inputFields?: string[];
   offerInputFields?: string[];
+  retry?: "none" | "short" | "long";
 };
 
 const MINUTE = 60_000;
@@ -71,7 +72,7 @@ async function adopt(plugins: Plugin[], revision = 1, active = true) {
         rules: [],
         fallback: "leave",
       }),
-      manifests: plugins.map(({ pluginId, mode, match, inputFields, offerInputFields }) => ({
+      manifests: plugins.map(({ pluginId, mode, match, inputFields, offerInputFields, retry }) => ({
         json: JSON.stringify({
           schemaVersion: 1,
           pluginId,
@@ -82,6 +83,7 @@ async function adopt(plugins: Plugin[], revision = 1, active = true) {
           offerInputFields,
           capabilities: ["offer"],
           match,
+          retry,
         }),
       })),
     },
@@ -510,6 +512,229 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     await givePostRouting(env, rawKey, runtime(services));
     expect((await copies()).map((copy) => copy.state)).toEqual(["pending", "handled"]);
     expect(services[second.pluginId]!.requests[0]!.input).toEqual({ subject: "Synthetic Notice" });
+  });
+});
+
+describe("an observer's retries (#809)", () => {
+  it("gives a message once to an observer with retry none, whatever it answers", async () => {
+    await adopt([{ ...OBSERVER, retry: "none" }]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const first = await mail();
+    await givePostRouting(env, first.rawKey, run);
+    expect(await copies()).toEqual([
+      expect.objectContaining({
+        state: "dead",
+        failure_code: "retryable_error",
+        attempts: 1,
+        payload_json: null,
+      }),
+    ]);
+    clock += HOUR;
+    await due();
+    await repairPluginDeliveries(env, run);
+    expect(observer.requests).toHaveLength(1);
+  });
+
+  it("waits with retry none for a binding, and never repeats a try whose Worker stopped", async () => {
+    await adopt([{ ...OBSERVER, retry: "none" }]);
+    const { rawKey } = await mail();
+    await givePostRouting(env, rawKey, runtime({}));
+    clock += HOUR;
+    await repairPluginDeliveries(env, runtime({}));
+    expect(await copies()).toEqual([expect.objectContaining({ state: "pending", attempts: 0 })]);
+    // A Worker that claimed the try and stopped.
+    await env.MAIL_CATALOG.prepare("UPDATE plugin_deliveries SET attempts=1,next_attempt_at=?")
+      .bind(clock + DELIVERIES.lostMs)
+      .run();
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await repairPluginDeliveries(env, run);
+    clock += DELIVERIES.lostMs;
+    await givePostRouting(env, rawKey, run);
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({ expired: 1, retried: 0 });
+    expect(observer.requests).toHaveLength(0);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "dead", failure_code: "outcome_uncertain" }),
+    ]);
+  });
+
+  it("gives up after the fourth retry with retry short", async () => {
+    await adopt([{ ...OBSERVER, retry: "short" }]);
+    const { rawKey } = await mail();
+    const observer = plugin("lost");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await givePostRouting(env, rawKey, run);
+    for (const delay of PLUGIN_RETRIES.short) {
+      clock += delay;
+      // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
+      expect((await repairPluginDeliveries(env, run)).retried).toBe(1);
+    }
+    expect(observer.requests).toHaveLength(5);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "dead", failure_code: "retry_exhausted", attempts: 5 }),
+    ]);
+  });
+});
+
+describe("an observer of SMS and codes (#809)", () => {
+  const CODES: Plugin = {
+    ...OBSERVER,
+    match: "hasCode",
+    inputFields: ["hasCode", "channel"],
+    offerInputFields: ["channel", "signIn", "authenticatedDomain"],
+  };
+  const code = { value: "482913", display: "482913" };
+  const sms = async (body: string, line: string | null = "+81000000001") =>
+    (await insertSms(env.MAIL_CATALOG, [{ at: new Date(clock).toISOString(), body, line }]))[0]!
+      .rawKey;
+
+  it("gives the code of a mail and of an SMS once their owners have declined", async () => {
+    const owner: Plugin = {
+      ...OWNER,
+      match: "hasCode",
+      inputFields: ["hasCode", "channel"],
+      offerInputFields: ["channel", "signIn"],
+    };
+    await adopt([owner, CODES]);
+    const observer = plugin();
+    const run = runtime({
+      [OWNER.pluginId]: plugin("not_applicable"),
+      [CODES.pluginId]: observer,
+    });
+    const message = await mail({ text: "Your verification code is 482913" });
+    const text = await sms("Your verification code is 482913");
+    for (const rawKey of [message.rawKey, text]) {
+      // oxlint-disable-next-line no-await-in-loop -- In order.
+      expect(await givePostRouting(env, rawKey, run)).toEqual({ status: "owner_pending" });
+      // oxlint-disable-next-line no-await-in-loop
+      await dispatchRoutingSource(env, rawKey, run);
+      // oxlint-disable-next-line no-await-in-loop
+      expect(await givePostRouting(env, rawKey, run)).toEqual({ status: "given" });
+    }
+    expect(observer.requests.map(({ input }) => input)).toEqual([
+      {
+        channel: "mail",
+        signIn: { codes: [code], links: [] },
+        authenticatedDomain: "example.com",
+      },
+      { channel: "sms", signIn: { codes: [code], links: [] }, authenticatedDomain: null },
+    ]);
+    expect((await copies()).map(({ payload_json }) => payload_json)).toEqual([null, null]);
+  });
+
+  it("finds an SMS that its Workflow did not give, but none of an unknown line", async () => {
+    await adopt([{ ...CODES, offerInputFields: ["channel", "text"] }]);
+    const observer = plugin();
+    const run = runtime({ [CODES.pluginId]: observer });
+    await sms("Your verification code is 482913");
+    await sms("Your verification code is 482913", null);
+    await sms("See you at the station");
+    await due();
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({ status: "complete", given: 1 });
+    expect(observer.requests.map(({ input }) => input)).toEqual([
+      { channel: "sms", text: "Your verification code is 482913" },
+    ]);
+    await due();
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 0, retried: 0 });
+  });
+
+  it("drops a code 15 minutes after the copy was made, and gives none that old", async () => {
+    await adopt([CODES]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [CODES.pluginId]: observer });
+    const rawKey = await sms("Your verification code is 482913");
+    await givePostRouting(env, rawKey, run);
+    expect((await copies())[0]!.payload_json).toContain("482913");
+    const late = await sms("Your verification code is 482913");
+    clock += 15 * MINUTE;
+    expect(await givePostRouting(env, late, run)).toEqual({ status: "none" });
+    // Also before anything has ended the copy.
+    await givePostRouting(env, rawKey, run);
+    expect(observer.requests).toHaveLength(1);
+    await due();
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({
+      expired: 1,
+      retried: 0,
+      given: 0,
+    });
+    expect(await copies()).toEqual([
+      expect.objectContaining({
+        state: "dead",
+        failure_code: "sign_in_expired",
+        payload_json: null,
+      }),
+    ]);
+  });
+
+  it("records the answer to a try under way when its code turns 15 minutes old", async () => {
+    await adopt([CODES]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [CODES.pluginId]: observer });
+    const rawKey = await sms("Your verification code is 482913");
+    await givePostRouting(env, rawKey, run);
+    clock += 15 * MINUTE - 1;
+    const db = env.MAIL_CATALOG.withSession("first-primary");
+    const { offer } = observer.binding;
+    observer.binding.offer = async (request) => {
+      expect(await expireSignInDeliveries(db, clock + 1)).toBe(0);
+      observer.answer = "handled";
+      return offer(request);
+    };
+    await repairPluginDeliveries(env, run, rawKey);
+    expect(observer.requests).toHaveLength(2);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "handled", failure_code: null, payload_json: null }),
+    ]);
+  });
+
+  it("gives a code later when the original cannot be read for its sender", async () => {
+    await adopt([CODES]);
+    const observer = plugin();
+    const run = runtime({ [CODES.pluginId]: observer });
+    const { rawKey } = await mail({ text: "Your verification code is 482913" });
+    const get = env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE);
+    // Routing has read and stored the sender, so that only the offer reads the original.
+    await dispatchRoutingSource(env, rawKey, run);
+    const reading = vi
+      .spyOn(env.MAIL_ARCHIVE, "get")
+      .mockImplementation(((key: string, options?: R2GetOptions) =>
+        key === rawKey
+          ? Promise.reject(new Error("Synthetic outage"))
+          : get(key, options)) as never);
+    await givePostRouting(env, rawKey, run).catch(() => undefined);
+    expect(await copies()).toEqual([]);
+    reading.mockRestore();
+    expect(await givePostRouting(env, rawKey, run)).toEqual({ status: "given" });
+    expect(observer.requests.map(({ input }) => input["authenticatedDomain"])).toEqual([
+      "example.com",
+    ]);
+  });
+
+  it("records that a message has no code, unless the observer's match chose it", async () => {
+    const any: Plugin = { ...CODES, match: 'channel == "sms"', inputFields: ["channel"] };
+    const chosen: Plugin = {
+      ...CODES,
+      pluginId: "synthetic-chooser",
+      match: 'channel == "sms" && !hasCode',
+    };
+    await adopt([any, chosen]);
+    const observer = plugin(),
+      chooser = plugin();
+    const run = runtime({ [any.pluginId]: observer, [chosen.pluginId]: chooser });
+    await givePostRouting(env, await sms("See you at the station"), run);
+    await due();
+    await repairPluginDeliveries(env, run);
+    expect(observer.requests).toHaveLength(0);
+    expect(chooser.requests.map(({ input }) => input["signIn"])).toEqual([
+      { codes: [], links: [] },
+    ]);
+    expect(
+      (await copies()).map(({ state, failure_code, attempts }) => [state, failure_code, attempts]),
+    ).toEqual([
+      ["handled", null, 1],
+      ["not_applicable", "no_sign_in", 0],
+    ]);
   });
 });
 
@@ -947,6 +1172,7 @@ describe("the scheduled look for mail without a copy", () => {
       rawSha256,
       ruleSetId: 1,
       facts: { reason: "rule" },
+      claimed: true,
       now: clock,
     }).run();
     const run = runtime({ [OBSERVER.pluginId]: plugin() });

@@ -8,6 +8,7 @@ import { toolOutputSchemas, toolSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 import { compileRuleSet } from "../src/routing/routing-dispatch-config.ts";
+import { MATCH_FIELDS } from "../src/routing/routing-fields.ts";
 import { compileShadowRouter } from "../src/routing/routing.ts";
 import {
   explainRouting,
@@ -362,6 +363,19 @@ describe("list_routing_rules", () => {
         input_fields: ["subject"],
       },
     ]);
+  });
+
+  it("lists an owner that reads any field a match may (#809)", async () => {
+    const json = JSON.stringify({
+      ...(JSON.parse(OWNER_MANIFEST) as object),
+      inputFields: MATCH_FIELDS,
+      offerInputFields: ["channel", "subject"],
+    });
+    const { routing, ...set } = artifact(ownedConfig);
+    await storeRuleSet({ ...set, routing: { ...routing, manifests: [{ json }] } });
+    const listed = await listRoutingRules(env);
+    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+    expect(listed.rule_set.adoptions[0]!.input_fields).toEqual(MATCH_FIELDS);
   });
 
   it("does not report a rule set as activated before the control row accepts it", async () => {

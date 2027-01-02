@@ -367,16 +367,20 @@ link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - start-enric
 ### SMS
 
 A newly stored [SMS](sms.md) has a `MailProcessing` instance too
-([#788](https://github.com/risu729/fumi/issues/788)), with one step:
+([#788](https://github.com/risu729/fumi/issues/788)), with
+these steps:
 
 ```text
-POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1 - queue-look-v1
+POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1 - copy-observers-v1 - queue-look-v1
 ```
 
 - `dispatch-routing-v1` is the step a live mail has: rules, the classifier and
   the notification. An SMS has no MIME, attachment, copy, sender logo or
   signature, so nothing else of this page applies to it
   ([`src/processing/sms-processing.ts`](../src/processing/sms-processing.ts)).
+- `copy-observers-v1` gives it to the [observers](routing-dispatch.md#observers)
+  of SMS, once, so after a classifier that was asked. A look gives it while an
+  owner has not answered.
 - A look at the SMS is queued for a minute after its receipt, which routes it
   when the request ends too early to start the instance.
 - The instance starts when the request's offer to the exclusive owners ends

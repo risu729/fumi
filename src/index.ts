@@ -13,6 +13,7 @@ import { fillStage } from "./processing/mail-stages.ts";
 import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
 import { sweepMessages } from "./processing/message-sweep.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
+import { expireSignInDeliveries } from "./plugins/deliveries.ts";
 import { expireSignInRows } from "./routing/routing-dispatch-outbox.ts";
 import { repinOwnerManifests } from "./routing/routing-owner-repin.ts";
 import { receiveEmail } from "./ingress/email.ts";
@@ -108,7 +109,8 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
     stage("mail_sign_in_links", (env) => scrubMailSignInLinks(env)),
     // Codes and links leave D1 after 15 minutes, whatever dispatch does (ADR 0014 decision 9).
     stage("sign_in_offers", async (env) => {
-      await expireSignInRows(env.MAIL_CATALOG.withSession("first-primary"), Date.now());
+      const db = env.MAIL_CATALOG.withSession("first-primary");
+      await Promise.all([expireSignInRows(db, Date.now()), expireSignInDeliveries(db, Date.now())]);
       return {};
     }),
     repinOwners,

@@ -4,10 +4,11 @@
 // SMS whose Workflow never ran.
 import type { WorkflowStep } from "cloudflare:workers";
 import * as v from "valibot";
+import { givePostRouting } from "../plugins/post-routing.ts";
 import { routingRuntime } from "../plugins/routing-runtime.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import { logStageError } from "../shared/error-summary.ts";
-import { logDeferred, retry, shown } from "./mail-steps.ts";
+import { logDeferred, redacted, retry, shown } from "./mail-steps.ts";
 import { lookStep } from "./message-look.ts";
 import { createInstances } from "./processing-jobs.ts";
 import { type MailTaskEnvironment, queueMessageLook } from "../shared/mail-tasks.ts";
@@ -59,6 +60,19 @@ export async function startSmsProcessing(
   }
 }
 
+/** Answers whether every observer that wants the SMS has it. */
+async function giveToObservers(env: Env, step: WorkflowStep, rawKey: string): Promise<boolean> {
+  try {
+    const { status } = await step.do("copy-observers-v1", { ...retry, timeout: "1 minute" }, () =>
+      redacted("copy-observers-v1", rawKey, () => givePostRouting(env, rawKey)),
+    );
+    return status !== "owner_pending";
+  } catch (error) {
+    logDeferred("mail_observers", rawKey, error);
+    return false;
+  }
+}
+
 /** The steps of one SMS. What is left undone is looked at again, as for a mail. */
 export async function processSms(env: Env, step: WorkflowStep, rawKey: string) {
   let routed: Awaited<ReturnType<typeof dispatchRoutingSource>>["status"] | null = null;
@@ -74,6 +88,8 @@ export async function processSms(env: Env, step: WorkflowStep, rawKey: string) {
   } catch (error) {
     logDeferred("routing_dispatch", rawKey, error);
   }
-  await lookStep(env, step, rawKey, routed);
+  // Once, after its owners: a look goes on with an SMS whose owner has not answered.
+  const given = await giveToObservers(env, step, rawKey);
+  await lookStep(env, step, rawKey, given ? routed : null);
   return { status: routed === null ? "deferred" : "routed" };
 }

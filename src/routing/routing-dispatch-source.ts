@@ -262,19 +262,23 @@ export async function smsSource(
   rawKey: string,
 ): Promise<RoutingDispatchSource | null> {
   const row = await db
-    .prepare(`SELECT sms_id,raw_key,raw_sha256,sender,line_number,body,received_at
-    FROM sms_messages WHERE raw_key=?`)
+    .prepare(`SELECT ${SMS_SOURCE_COLUMNS} FROM sms_messages WHERE raw_key=?`)
     .bind(rawKey)
-    .first<{
-      sms_id: string;
-      raw_key: string;
-      raw_sha256: string;
-      sender: string;
-      line_number: string | null;
-      body: string;
-      received_at: string;
-    }>();
-  if (!row) return null;
+    .first<SmsSourceRow>();
+  return row && smsItem(row);
+}
+
+export const SMS_SOURCE_COLUMNS = "sms_id,raw_key,raw_sha256,sender,line_number,body,received_at";
+export interface SmsSourceRow {
+  sms_id: string;
+  raw_key: string;
+  raw_sha256: string;
+  sender: string;
+  line_number: string | null;
+  body: string;
+  received_at: string;
+}
+export function smsItem(row: SmsSourceRow): RoutingDispatchSource {
   const reading = readSignIn({
     channel: "sms",
     subject: "",

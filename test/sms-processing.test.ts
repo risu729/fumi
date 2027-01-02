@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { WorkflowStep } from "cloudflare:workers";
 import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as postRouting from "../src/plugins/post-routing.ts";
 import * as messageLook from "../src/processing/message-look.ts";
 import { processingInstanceId } from "../src/processing/processing-jobs.ts";
 import {
@@ -96,6 +97,13 @@ describe("SMS in the processing Workflow", () => {
       "SELECT COUNT(*) AS n FROM processing_jobs",
     ).first();
     expect(ledger).toEqual({ n: 0 });
+  });
+
+  it("gives the SMS to an observer of SMS once it is routed (#809)", async () => {
+    const give = vi.spyOn(postRouting, "givePostRouting");
+    const [sms] = await insertSms(env.MAIL_CATALOG, [{ at: new Date().toISOString() }]);
+    expect(await processed(sms!.rawKey)).toEqual({ status: "routed" });
+    expect(give).toHaveBeenCalledWith(env, sms!.rawKey);
   });
 
   it("ends without an error when routing cannot run, and leaves the SMS to the scheduled pass", async () => {

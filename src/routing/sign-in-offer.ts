@@ -48,6 +48,9 @@ export interface SignInGrants {
   /** The plugin's match reads `hasCode` or a field like it, so it has chosen itself: a
    * message without a code or link is offered to it too, with empty lists. */
   chosen?: boolean;
+  /** An original that cannot be read throws, where it otherwise counts as an unauthenticated
+   * sender, whose links are left out. */
+  mustReadSender?: boolean;
 }
 
 /** UTF-8 bytes of a part read for links: the link extractor reads at most 512 Ki
@@ -80,7 +83,8 @@ export async function signInFields(
   if (!offered()) return null;
   const fields: { signIn?: SignInOffer; authenticatedDomain?: string | null } = {};
   if (grants.authenticatedDomain) {
-    const sender = source.channel === "mail" ? await authenticated(source) : null;
+    const sender =
+      source.channel === "mail" ? await authenticated(source, grants.mustReadSender) : null;
     fields.authenticatedDomain = sender?.domain ?? null;
     if (!sender?.signed) links = [];
   }
@@ -89,14 +93,19 @@ export async function signInFields(
   return fields;
 }
 
-/** The sender check of the routed original; `null` when it cannot be read. */
-async function authenticated(source: SignInSource): Promise<SenderAuthentication | null> {
+/** The sender check of the routed original; `null` when it cannot be read and need not be. */
+async function authenticated(
+  source: SignInSource,
+  mustRead = false,
+): Promise<SenderAuthentication | null> {
   try {
     const original = await source.original();
-    return original ? await senderAuthentication(original) : null;
+    if (original) return await senderAuthentication(original);
   } catch {
-    return null;
+    // Without the cause: it can hold mail content.
   }
+  if (mustRead) throw new Error("Original unavailable");
+  return null;
 }
 
 /** A stored body part, at most SIGN_IN_PART_BYTES of it; `null` when the mail has no

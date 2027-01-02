@@ -1,6 +1,7 @@
 /** The one table of what plugins are given, `plugin_deliveries` (migration 0085), and the
  * log line of each try. */
 import type { SafeErrorSummary } from "../shared/error-summary.ts";
+import { SIGN_IN_KEEP_MS, SIGN_IN_ROW_SQL } from "../routing/routing-dispatch-outbox.ts";
 import type { SqlCondition } from "../routing/routing-notification.ts";
 import { PLUGIN_RETRIES, PLUGIN_TRIES, type PluginAnswer, type RoutingPlugin } from "./plugin.ts";
 
@@ -9,7 +10,13 @@ export const DELIVERIES = {
   keepMs: 24 * 60 * 60_000,
   /** A try that is never repeated counts as lost when it has not ended after this. */
   lostMs: 5 * 60_000,
+  /** A try under way keeps its body this long: an answer takes seconds. */
+  tryMs: 60_000,
 } as const;
+
+/** A delivery that may still be sent although its code and links are to leave D1 by now
+ * (ADR 0014 decision 9). Takes the time `SIGN_IN_KEEP_MS` ago. */
+export const STALE_SIGN_IN_SQL = `(${SIGN_IN_ROW_SQL} AND created_at<=?)`;
 
 type Session = D1DatabaseSession;
 /** The retry policy and the name are all that the table reads of a plugin. */
@@ -35,8 +42,10 @@ interface NewDelivery {
   payload?: string | null;
   dedupeKey?: string | null;
   facts?: PluginAnswer["facts"];
+  /** With its first try claimed, so that whoever inserts the row makes it. */
+  claimed?: boolean;
   /** Why there is nothing to deliver; the row then only records that. */
-  deadCode?: string | undefined;
+  ended?: { state: "dead" | "not_applicable"; failureCode: string } | undefined;
   now: number;
   /** Inserts only while this holds too. */
   condition?: SqlCondition;
@@ -44,12 +53,10 @@ interface NewDelivery {
 
 /**
  * Inserts a delivery, unless the source or one with the same `dedupeKey` has one for this
- * plugin: `meta.changes` is then 0. One that is never retried is inserted with its only try
- * claimed, so whoever inserts the row makes it.
+ * plugin: `meta.changes` is then 0.
  */
 export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDelivery) {
-  const { now } = delivery;
-  const once = plugin.retry === "none";
+  const { now, claimed = false } = delivery;
   return db
     .prepare(`INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,
       grant_fields_json,payload_json,dedupe_key,state,failure_code,attempts,
@@ -65,10 +72,10 @@ export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDeliver
       delivery.grantFields ? JSON.stringify(delivery.grantFields) : null,
       delivery.payload ?? null,
       delivery.dedupeKey ?? null,
-      delivery.deadCode ? "dead" : "pending",
-      delivery.deadCode ?? null,
-      once ? 1 : 0,
-      once ? now + DELIVERIES.lostMs : now,
+      delivery.ended?.state ?? "pending",
+      delivery.ended?.failureCode ?? null,
+      claimed ? 1 : 0,
+      claimed ? now + DELIVERIES.lostMs : now,
       delivery.facts ? JSON.stringify(delivery.facts) : null,
       now,
       now,
@@ -86,6 +93,8 @@ export async function claimDelivery(
   now: number,
   guard: SqlCondition,
 ): Promise<boolean> {
+  // The last try was made: `expireDeliveries` ends the delivery when its answer is overdue.
+  if (delivery.attempts >= PLUGIN_TRIES[plugin.retry]) return false;
   const delays = PLUGIN_RETRIES[plugin.retry];
   const attempts = delivery.attempts + 1;
   const delay = delays[Math.min(attempts, delays.length) - 1] ?? DELIVERIES.lostMs;
@@ -149,17 +158,32 @@ export async function recordAnswer(
   return "retry";
 }
 
+/** Ends the deliveries whose codes and links are 15 minutes old, as `signInExpiry` does an
+ * owner's offers. One whose try is under way is left to its answer, and to the next pass. */
+export async function expireSignInDeliveries(db: Session, now: number): Promise<number> {
+  const { results } = await db
+    .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code='sign_in_expired',
+      payload_json=NULL,updated_at=? WHERE state='pending' AND ${STALE_SIGN_IN_SQL}
+        AND NOT (attempts>0 AND failure_code IS NULL AND updated_at>?)
+      RETURNING raw_key,plugin_id,attempts`)
+    .bind(now, now - SIGN_IN_KEEP_MS, now - DELIVERIES.tryMs)
+    .all<Pick<PluginDelivery, "raw_key" | "plugin_id" | "attempts">>();
+  for (const row of results)
+    logDelivery(row.raw_key, row.plugin_id, "sign_in_expired", row.attempts);
+  return results.length;
+}
+
 /** Ends what is too old, and what a Worker that stopped left of a last try. Mail text leaves D1
  * after a day even while the configuration cannot be read. */
 export async function expireDeliveries(
   db: Session,
-  builtin: readonly Plugin[],
+  plugins: readonly Plugin[],
   now: number,
   /** Only this message's. */
   rawKey?: string,
 ): Promise<number> {
   const ids = (retry: Plugin["retry"]) =>
-    JSON.stringify(builtin.filter((plugin) => plugin.retry === retry).map(({ id }) => id));
+    JSON.stringify(plugins.filter((plugin) => plugin.retry === retry).map(({ id }) => id));
   const end = (failureCode: string, condition: string, ...values: unknown[]) =>
     db
       .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code=?,payload_json=NULL,
@@ -170,7 +194,7 @@ export async function expireDeliveries(
   const [lost, exhausted, expired] = await db.batch<
     Pick<PluginDelivery, "raw_key" | "plugin_id" | "attempts">
   >([
-    end("outcome_uncertain", `next_attempt_at<=? AND ${listed}`, now, ids("none")),
+    end("outcome_uncertain", `next_attempt_at<=? AND attempts>0 AND ${listed}`, now, ids("none")),
     end(
       "retry_exhausted",
       `next_attempt_at<=? AND attempts>=? AND ${listed}`,

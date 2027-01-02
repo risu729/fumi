@@ -240,3 +240,14 @@ ten for a push-only rule and nine for an offer. Now there is
 lists means the same. A Worker from before this change does not pin a manifest
 that uses a new field. If one is pinned already, that Worker refuses the whole
 rule set and routes nothing, so take the field out before rolling back.
+
+## Amendment 2027-01-02: a manifest may choose its retries
+
+Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809). How
+often fumi tries again was fixed by the mode. A manifest may now say
+`retry: "none"`, `"short"` or `"long"` ([retries](../plugins.md#retries)). The
+waits stay fumi's, and an exclusive owner still has to settle within 15 minutes,
+because the rules and the notification wait for it. The key is optional, so
+`schemaVersion` stays 1 and no owner has to change. A Worker from before this
+change treats a manifest with the key as one with an unknown field: see the
+amendment above.

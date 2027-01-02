@@ -19,7 +19,8 @@ request.
 
 The strict manifest v1 contract contains `schemaVersion: 1`, `pluginId`,
 `version`, `protocol: "fumi-offer-v1"`, `mode`, `inputFields`, optional
-`offerInputFields`, `capabilities: ["offer"]`, and a CEL `match` expression.
+`offerInputFields` and [`retry`](plugins.md#retries), `capabilities: ["offer"]`,
+and a CEL `match` expression.
 `inputFields` name any fields of the [catalog](plugins.md#fields); a manifest is
 evaluated for an SMS only when it lists `channel`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), and must then
@@ -36,8 +37,7 @@ manifest or a message never selects it, and no two adoptions share one. The
 manifest is the only grant: the version, SHA-256, `inputFields` and offer fields
 come from the pinned snapshot, and no second list repeats them. The
 manifest's `mode` is `exclusive`, or `observer` for a plugin that is given
-[copies](routing-dispatch.md#observers); an observer may not read `channel` or
-request `signIn`. Every adoption needs its manifest, even
+[copies](routing-dispatch.md#observers). Every adoption needs its manifest, even
 while disabled. The configuration fingerprint covers
 `[pluginId, manifestSha256]` of each adopted owner, so new manifest bytes are a
 new configuration. Duplicate plugin IDs, references, rule IDs and field lists

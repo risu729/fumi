@@ -1,5 +1,5 @@
 /**
- * Gives new live mail to the plugins that act on it once routing is done with its owners
+ * Gives new live mail and SMS to the plugins that act on it once routing is done with its owners
  * ([plugins](../../docs/plugins.md);
  * [routing dispatch: observers](../../docs/routing-dispatch.md#observers)).
  *
@@ -21,13 +21,18 @@ import {
 } from "../routing/owner-standing.ts";
 import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
-import { routingOperationId } from "../routing/routing-dispatch-outbox.ts";
+import { routingOperationId, SIGN_IN_KEEP_MS } from "../routing/routing-dispatch-outbox.ts";
 import { allNeeds } from "../routing/routing-fields.ts";
 import {
   LIVE_SOURCE_SQL,
   liveMailSource,
   neededMetadata,
   routingMetadata,
+  SMS_PREFIX,
+  SMS_SOURCE_COLUMNS,
+  smsItem,
+  smsSource,
+  type SmsSourceRow,
   type StoredFields,
   storedFields,
 } from "../routing/routing-dispatch-source.ts";
@@ -45,9 +50,11 @@ import {
   DELIVERY_COLUMNS,
   endDelivery,
   expireDeliveries,
+  expireSignInDeliveries,
   insertDelivery,
   logDelivery,
   recordAnswer,
+  STALE_SIGN_IN_SQL,
   type PluginDelivery,
 } from "./deliveries.ts";
 import { adoptedPlugins, BUILTIN_PLUGINS } from "./registry.ts";
@@ -95,6 +102,19 @@ function wanted(config: DispatchConfiguration, metadata: RoutingMetadata) {
   return { candidates, plugins };
 }
 
+/** Whether the observer may be given a message of this age now: codes and links only for the
+ * first 15 minutes, as an owner is offered them (ADR 0014). */
+const fresh = ({ observer }: RpcObserver, received: number, now: number) =>
+  !observer.offerFields.includes("signIn") || now < received + SIGN_IN_KEEP_MS;
+
+/** A new message as plugins are given it, or null: a mail whose processing failed, and an SMS
+ * of an unknown line, which no owner is offered either, go to none. */
+async function givenSource(db: Session, rawKey: string) {
+  if (!rawKey.startsWith(SMS_PREFIX)) return liveMailSource(db, rawKey);
+  const sms = await smsSource(db, rawKey);
+  return sms?.envelope ? sms : null;
+}
+
 /** Whether dispatch runs exactly this rule set now; takes its ID twice. */
 const ACTIVE_SQL = `(SELECT max(id) FROM routing_rule_sets)=?
   AND EXISTS(SELECT 1 FROM routing_dispatch_control c WHERE c.id=1 AND c.accepting=1
@@ -112,7 +132,7 @@ const ADOPTED_SINCE_SQL = `SELECT MIN(created_at) AS since FROM routing_rule_set
 const adoptedSince = (row: Record<string, unknown> | undefined) =>
   typeof row?.["since"] === "number" ? row["since"] : Number.POSITIVE_INFINITY;
 
-/** Gives one live mail to each plugin that wants it and has not got it yet. */
+/** Gives one new mail or SMS to each plugin that wants it and has not got it yet. */
 export async function givePostRouting(
   env: RoutingDispatchEnvironment,
   rawKey: string,
@@ -123,7 +143,7 @@ export async function givePostRouting(
   const config = loaded ?? (await loadDispatchConfiguration(env));
   if (!config?.stored.enabled || !config.observers.length) return { status: "none" };
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const item = await liveMailSource(db, rawKey);
+  const item = await givenSource(db, rawKey);
   const received = item?.receivedAt ? Date.parse(item.receivedAt) : Number.NaN;
   const now = clock(runtime);
   if (!item || !(received > now - DELIVERIES.keepMs)) return { status: "none" };
@@ -143,7 +163,10 @@ export async function givePostRouting(
     ...ownerStandingStatements(db, rawKey),
     ...plugins.map((plugin) => db.prepare(ADOPTED_SINCE_SQL).bind(plugin.id)),
   ]);
-  const due = plugins.filter((_, index) => received >= adoptedSince(adopted[index]?.results[0]));
+  const due = plugins.filter(
+    (plugin, index) =>
+      received >= adoptedSince(adopted[index]?.results[0]) && fresh(plugin, received, now),
+  );
   if (!due.length) return { status: "none" };
 
   const standing = ownerStanding(config, candidates, [lanes!, jobs!]);
@@ -185,7 +208,7 @@ async function openDelivery(
     .bind(operationId)
     .first();
   if (known) return read.first<PluginDelivery>();
-  let payload: string | null;
+  let payload: Awaited<ReturnType<typeof observerPayload>>;
   try {
     payload = await observerPayload(env, item, candidate, plugin.observer, operationId);
   } catch (error) {
@@ -194,7 +217,8 @@ async function openDelivery(
     await requestFullScan(db, "mail_observers");
     throw error;
   }
-  if (!payload) logDelivery(item.rawKey, plugin.id, "input_unavailable", 0);
+  const none = "none" in payload ? payload.none : null;
+  if (none === "input_unavailable") logDelivery(item.rawKey, plugin.id, none, 0);
   const [, opened] = await db.batch<PluginDelivery>([
     insertDelivery(db, plugin, {
       operationId,
@@ -202,8 +226,10 @@ async function openDelivery(
       rawSha256: item.rawSha256,
       ruleSetId: config.stored.id,
       grantFields: plugin.observer.offerFields,
-      payload,
-      deadCode: payload ? undefined : "input_unavailable",
+      payload: "json" in payload ? payload.json : null,
+      ended: none
+        ? { state: none === "no_sign_in" ? "not_applicable" : "dead", failureCode: none }
+        : undefined,
       now,
     }),
     read,
@@ -229,28 +255,32 @@ async function send(
     return true;
   }
   if (!ready(plugin.observer.adapter, transportFor(env, runtime))) return false;
-  // Nothing leaves once the plugin is turned off, dispatch is paused, or an exclusive
-  // owner took the mail or may be taking it.
-  const claimed = await claimDelivery(db, plugin, delivery, clock(runtime), {
-    sql: `${ACTIVE_SQL} AND EXISTS(SELECT 1 FROM archive_sources s
+  // Nothing leaves once the plugin is turned off, dispatch is paused, an exclusive owner took
+  // the message or may be taking it, or its code is too old.
+  const now = clock(runtime);
+  const claimed = await claimDelivery(db, plugin, delivery, now, {
+    sql: `${ACTIVE_SQL} AND NOT ${STALE_SIGN_IN_SQL}
+      AND (EXISTS(SELECT 1 FROM archive_sources s
         WHERE s.raw_key=plugin_deliveries.raw_key AND ${LIVE_SOURCE_SQL}
         AND s.raw_sha256=plugin_deliveries.raw_sha256)
+      OR EXISTS(SELECT 1 FROM sms_messages m
+        WHERE m.raw_key=plugin_deliveries.raw_key AND m.raw_sha256=plugin_deliveries.raw_sha256))
       AND NOT ${ownerLaneSql("plugin_deliveries.raw_key", `(${TAKEN_SQL} OR o.state IN ('sending','uncertain'))`)}`,
-    binds: [config.stored.id, config.stored.id],
+    binds: [config.stored.id, config.stored.id, now - SIGN_IN_KEEP_MS],
   });
   if (!claimed) return false;
   const answer = await plugin.deliver({ env, runtime, delivery });
   const { receivedAt } = (JSON.parse(delivery.payload_json!) as { source: { receivedAt: string } })
     .source;
-  const now = clock(runtime);
+  const answered = clock(runtime);
   logDelivery(
     delivery.raw_key,
     plugin.id,
     answer.result,
     delivery.attempts + 1,
-    now - Date.parse(receivedAt),
+    answered - Date.parse(receivedAt),
   );
-  await recordAnswer(db, plugin, delivery, { result: answer.result }, now);
+  await recordAnswer(db, plugin, delivery, { result: answer.result }, answered);
   return true;
 }
 
@@ -278,7 +308,9 @@ export async function repairPluginDeliveries(
       .bind(failureCode, now, ...values, ...message)
       .run();
   const counts = {
-    expired: await expireDeliveries(db, BUILTIN_PLUGINS, now, rawKey),
+    expired:
+      (await expireSignInDeliveries(db, now)) +
+      (await expireDeliveries(db, BUILTIN_PLUGINS, now, rawKey)),
     retried: 0,
     given: 0,
   };
@@ -310,6 +342,13 @@ export async function repairPluginDeliveries(
     JSON.stringify([...BUILTIN_PLUGIN_IDS, ...adopted.keys()]),
   );
   if (!adopted.size) return { status: "no_observer", ...counts };
+  // What a Worker that stopped left of the last try of one that is not tried for a day.
+  counts.expired += await expireDeliveries(
+    db,
+    [...BUILTIN_PLUGINS, ...adopted.values()],
+    now,
+    rawKey,
+  );
   const external = "plugin_id IN (SELECT value FROM json_each(?))";
   const ids = JSON.stringify([...adopted.keys()]);
   await end(
@@ -383,14 +422,14 @@ export async function repairPluginDeliveries(
   return { status: "complete", ...counts };
 }
 
-/** Live mail of the last day that a plugin adopted by then wants and has not got, and that
- * no exclusive owner took, newest first. */
+/** Live mail and SMS of the last day that a plugin adopted by then wants and has not got, and
+ * that no exclusive owner took, newest first. */
 async function ungiven(db: Session, config: DispatchConfiguration, now: number) {
   const since = new Date(now - DELIVERIES.keepMs).toISOString();
   // Keys are `ingest/<UTC day>/<uuid>/raw.eml`; '0' follows '/'.
   const needs = matchNeeds(config);
   const range = [`ingest/${since.slice(0, 10)}/`, "ingest0"];
-  const [mails, deliveries, ...adopted] = await db.batch<Record<string, unknown>>([
+  const [mails, messages, deliveries, ...adopted] = await db.batch<Record<string, unknown>>([
     db
       .prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,e.metadata_json,e.attachment_count,
           CASE WHEN ? THEN s.receipt_snapshot END AS receipt_snapshot,
@@ -404,8 +443,14 @@ async function ungiven(db: Session, config: DispatchConfiguration, now: number) 
         ORDER BY s.received_at DESC LIMIT ?`)
       .bind(Number(needs.recipient), ...range, since, POST_ROUTING.scanRows),
     db
-      .prepare("SELECT raw_key,plugin_id FROM plugin_deliveries WHERE raw_key>=? AND raw_key<?")
-      .bind(...range),
+      .prepare(`SELECT ${SMS_SOURCE_COLUMNS} FROM sms_messages m WHERE m.received_at>?
+        AND m.line_number IS NOT NULL AND NOT ${ownerLaneSql("m.raw_key", TAKEN_SQL)}
+        ORDER BY m.received_at DESC LIMIT ?`)
+      .bind(since, config.observers.some(({ readsSms }) => readsSms) ? POST_ROUTING.scanRows : 0),
+    db
+      .prepare(`SELECT raw_key,plugin_id FROM plugin_deliveries
+        WHERE (raw_key>=? AND raw_key<?) OR (raw_key>=? AND raw_key<?)`)
+      .bind(...range, `${SMS_PREFIX}${since.slice(0, 10)}/`, "sms0"),
     ...config.observers.map((observer) => db.prepare(ADOPTED_SINCE_SQL).bind(observer.pluginId)),
   ]);
   const given = new Set(deliveries!.results.map((row) => `${row["raw_key"]} ${row["plugin_id"]}`));
@@ -420,20 +465,27 @@ async function ungiven(db: Session, config: DispatchConfiguration, now: number) 
     metadata_json: string;
     attachment_count: number;
   })[];
-  return rows.flatMap((row) => {
+  const missing = (rawKey: string, receivedAt: string, plugins: readonly RpcObserver[]) =>
+    plugins.some(
+      (plugin) =>
+        Date.parse(receivedAt) >= from.get(plugin.id)! &&
+        fresh(plugin, Date.parse(receivedAt), now) &&
+        !given.has(`${rawKey} ${plugin.id}`),
+    );
+  const sms = (messages!.results as unknown as SmsSourceRow[]).filter((row) =>
+    missing(row.raw_key, row.received_at, wanted(config, smsItem(row).metadata).plugins),
+  );
+  const mail = rows.filter((row) => {
     const own = routingMetadata(row);
-    if (!own) return [];
+    if (!own) return false;
     const metadata = storedFields(row, needs);
     // What a match names was never read in this mail: the full look reads and stores it.
     const plugins = metadata
       ? wanted(config, { ...own, ...metadata }).plugins
       : adoptedPlugins(config);
-    return plugins.some(
-      (plugin) =>
-        Date.parse(row.received_at) >= from.get(plugin.id)! &&
-        !given.has(`${row.raw_key} ${plugin.id}`),
-    )
-      ? [row.raw_key]
-      : [];
+    return missing(row.raw_key, row.received_at, plugins);
   });
+  return [...sms, ...mail]
+    .sort((a, b) => (a.received_at < b.received_at ? 1 : -1))
+    .map(({ raw_key }) => raw_key);
 }
