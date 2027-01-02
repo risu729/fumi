@@ -11,7 +11,7 @@ import {
   mailDocumentHeaders,
   textDocument,
 } from "../mail/mail-html.ts";
-import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
+import { mayLoadRemoteImages, storedImagesExpired } from "../mail/remote-image-gate.ts";
 import {
   inlineImageResponse,
   remoteImageResponse,
@@ -64,21 +64,21 @@ async function mailHtml(
   principal: MailPrincipal,
   id: string,
 ): Promise<Response> {
-  const [mail, load, refused] = await Promise.all([
+  const [mail, load, expired, refused] = await Promise.all([
     readMailHtml(env, principal, id),
     mayLoadRemoteImages(env, id),
+    storedImagesExpired(env, id),
     refusedImages(env, id),
   ]);
   if (mail === null) throw new HttpError(404, "not_found");
   const url = new URL(request.url);
   const host = url.host;
   // A mail treated as spam names no remote image until the owner presses "Show images",
-  // which loads the frame again with `?images=shown` (ADR 0019 decision 5).
-  const remote: RemoteImages = load
-    ? "load"
-    : url.searchParams.get("images") === SHOWN_IMAGE
-      ? "shown"
-      : "held";
+  // which loads the frame again with `?images=shown` (ADR 0019 decision 5). Nor does one
+  // whose stored images are deleted, as their senders would learn of this opening.
+  const asked = url.searchParams.get("images") === SHOWN_IMAGE;
+  const remote: RemoteImages =
+    load && !expired ? "load" : !asked ? "held" : load ? "again" : "shown";
   let document: string;
   let direct: string[] = [];
   try {
@@ -173,9 +173,10 @@ async function mailImage(
   // treated as spam loads an image only from a frame the owner asked to show, whose paths
   // say so (ADR 0019 decision 5); its held frame's policy refuses every other one. Both
   // reads run at once.
+  const shown = url.searchParams.has(SHOWN_IMAGE);
   const [read, load] = await Promise.all([
     readMailHtmlKey(env, principal, id),
-    url.searchParams.has(SHOWN_IMAGE) ? true : mayLoadRemoteImages(env, id),
+    shown || mayLoadRemoteImages(env, id),
   ]);
   if (read === null) throw new HttpError(404, "not_found");
   const { htmlKey, rawKey } = read;
@@ -203,9 +204,12 @@ async function mailImage(
     if (stored === null) throw new HttpError(502, "image_unavailable");
     return stored;
   }
-  if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
+  // Nor is one that R2 has deleted since, unless the owner asked for it.
+  const expired = receipt.kind === "expired";
+  if (receipt.kind === "failed" || (expired && !shown))
+    throw new HttpError(502, "image_unavailable");
   return remoteImageResponse(address, request.method === "HEAD", {
-    failed: (outcome) => recordRefusal(env, rawKey, key, address, outcome),
+    failed: (outcome) => recordRefusal(env, rawKey, key, address, outcome, expired),
   });
 }
 

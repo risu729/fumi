@@ -177,5 +177,37 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     // A later refusal does not replace them either.
     await recordRefusal(settings, rawKey, key, address("a"), "http_403");
     expect(await refusedImages(settings, "mail_synthetic-prefetch")).toEqual(new Set());
+    // Until R2 has deleted them: then the image is expired, and a refusal is kept.
+    await env.MAIL_ARCHIVE.delete(storedImageKey(rawKey, key));
+    expect((await receiptImage(settings, rawKey, key)).kind).toBe("expired");
+    await recordRefusal(settings, rawKey, key, address("a"), "http_403", true);
+    expect(await refusedImages(settings, "mail_synthetic-prefetch")).toEqual(new Set([key]));
+    expect((await receiptImage(settings, rawKey, key)).kind).toBe("failed");
+    // By its size and time, the gate still knows that the image was stored once.
+    const row = await env.MAIL_CATALOG.prepare(
+      "SELECT size,fetched_at FROM mail_remote_images",
+    ).first();
+    expect(row).toEqual({ size: 12, fetched_at: received + 1 });
+  });
+
+  it("serves an image stored between the two reads of an opening", async () => {
+    await mail(["a"]);
+    const key = await imageKey(address("a"));
+    const { fetch } = sender();
+    let reads = 0;
+    const archive = new Proxy(env.MAIL_ARCHIVE, {
+      get: (bucket, name) =>
+        name === "get"
+          ? async (object: string) => {
+              if (object !== storedImageKey(rawKey, key) || reads++ > 0) return bucket.get(object);
+              await prefetchImages(settings, rawKey, [key], { fetch, now: () => received + 1 });
+              return null;
+            }
+          : Reflect.get(bucket, name),
+    });
+    expect((await receiptImage({ ...env, MAIL_ARCHIVE: archive }, rawKey, key)).kind).toBe(
+      "stored",
+    );
+    await env.MAIL_ARCHIVE.delete(storedImageKey(rawKey, key));
   });
 });

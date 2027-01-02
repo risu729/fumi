@@ -359,10 +359,11 @@ export interface MailPage {
   /** The mail has an HTML part, shown in a frame from `/api/web/mail/<id>/html`. */
   html: boolean;
   /**
-   * The frame shows no remote images until the owner presses "Show images": the mail is
-   * treated as spam (ADR 0019 decision 5).
+   * Why the frame shows no remote images until the owner asks for them (ADR 0019): the mail
+   * is treated as `spam`, or its stored images have `expired` and only their senders have
+   * them. Null when it shows them.
    */
-  remoteImagesHeld: boolean;
+  remoteImagesHeld: "spam" | "expired" | null;
   /**
    * `download`: the path that downloads it, or null while it cannot be downloaded.
    * `image`: the path that shows it as an image, for a part declared as one. `pdf`: the

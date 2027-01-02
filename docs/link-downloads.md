@@ -1,16 +1,11 @@
 # Link downloads
 
-Status: part A (extraction, URL policy and safe fetcher) and part B (model
-selection) are implemented as library code with synthetic Workers tests. The
-owner decided parts C and D on 2026-12-12
-([ADR 0023](adr/0023-download-linked-files-at-receipt.md)). For link downloads
-nothing in production calls them: there is no migration, scheduled job or MCP
-tool for them. The URL policy and the fetcher also serve the web client's remote
-images in mail ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), whose
-policy leaves out the action and login words. Part B
-adds one optional private configuration field, off by default, and no new
-binding. Parts C and D below are proposed and not implemented. No production
-behavior of link downloads has changed.
+Status: implemented and live since 2026-12-18, for new live mail. The URL
+policy and the fetcher also serve the web client's remote images in mail
+([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), whose policy leaves
+out the action and login words. The owner decided parts C and D on 2026-12-12,
+and on 2026-12-31 that the files are kept for good
+([ADR 0023](adr/0023-download-linked-files-at-receipt.md)).
 
 ## Request
 
@@ -27,10 +22,10 @@ The work is split into four reviewable parts:
 
 | Part | Scope | State |
 | --- | --- | --- |
-| A | Deterministic URL extraction, hard-limit URL policy, safe fetcher | Implemented, not called |
-| B | Model selection of candidates by index | Implemented, not called |
-| C | Processing integration, storage, conversion and decryption | Proposed |
-| D | MCP exposure of downloaded files and pending downloads | Proposed |
+| A | Deterministic URL extraction, hard-limit URL policy, safe fetcher | Implemented |
+| B | Model selection of candidates by index | Implemented |
+| C | Processing integration, storage, conversion and decryption | Implemented |
+| D | MCP exposure of downloaded files and pending downloads | Implemented |
 
 ## Implemented: candidate extraction
 
@@ -421,7 +416,8 @@ remote-image step and before attachment conversion:
 
 1. `select-links-v1` handles a mail only when it is a current `mime-v1`
    extraction of an Email Routing message received at most 30 minutes ago, and
-   routing has decided it is not spam (the same gate as remote images,
+   routing has decided it, neither as spam nor, since 2027-01-02, to ignore it
+   (the same gate as remote images,
    `src/mail/remote-image-gate.ts`). Otherwise it returns `skipped`, `late` or
    `held` and records nothing. It extracts candidates from the first 1 MiB of
    each body part, reads HTML labels, and calls the model once. A failure that
@@ -438,7 +434,7 @@ remote-image step and before attachment conversion:
    `selection_disabled` and `selection_not_configured` call no model and are not
    recorded, so turning selection on still serves a mail inside its window.
 2. `download-link-v1-<index>`, one step per selected link, checks the window and
-   the spam gate again; a mail now outside them closes the link as `failed` with
+   the same gate again; a mail now outside them closes the link as `failed` with
    outcome `late`, `held` or `skipped`. It then claims the link (`fetching`,
    with the claim time in `fetched_at`) and calls `fetchLinkFile` with a 25 MiB
    cap (conversion's source limit) and 60 seconds for the whole chain. A link
@@ -537,7 +533,9 @@ record, with quotes and the points agents chose, is
    refused.
 6. New live mail only; imported mail is out of scope.
 7. MCP returns the full URL of a pending download.
-8. No end date for files or ledger rows for now.
+8. No end date for files or ledger rows. Since 2026-12-31 that is for good, as
+   the link expires and the file does not come back
+   ([#783](https://github.com/risu729/fumi/issues/783)).
 
 Part C runs as steps of a Workflow at receipt, not as a scheduled repair
 ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)).

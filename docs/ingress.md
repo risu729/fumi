@@ -244,9 +244,9 @@ limitation and keep broad cutover pending.
 - For missing receipts, list the original/receipt pairs and inspect stored
   object metadata. Reconstruct only facts supported by evidence; retain unknown
   outcomes.
-- Keep all originals by default in this initial slice. Retention/deletion
-  policy, lifecycle rules, archive-failure monitoring and alert delivery are
-  follow-up work; no automatic expiry is configured.
+- Keep all originals and receipts for good
+  ([how long things are kept](architecture.md#how-long-things-are-kept)).
+  Archive-failure monitoring and alert delivery are follow-up work.
 
 ## Access and repeatable deployments
 
