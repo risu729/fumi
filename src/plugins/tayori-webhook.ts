@@ -12,7 +12,7 @@
  * meanwhile, or the cutoff moved past it.
  */
 import { NOTIFICATION_RECEIVER, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
-import { canonicalOfferJson, dispatchDigest, exchangeWebhook } from "../routing/plugin-offer.ts";
+import { dispatchDigest, exchangeWebhook } from "../routing/plugin-offer.ts";
 import { copyRoutedSql, copySettledSql } from "../routing/routing-copies.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { OWNER_SETTLE_MS, routingOperationId } from "../routing/routing-dispatch-outbox.ts";
@@ -79,7 +79,7 @@ export const tayoriNotifications: NotificationSink = {
     // `action` is the name the notification had in routing; `webhook-id` still comes from it.
     const operationId = await routingOperationId(item.rawKey, "action");
     const { category, urgent, evidenceCode } = facts;
-    const payload = canonicalOfferJson({
+    const payload = JSON.stringify({
       schemaVersion: 1,
       kind: "notification",
       operationId,
@@ -99,7 +99,6 @@ export const tayoriNotifications: NotificationSink = {
       rawSha256: item.rawSha256,
       ruleSetId,
       payload,
-      requestSha256: await dispatchDigest(payload),
       facts: { ...facts },
       condition,
       now,

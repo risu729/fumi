@@ -4,7 +4,6 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import type { OfferField } from "../src/routing/routing-dispatch-config.ts";
 import {
-  canonicalOfferJson,
   dispatchDigest,
   exchangeOffer,
   exchangeWebhook,
@@ -50,10 +49,6 @@ import {
 import { smsSources } from "./synthetic-live-mail.ts";
 
 type Artifact = Parameters<typeof fixtureRuleSet>[0];
-type Request = PluginOfferRequest & {
-  requestSha256: string;
-  attempt: { generation: number; expiresAt: number };
-};
 let clock = 0;
 const rawSha = "a".repeat(64);
 const rpcAdapter = (ref: string): PluginAdapter => ({
@@ -253,26 +248,18 @@ async function source(
   return { rawKey, textKey, htmlKey, manifestKey, text, sha };
 }
 function service(result: OfferResult = "handled") {
-  const requests: Request[] = [];
-  const lookups: { operationId: string; requestSha256: string }[] = [];
+  const requests: PluginOfferRequest[] = [];
+  const lookups: { schemaVersion: 1; operationId: string }[] = [];
   const replies = new Map<string, OfferResult>();
   let offerResult = result;
   let statusResult: OfferResult = "uncertain";
   const binding: RoutingOfferService = {
     async offer(request) {
       requests.push(request);
-      expect(
-        await dispatchDigest(
-          canonicalOfferJson(
-            (({ requestSha256: _hash, attempt: _attempt, ...body }) => body)(request),
-          ),
-        ),
-      ).toBe(request.requestSha256);
       replies.set(request.operationId, offerResult);
       return {
         schemaVersion: 1,
         operationId: request.operationId,
-        requestSha256: request.requestSha256,
         result: offerResult,
       };
     },
@@ -307,11 +294,9 @@ function runtime(bindings: Record<string, RoutingOfferService>): RoutingDispatch
         const body = await request.text();
         const receiver = bindings["active-a"];
         if (!receiver) return new Response(null, { status: 503 });
-        const answer = (await receiver.offer({
-          ...(JSON.parse(body) as PluginOfferRequest),
-          requestSha256: await dispatchDigest(body),
-          attempt: { generation: 0, expiresAt: 0 },
-        })) as { result: OfferResult };
+        const answer = (await receiver.offer(JSON.parse(body) as PluginOfferRequest)) as {
+          result: OfferResult;
+        };
         return new Response(null, { status: answer.result === "handled" ? 202 : 503 });
       },
     },
@@ -378,16 +363,15 @@ function sleeping(run: RoutingDispatchRuntime) {
  * the offer of each owner. */
 async function rows() {
   return (
-    await env.MAIL_CATALOG.prepare(`SELECT operation_id,raw_key,'notification' AS lane,state,payload_json,request_sha256,
+    await env.MAIL_CATALOG.prepare(`SELECT operation_id,raw_key,'notification' AS lane,state,payload_json,
         plugin_id AS target_id,0 AS generation,attempts,rule_set_id AS revision,failure_code FROM plugin_deliveries
-      UNION ALL SELECT operation_id,raw_key,lane,state,payload_json,request_sha256,target_id,generation,attempts,
+      UNION ALL SELECT operation_id,raw_key,lane,state,payload_json,target_id,generation,attempts,
         revision,failure_code FROM routing_dispatch_outbox ORDER BY lane`).all<{
       operation_id: string;
       raw_key: string;
       lane: string;
       state: string;
       payload_json: string;
-      request_sha256: string;
       target_id: string;
       generation: number;
       attempts: number;
@@ -696,7 +680,6 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests[0]).toMatchObject({
       pluginId: "synthetic-owner",
       manifestVersion: "1.0.0",
-      manifestSha256: await dispatchDigest(config.routing.manifests[0]!.json),
     });
     expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
       ["owner:synthetic-owner", "handled"],
@@ -762,10 +745,10 @@ describe("durable routing dispatch in workerd", () => {
     await source(1, atClock());
     const calls: unknown[][] = [];
     const answer = (result: OfferResult) =>
-      async function (...sent: [{ operationId: string; requestSha256: string }, unknown]) {
+      async function (...sent: [{ operationId: string }, unknown]) {
         calls.push([result, sent[1]]);
-        const { operationId, requestSha256 } = sent[0];
-        return { schemaVersion: 1, operationId, requestSha256, result };
+        const { operationId } = sent[0];
+        return { schemaVersion: 1, operationId, result };
       };
     const issuer = (name: string) => {
       let issued = 0;
@@ -2354,8 +2337,7 @@ describe("durable routing dispatch in workerd", () => {
         await repairRoutingDispatch(env, run);
       }
       expect(owner.requests).toHaveLength(2);
-      const bodies = owner.requests.map(({ attempt: _attempt, ...body }) => body);
-      expect(bodies[1]).toEqual(bodies[0]);
+      expect(owner.requests[1]).toEqual(owner.requests[0]);
       expect(await rows()).toMatchObject([{ state: "handled", attempts: 2, revision: 2 }]);
       expect(destination.requests).toHaveLength(0);
     },
@@ -2481,7 +2463,7 @@ describe("durable routing dispatch in workerd", () => {
     const row = (await rows())[0]!;
     expect(row.state).toBe("handled");
     const body = await verifiedWebhook(sent[0]!.request, signingSecret, row.operation_id);
-    expect(await dispatchDigest(body)).toBe(row.request_sha256);
+    expect(JSON.parse(body)).toMatchObject({ operationId: row.operation_id });
   });
   it("routes a notification in a bounded number of D1 round trips", async () => {
     const config = artifact();
@@ -2576,7 +2558,6 @@ describe("durable routing dispatch in workerd", () => {
     const row = (await rows())[0]!;
     expect(row).toMatchObject({ state: "handled", failure_code: null, payload_json: null });
     const body = await verifiedWebhook(sent[0]!, signingSecret, row.operation_id);
-    expect(await dispatchDigest(body)).toBe(row.request_sha256);
     const payload = JSON.parse(body) as Record<string, unknown>;
     expect(payload).toMatchObject({
       kind: "notification",
@@ -2776,7 +2757,6 @@ describe("durable routing dispatch in workerd", () => {
       sent.map((request) => verifiedWebhook(request, signingSecret, row.operation_id)),
     );
     expect(new Set(bodies).size).toBe(1);
-    expect(await dispatchDigest(bodies[0]!)).toBe(row.request_sha256);
   });
   it("ends an unaccepted webhook dead after the attempt budget", async () => {
     const config = artifact();
@@ -3025,28 +3005,108 @@ describe("durable routing dispatch in workerd", () => {
       ["owner:synthetic-owner", "handled"],
     ]);
   });
-  it("stamps an owner offer with its generation and an expiry within the owner's timeout", async () => {
-    const config = await withOwner(artifact());
-    config.generation = 2;
-    await configure(config);
-    await source(1, atClock());
-    const remaining: number[] = [];
-    const owner = service();
-    const run = runtime({
-      owner: {
-        ...owner.binding,
-        // What the receiver checks before its claim: a paused old Worker's offer expires.
-        offer: async (request) => {
-          remaining.push(request.attempt.expiresAt - Date.now());
-          return owner.binding.offer(request);
-        },
-      },
-    });
+  it("sends an owner the body of its offer and nothing more, and takes an answer with other keys", async () => {
+    await configure(await withOwner(artifact()));
+    const mail = await source(1, atClock());
+    const owner = service("uncertain");
+    // An owner may still echo what an offer carried before fumi#814.
+    const echoed = { requestSha256: "b".repeat(64) };
+    const answering = {
+      offer: async (request: PluginOfferRequest) => ({
+        ...((await owner.binding.offer(request)) as object),
+        ...echoed,
+      }),
+      receipt: async (request: { schemaVersion: 1; operationId: string }) => ({
+        ...((await owner.binding.receipt(request)) as object),
+        ...echoed,
+      }),
+    };
+    owner.setStatus("handled");
+    const run = runtime({ owner: answering });
     await repairRoutingDispatch(env, run);
-    expect(owner.requests.map((request) => request.attempt.generation)).toEqual([2]);
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0]).toBeGreaterThan(0);
-    expect(remaining[0]).toBeLessThanOrEqual(5000);
+    const operationId = await routingOperationId(mail.rawKey, "owner:synthetic-owner");
+    expect(owner.requests).toEqual([
+      {
+        schemaVersion: 1,
+        kind: "owner",
+        operationId,
+        source: {
+          eventId: await dispatchDigest(JSON.stringify(["fumi-event-v1", mail.rawKey])),
+          rawSha256: mail.sha,
+          receivedAt: atClock().receivedAt,
+        },
+        pluginId: "synthetic-owner",
+        manifestVersion: "1.0.0",
+        input: expect.any(Object),
+      },
+    ]);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.lookups).toEqual([{ schemaVersion: 1, operationId }]);
+    expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+  });
+  it("does not send its own body when another worker stored a different one first", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    const owner = service();
+    const run = runtime({ owner: owner.binding });
+    const raced = (inject: () => Promise<unknown>) =>
+      raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", inject);
+    const pass = (race: ReturnType<typeof raceOnce>) =>
+      repairRoutingDispatch({ MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: race.catalog }, run);
+    // A pass that is paused before its claim leaves the row of this source, unsent.
+    const pause = (paused: number) =>
+      env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_control SET paused=?").bind(paused).run();
+    await pass(raced(() => pause(1)));
+    await pause(0);
+    const unsent = (await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox").first<
+      Record<string, string | number | null>
+    >())!;
+    await env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox").run();
+    // The Worker before fumi#814 builds another body for the same decision.
+    const stored = {
+      ...(JSON.parse(String(unsent["payload_json"])) as Record<string, unknown>),
+      manifestSha256: "c".repeat(64),
+    };
+    const other = { ...unsent, payload_json: JSON.stringify(stored) };
+    const race = raced(() =>
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_dispatch_outbox(${Object.keys(other).join(",")}) VALUES(${Object.keys(
+          other,
+        )
+          .map(() => "?")
+          .join(",")})`,
+      )
+        .bind(...Object.values(other))
+        .run(),
+    );
+    await advance();
+    await pass(race);
+    expect(race.raced()).toBe(true);
+    expect(owner.requests).toHaveLength(0);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toEqual([stored]);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 1]]);
+  });
+  it("sends a body frozen before fumi#814 again as it was", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    const owner = service("retryable_error");
+    const run = runtime({ owner: owner.binding });
+    await repairRoutingDispatch(env, run);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_outbox SET payload_json=json_set(payload_json,'$.manifestSha256',?),request_sha256=?",
+    )
+      .bind("c".repeat(64), "b".repeat(64))
+      .run();
+    owner.setOffer("handled");
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(2);
+    expect(owner.requests[1]).toEqual({ ...owner.requests[0], manifestSha256: "c".repeat(64) });
+    expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
   it("rejects a stale revision", async () => {
     const config = artifact();
@@ -3197,7 +3257,7 @@ describe("durable routing dispatch in workerd", () => {
     }
     expect(owner.requests).toHaveLength(5);
     expect(new Set(owner.requests.map((request) => request.operationId)).size).toBe(1);
-    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(new Set(owner.requests.map((request) => JSON.stringify(request))).size).toBe(1);
     expect((await rows())[0]?.state).toBe("dead");
     // Its owner failure notification (ADR 0014) waits until notifications are on.
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).held).toHaveLength(1);
@@ -3221,7 +3281,6 @@ describe("durable routing dispatch in workerd", () => {
     await recordRoutingDispatchReceipt(env.MAIL_CATALOG, {
       schemaVersion: 1,
       operationId: row.operation_id,
-      requestSha256: row.request_sha256,
       result: "handled",
     });
     expect((await rows())[0]?.state).toBe("handled");
@@ -3269,7 +3328,6 @@ describe("durable routing dispatch in workerd", () => {
     const identity = {
       schemaVersion: 1 as const,
       operationId: row.operation_id,
-      requestSha256: row.request_sha256,
     };
     const results = await Promise.allSettled([
       recordRoutingDispatchReceipt(env.MAIL_CATALOG, { ...identity, result: "handled" }),
@@ -3480,7 +3538,7 @@ describe("durable routing dispatch in workerd", () => {
     await advance();
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(2);
-    expect(destination.requests[1]?.requestSha256).toBe(destination.requests[0]?.requestSha256);
+    expect(destination.requests[1]).toEqual(destination.requests[0]);
     expect(destination.requests[1]?.classification?.category).toBe("billing");
     expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 2]]);
   });
@@ -3568,7 +3626,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     await expect(readDispatchBytes(body, 0, 1000)).rejects.toThrow("Bounded stream stalled");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
-  const identity = { operationId: "a".repeat(64), requestSha256: "b".repeat(64) };
+  const identity = { operationId: "a".repeat(64) };
   it.each(["malformed", "wrong_identity", "status_not_found"])(
     "holds %s RPC responses without fallback",
     async (kind) => {
@@ -3593,9 +3651,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
           },
         },
         identity.operationId,
-        identity.requestSha256,
         "{}",
-        false,
       );
       expect(receipt.result).toBe("uncertain");
     },
@@ -3609,9 +3665,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       { kind: "rpc", serviceRef: "owner", timeoutMs: 5 },
       { auth: {}, rpcServices: { owner: stalled } },
       identity.operationId,
-      identity.requestSha256,
       "{}",
-      false,
     );
     expect(receipt.result).toBe("uncertain");
   });
@@ -3635,9 +3689,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
             { kind: "rpc", serviceRef: "owner", timeoutMs: 5 },
             { auth: {}, rpcServices: { owner } },
             identity.operationId,
-            identity.requestSha256,
-            "{}",
-            statusOnly,
+            statusOnly ? null : "{}",
           );
         expect(await exchange(false)).toEqual({
           schemaVersion: 1,
@@ -4062,7 +4114,6 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
       text: ingressText,
     });
     expect(request.source.rawSha256).toBe(rawSha);
-    expect(request.attempt.expiresAt).toBeGreaterThan(Date.now());
     expect(await jobRow(item.rawKey)).toEqual({
       state: "complete",
       failure_code: null,
@@ -4118,7 +4169,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     clock += 4000;
     await dispatchRoutingSource(env, item.rawKey, run);
     expect(owner.requests).toHaveLength(4);
-    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(new Set(owner.requests.map((request) => JSON.stringify(request))).size).toBe(1);
     // The extraction's text differs; the frozen ingress body is the one resent.
     expect(owner.requests[3]!.input).toMatchObject({ text: ingressText });
     expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 4 });
@@ -4421,7 +4472,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     clock += 60_000;
     await repairRoutingDispatch(env, run);
     expect(owner.requests).toHaveLength(5);
-    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(new Set(owner.requests.map((request) => JSON.stringify(request))).size).toBe(1);
     expect(destination.requests).toHaveLength(1);
   });
 
@@ -4448,7 +4499,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     clock += 1000;
     await dispatchRoutingSource(env, item.rawKey, run);
     expect(owner.requests).toHaveLength(2);
-    expect(owner.requests[1]!.requestSha256).toBe(owner.requests[0]!.requestSha256);
+    expect(owner.requests[1]).toEqual(owner.requests[0]);
     expect(sent).toHaveLength(0);
     expect(await jobRow(item.rawKey)).toMatchObject({ state: "complete" });
   });
@@ -5680,7 +5731,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
       destination.setOffer("handled");
       await passes(run, 3);
       expect(destination.requests).toHaveLength(2);
-      expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
+      expect(destination.requests[1]).toEqual(destination.requests[0]);
       expect(run.resolveFallback).not.toHaveBeenCalled();
       expect((await rows()).find((row) => row.lane === "notification")?.state).toBe("handled");
     },
@@ -5704,7 +5755,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     await passes(run, 2);
     expect(owner.requests).toHaveLength(0);
     expect(destination.requests).toHaveLength(2);
-    expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
+    expect(destination.requests[1]).toEqual(destination.requests[0]);
     expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
       ["notification", "handled"],
     ]);
@@ -5782,12 +5833,11 @@ Joe.
   const signInRuntime = runtime;
   async function ownerRow() {
     return env.MAIL_CATALOG.prepare(
-      "SELECT state,failure_code,payload_json,request_sha256 FROM routing_dispatch_outbox WHERE lane!='action'",
+      "SELECT state,failure_code,payload_json FROM routing_dispatch_outbox WHERE lane!='action'",
     ).first<{
       state: string;
       failure_code: string | null;
       payload_json: string;
-      request_sha256: string;
     }>();
   }
 
@@ -5970,10 +6020,7 @@ Joe.
     );
     expect(owner.requests[0]!.input).toMatchObject({ text: item.text });
     const row = await ownerRow();
-    expect(row).toMatchObject({
-      state: "not_applicable",
-      request_sha256: owner.requests[0]!.requestSha256,
-    });
+    expect(row).toMatchObject({ state: "not_applicable" });
     expect((JSON.parse(row!.payload_json) as { input: unknown }).input).toEqual({
       subject: "合成の確認",
     });
@@ -6041,10 +6088,7 @@ Joe.
     expect(owner.requests).toHaveLength(1);
     expect(owner.lookups).toHaveLength(1);
     const row = await ownerRow();
-    expect(row).toMatchObject({
-      state: "handled",
-      request_sha256: owner.requests[0]!.requestSha256,
-    });
+    expect(row).toMatchObject({ state: "handled" });
     expect(row!.payload_json).not.toContain("123456");
   });
 

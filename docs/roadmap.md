@@ -273,10 +273,11 @@ alone do not establish production delivery.
       scheduled pass pins manifest updates.
 - [ ] Simplify the contract with Workers of the same account
       ([#814](https://github.com/risu729/fumi/issues/814), owner 2027-01-01
-      17:53 UTC). Done: a new manifest is pinned on the first read. Next, once
-      every owner accepts offers without them: dropping the request digest, the
-      manifest digest and the attempt's expiry, then the OIDC token if Pateat
-      does not keep its caller check.
+      17:53 UTC). Done: a new manifest is pinned on the first read, and an offer
+      has no request digest, manifest digest or expiry (live only once every
+      owner accepts such offers). Next: dropping the OIDC token (owner,
+      2027-01-02 05:28 UTC), then the signature of the notification that fumi
+      sends to tayori over a Service Binding, once tayori takes it there.
 - [x] Give adopted observers a copy of new mail
       ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner 2026-12-25),
       first for Kogane's card payment notices. In production since 2026-12-25,

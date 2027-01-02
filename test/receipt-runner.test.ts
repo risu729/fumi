@@ -115,7 +115,6 @@ function owner(answer: () => Promise<"handled" | "not_applicable">) {
       return {
         schemaVersion: 1,
         operationId: request.operationId,
-        requestSha256: request.requestSha256,
         result: await answer(),
       };
     },

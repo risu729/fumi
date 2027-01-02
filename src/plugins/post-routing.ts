@@ -12,7 +12,6 @@
  * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
  */
 import { BUILTIN_PLUGIN_IDS, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
-import { dispatchDigest } from "../routing/plugin-offer.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import {
   ownerLaneSql,
@@ -186,7 +185,6 @@ async function openDelivery(
       ruleSetId: config.stored.id,
       grantFields: plugin.observer.offerFields,
       payload,
-      requestSha256: payload && (await dispatchDigest(payload)),
       deadCode: payload ? undefined : "input_unavailable",
       now,
     }),
@@ -223,7 +221,7 @@ async function send(
     binds: [config.stored.id, config.stored.id],
   });
   if (!claimed) return false;
-  const answer = await plugin.deliver({ env, runtime, config, delivery });
+  const answer = await plugin.deliver({ env, runtime, delivery });
   const { receivedAt } = (JSON.parse(delivery.payload_json!) as { source: { receivedAt: string } })
     .source;
   const now = clock(runtime);

@@ -69,7 +69,7 @@ fumi holds an adoption record that names the owner once
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)): plugin ID,
 the reference of its deploy-time Service Binding, priority and enabled state.
 The binding authenticates the owner, and the pinned manifest is trusted for
-everything else: its version, digest, input fields and the fields it is offered.
+everything else: its version, input fields and the fields it is offered.
 Credentials and private configuration are not part of the public repository. A
 new manifest is pinned by fumi's scheduled pass, never fetched per message: the
 first read of other bytes with the same `pluginId` and the same `mode` becomes a
@@ -380,5 +380,5 @@ not accepted; two simultaneous offers cannot consume one request twice; a
 timeout after commit reaches no later owner, and reaches the rules and the
 classifier only once its status lookups are exhausted or it is 15 minutes old
 ([owner failures](routing-dispatch.md#owner-failures)); revoked adoption leaks
-no payload; version or digest mismatch is held for review; invalid rules cannot
-block the Gmail lane; plugin upgrade and rollback remain reproducible.
+no payload; invalid rules cannot block the Gmail lane; plugin upgrade and
+rollback remain reproducible.

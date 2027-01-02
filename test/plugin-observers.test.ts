@@ -12,7 +12,7 @@ import { BUILTIN_PLUGINS } from "../src/plugins/registry.ts";
 import { webPushPlugin } from "../src/plugins/web-push.ts";
 import { tayoriNotifications } from "../src/plugins/tayori-webhook.ts";
 import { BUILTIN_PLUGIN_IDS } from "../src/routing/builtin-plugins.ts";
-import { canonicalOfferJson, dispatchDigest } from "../src/routing/plugin-offer.ts";
+import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 import type {
   OfferResult,
   PluginOfferRequest,
@@ -26,10 +26,6 @@ import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic mail, plugins and answers only.
-type Request = PluginOfferRequest & {
-  requestSha256: string;
-  attempt: { generation: number; expiresAt: number };
-};
 type Plugin = {
   pluginId: string;
   mode: "exclusive" | "observer";
@@ -179,7 +175,7 @@ async function mail(
 
 /** A plugin's binding that answers as told, or throws like a lost connection. */
 function plugin(answer: OfferResult | "lost" | "unreadable" | "silent" = "handled") {
-  const requests: Request[] = [];
+  const requests: PluginOfferRequest[] = [];
   const receipt = vi.fn<RoutingOfferService["receipt"]>();
   const service = {
     answer,
@@ -187,14 +183,13 @@ function plugin(answer: OfferResult | "lost" | "unreadable" | "silent" = "handle
     receipt,
     binding: {
       async offer(request: Parameters<RoutingOfferService["offer"]>[0]) {
-        requests.push(structuredClone(request) as Request);
+        requests.push(structuredClone(request));
         if (service.answer === "lost") throw new Error("Synthetic connection loss");
         if (service.answer === "silent") return new Promise(() => undefined);
         if (service.answer === "unreadable") return { result: "handled" };
         return {
           schemaVersion: 1,
           operationId: request.operationId,
-          requestSha256: request.requestSha256,
           result: service.answer,
         };
       },
@@ -228,8 +223,6 @@ const copies = async () =>
       next_attempt_at: number;
     }>()
   ).results;
-/** The body a try sends, without what each try sets anew. */
-const body = ({ requestSha256: _hash, attempt: _attempt, ...rest }: Request) => rest;
 /** Runs the hourly look now, whatever the last one left. */
 const due = () => env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
 
@@ -260,7 +253,7 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
     expect(await givePostRouting(env, rawKey, run)).toEqual({ status: "given" });
     expect(observer.requests).toHaveLength(1);
     const [request] = observer.requests;
-    expect(body(request!)).toEqual({
+    expect(request).toEqual({
       schemaVersion: 1,
       kind: "owner",
       operationId: await routingOperationId(rawKey, "observer:synthetic-observer"),
@@ -271,7 +264,6 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
       },
       pluginId: "synthetic-observer",
       manifestVersion: "1.0.0",
-      manifestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       input: {
         from: "no-reply@example.com",
         subject: "Synthetic Notice",
@@ -280,7 +272,6 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
         authenticatedDomain: "example.com",
       },
     });
-    expect(await dispatchDigest(canonicalOfferJson(body(request!)))).toBe(request!.requestSha256);
     expect(await copies()).toEqual([
       expect.objectContaining({
         state: "handled",
@@ -433,12 +424,9 @@ describe("a copy of a new mail for an observer (ADR 0031)", () => {
       expect.objectContaining({ state: "handled", failure_code: null, payload_json: null }),
     ]);
     expect(observer.requests).toHaveLength(8);
-    // The operation ID and the body with its hash never change, so a receiver that saved
+    // The body, operation ID included, never changes, so a receiver that saved
     // the first try can answer the next from what it saved.
-    for (const request of observer.requests) {
-      expect(body(request)).toEqual(body(observer.requests[0]!));
-      expect(request.requestSha256).toBe(observer.requests[0]!.requestSha256);
-    }
+    for (const request of observer.requests) expect(request).toEqual(observer.requests[0]);
     expect(observer.receipt).not.toHaveBeenCalled();
   });
 

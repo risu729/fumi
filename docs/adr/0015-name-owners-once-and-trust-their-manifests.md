@@ -184,3 +184,30 @@ previous manifest.
 - The D1 table `routing_owner_manifest_sightings` (migration 0036) has no reader
   left. [#902](https://github.com/risu729/fumi/issues/902) drops it once the
   Worker before this change is gone.
+
+## Amendment 2027-01-02: an offer has no digests and no expiry
+
+Approved by the owner on 2027-01-01 at 17:53 UTC
+([#814](https://github.com/risu729/fumi/issues/814)). A Service Binding between
+Workers of the same account never crosses the public network, and the Workers
+runtime decides which Worker answers. So fumi no longer sends what protected an
+offer on the way:
+
+- **The request digest** (`requestSha256`), in offers, status requests and
+  receipts. An owner deduplicates by `operationId` alone. fumi still sends one
+  body for one operation ID: it is frozen in D1 before the first attempt.
+- **The manifest digest** (`manifestSha256`). `manifestVersion` stays, for
+  information only: an owner must not refuse an offer because of it. Kogane
+  therefore no longer needs the manifest it had before.
+- **The attempt** (`attempt.generation`, `attempt.expiresAt`). An owner that
+  limits its own work counts from the offer's arrival. The expiry kept a paused
+  old Worker from committing an offer late; the atomic claim by `operationId`
+  covers that. What is left is an offer that an owner commits only after fumi
+  gave up on it: when its result stayed unknown, the user may also be notified
+  of the mail, and when the owner first answered `not_found` and the attempts or
+  the 15 minutes were used up, the next owner may also be offered it. No mail is
+  lost.
+
+Kept: one atomic claim for each `operationId`, the schema checks on both sides,
+the 32 KiB bound and the deadline of each call. The OIDC token of each call
+stays until the next amendment.
