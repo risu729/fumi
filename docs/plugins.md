@@ -54,6 +54,7 @@ is added there alone, and no kind of rule and no mode gets a list of its own.
 | `hasCode` | true or false | fumi found a [verification code](verification-codes.md), expired by now or not |
 | `hasSignInLink` | true or false | fumi found a [sign-in link](sign-in-links.md) that an owner could be offered: the From domain is authenticated, and the signatures cover `To` |
 | `signInLinkHost` | text | the host of those links; empty when they name several |
+| `answersSentMail` | true or false | the mail [answers one sent from fumi](#mail-that-answers-sent-mail) |
 
 A text is empty when it is unknown or the message has none. The code and the
 link's address are never in a match, a log or Workflow state. Rules alone may
@@ -66,6 +67,35 @@ there is none)
 ([input disclosure](routing-dispatch.md#input-disclosure-and-source-integrity)).
 An observer may ask for the same fields as an owner.
 
+### Mail that answers sent mail
+
+`answersSentMail`
+([ADR 0021](adr/0021-flag-and-close-spam.md#amendment-2027-01-02-mail-that-answers-sent-mail))
+is true when both hold, and false for an SMS:
+
+- the mail's `In-Reply-To` or `References` names the Message-ID of a mail sent
+  from fumi;
+- its `authDomain` is exactly the domain of a recipient of that sent mail.
+
+It says that the owner wrote to this sender, not that the content is true or
+harmless. The domain is asked for because anyone who has seen the sent mail
+knows its Message-ID. An answer to received mail is not counted, since a sender
+can answer their own. A reply from another domain than the one written to, such
+as a support desk's host or a subdomain, is false, and so is one without an
+`authDomain`. Mail sent from elsewhere, such as Gmail, is not counted.
+
+`routingAnswersSentMail`
+([`src/routing/routing-auth.ts`](../src/routing/routing-auth.ts)) is the only
+reader. A mail that names an earlier one and whose original cannot be read is
+never taken as false: routing holds it as for `authDomain`, and the classifier
+gets `null`. An exclusive owner whose manifest names the field is offered such a
+mail by the Workflow, not
+[at receipt](routing-dispatch.md#owner-offers-at-ingress).
+
+A plugin that is offered the field learns whether the owner wrote to the sender.
+
+### Reading the fields
+
 **One reading.** `readSignIn`
 ([`src/extraction/sign-in-reading.ts`](../src/extraction/sign-in-reading.ts)) is
 the only caller of the code and link extractors, which a test checks. The
@@ -77,7 +107,8 @@ rather than `text` with a parser of its own.
 an adopted manifest or a rule names one. Owners come first, so what an exclusive
 manifest names is read before the first offer. The results, except `recipient`
 and never a code or a link's address, are kept in D1 `routing_auth_domains`
-(migrations 0049, 0053 and 0095), where the head start also puts them for later.
+(migrations 0049, 0053, 0095 and 0099), where the head start also puts all but
+`answersSentMail` for later.
 They are read once for each original, so a later change of the extractors does
 not change them. A stored body that is missing counts as one without a code or a
 link. When the original cannot be read, the message is held as

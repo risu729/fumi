@@ -7,7 +7,9 @@ Agents chose, unconfirmed by the owner, that `-is:spam` also lists imported and
 sent mail, and that decision 6 loaded images for a job held before outcomes were
 stored (the backlog held while no destination was configured); no such job is
 left, and [#771](https://github.com/risu729/fumi/issues/771) removed that case
-on 2027-01-01. Amends
+on 2027-01-01.
+[Amended on 2027-01-02](#amendment-2027-01-02-mail-that-answers-sent-mail):
+whether a mail answers one the owner sent. Amends
 [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code and
 a flag on the routing decision) and
 [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) (decision 5's spam
@@ -142,8 +144,9 @@ person or the recipient's organization, and says when an SMS is spam
   one D1 write for its signals (rows written before them are read once more);
   later reads are one D1 row. Rules read the original only when they name
   `authDomain` or `dmarc`.
-- A sender can make `dmarc` empty (never `pass`), and can write `spamScore` when
-  Cloudflare wrote none; both are hints, documented as such.
+- A sender can make `dmarc` empty (`pass` only with an `authDomain`), and can
+  write `spamScore` when Cloudflare wrote none; both are hints, documented as
+  such.
 - Genuine mail carrying third-party text (GitHub comments, support replies) can
   push the classifier to `spam`. The batch check, the switch, and the flag shown
   in search (`is:spam`) keep that visible and reversible: a wrongly closed mail
@@ -168,3 +171,48 @@ person or the recipient's organization, and says when an SMS is spam
   needs it.
 - **Close spam from the first day.** The switch costs one policy write and lets
   the owner see the answers first.
+
+## Amendment 2027-01-02: mail that answers sent mail
+
+[#815](https://github.com/risu729/fumi/issues/815) asked which further signals
+rules and the classifier should get. The owner chose on 2027-01-02 at 10:11 UTC,
+on a decision card, to add only whether a mail answers one the owner sent, and
+to take it to production.
+
+Measured over the 1,723 live mails of 2026-12-13 to 2027-01-02:
+
+- 145 answer a mail sent from fumi, and each comes from the exact domain of a
+  recipient of that mail. None is spam. The classifier called 6 of them urgent
+  security alerts, all of them wrongly: they answered the owner's own inquiries
+  to support desks. It was `uncertain` about 9 more.
+- In 44 mails `authDomain` was set and `dmarc` empty, because Cloudflare's field
+  ended its run. All are genuine.
+
+Decisions:
+
+1. **`answersSentMail`** is a field of the one catalog, so rules, plugins and
+   the classifier's `fumiChecks` all get it. What it means, and why it asks for
+   the domain as well as the Message-ID:
+   [fields](../plugins.md#mail-that-answers-sent-mail).
+2. **A failed read is never `false`**: a rule waits, and the classifier gets
+   `null`.
+3. **`dmarc` is read when `authDomain` is set**, also from a field that ends
+   Cloudflare's run. This amends decision 1. `authDomain` already rests on that
+   same `pass`, so a sender gains nothing from it. Rows stored before keep their
+   empty value.
+
+Left out, with what was measured:
+
+- **S/MIME signatures**: 81 mails, all good, from senders `authDomain` already
+  tells. Checking one takes 0.7 to 1.2 seconds, which the classifier would wait
+  for. [ADR 0024](0024-verify-smime-signatures.md) stays display
+  only.
+- **BIMI certificates**: on 620 of 1,689 mails that are not spam and on none of
+  the 34 spam mails, so a missing one says nothing. They take up to 2 seconds.
+  [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md) stays display only.
+- **Hosts of the links**: 28 of 106 genuine mails link only to other domains,
+  and a fake AWS bill linked to the real one.
+- **The separate DKIM, SPF and ARC results**: `authDomain` already sums them up.
+- **Attachment names**: none of the wrong answers found needed them.
+- **`spamScore` in rules**: it does not discriminate (Context), and a sender can
+  write it.

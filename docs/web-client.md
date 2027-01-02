@@ -1873,7 +1873,7 @@ while subjects such as a sign-in notice repeat on more than a hundred unrelated
 mails.
 
 Implemented so far, the links (migration `0037_mail_reply_links.sql`,
-`src/mail/mail-reply-links.ts`):
+`src/mail/mail-reply-links.ts`, the IDs by `src/shared/message-ids.ts`):
 
 - `mail_reply_links`: one row per Message-ID a mail names, parsed ID by ID from
   its current `mime-v1` extraction: every In-Reply-To ID, then the References

@@ -91,16 +91,20 @@ receipt tied to the original's bytes (the envelope recipient); it is empty for
 mail Gmail relayed back, whose envelope recipient is fumi's own, for an SMS and
 without a trusted receipt. `dmarc` is the result word of Cloudflare's single
 `dmarc` result (`pass`, `fail`, `none`, ...), empty when there is none or more
-than one, or when Cloudflare's field ends its run of fields (a sender's folded
-text could join it). A sender can therefore make `dmarc` empty, never `pass`: a
-rule should test `dmarc == "pass"` or `dmarc != "pass"`, not `dmarc == "fail"`.
-`dmarc` is read and kept with `authDomain` (migration 0053 adds `dmarc` and
-`spam_score` to `routing_auth_domains`; a row written before them is read
-again), so a rule naming either reads the original. `hasCode`, `hasSignInLink`
-and `signInLinkHost` are read and kept in the same way (migration 0095), from
-what fumi found in the body. No body, code, link address, attachment bytes,
-headers, object references, secrets, tools or other host functions are exposed.
-Owner activations contain only explicitly granted fields.
+than one. When Cloudflare's field ends its run of fields, a sender's folded text
+could join it, so its result is read only when `authDomain` is set, and is then
+`pass` (since 2027-01-02; before, it was always empty). A sender can therefore
+make `dmarc` empty, never `pass` without an `authDomain`: a rule should test
+`dmarc == "pass"` or `dmarc != "pass"`, not `dmarc == "fail"`. `dmarc` is read
+and kept with `authDomain` (migration 0053 adds `dmarc` and `spam_score` to
+`routing_auth_domains`; a row written before them is read again), so a rule
+naming either reads the original. `hasCode`, `hasSignInLink` and
+`signInLinkHost` are read and kept in the same way (migration 0095), from what
+fumi found in the body, and so is `answersSentMail` (migration 0099), from
+[the sent mail it answers](plugins.md#mail-that-answers-sent-mail). No body,
+code, link address, attachment bytes, headers, object references, secrets, tools
+or other host functions are exposed. Owner activations contain only explicitly
+granted fields.
 
 The supported CEL subset is booleans, double-quoted string literals, declared
 field identifiers, parentheses, `!`, `&&`, `||`, `==`, `!=`, and string
@@ -245,14 +249,15 @@ times are the messages' `received_at`. A message with no rule match counts as
 notifies it as a failure, never by a rule), `extraction_pending` other mail with
 no complete extraction of its current bytes yet, `auth_domain_unread` mail whose
 `authDomain` and `dmarc`, or whose `hasCode`, `hasSignInLink` and
-`signInLinkHost`, are not stored yet (counted only when a rule or manifest names
-one; they are read from `routing_auth_domains`, and each call reads and stores
-up to 50 missing ones from their originals, five at a time, since mail decided
-before such a rule is not routed again), and `invalid_metadata` or
-`evaluation_error` stored metadata the router refuses (dispatch holds such
-mail). Classifier outcomes come from `routing_classifications.result_json`,
-grouped by state, outcome, category and evidence code, one row per message and
-policy. Dispatch states come from `routing_dispatch_jobs` and the outbox lanes.
+`signInLinkHost`, or `answersSentMail`, are not stored yet (counted only when a
+rule or manifest names one; they are read from `routing_auth_domains`, and each
+call reads and stores up to 50 missing ones from their originals, five at a
+time, since mail decided before such a rule is not routed again), and
+`invalid_metadata` or `evaluation_error` stored metadata the router refuses
+(dispatch holds such mail). Classifier outcomes come from
+`routing_classifications.result_json`, grouped by state, outcome, category and
+evidence code, one row per message and policy. Dispatch states come from
+`routing_dispatch_jobs` and the outbox lanes.
 
 Bounds. Raw keys are `ingest/<UTC receipt day>/<id>/raw.eml` for live and
 imported mail, and every table read here has a primary-key or unique index that

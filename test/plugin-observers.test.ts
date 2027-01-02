@@ -1181,9 +1181,10 @@ describe("the scheduled look for mail without a copy", () => {
     await adopt([
       {
         ...OBSERVER,
-        inputFields: ["hasCode", "authDomain", "recipient"],
-        match: 'hasCode && authDomain == "example.com" && recipient == "me@example.net"',
-        offerInputFields: ["hasCode", "authDomain", "recipient"],
+        inputFields: ["hasCode", "authDomain", "recipient", "answersSentMail"],
+        match:
+          'hasCode && authDomain == "example.com" && recipient == "me@example.net" && !answersSentMail',
+        offerInputFields: ["hasCode", "authDomain", "recipient", "answersSentMail"],
       },
     ]);
     await mail({ text: "Synthetic notice." });
@@ -1192,7 +1193,12 @@ describe("the scheduled look for mail without a copy", () => {
     const run = runtime({ [OBSERVER.pluginId]: observer });
     expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 1 });
     expect(observer.requests.map(({ input }) => input)).toEqual([
-      { hasCode: true, authDomain: "example.com", recipient: "me@example.net" },
+      {
+        hasCode: true,
+        authDomain: "example.com",
+        recipient: "me@example.net",
+        answersSentMail: false,
+      },
     ]);
     // Both were read once and stored, so the next look reads neither again.
     await due();

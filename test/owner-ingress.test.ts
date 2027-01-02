@@ -258,6 +258,30 @@ describe("exclusive owner offer at receipt (ADR 0012)", () => {
     ]);
   });
 
+  it("leaves an answer to the Workflow when a match asks whether it answers sent mail (#815)", async () => {
+    await clearRoutingConfiguration();
+    await configure({
+      inputFields: ["hasCode", "answersSentMail"],
+      offerInputFields: ["answersSentMail"],
+      match: "hasCode && !answersSentMail",
+    });
+    const target = owner(async () => "handled");
+    const original = [
+      "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Sat, 02 Jan 2027 00:00:00 +0000",
+      "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com; dmarc=pass header.from=example.com; spf=pass smtp.mailfrom=b@example.com",
+      "X-CF-SpamH-Score: 1",
+      "From: a@example.com",
+      "To: me@example.net",
+      "Subject: Synthetic",
+    ].join("\r\n");
+    const body = "\r\n\r\nYour verification code is 482913.\r\n";
+    const replied = `${original}\r\nIn-Reply-To: <sent@owner.invalid>${body}`;
+    await run(new TextEncoder().encode(replied), target.service);
+    expect(target.requests).toHaveLength(0);
+    await run(new TextEncoder().encode(original + body), target.service);
+    expect(target.requests.map(({ input }) => input)).toEqual([{ answersSentMail: false }]);
+  });
+
   it("leaves HTML-only mail whose text is over the bound to the Workflow", async () => {
     const target = owner(async () => "handled");
     const html = `<p>${"あ".repeat(6000)}</p>`;

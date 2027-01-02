@@ -20,6 +20,7 @@ import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-
 import { insertSms } from "./synthetic-live-mail.ts";
 import { loadRoutingPolicy } from "../src/routing/routing-policy.ts";
 import { sha256Hex } from "../src/shared/model-request.ts";
+import { recordSent } from "./sent-mail.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
@@ -716,6 +717,38 @@ describe("routing_rule_usage", () => {
         ).first<{ n: number }>()
       )?.n,
     ).toBe(0);
+  });
+
+  it("finds the mail that answers sent mail, also when routing never asked (#815)", async () => {
+    await configure({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [{ id: "synthetic-answer", priority: 1, match: "answersSentMail", outcome: "leave" }],
+      fallback: "unresolved",
+    });
+    await recordSent("<sent@owner.invalid>", "support@example.com");
+    const made = {
+      answer: ["example.com", "<sent@owner.invalid>"],
+      stranger: ["stranger.invalid", "<sent@owner.invalid>"],
+      unauthenticated: ["", "<sent@owner.invalid>"],
+      first: ["example.com", null],
+    } as const;
+    await Promise.all(
+      Object.entries(made).map(async ([name, [domain, inReplyTo]]) => {
+        const { rawKey } = await source(day(0), name);
+        await env.MAIL_CATALOG.batch([
+          env.MAIL_CATALOG.prepare(
+            "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,?,'',0)",
+          ).bind(rawKey, "a".repeat(64), domain),
+          env.MAIL_CATALOG.prepare(
+            "UPDATE mail_extractions SET metadata_json=json_set(metadata_json,'$.inReplyTo',?) WHERE raw_key=?",
+          ).bind(inReplyTo, rawKey),
+        ]);
+      }),
+    );
+    const { evaluation } = await usage();
+    expect(evaluation).toMatchObject({ scanned: 4, default_matches: 3, not_evaluated: [] });
+    expect(evaluation.rules).toMatchObject([{ rule_id: "synthetic-answer", matches: 1 }]);
   });
 
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {

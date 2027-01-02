@@ -3,6 +3,7 @@
 import type { ParsedOnce } from "../extraction/mime-extraction.ts";
 import { signInFacts } from "../extraction/sign-in-reading.ts";
 import { senderSignals } from "../security/dkim.ts";
+import { replyLinkIds } from "../shared/message-ids.ts";
 import { priorityGroups } from "./owner-round.ts";
 import { earlyOwnerMatches, offerOwnerAtIngress } from "./routing-dispatch-ingress.ts";
 import { GRANTED_HTML_BYTES, grantedHtmlText } from "./routing-dispatch-input.ts";
@@ -39,7 +40,7 @@ export type PreparedOwnerOffer =
     }
   | {
       status: "skipped";
-      reason: "oversize" | "no_owner" | "invalid_mime" | "no_match" | "text_unavailable";
+      reason: "oversize" | "no_owner" | "invalid_mime" | "reply" | "no_match" | "text_unavailable";
     };
 
 const encoder = new TextEncoder();
@@ -84,6 +85,9 @@ export async function prepareOwnerOffer(
     metadata.authDomain = sender.domain ?? "";
     metadata.dmarc = sender.dmarc;
     if (needs.signIn) Object.assign(metadata, signInFacts(await original.signIn(), sender));
+    // Whether it answers mail sent from fumi is read in D1, by the Workflow.
+    if (needs.reply && sender.domain && replyLinkIds(mail).length)
+      return { status: "skipped", reason: "reply" };
   }
   const matches = earlyOwnerMatches(config, metadata);
   if (matches?.length === 0) return { status: "skipped", reason: "no_match" };

@@ -163,6 +163,7 @@ const metadataSchema = v.strictObject({
   hasCode: v.optional(v.boolean(), false),
   hasSignInLink: v.optional(v.boolean(), false),
   signInLinkHost: v.optional(v.string(), ""),
+  answersSentMail: v.optional(v.boolean(), false),
 });
 export type RoutingMetadata = v.InferInput<typeof metadataSchema>;
 type ParsedMetadata = v.InferOutput<typeof metadataSchema>;

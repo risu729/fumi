@@ -24,6 +24,8 @@ import type { RoutingMetadata } from "./routing.ts";
 import {
   AuthDomainUnavailableError,
   routingSignals,
+  repliedIds,
+  routingAnswersSentMail,
   routingSignIn,
   type RoutingSignals,
 } from "./routing-auth.ts";
@@ -166,6 +168,7 @@ function untrustedFields(metadata: RoutingMetadata) {
     hasCode: _code,
     hasSignInLink: _link,
     signInLinkHost: _host,
+    answersSentMail: _reply,
     ...mail
   } = metadata;
   return mail;
@@ -231,6 +234,8 @@ export interface PolicySource {
   manifestKey: string;
   extractionUpdatedAt: number;
   metadata: RoutingMetadata;
+  /** The extraction's stored metadata, for the mail it answers. */
+  metadataJson: string;
   bodyTextKey: string | null;
   /** The stored HTML part (`derived/mime-v1/<raw sha256>/body-html/<sha256>`). */
   bodyHtmlKey: string | null;
@@ -390,7 +395,7 @@ async function classifierBody(
 
 /** What the prompt says about `fumiChecks` in `classifierMessage`. */
 const FUMI_CHECKS_PROMPT =
-  "fumiChecks holds fumi's own readings, not the mail's: recipient is the address the mail was delivered to (empty when unknown), authDomain the From domain Cloudflare's checks authenticated (empty when none), dmarc Cloudflare's DMARC result (empty when unknown) and spamScore Cloudflare's spam score, a weak hint (null when absent). hasCode says whether the mail holds a verification code, hasSignInLink whether it holds a sign-in link of an authenticated sender, and signInLinkHost is that link's host (empty when there is none or several); the three are null when fumi could not read them.";
+  "fumiChecks holds fumi's own readings, not the mail's: recipient is the address the mail was delivered to (empty when unknown), authDomain the From domain Cloudflare's checks authenticated (empty when none), dmarc Cloudflare's DMARC result (empty when unknown) and spamScore Cloudflare's spam score, a weak hint (null when absent). hasCode says whether the mail holds a verification code, hasSignInLink whether it holds a sign-in link of an authenticated sender, and signInLinkHost is that link's host (empty when there is none or several); the three are null when fumi could not read them. answersSentMail is true when the mail answers one the owner sent and comes from the authenticated domain the owner sent it to: the owner knows this sender, which does not make the content true or harmless (null when fumi could not tell).";
 
 /** The same for an SMS, which has no sender check and no sign-in link. */
 const SMS_CHECKS_PROMPT =
@@ -404,13 +409,14 @@ const TRUNCATED_PROMPT =
 interface FumiReadings {
   signals: RoutingSignals | null;
   signIn: SignInFacts | null;
+  answersSentMail: boolean | null;
 }
 
 /** The user message of a classifier call: the untrusted mail or SMS as JSON, and beside
  * it fumi's own readings, never the mail's (ADR 0021 decision 3). */
 function classifierMessage(
   source: Pick<PolicySource, "metadata" | "receivedAt" | "sms">,
-  { signals, signIn }: FumiReadings,
+  { signals, signIn, answersSentMail }: FumiReadings,
   { body, truncated }: ClassifierBody,
   now: number,
 ) {
@@ -433,6 +439,7 @@ function classifierMessage(
             hasCode: signIn?.hasCode ?? null,
             hasSignInLink: signIn?.hasSignInLink ?? null,
             signInLinkHost: signIn?.signInLinkHost ?? null,
+            answersSentMail,
             ...(truncated ? { bodyTruncated: true } : {}),
           },
         }),
@@ -616,9 +623,25 @@ async function checkedClose(
   };
 }
 
-/** What fumi read of a mail's code and links, or null when it cannot be read now: it only
- * helps the classifier, so the mail does not wait for it. */
-async function classifierSignIn(env: PolicyEnvironment, source: PolicySource, now: number) {
+/** What only helps the classifier, or null when it cannot be read now: the mail does not wait
+ * for it. */
+async function helpful<T>(reading: Promise<T>): Promise<T | null> {
+  try {
+    return await reading;
+  } catch (error) {
+    if (error instanceof AuthDomainUnavailableError) return null;
+    throw error;
+  }
+}
+
+/** What fumi read of a mail beside its sender signals. An SMS has neither. */
+async function classifierReadings(
+  env: PolicyEnvironment,
+  source: PolicySource,
+  now: number,
+): Promise<Pick<FumiReadings, "signIn" | "answersSentMail">> {
+  if (source.sms) return { signIn: null, answersSentMail: null };
+  const { rawKey, rawSha256 } = source;
   const reading = () =>
     source.signIn ??
     storedSignIn(env.MAIL_ARCHIVE, {
@@ -626,12 +649,11 @@ async function classifierSignIn(env: PolicyEnvironment, source: PolicySource, no
       textKey: source.bodyTextKey,
       htmlKey: source.bodyHtmlKey,
     });
-  try {
-    return await routingSignIn(env, source.rawKey, source.rawSha256, { reading }, now);
-  } catch (error) {
-    if (error instanceof AuthDomainUnavailableError) return null;
-    throw error;
-  }
+  const [signIn, answersSentMail] = await Promise.all([
+    helpful(routingSignIn(env, rawKey, rawSha256, { reading }, now)),
+    helpful(routingAnswersSentMail(env, rawKey, rawSha256, repliedIds(source.metadataJson), now)),
+  ]);
+  return { signIn, answersSentMail };
 }
 
 /** Only called after deterministic rules and exclusive owners leave mail unresolved. Mail
@@ -728,12 +750,12 @@ export async function resolveRoutingPolicy(
       if (notes.some((note) => note.field === "authDomain"))
         return unjudged("auth_domain_unavailable");
     }
-  const signIn = source.sms ? null : await classifierSignIn(env, source, now);
+  const readings = { signals, ...(await classifierReadings(env, source, now)) };
   const authDomain = signals?.authDomain ?? null;
   const matched = matchedSenderNotes(notes, { ...source.metadata, authDomain });
   const content = await classifierBody(env, source);
   if ("code" in content) return unjudged(content.code);
-  const request = classifierRequest(source, config, matched, { signals, signIn }, content, now);
+  const request = classifierRequest(source, config, matched, readings, content, now);
   const token = crypto.randomUUID();
   const reservation = await db
     .prepare(`UPDATE routing_classifications SET state='pending',attempts=attempts+1,

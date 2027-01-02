@@ -1,7 +1,7 @@
 // The record of what was sent: one operation and its archived message, the list, and the
 // fields copied from it for search and conversations. Sent mail is the mailbox's, whoever
 // sent it: `principal_id` records who did (ADR 0008).
-import { messageIds } from "../mail/mail-reply-links.ts";
+import { messageIds } from "../shared/message-ids.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
   db,

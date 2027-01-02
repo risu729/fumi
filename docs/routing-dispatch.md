@@ -1182,12 +1182,13 @@ notification as live mail.
   the routing key). The router sees `subject: ""`, `from` = the sender as the
   phone reported it, `to` = the owner's `line_number` (empty when unknown) and
   `hasAttachments: false`, `channel: "sms"`, `hasCode` as read from its text,
-  `hasSignInLink: false`, and `authDomain`, `recipient`, `dmarc` and
-  `signInLinkHost` empty. `receivedAt` is when fumi received it, not the phone's
-  `device_received_at`. A rule is evaluated for an SMS only when it names
-  `channel` ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item
-  9), so a mail rule, even a negated or catch-all one, never decides an SMS. A
-  rule for SMS names the channel and a sender number, such as
+  `hasSignInLink: false`, `answersSentMail: false`, and `authDomain`,
+  `recipient`, `dmarc` and `signInLinkHost` empty. `receivedAt` is when fumi
+  received it, not the phone's `device_received_at`. A rule is evaluated for an
+  SMS only when it names `channel`
+  ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9), so a
+  mail rule, even a negated or catch-all one, never decides an SMS. A rule for
+  SMS names the channel and a sender number, such as
   `channel == "sms" && from == "+81..."`.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
   An SMS is evaluated only against owner manifests whose `inputFields` list
