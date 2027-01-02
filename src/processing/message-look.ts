@@ -117,18 +117,22 @@ export async function nextLook(
   return waits.length ? Math.min(...waits) : null;
 }
 
-/** Queues a look for when something of the message is due, if anything is. False when the Queue
- * did not take it. */
+/** Queues a look for when something of the message is due, if anything is. Never fails the work
+ * it follows: the hourly sweep finds the message. */
 export async function queueNextLook(
   env: Pick<Env, "MAIL_CATALOG"> & MailTaskEnvironment,
   rawKey: string,
   /** What its routing answered. With `disabled`, only for a code or link that has to leave D1. */
   status: RoutingStatus,
   now = Date.now(),
-): Promise<boolean> {
-  const wait = await nextLook(env.MAIL_CATALOG, rawKey, now, now, status);
-  if (wait === null) return true;
-  return queueMailTask(env, { task: "look_at_message", rawKey, since: now }, wait);
+): Promise<void> {
+  try {
+    const wait = await nextLook(env.MAIL_CATALOG, rawKey, now, now, status);
+    if (wait !== null)
+      await queueMailTask(env, { task: "look_at_message", rawKey, since: now }, wait);
+  } catch (error) {
+    logDeferred("message_look", rawKey, error);
+  }
 }
 
 /** One look. Answers in how many milliseconds the next one is to be made, or null. */

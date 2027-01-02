@@ -25,7 +25,7 @@ import { indexArchiveSourceAgain } from "../catalog/reconcile.ts";
 import { routingSignIn } from "../routing/routing-auth.ts";
 import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
-import { logStageError, safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary.ts";
+import { safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary.ts";
 
 export const RECEIPT_RUNNER = {
   /** Objects that share the mail, so a burst does not queue on one thread. */
@@ -251,7 +251,7 @@ export async function runReceipt(
     await offered;
     const prepared = await early.offer.catch(() => null);
     if (prepared?.status === "ready") await queueNextLook(env, rawKey, "disabled");
-  })().catch((error) => logStageError("message_look", "deferred", error, { ingestId }));
+  })();
 
   const headStart = async (): Promise<HeadStart> => {
     const instanceId = await started;

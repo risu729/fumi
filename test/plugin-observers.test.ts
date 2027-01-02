@@ -25,6 +25,8 @@ import { activateRoutingDispatch } from "../src/routing/routing-dispatch-control
 import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { dispatchRoutingSource } from "../src/routing/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-transport.ts";
+import { routingAdminRoutes } from "../src/http/routing-admin-http.ts";
+import { mounted } from "./mounted-routes.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
@@ -672,7 +674,7 @@ describe("an observer of SMS and codes (#809)", () => {
   it("drops a code that the sweep offered, without waiting for the next one", async () => {
     await adopt([CODES]);
     const run = runtime({ [CODES.pluginId]: plugin("retryable_error") });
-    // Nothing looks at a message that came while dispatch was paused.
+    // Nothing looks at this message yet, as when dispatch was paused when it came.
     const rawKey = await sms("Your verification code is 482913");
     const made = clock;
     const send = vi.fn(async (_task: MailTask, _options?: QueueSendOptions) => ({}) as never);
@@ -1003,6 +1005,33 @@ describe("looking at one message again (#775)", () => {
     clock += MINUTE;
     expect(await look(rawKey, since, run)).toBeNull();
     expect(observer.requests).toHaveLength(1);
+  });
+
+  it("follows an operator's retry whose owner does not answer", async () => {
+    await adopt([OWNER]);
+    const { id, rawKey } = await mail({ receivedAt: Date.now() });
+    const send = vi.fn(async (_task: MailTask, _options?: QueueSendOptions) => ({}) as never);
+    const answer = await mounted("/api/admin/routing", routingAdminRoutes)(
+      new Request(`https://fumi.example.invalid/api/admin/routing/retry/mail_${id}`, {
+        method: "POST",
+        headers: { origin: "https://fumi.example.invalid" },
+      }),
+      {
+        ...env,
+        MAIL_TASKS: { send },
+        ROUTING_RPC_OWNERS: JSON.stringify([{ ref: OWNER.pluginId, identity: "synthetic" }]),
+        ROUTING_OWNER_RPC_0: plugin("lost").binding,
+      } as unknown as Env,
+      {
+        id: "service:synthetic-operator",
+        scopes: ["mail:routing", "mail:import"],
+        fromAddresses: [],
+      },
+    );
+    expect(await answer.json()).toMatchObject({ status: "complete" });
+    expect(send.mock.calls).toEqual([
+      [{ task: "look_at_message", rawKey, since: expect.any(Number) }, expect.anything()],
+    ]);
   });
 
   it("leaves a decided mail alone after a change of the rules", async () => {
