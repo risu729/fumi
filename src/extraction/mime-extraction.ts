@@ -1,6 +1,7 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
-import { archiveCandidate, validArchiveTime } from "../catalog/archive-key.ts";
+import { archiveCandidate } from "../catalog/archive-key.ts";
+import { readRawMetadata } from "../catalog/raw-metadata.ts";
 import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { readEscapePairs } from "./iso-2022-jp.ts";
 
@@ -76,7 +77,6 @@ class ExtractionBlocked extends Error {
 }
 
 const encoder = new TextEncoder();
-const digestPattern = /^[a-f0-9]{64}$/;
 const parserLimitCodes = new Set([
   "EMAXNESTINGDEPTH",
   "EMAXHEADERSIZE",
@@ -180,23 +180,9 @@ async function readBounded(object: R2ObjectBody): Promise<Uint8Array<ArrayBuffer
 
 function sourceDigest(object: R2Object, rawKey: string): string {
   const candidate = archiveCandidate(rawKey);
-  const metadata = object.customMetadata;
-  const digest = metadata?.["sha256"];
-  if (
-    !candidate ||
-    metadata?.["schemaVersion"] !== "1" ||
-    metadata["ingestId"] !== candidate.ingestId ||
-    typeof metadata["receivedAt"] !== "string" ||
-    !validArchiveTime(metadata["receivedAt"], candidate.day) ||
-    typeof digest !== "string" ||
-    !digestPattern.test(digest) ||
-    !object.checksums.sha256 ||
-    hex(object.checksums.sha256) !== digest ||
-    !Number.isSafeInteger(object.size) ||
-    object.size < 1
-  )
-    throw new ExtractionBlocked("invalid_source_metadata");
-  return digest;
+  const metadata = candidate && readRawMetadata(object, candidate);
+  if (!metadata || object.size < 1) throw new ExtractionBlocked("invalid_source_metadata");
+  return metadata.sha256;
 }
 
 /**

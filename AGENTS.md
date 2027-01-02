@@ -140,9 +140,9 @@ of other services ([#767](https://github.com/risu729/fumi/issues/767)).
 - Write no check of fields by hand, and take a type from its schema with
   `v.InferOutput`. Never give JSON a type with a cast. Only a `*_json` column of
   D1, which fumi wrote itself, may be cast.
-- Use `v.strictObject` for settings, request bodies and page tokens, and
-  `v.object` for what another service sends or another version of fumi stored,
-  because it may have more fields.
+- Use `v.strictObject` for new settings, request bodies, page tokens and the
+  receipts that fumi stores. Use `v.object` for R2 metadata and for what another
+  service sends, because they may have more fields.
 - Keep the bounds on bytes and characters before the parse, and answer with a
   fixed error code: a Valibot issue quotes the input.
 - Read a JSON body with `jsonBody` of
@@ -153,7 +153,7 @@ of other services ([#767](https://github.com/risu729/fumi/issues/767)).
   ([ADR 0018](docs/adr/0018-show-bimi-logos-verified-by-fumi.md)).
 
 [`test/external-input.test.ts`](test/external-input.test.ts) fails for JSON that
-gets its type from a cast.
+gets its type from a cast or a declaration in the same expression.
 
 ## One mailbox
 

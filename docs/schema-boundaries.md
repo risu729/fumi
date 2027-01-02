@@ -18,13 +18,27 @@ is in [`AGENTS.md`](../AGENTS.md#check-external-input-with-valibot).
 | Settings and secrets that hold JSON                 | Beside their reader, such as `MAIL_GRANTS` in [`src/shared/auth.ts`](../src/shared/auth.ts)                                                                                                                                                       |
 | Delivery events of Cloudflare Email Sending         | [`src/outbound/outbound-events.ts`](../src/outbound/outbound-events.ts)                                                                                                                                                                           |
 | Parameters of the processing Workflow               | [`src/processing/processing-jobs.ts`](../src/processing/processing-jobs.ts)                                                                                                                                                                       |
-| Receipts and metadata of originals in R2            | [`receipt-schema.ts`](../src/catalog/receipt-schema.ts), [`gmail-provenance.ts`](../src/catalog/gmail-provenance.ts), [`pst-provenance.ts`](../src/catalog/pst-provenance.ts) and [`reconcile.ts`](../src/catalog/reconcile.ts) in `src/catalog/` |
+| Receipts and metadata of originals in R2            | [`receipt-schema.ts`](../src/catalog/receipt-schema.ts), [`gmail-provenance.ts`](../src/catalog/gmail-provenance.ts), [`pst-provenance.ts`](../src/catalog/pst-provenance.ts) and [`raw-metadata.ts`](../src/catalog/raw-metadata.ts) in `src/catalog/` |
 | Extracted bodies and sent messages in R2            | [`src/extraction/body-json.ts`](../src/extraction/body-json.ts), `readSentEnvelope` in [`src/outbound/outbound-input.ts`](../src/outbound/outbound-input.ts)                                                                                      |
 | Answers of models, AI Search, Workers AI and owners | Beside each call, such as [`attachment-conversion-backends.ts`](../src/extraction/attachment-conversion-backends.ts) and [`plugin-offer.ts`](../src/routing/plugin-offer.ts)                                                                      |
 
 A `*_json` column of D1 holds what fumi wrote after such a check, so its readers
-may cast it. Three readers stay hand-written on purpose: the SVG reader of BIMI
-logos, the DKIM parser and the MIME parser's own limits.
+may cast it.
+
+Checked by hand:
+
+- On purpose, as no library is as strict: the SVG reader of BIMI logos, the DKIM
+  parser, and the limits of the MIME parser.
+- The JSON-LD of a mail in
+  [`src/extraction/reservation.ts`](../src/extraction/reservation.ts), which
+  takes what it can use of any shape.
+- An outgoing message in
+  [`src/outbound/outbound-input.ts`](../src/outbound/outbound-input.ts), whose
+  checks depend on the sender's grant and on D1. The MCP tools check its shape
+  with their schemas first.
+- The input of the web client's server functions in
+  [`web/`](../web/mail.ts), which the functions of `src/web/` and `src/push/`
+  that they call check.
 
 ## Findings for Fumi
 

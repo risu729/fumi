@@ -4,6 +4,7 @@ import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bound
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 import type { ArchiveCandidate as Candidate } from "./archive-key.ts";
 import { MAX_RAW_BYTES } from "./limits.ts";
+import { readRawMetadata } from "./raw-metadata.ts";
 import { canonicalReceipt, parseReceipt, unsupportedReceipt } from "./receipt-schema.ts";
 import type { CatalogIssue, IssueCode, SourceObservation } from "./catalog.ts";
 import type { ArchiveReceipt } from "./receipt-schema.ts";
@@ -36,39 +37,18 @@ export interface ReconcileResult {
   pass: number;
 }
 
-/** What the ingress writes beside an original. */
-const rawMetadataSchema = v.object({
-  schemaVersion: v.literal("1"),
-  ingestId: v.string(),
-  receivedAt: v.string(),
-  envelopeFrom: v.string(),
-  envelopeTo: v.string(),
-  sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-});
+const envelopeSchema = v.object({ envelopeFrom: v.string(), envelopeTo: v.string() });
 
 function rawEvidence(raw: R2Object, candidate: Candidate): RawEvidence | null {
-  const parsed = v.safeParse(rawMetadataSchema, raw.customMetadata);
-  if (!parsed.success) return null;
-  const metadata = parsed.output;
-  if (
-    metadata.ingestId !== candidate.ingestId ||
-    !validArchiveTime(metadata.receivedAt, candidate.day) ||
-    !Number.isSafeInteger(raw.size) ||
-    raw.size < 0 ||
-    raw.size > MAX_RAW_BYTES ||
-    !raw.checksums.sha256
-  )
-    return null;
-  const checksum = Array.from(new Uint8Array(raw.checksums.sha256), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  if (metadata.sha256 !== checksum) return null;
+  const metadata = readRawMetadata(raw, candidate);
+  const envelope = v.safeParse(envelopeSchema, raw.customMetadata);
+  if (!metadata || !envelope.success || raw.size > MAX_RAW_BYTES) return null;
   return {
     receivedAt: metadata.receivedAt,
-    from: metadata.envelopeFrom,
-    to: metadata.envelopeTo,
+    from: envelope.output.envelopeFrom,
+    to: envelope.output.envelopeTo,
     size: raw.size,
-    sha256: checksum,
+    sha256: metadata.sha256,
   };
 }
 
