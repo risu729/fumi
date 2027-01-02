@@ -177,8 +177,8 @@ An audit compares the keys in R2 with the catalog and brings in what the catalog
 lacks (`src/catalog/archive-audit.ts` finds it,
 `src/processing/archive-recovery.ts` brings it in,
 [#778](https://github.com/risu729/fumi/issues/778)). It covers `ingest/` and
-`sms/`. A page is one R2 listing of up to 1,000 objects and one D1 query, about
-500 messages. fumi reads nothing more of a message that the catalog has as R2
+`sms/`. One R2 listing and one D1 query cover up to 1,000 objects, about 500
+messages. fumi reads nothing more of a message that the catalog has as R2
 holds it. A message is looked at again when
 
 - it has no row in `archive_sources`;
@@ -198,18 +198,28 @@ its own request and counted as `waiting`.
 
 The recent audit brings in at most 100 messages a run and leaves the others to
 the next one. Its log line `archive_audit` has `listed` (objects), `recovered`,
-`failed`, `waiting`, `gaps` and `left`. `gaps` counts the messages that lack an
-object, as the catalog already says. A message that could not be brought in is
-logged as `archive_recovery`, holds no other, and fails the run.
+`failed`, `settled`, `waiting`, `gaps` and `left`. `gaps` counts the messages
+that lack an object, as the catalog already says. `settled` counts those that
+differ and that no audit can bring in: an SMS that is `duplicate` or `malformed`
+and so has no row, a mail that the catalog has under another key, and one with
+an object that cannot be read. They come up in every audit that covers them. A
+message that could not be brought in is logged as `archive_recovery`, holds no
+other, and fails the run.
 
 The full audit is for a new or restored catalog, and for an outage longer than
 the days of the recent one. The route needs the `mail:import` grant, takes no
 parameters and answers 202 once its [task](mail-tasks.md) `audit_archive` is
-queued. Each run of the task goes on for about a minute or 50 recovered
-messages, logs `archive_full_audit` and queues the next. Its place is the last
-key it passed, in `archive_scan.cursor`; the cursor is null when no full audit
-runs, and `pass` counts those that ended. Asking again starts from the
+queued. It reads 200 objects at a time. Each run of the task starts no further
+page after a minute or 50 recovered messages, logs `archive_full_audit` and
+queues the next. Its place is the last key it passed, in `archive_scan.cursor`,
+and null when none runs. (Until the first full audit it can also hold an R2
+cursor of the sweep that read the whole archive until 2027-01-02.) `pass` counts
+the audits, and before them the sweeps, that ended. Asking again starts from the
 beginning, and of two runs at one place the later one stops (`overtaken`).
+
+Nothing starts a full audit again whose task ended in the dead letter queue,
+after about 15 minutes of failures. `listing_in_progress` of
+[`get_mail_health`](archive-health.md) then stays 1: ask for the audit again.
 
 An audit is one traversal, not proof that every mail was captured or that all
 siblings existed at the same instant. When both R2 objects are absent, it cannot

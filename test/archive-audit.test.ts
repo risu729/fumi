@@ -140,6 +140,7 @@ describe("the hourly audit", () => {
       listed: 0,
       recovered: 0,
       failed: 0,
+      settled: 0,
       waiting: 0,
       gaps: 0,
       left: 0,
@@ -259,13 +260,28 @@ describe("the hourly audit", () => {
     // The first audit gives them their receipts, and the next one finds those.
     for (let run = 0; run < 2; run++) {
       // oxlint-disable-next-line no-await-in-loop -- One audit after the other.
-      expect(await auditRecentArchive(bindings, later())).toMatchObject({ failed: 0 });
+      expect(await auditRecentArchive(bindings, later())).toMatchObject({
+        recovered: 0,
+        failed: 0,
+        settled: 2,
+      });
       // oxlint-disable-next-line no-await-in-loop -- As above.
       expect(await sources()).toMatchObject([{ raw_key: first }]);
     }
     expect(await env.MAIL_CATALOG.prepare("SELECT raw_key FROM sms_messages").all()).toMatchObject({
       results: [{ raw_key: first }],
     });
+    expect(started()).toEqual([]);
+  });
+
+  it("starts nothing for a mail that the catalog has under another day", async () => {
+    const first = await putMail(dayAt(later()));
+    await recoverSource(bindings, first);
+    created.mockClear();
+    const id = first.split("/")[2]!;
+    await putMail(dayAt(later() - DAY_MS), { id });
+    expect(await auditRecentArchive(bindings, later())).toMatchObject({ recovered: 0, settled: 1 });
+    expect(await sources()).toMatchObject([{ raw_key: first }]);
     expect(started()).toEqual([]);
   });
 
@@ -340,6 +356,15 @@ describe("the full audit", () => {
       "running",
       "complete",
     ]);
+  });
+
+  it("starts from the beginning at a place that the former sweep left", async () => {
+    const rawKey = await putMail("2026-01-02");
+    await env.MAIL_CATALOG.prepare("UPDATE archive_scan SET cursor='opaque=='").run();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await auditWholeArchive(bindings, later());
+    expect(await sources()).toMatchObject([{ raw_key: rawKey }]);
+    expect(await checkpoint()).toMatchObject({ cursor: null, pass: 1 });
   });
 
   it("ends where another run has passed it", async () => {

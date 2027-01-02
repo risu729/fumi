@@ -7,6 +7,7 @@ import {
   requireScope,
 } from "../shared/http.ts";
 import { HttpError } from "../shared/auth.ts";
+import { logStageError } from "../shared/error-summary.ts";
 import { startArchiveAudit } from "../processing/archive-recovery.ts";
 import { repairProcessing } from "../processing/processing-jobs.ts";
 import type { AttachmentConversionEnvironment } from "../extraction/attachment-conversion.ts";
@@ -91,7 +92,10 @@ archiveAuditRoutes.all(
   noQueryParams,
   emptyBody,
   async (c) => {
-    const queued = await startArchiveAudit(c.env).catch(() => false);
+    const queued = await startArchiveAudit(c.env).catch((error: unknown) => {
+      logStageError("archive_audit_start", "failed", error);
+      return false;
+    });
     if (!queued) throw new HttpError(503, "archive_audit_unavailable");
     return Response.json({ status: "queued" }, { status: 202 });
   },

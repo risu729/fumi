@@ -473,6 +473,10 @@ const storedReceiptSchema = v.object({ status: v.picklist(["stored", "duplicate"
 async function receiptOutcome(bucket: R2Bucket, prefix: string): Promise<SmsOutcome | null> {
   const object = await bucket.get(`${prefix}/receipt.json`);
   if (!object) return null;
+  if (object.size > SMS_LIMITS.bodyBytes) {
+    await object.body.cancel();
+    return null;
+  }
   const text = await object.text();
   try {
     return v.parse(storedReceiptSchema, JSON.parse(text)).status;

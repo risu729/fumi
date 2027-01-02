@@ -10,9 +10,9 @@ The helper reads only D1. Original `stored`, `missing` and `unknown` counts
 describe the catalog's observations of R2 originals: stored means
 `raw_state=present`, missing means `missing`, and invalid evidence is unknown.
 It does not list R2, read original mail or verify that a previously observed
-object still exists or matches its saved hash. A later bounded archive
-reconciliation can change these observations. The report never claims a live
-bucket inventory or a complete archive.
+object still exists or matches its saved hash. A later
+[audit](archive-catalog.md#audits) can change these observations. The report
+never claims a live bucket inventory or a complete archive.
 
 Retained validated ingress snapshots report known archive-capture and Gmail
 forwarding failures separately. V1 and v3 receipts both count as forwarding
@@ -56,8 +56,10 @@ determines whether a window is truncated. These are insertion-order windows, not
 a list of all outstanding failures or the newest state changes. An older failed
 source may be outside the window. Missing optional tables or failed queries make
 the affected section explicitly unknown. A missing scan checkpoint is also
-unknown. The scan counter describes completed R2 listing passes, not upstream
-email acceptance.
+unknown. `completed_listing_passes` counts the
+[full audits](archive-catalog.md#audits) of R2 that ended, with the sweeps
+before them, and not upstream email acceptance. `listing_in_progress` is 1 while
+a full audit runs.
 
 `mail_state` counts [mail state](mail-state.md): `start_set` (1 once the state
 start time is set), `new` (live mail and SMS received since then that nobody has

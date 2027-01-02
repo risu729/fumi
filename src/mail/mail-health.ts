@@ -379,7 +379,7 @@ export async function getMailHealth(
         section(
           ["archive_scan"],
           `SELECT COUNT(*) AS records,0 AS truncated,COALESCE(MAX(pass),0) AS completed_listing_passes,
-        COALESCE(MAX(revision),0) AS revision,COALESCE(MAX(cursor IS NOT NULL),0) AS listing_in_progress FROM archive_scan WHERE id=1 HAVING COUNT(*)=1`,
+        COALESCE(MAX(revision),0) AS revision,COALESCE(MAX(cursor GLOB 'ingest/*' OR cursor GLOB 'sms/*'),0) AS listing_in_progress FROM archive_scan WHERE id=1 HAVING COUNT(*)=1`,
           ["completed_listing_passes", "revision", "listing_in_progress"],
           1,
         ),
