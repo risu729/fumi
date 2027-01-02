@@ -109,8 +109,9 @@ agents.
 - **Order.** `MailProcessing` starts the enrichment after routing and the
   lexical index. Images and links need routing's decision, and the conversion
   indexes the mail again. So nothing of an enrichment starts earlier than
-  before; what changes is that a slow one no longer keeps a `MailProcessing`
-  instance, one of 25, and that its failure cannot be one of the processing.
+  before. What changes is that a running fetch, model call or conversion takes
+  no slot of `MailProcessing`, which has 25 (an instance that only sleeps never
+  took one), and that its failure cannot be one of the processing.
 - **When the start fails** after its retries, the scheduled passes check BIMI
   and S/MIME and convert the attachments as before. Images are then fetched when
   the mail is opened, and linked files are not downloaded.

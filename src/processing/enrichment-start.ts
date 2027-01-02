@@ -55,6 +55,14 @@ export async function startEnrichment(
       .bind(params.rawKey, SIGNATURE_PART)
       .first();
     if (!signed) return { status: "nothing_to_enrich" };
+    // Recorded as not checked yet, before the start: the scheduled S/MIME pass looks for
+    // new live mail itself, but for an imported one only by its record.
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO mail_smime (raw_key,result,checked_at) VALUES (?,'check_failed',?)
+        ON CONFLICT (raw_key) DO NOTHING`,
+    )
+      .bind(params.rawKey, Date.now())
+      .run();
   }
   const id = enrichmentInstanceId(params.rawKey, params.attempt);
   const batch = await createInstances(env.MAIL_ENRICHMENT, [{ id, params }]);

@@ -186,6 +186,8 @@ after another, and each catches its own failure:
   processing attempt still completes, the log says `mail_enrichment` with
   `deferred`, and the table's last column applies to every stage. There is no
   ledger of enrichments: each stage keeps its own rows.
+- An imported mail's `mail_smime` row is written as `check_failed` before the
+  start, because the scheduled pass finds imported mail only by that row.
 - An [imported mail](#imported-mail) is enriched only when it has an S/MIME
   signature part, and only by `check-smime-v1`. A
   [re-extraction](#operator-re-extraction) is not enriched.
