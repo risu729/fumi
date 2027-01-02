@@ -148,7 +148,7 @@ async function refusal(
   now: number,
 ): Promise<OwnerRepinOutcome | null> {
   // The owner's binding already checked these bytes, so this does not throw.
-  const manifest = validateRoutingManifest(json);
+  const manifest = await validateRoutingManifest(json);
   // The plugin ID names the owner's lane and its operation IDs.
   if (manifest.pluginId !== adoption.pluginId) return "refused_plugin_id";
   // Only a person makes an owner of an observer or the reverse (ADR 0031).

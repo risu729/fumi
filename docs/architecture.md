@@ -64,6 +64,7 @@ dynamic `import()` where it is used
 | the five-minute cron | the same checks and conversions, and the importers |
 | the archive repair route | attachment conversion |
 | a `TakeoutImport` or `PstImport` instance | its importer |
+| compiling a rule or an owner's match | `src/routing/rule-predicate.ts`, with `@bufbuild/cel` |
 
 A class that the entry point exports, such as a Workflow's, is always evaluated.
 Keep it in a small file that imports its work when it runs, as
@@ -84,12 +85,12 @@ decided (stage 2 of [#768](https://github.com/risu729/fumi/issues/768)).
 
 Measured on 2027-01-02, before and after the modules above became dynamic, on
 one cloud machine with that workerd, from the start of its process to its first
-answer (median of 15 runs, taking turns):
+answer (median of 21 runs, taking turns):
 
 | | Before | After | After, without the chunks of enrichment and the importers |
 | --- | --- | --- | --- |
-| JavaScript evaluated at a start | 5,118 kB | 1,740 kB | 1,740 kB |
-| First answer | 250 ms | 205 ms | 155 ms |
+| JavaScript evaluated at a start | 5,118 kB | 1,176 kB | 1,176 kB |
+| First answer | 232 ms | 184 ms | 136 ms |
 
 The process with an almost empty Worker takes 34 ms of each.
 
