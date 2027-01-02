@@ -209,5 +209,7 @@ offer on the way:
   lost.
 
 Kept: one atomic claim for each `operationId`, the schema checks on both sides,
-the 32 KiB bound, the deadline of each call, and the OIDC token of each call
-until an amendment removes it.
+the 32 KiB bound and the deadline of each call. The OIDC token of each call is
+kept too, though #814 also names it: it tells the owner who calls, which a
+binding does not
+([handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)).

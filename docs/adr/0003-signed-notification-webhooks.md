@@ -204,3 +204,18 @@ longer bound to a destination generation and no longer ends
 there has been one since the webhook was first configured, and it deduplicates
 by `webhook-id`. Should the code name another one between two tries, each may
 notify once.
+
+## Amendment 2027-01-02: the signature stays over the Service Binding
+
+fumi reaches tayori through a Service Binding.
+[#814](https://github.com/risu729/fumi/issues/814) proposed to sign only what
+goes to a public URL. Agent's decision, not confirmed by the owner: fumi keeps
+signing.
+
+- The webhook goes to `https://tayori.takuk.me/in/fumi`, which also answers on
+  the Internet. The signature is what tells fumi's notification from anyone
+  else's there.
+- A call without it would need an entrypoint of tayori's own for fumi and a
+  check of the caller's OIDC token, because a binding does not prove who calls
+  ([handbook](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)).
+  That is more code than the signature, in two repositories.
