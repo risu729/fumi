@@ -1094,6 +1094,13 @@ describe("mail processing Workflows in workerd", () => {
     expect(
       parseProcessingParams({ rawKey: source.key, pipelineVersion: "unknown", attempt: 0 }),
     ).toBeNull();
+    for (const attempt of [-1, 0.5, "0", undefined])
+      expect(
+        parseProcessingParams({ rawKey: source.key, pipelineVersion: "mime-v1", attempt }),
+      ).toBeNull();
+    expect(
+      parseProcessingParams({ rawKey: "other.eml", pipelineVersion: "mime-v1", attempt: 0 }),
+    ).toBeNull();
   });
 
   it("leaves missing originals blocked instead of claiming extraction completion", async () => {

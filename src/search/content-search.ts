@@ -1,8 +1,10 @@
 import { NonRetryableError } from "cloudflare:workflows";
+import * as v from "valibot";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { parseContentSearch } from "./query-parser.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail-record.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { pairBoundary, truncateCodeUnits } from "../shared/utf16.ts";
 import { conversionPartId, DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
@@ -495,47 +497,37 @@ function excerpt(text: string, query: string, fallback: string) {
  * before sent mail joined content search and continue as archive-phase tokens (owner
  * decision, 2026-11-24).
  */
-interface PageToken {
-  version: 2;
-  phase: "sent" | "archive";
-  before: number;
-  query: string;
-  filter: string;
-}
+const tokenFields = {
+  before: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  query: v.string(),
+  filter: v.string(),
+};
+const pageTokenSchema = v.union([
+  v.strictObject({
+    version: v.literal(2),
+    phase: v.picklist(["sent", "archive"]),
+    ...tokenFields,
+  }),
+  v.pipe(
+    v.strictObject(tokenFields),
+    v.transform((token) => ({ ...token, version: 2 as const, phase: "archive" as const })),
+  ),
+]);
+type PageToken = v.InferOutput<typeof pageTokenSchema>;
 const FIRST = Number.MAX_SAFE_INTEGER;
-function decodePageToken(token: string, query: string, filter: string, sent: boolean) {
-  try {
-    if (token.length > 8192) throw new Error();
-    const value = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-        Uint8Array.from(atob(token), (c) => c.charCodeAt(0)),
-      ),
-    ) as Partial<Record<keyof PageToken, unknown>>;
-    const phase =
-      value.version === undefined
-        ? "archive"
-        : value.version === 2 && (value.phase === "sent" || value.phase === "archive")
-          ? value.phase
-          : null;
-    if (
-      !phase ||
-      (phase === "sent" && !sent) ||
-      typeof value.before !== "number" ||
-      !Number.isSafeInteger(value.before) ||
-      value.before < 1 ||
-      value.query !== query ||
-      value.filter !== filter
-    )
-      throw new Error();
-    return { phase, before: value.before };
-  } catch {
+function readPageToken(token: string, query: string, filter: string, sent: boolean) {
+  const value = token.length > 8192 ? null : decodePageToken(token, pageTokenSchema);
+  if (
+    !value ||
+    (value.phase === "sent" && !sent) ||
+    value.query !== query ||
+    value.filter !== filter
+  )
     throw new MailReadError("invalid_page_token");
-  }
+  return { phase: value.phase, before: value.before };
 }
-function encodePageToken(token: Omit<PageToken, "version">) {
-  return btoa(
-    String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ version: 2, ...token }))),
-  );
+function writePageToken(token: Omit<PageToken, "version">) {
+  return encodePageToken({ version: 2, ...token } satisfies PageToken);
 }
 interface ArchiveChunkRow {
   id: number;
@@ -569,7 +561,7 @@ export async function searchMailContent(
   const parsed = parseContentSearch(filter);
   const sentFilter = options.sent === false ? null : parsed.sent;
   const position = input.next_page_token
-    ? decodePageToken(input.next_page_token, query, filter, sentFilter !== null)
+    ? readPageToken(input.next_page_token, query, filter, sentFilter !== null)
     : { phase: sentFilter ? "sent" : "archive", before: FIRST };
   const phrase = `"${query.replaceAll('"', '""')}"`;
   let next: Omit<PageToken, "version" | "query" | "filter"> | null = null;
@@ -675,7 +667,7 @@ export async function searchMailContent(
         coverage: JSON.parse(row.coverage_json) as Record<string, unknown>,
       })),
     ],
-    next_page_token: next ? encodePageToken({ ...next, query, filter }) : null,
+    next_page_token: next ? writePageToken({ ...next, query, filter }) : null,
     coverage: {
       version: VERSION,
       ...coverage,

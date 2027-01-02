@@ -1,6 +1,7 @@
 // Reading SMS from the owner's phone over MCP and in the web client (ADR 0010), with
 // mail:read, as mail is read. SMS text is untrusted data: it can carry fake codes, links
 // or instructions.
+import * as v from "valibot";
 import {
   itemOrder,
   listedOutcome,
@@ -17,6 +18,7 @@ import { requireRead } from "../mail/mail-rows.ts";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { itemStateSql, listedStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
+import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import type { RoutingRecord } from "../mail/mail-outcome.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 import { VERIFICATION_CODE_BODY_CHARACTERS } from "../extraction/verification-code.ts";
@@ -74,12 +76,13 @@ function summary(row: SmsRow) {
   };
 }
 
-interface Cursor {
+const cursorSchema = v.strictObject({
   /** Filters the page was made for; a token is valid only with the same ones. */
-  q: string;
-  t: string;
-  i: string;
-}
+  q: v.string(),
+  t: v.pipe(v.string(), v.regex(RECEIVED_AT)),
+  i: v.pipe(v.string(), v.regex(SMS_ID)),
+});
+type Cursor = v.InferOutput<typeof cursorSchema>;
 
 function filterKey(input: SearchSmsInput) {
   return JSON.stringify([
@@ -92,36 +95,11 @@ function filterKey(input: SearchSmsInput) {
   ]);
 }
 
-function encodeCursor(cursor: Cursor) {
-  return new TextEncoder()
-    .encode(JSON.stringify(cursor))
-    .toBase64({ alphabet: "base64url", omitPadding: true });
-}
-
 function decodeCursor(token: string, input: SearchSmsInput): Cursor {
-  let cursor: unknown;
-  try {
-    cursor = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-        Uint8Array.fromBase64(token, { alphabet: "base64url" }),
-      ),
-    );
-  } catch {
-    throw new MailReadError("invalid_page_token");
-  }
-  if (
-    typeof cursor !== "object" ||
-    cursor === null ||
-    !("q" in cursor && "t" in cursor && "i" in cursor) ||
-    typeof cursor.q !== "string" ||
-    typeof cursor.t !== "string" ||
-    typeof cursor.i !== "string" ||
-    !RECEIVED_AT.test(cursor.t) ||
-    !SMS_ID.test(cursor.i)
-  )
-    throw new MailReadError("invalid_page_token");
+  const cursor = decodePageToken(token, cursorSchema);
+  if (!cursor) throw new MailReadError("invalid_page_token");
   if (cursor.q !== filterKey(input)) throw new MailReadError("page_query_mismatch");
-  return { q: cursor.q, t: cursor.t, i: cursor.i };
+  return cursor;
 }
 
 export interface SearchSmsInput {
@@ -185,7 +163,11 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
     messages: page.map(summary),
     next_page_token:
       results.length > input.max_results && last
-        ? encodeCursor({ q: filterKey(input), t: last.received_at, i: last.sms_id })
+        ? encodePageToken({
+            q: filterKey(input),
+            t: last.received_at,
+            i: last.sms_id,
+          } satisfies Cursor)
         : null,
     sms_content_trust: "untrusted_data",
   };

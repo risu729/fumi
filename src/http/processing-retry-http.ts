@@ -6,18 +6,19 @@ import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import {
   allowMethods,
   type Authenticated,
+  jsonBody,
   noQueryParams,
   requireScope,
   REST,
   sameOrigin,
 } from "../shared/http.ts";
-import { readDispatchBytes } from "../routing/plugin-offer.ts";
 import { reextractProcessing, retryFailedProcessing } from "../processing/processing-jobs.ts";
 
 export interface ProcessingRetryEnvironment {
   MAIL_CATALOG: D1Database;
   MAIL_PROCESSING: Parameters<typeof retryFailedProcessing>[1];
 }
+/** The attempt that the caller saw. */
 const retrySchema = v.strictObject({
   expectedAttempt: v.pipe(
     v.number(),
@@ -27,26 +28,6 @@ const retrySchema = v.strictObject({
   ),
 });
 const conflict = () => new HttpError(409, "retry_conflict");
-
-/** The attempt the caller saw, from a bounded JSON body. */
-async function readExpectedAttempt(request: Request): Promise<number> {
-  const length = request.headers.get("content-length");
-  if (
-    request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json" ||
-    (request.headers.has("content-encoding") &&
-      request.headers.get("content-encoding") !== "identity") ||
-    (length !== null && (!/^\d+$/.test(length) || Number(length) > 128))
-  )
-    throw new HttpError(400, "invalid_request");
-  try {
-    return v.parse(
-      retrySchema,
-      JSON.parse(await readDispatchBytes(request.body, 128, 1000)) as unknown,
-    ).expectedAttempt;
-  } catch {
-    throw new HttpError(400, "invalid_request");
-  }
-}
 
 /** Starts the next attempt of exactly one mail, by its `mail_<id>` without the prefix. */
 async function startAgain(
@@ -111,7 +92,7 @@ for (const [action, start] of [
     allowMethods("POST"),
     noQueryParams,
     async (c) => {
-      const expectedAttempt = await readExpectedAttempt(c.req.raw);
+      const { expectedAttempt } = await jsonBody(c.req.raw, retrySchema, 128);
       await startAgain(c.env, start, c.req.param("mail").slice("mail_".length), expectedAttempt);
       return Response.json({ status: "accepted", attempt: expectedAttempt + 1 }, { status: 202 });
     },

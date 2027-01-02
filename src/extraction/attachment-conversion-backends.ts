@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import {
   CONVERSION_LIMITS,
   conversionText,
@@ -63,19 +64,28 @@ export const record = (value: unknown): Record<string, unknown> => {
 export function itemKey(sha: string, mime: string) {
   return `fumi-${sha}.${ocrFormat(mime)}`;
 }
-export function remoteId(value: unknown, expectedKey: string) {
-  const response = record(value);
-  if (
-    typeof response["id"] !== "string" ||
-    !/^[\w-]{1,128}$/.test(response["id"]) ||
-    response["key"] !== expectedKey
-  )
-    throw new ConversionBlocked("invalid_provider_response");
-  return response["id"];
+/** A provider's answer in the schema's shape, or a refusal with the code. */
+function answer<Answer>(
+  schema: v.GenericSchema<unknown, Answer>,
+  value: unknown,
+  code = "invalid_provider_response",
+): Answer {
+  const parsed = v.safeParse(schema, value);
+  if (!parsed.success) throw new ConversionBlocked(code);
+  return parsed.output;
 }
+export function remoteId(value: unknown, expectedKey: string) {
+  const item = v.object({
+    id: v.pipe(v.string(), v.regex(/^[\w-]{1,128}$/)),
+    key: v.literal(expectedKey),
+  });
+  return answer(item, value).id;
+}
+const ocrSettings = v.object({
+  indexing_options: v.object({ use_ocr: v.optional(v.unknown()) }),
+});
 export async function verifyOcr(binding: ManagedOcr) {
-  const info = record(await binding.info());
-  if (record(info["indexing_options"])["use_ocr"] !== true)
+  if (answer(ocrSettings, await binding.info()).indexing_options.use_ocr !== true)
     throw new ConversionBlocked("ocr_not_enabled");
 }
 export type PdfOcrFallbackReason =
@@ -129,6 +139,14 @@ export function assessPdfMarkdownQuality(
   return null;
 }
 
+/** What `toMarkdown()` answers for a file that it could convert. */
+const markdown = (name: string) =>
+  v.object({
+    name: v.literal(name),
+    format: v.picklist(["text", "markdown"]),
+    data: v.string(),
+  });
+
 /**
  * Run synchronous Workers AI `toMarkdown()` on a PDF without embedded image conversion,
  * returning the raw extracted string and format so the caller can assess quality and
@@ -140,7 +158,8 @@ export async function extractPdfMarkdown(
   sha: string,
 ): Promise<{ text: string; format: string }> {
   const name = `fumi-${sha}.pdf`;
-  const result = record(
+  const result = answer(
+    markdown(name),
     await binding.toMarkdown(
       { name, blob: new Blob([bytes], { type: "application/pdf" }) },
       {
@@ -150,14 +169,9 @@ export async function extractPdfMarkdown(
         },
       },
     ),
+    "document_conversion_failed",
   );
-  if (
-    result["name"] !== name ||
-    !["text", "markdown"].includes(String(result["format"])) ||
-    typeof result["data"] !== "string"
-  )
-    throw new ConversionBlocked("document_conversion_failed");
-  return { text: result["data"], format: String(result["format"]) };
+  return { text: result.data, format: result.format };
 }
 
 export async function convertDocument(
@@ -167,7 +181,8 @@ export async function convertDocument(
   sha: string,
 ) {
   const name = `fumi-${sha}.${documentFormat(mime)}`;
-  const result = record(
+  const result = answer(
+    markdown(name),
     await binding.toMarkdown(
       { name, blob: new Blob([bytes], { type: mime }) },
       {
@@ -179,59 +194,56 @@ export async function convertDocument(
         },
       },
     ),
+    "document_conversion_failed",
   );
-  if (result["name"] !== name || !["text", "markdown"].includes(String(result["format"])))
-    throw new ConversionBlocked("document_conversion_failed");
   return {
-    bytes: conversionText(result["data"]),
+    bytes: conversionText(result.data),
     representation: "managed_document_text",
     provenance: {
       service: "workers-ai-toMarkdown",
-      format: result["format"],
+      format: result.format,
       embedded_images: false,
     },
   };
 }
+const ocrItem = v.object({
+  id: v.optional(v.unknown()),
+  key: v.optional(v.unknown()),
+  status: v.optional(v.unknown()),
+  chunks_count: v.optional(v.unknown()),
+});
+const byteOffset = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const ocrChunk = v.pipe(
+  v.object({
+    id: v.pipe(v.string(), v.maxLength(128)),
+    text: v.pipe(v.string(), v.maxLength(100000)),
+    start_byte: byteOffset,
+    end_byte: byteOffset,
+  }),
+  v.check((chunk) => chunk.end_byte >= chunk.start_byte),
+);
+/** All the chunks of an item in one page. */
+const ocrPage = (count: number) =>
+  v.object({
+    result: v.pipe(v.array(v.unknown()), v.length(count)),
+    result_info: v.object({
+      offset: v.literal(0),
+      count: v.literal(count),
+      total: v.literal(count),
+    }),
+  });
+const chunksCount = v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(32));
 export async function collectOcr(binding: ManagedOcr, id: string, key: string) {
   const item = binding.items.get(id);
-  const info = record(await item.info());
-  if (info["id"] !== id || info["key"] !== key)
-    throw new ConversionBlocked("provider_item_changed");
-  if (["queued", "running"].includes(String(info["status"]))) return null;
-  if (info["status"] !== "completed") throw new ConversionBlocked("ocr_failed");
-  if (!Number.isSafeInteger(info["chunks_count"]) || (info["chunks_count"] as number) > 32)
-    throw new ConversionBlocked("output_limit");
-  const response = record(await item.chunks({ limit: 32, offset: 0 }));
-  const pagination = record(response["result_info"]);
-  if (
-    !Array.isArray(response["result"]) ||
-    response["result"].length > 32 ||
-    pagination["offset"] !== 0 ||
-    pagination["count"] !== response["result"].length ||
-    pagination["total"] !== response["result"].length ||
-    info["chunks_count"] !== response["result"].length
-  )
-    throw new ConversionBlocked("output_limit");
-  const chunks = response["result"].map((value) => {
-    const chunk = record(value);
-    if (
-      typeof chunk["id"] !== "string" ||
-      chunk["id"].length > 128 ||
-      typeof chunk["text"] !== "string" ||
-      chunk["text"].length > 100000 ||
-      !Number.isSafeInteger(chunk["start_byte"]) ||
-      !Number.isSafeInteger(chunk["end_byte"]) ||
-      (chunk["start_byte"] as number) < 0 ||
-      (chunk["end_byte"] as number) < (chunk["start_byte"] as number)
-    )
-      throw new ConversionBlocked("invalid_provider_response");
-    return {
-      id: chunk["id"],
-      text: chunk["text"],
-      start_byte: chunk["start_byte"],
-      end_byte: chunk["end_byte"],
-    };
-  });
+  const info = answer(ocrItem, await item.info());
+  if (info.id !== id || info.key !== key) throw new ConversionBlocked("provider_item_changed");
+  if (info.status === "queued" || info.status === "running") return null;
+  if (info.status !== "completed") throw new ConversionBlocked("ocr_failed");
+  const count = answer(chunksCount, info.chunks_count, "output_limit");
+  const page = await item.chunks({ limit: 32, offset: 0 });
+  const chunks = answer(ocrPage(count), page, "output_limit").result.map((chunk) =>
+    answer(ocrChunk, chunk),
+  );
   if (chunks.reduce((sum, c) => sum + c.text.length + 2, 0) > 100000)
     throw new ConversionBlocked("output_limit");
   return {

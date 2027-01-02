@@ -1,85 +1,81 @@
+import * as v from "valibot";
 import { reconcileOutboundReceipts } from "./outbound-submission.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
 import type { OutboundContext } from "./outbound-input.ts";
 
-interface DeliveryEvent {
-  event_id: string;
-  provider_message_id: string;
-  sender: string;
-  recipient: string;
-  state: string;
-  event_timestamp: number;
-  operation_id: string | null;
-}
+const text = (maxLength = 1024) =>
+  v.pipe(
+    v.string(),
+    v.minLength(1),
+    v.maxLength(maxLength),
+    v.check((value) =>
+      Array.from(value).every(
+        (character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127,
+      ),
+    ),
+  );
+const address = v.pipe(text(254), v.regex(/^[^\s<>@]+@[^\s<>@]+$/));
 
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new OutboundError("invalid_provider_event");
-  return value as Record<string, unknown>;
-}
-
-function field(value: unknown, max = 1024): string {
-  if (
-    typeof value !== "string" ||
-    !value ||
-    value.length > max ||
-    Array.from(value).some(
-      (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
-    )
-  )
-    throw new OutboundError("invalid_provider_event");
-  return value;
-}
-
-function normalize(value: unknown): DeliveryEvent {
-  const envelope = object(value);
-  const source = object(envelope["source"]);
-  const payload = object(envelope["payload"]);
-  const metadata = object(envelope["metadata"]);
-  const delivery = object(payload["delivery"]);
-  const state = field(delivery["status"], 32);
-  if (
-    !["delivered", "deferred", "bounced", "failed", "rejected", "complained"].includes(state) ||
-    envelope["type"] !== `cf.email.sending.message.${state}` ||
-    source["type"] !== "email.sending" ||
-    metadata["eventSchemaVersion"] !== 1 ||
-    payload["terminal"] !== (state !== "deferred")
-  )
-    throw new OutboundError("invalid_provider_event");
-  field(source["zoneId"]);
-  field(metadata["accountId"]);
-  field(metadata["eventSubscriptionId"]);
-  const sender = field(payload["sender"], 254);
-  const recipient = field(payload["recipient"], 254);
-  if (
-    !/^[^\s<>@]+@[^\s<>@]+$/.test(sender) ||
-    !/^[^\s<>@]+@[^\s<>@]+$/.test(recipient) ||
-    sender.split("@")[1]?.toLowerCase() !== field(source["domain"], 253).toLowerCase()
-  )
-    throw new OutboundError("invalid_provider_event");
-  const timestampText = field(metadata["eventTimestamp"], 40);
-  const timestamp = Date.parse(timestampText);
-  if (
-    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(timestampText) ||
-    !Number.isFinite(timestamp)
-  )
-    throw new OutboundError("invalid_provider_event");
-  const eventId = field(payload["eventId"], 160);
-  if (!/^[A-Za-z0-9_-]+$/.test(eventId)) throw new OutboundError("invalid_provider_event");
-  return {
-    event_id: eventId,
-    provider_message_id: field(payload["messageId"]),
-    sender,
-    recipient,
-    state,
-    event_timestamp: timestamp,
-    operation_id: null,
-  };
-}
+/** What fumi reads of Cloudflare's event; it may say more, which is ignored. */
+const deliveryEventSchema = v.pipe(
+  v.object({
+    type: v.string(),
+    source: v.object({
+      type: v.literal("email.sending"),
+      zoneId: text(),
+      domain: text(253),
+    }),
+    payload: v.object({
+      eventId: v.pipe(text(160), v.regex(/^[A-Za-z0-9_-]+$/)),
+      messageId: text(),
+      sender: address,
+      recipient: address,
+      terminal: v.boolean(),
+      delivery: v.object({
+        status: v.picklist([
+          "delivered",
+          "deferred",
+          "bounced",
+          "failed",
+          "rejected",
+          "complained",
+        ]),
+      }),
+    }),
+    metadata: v.object({
+      accountId: text(),
+      eventSubscriptionId: text(),
+      eventSchemaVersion: v.literal(1),
+      eventTimestamp: v.pipe(
+        text(40),
+        v.regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/),
+        v.transform((value) => Date.parse(value)),
+        v.finite(),
+      ),
+    }),
+  }),
+  v.check(
+    ({ type, source, payload }) =>
+      type === `cf.email.sending.message.${payload.delivery.status}` &&
+      payload.terminal === (payload.delivery.status !== "deferred") &&
+      payload.sender.split("@")[1]?.toLowerCase() === source.domain.toLowerCase(),
+  ),
+  v.transform(({ payload, metadata }) => ({
+    event_id: payload.eventId,
+    provider_message_id: payload.messageId,
+    sender: payload.sender,
+    recipient: payload.recipient,
+    state: payload.delivery.status,
+    event_timestamp: metadata.eventTimestamp,
+  })),
+);
+type DeliveryEvent = v.InferOutput<typeof deliveryEventSchema>;
 
 /** Only invoke with a trusted provider Queue event. HTTP/MCP input is not a receipt. */
 async function applyProviderEventImpl(ctx: OutboundContext, value: unknown) {
-  const event = normalize(value);
+  const parsed = v.safeParse(deliveryEventSchema, value);
+  if (!parsed.success) throw new OutboundError("invalid_provider_event");
+  const event = parsed.output;
   const session = ctx.MAIL_CATALOG.withSession("first-primary");
   await session
     .prepare(`INSERT OR IGNORE INTO outbound_provider_events
