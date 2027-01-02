@@ -43,6 +43,35 @@ from their own index, and returned before archive matches as `sent_` IDs;
 [sent mail body search](sent-body-search.md). Everything else on this page
 describes the archive index.
 
+## SMS
+
+The archive index also holds the text of every SMS from the owner's phone
+([SMS](sms.md), [#788](https://github.com/risu729/fumi/issues/788)). A match has
+the `sms_` ID that `read_sms` takes. An SMS has no authenticated download, so
+its citation names the part, the chunk, the representation `original_text` and
+`raw_sha256`, the SHA-256 of the stored webhook body that `read_sms` returns
+too.
+
+- An SMS has no MIME extraction. Triggers on `sms_messages` (migration `0090`)
+  write its chunks and its `mail_search_documents` row, with the manifest key
+  `sms-v1`, in the transaction that stores it, and delete them with it. So no
+  SMS waits for an index pass, and a `duplicate` or `malformed` delivery, which
+  has no `sms_messages` row, never gets an entry. The chunks follow the limits
+  below, in characters, up to the first NUL character if the text has one. SMS
+  stored before the migration got their entries with it, so they sort as entries
+  of 2027-01-02.
+- `after:`, `before:`, `is:`, `outcome:` and `-outcome:` match SMS as they match
+  live mail. `from:`, `to:`, `subject:`, `rfc822msgid:`, `has:attachment` and
+  `in:` match none; `-is:spam` keeps every SMS that is not spam.
+- The coverage counts below count mail only: every stored SMS is indexed.
+  `coverage.sms_searched` says whether the search covered SMS.
+- The word search of the web client leaves SMS out, as it leaves out sent mail.
+- `search_sms` does not use this index. Its `text` is case-sensitive and can be
+  one character, and the trigram index is neither; and the index holds the text
+  of all mail, so a common phrase costs far more there. On 2027-01-02 in
+  production, `https` read 85,902 rows in 2.9 s through the index and 50 rows in
+  0.2 ms from `sms_messages`, which held 50 SMS.
+
 ## Coverage and resource bounds
 
 Each successful MIME Workflow attempts a separate, retryable lexical index step

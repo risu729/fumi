@@ -13,7 +13,8 @@ Terraform once HCP Terraform is back. The work items are in
 fumi receives every SMS that reaches the owner's phone, on any of its lines,
 from [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway)
 on the owner's phone and keeps it as its own record type: a source of the same
-catalog as mail, which mail reads and searches skip.
+catalog as mail, which mail reads skip. `search_mail_content` searches its text
+beside that of mail.
 Agents read it over MCP with the `mail:read` scope, which reads mail too. The
 web client shows it among the mail of its list, with a page for each SMS
 ([web client](web-client.md#sms)).
@@ -234,7 +235,8 @@ this repository.
 of the phone is kept, so it reads the local SIM's messages as well as the
 Japanese line's. Until 2027-01-01 SMS had a scope of its own, `sms:read`
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md)). To let a client read mail
-but no SMS, turn `search_sms` and `read_sms` off for it in the MCP Portal.
+but no SMS, turn `search_sms`, `read_sms` and `search_mail_content` off for it
+in the MCP Portal: that search covers the text of SMS too.
 
 - `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since`
   (an ISO 8601 time; receive time at or after it), `sender` (exact, as the phone
@@ -243,7 +245,12 @@ but no SMS, turn `search_sms` and `read_sms` off for it in the MCP Portal.
   1 to 50 (default 20) and `next_page_token`, valid only with the same filters.
   Each result has `id`, `sender`, `recipient`, `sim_number`, `line_number`,
   `received_at`, `device_received_at` and up to 2,000 characters of `text` with
-  `text_truncated`.
+  `text_truncated`. It reads `sms_messages` itself
+  ([why not the index](content-search.md#sms)). Storing an SMS writes that index
+  too: if the write fails, the whole row does, the route answers 500, and the
+  phone's retry or the reconcile stores it later.
+- `search_mail_content`: a phrase of 3 or more characters, in any letter case,
+  over mail and SMS together ([content search](content-search.md#sms)).
 - `read_sms`: one `sms_` ID with the whole `text`, `gateway_message_id` (the
   app's content-derived `messageId`), `raw_sha256` of the stored original and
   `routing_outcome`: what the routing did with it, in the shape `read_email` has

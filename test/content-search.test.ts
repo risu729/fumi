@@ -13,6 +13,7 @@ import { readMailResource } from "../src/mail/mail-resources.ts";
 import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
+import { insertSms } from "./synthetic-live-mail.ts";
 
 const reader: MailPrincipal = { id: "synthetic-reader", scopes: ["mail:read"], fromAddresses: [] };
 const base = "https://mail.example.invalid";
@@ -243,7 +244,7 @@ describe("bounded content retrieval", () => {
       semantic_search: false,
     });
     const response = await readMailResource(
-      new Request(result.matches[0]!.citation.file_uri),
+      new Request(result.matches[0]!.citation.file_uri!),
       env,
       reader,
       "mail_japanese",
@@ -908,7 +909,12 @@ describe("content search paging", () => {
       },
     ]);
     await chunkRows([{ id: "plan", ordinal: 0, text: "synthetic plan needle" }]);
-    for (const filters of ["", "subject:plan after:2026-11-01 has:attachment"]) {
+    for (const filters of [
+      "",
+      "subject:plan after:2026-11-01 has:attachment",
+      "is:kept",
+      "rfc822msgid:plan@example.invalid",
+    ]) {
       // oxlint-disable-next-line no-await-in-loop -- One filter at a time keeps the spy scoped.
       const { sql, values } = await searchStatement({
         query: "needle",
@@ -957,6 +963,41 @@ describe("content search paging", () => {
       // 12,000 rows); walking rowids in order stops after the 21 rows the page needs.
       expect(meta.rows_read).toBeLessThan(500);
     }
+  });
+  it("pages through mail and SMS in one order", async () => {
+    const messages = Array.from({ length: 5 }, (_, index) => ({
+      id: `beside-${index}`,
+      subject: "Synthetic",
+      receivedAt: "2026-11-11T00:00:00.000Z",
+      attachments: 0,
+      current: true,
+      ready: true,
+    }));
+    await catalog(messages);
+    const expected: string[] = [];
+    for (const { id } of messages) {
+      // oxlint-disable-next-line no-await-in-loop -- The order of the entries is the order of the results.
+      await chunkRows([{ id, ordinal: 0, text: "interleaved needle" }]);
+      // oxlint-disable-next-line no-await-in-loop -- Same as above.
+      const [sms] = await insertSms(env.MAIL_CATALOG, [
+        { at: "2026-11-11T00:00:00.000Z", body: "Interleaved needle" },
+      ]);
+      expected.unshift(sms!.id, `mail_${id}`);
+    }
+    const ids: string[] = [];
+    let token: string | undefined;
+    do {
+      // oxlint-disable-next-line no-await-in-loop -- Each page needs the previous token.
+      const page = await searchMailContent(
+        env,
+        reader,
+        { query: "interleaved needle", max_results: 3, next_page_token: token },
+        base,
+      );
+      ids.push(...page.matches.map((match) => match.message_id));
+      token = page.next_page_token ?? undefined;
+    } while (token);
+    expect(ids).toEqual(expected);
   });
   it("returns the same pages and continuation tokens as ordering by chunk ID", async () => {
     const messages = Array.from({ length: 40 }, (_, index) => ({

@@ -159,7 +159,7 @@ an archive CC/BCC.
 | --- | --- |
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `mail:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
-| `search_mail_content` | Bounded literal body/text-attachment search with source citations |
+| `search_mail_content` | Bounded literal body/text-attachment search with source citations, over SMS too |
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `envelope_to`, `routing_outcome`, `downloads`), without `conversation` |
 | `read_attachment` | Parent message plus attachment ID (`part_<n>`, or `link_<n>` for a downloaded file); authenticated download and [opt-in image content](#reading-an-attached-image) |
@@ -238,7 +238,9 @@ indexing/representation coverage. See [content search](content-search.md) for
 limits, phrase syntax and activation. Metadata search semantics are unchanged.
 It also searches the plain-text bodies of fumi-sent mail, and
 its `filters` accept `in:sent` and `in:inbox`
-([sent mail body search](sent-body-search.md)).
+([sent mail body search](sent-body-search.md)). Without `in:`, it searches the
+text of SMS too and returns their `sms_` IDs
+([SMS](content-search.md#sms)).
 
 ## Diagnosing an unavailable MCP tool
 

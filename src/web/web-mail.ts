@@ -729,8 +729,8 @@ async function search(
   const { words, operators } = splitSearch(query);
   if (words === "" && operators === "") return { status: "invalid", reason: "empty" };
   // Mails in the order of their first match, each with the IDs of its copies on the
-  // page and the excerpt of that match. Mail fumi sent has no page in the client yet, so
-  // neither search returns it.
+  // page and the excerpt of that match. Mail fumi sent has no page in the client yet, and
+  // SMS are not searched here, so neither search returns them.
   let found: { ids: string[]; excerpt: string | null }[];
   let older: string | null;
   try {
@@ -747,7 +747,7 @@ async function search(
           expand_copies: true,
         },
         CITATION_BASE,
-        { sent: false },
+        { sent: false, sms: false },
       );
       // One row per copy group (ADR 0004), and per mail outside one. A mail matched
       // again on a later page shows again there.
