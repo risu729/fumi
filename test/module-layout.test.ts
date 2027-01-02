@@ -26,7 +26,8 @@ const FOLDERS = [
 /** The Worker's entry point, which wires the folders together. Nothing in src/ imports it. */
 const ENTRY = "src/index.ts";
 
-/** Large modules that the folders of LIGHT must never load. */
+/** Large modules that the folders of LIGHT must never load, nor the entry point with a
+ * static import: every start of the Worker would evaluate them (#768). */
 const HEAVY = [
   "@resvg/resvg-wasm",
   "@zip.js/zip.js",
@@ -35,6 +36,9 @@ const HEAVY = [
   ".cloudflare/attachment-parser.js",
   "smime-roots.ts",
 ];
+/** What the entry point must not load with a static import either. */
+const LAZY =
+  /^(?:@modelcontextprotocol\/server|src\/mcp\/mcp\.ts|src\/web\/web-app\.ts|src\/importers\/(?!imports\.ts).+|src\/processing\/mail-enrichment\.ts)$/;
 /** The code that must stay light: what answers requests, and what runs while mail arrives. */
 const LIGHT = /^(?:web|src\/(?:web|mcp|ingress))\/|^src\/(?:.+\/)?[^/]+-view\.ts$/;
 
@@ -213,6 +217,14 @@ const k = () => import("./k.ts");
     const found = [...imports.keys()].filter((path) => LIGHT.test(path)).map(heavyChain);
     expect(found.filter((chain) => chain !== null)).toEqual([]);
     // The walk does reach them from where they belong.
-    expect(heavyChain(ENTRY)).not.toBeNull();
+    expect(heavyChain("src/processing/mail-enrichment.ts")).not.toBeNull();
+  });
+
+  it("keeps heavy modules out of what every start of the Worker evaluates (#768)", () => {
+    expect(heavyChain(ENTRY)).toBeNull();
+    expect(chainTo(ENTRY, (target) => LAZY.test(target))).toBeNull();
+    expect(
+      chainTo(ENTRY, (target) => target === "src/processing/mail-processing.ts"),
+    ).not.toBeNull();
   });
 });

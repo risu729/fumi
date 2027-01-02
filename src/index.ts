@@ -8,8 +8,6 @@ import { pushFailedSends } from "./push/send-push.ts";
 import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
 import { repairMailListItems } from "./mail/mail-list-items.ts";
 import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
-import { repairMailBimi } from "./security/bimi.ts";
-import { repairMailSmime } from "./security/smime-check.ts";
 import { indexSentBodies } from "./search/sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
@@ -18,12 +16,9 @@ import { repairPluginDeliveries } from "./plugins/post-routing.ts";
 import { repairMailPreviews } from "./processing/mail-preview.ts";
 import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
-import { repairAttachmentConversions } from "./extraction/attachment-conversion.ts";
-import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
 import { repairRoutingDispatch } from "./routing/routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing/routing-owner-repin.ts";
 import { routingRuntime } from "./plugins/routing-runtime.ts";
-import { resumeImports } from "./importers/imports.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
@@ -36,7 +31,7 @@ import {
 
 export { MailLive } from "./mail/mail-live.ts";
 export { OutboundScheduler } from "./outbound/outbound-scheduler.ts";
-export { MailEnrichment } from "./processing/mail-enrichment.ts";
+export { MailEnrichment } from "./processing/enrichment-workflow.ts";
 export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { PstImport, TakeoutImport } from "./importers/imports.ts";
@@ -150,7 +145,13 @@ export default {
       logStageError("mail_identity", "deferred", error);
       failed = true;
     }
+    // A stage of this pass imports its heavy modules itself, so that a cold start for mail
+    // or a request evaluates none of them (#768).
     try {
+      const [{ repairAttachmentConversions }, { resolveAttachmentPasswords }] = await Promise.all([
+        import("./extraction/attachment-conversion.ts"),
+        import("./extraction/attachment-passwords.ts"),
+      ]);
       const conversions = await repairAttachmentConversions({
         ...env,
         resolveAttachmentPasswords: (input) => resolveAttachmentPasswords(env, input),
@@ -195,7 +196,13 @@ export default {
       logStageError("content_search_repair", "deferred", error);
       failed = true;
     }
-    if (!(await resumeImports(env))) failed = true;
+    try {
+      const { resumeImports } = await import("./importers/resume-imports.ts");
+      if (!(await resumeImports(env))) failed = true;
+    } catch (error) {
+      logStageError("bulk_imports", "deferred", error);
+      failed = true;
+    }
     try {
       // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
       const repin = await repinOwnerManifests(env);
@@ -251,6 +258,7 @@ export default {
     }
     // Last: it fetches from senders' hosts and draws logos, the slowest pass here.
     try {
+      const { repairMailBimi } = await import("./security/bimi.ts");
       const bimi = await repairMailBimi(env);
       console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
     } catch (error) {
@@ -259,6 +267,7 @@ export default {
     }
     // S/MIME signatures (ADR 0024): retries and mail archived before the check started.
     try {
+      const { repairMailSmime } = await import("./security/smime-check.ts");
       const smime = await repairMailSmime(env);
       console.log(JSON.stringify({ event: "mail_smime", ...smime }));
     } catch (error) {

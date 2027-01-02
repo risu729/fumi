@@ -7,11 +7,7 @@ import {
   requireScope,
 } from "../shared/http.ts";
 import { repairProcessing } from "../processing/processing-jobs.ts";
-import {
-  repairAttachmentConversions,
-  type AttachmentConversionEnvironment,
-} from "../extraction/attachment-conversion.ts";
-import { resolveAttachmentPasswords } from "../extraction/attachment-passwords.ts";
+import type { AttachmentConversionEnvironment } from "../extraction/attachment-conversion.ts";
 import { repairContentSearch } from "../search/content-search.ts";
 
 export interface ArchiveRepairEnvironment extends AttachmentConversionEnvironment {
@@ -44,6 +40,10 @@ async function repairArchive(env: ArchiveRepairEnvironment) {
     };
   });
   const attachments = await stage("attachments", async () => {
+    const [{ repairAttachmentConversions }, { resolveAttachmentPasswords }] = await Promise.all([
+      import("../extraction/attachment-conversion.ts"),
+      import("../extraction/attachment-passwords.ts"),
+    ]);
     const result = await repairAttachmentConversions({
       ...env,
       resolveAttachmentPasswords: (input) => resolveAttachmentPasswords(env, input),

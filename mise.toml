@@ -87,6 +87,11 @@ description = "Run native synthetic Email/Cron events against the built bundle a
 depends = ["build", "build:attachment-fixtures"]
 run = "node test/artifact.mjs"
 
+[tasks."test:startup"]
+description = "Check which modules every start of the built Worker evaluates."
+depends = ["build"]
+run = "node test/startup-modules.mjs"
+
 [tasks."test:screens"]
 description = "Open the built web client in Chromium at phone and laptop size and save screenshots."
 depends = ["build", "build:attachment-fixtures"]
@@ -120,7 +125,7 @@ depends = ["ci:checks", "test"]
 
 [tasks."ci:checks"]
 description = "Run everything in ci but the tests, which GitHub Actions splits over several runners."
-depends = ["check", "test:artifact", "check:output"]
+depends = ["check", "test:artifact", "test:startup", "check:output"]
 
 [tasks.fix]
 description = "Apply formatter and linter fixes."

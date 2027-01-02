@@ -1,17 +1,15 @@
 // What a mail gets after it can be read, found and decided on: everything that fetches
 // from other hosts, converts attachments or calls AI for more than routing
 // (docs/processing-workflows.md#enrichment). Minutes here hold up no notification, and a
-// failure here changes nothing that the processing Workflow did.
-import { WorkflowEntrypoint } from "cloudflare:workers";
-import { NonRetryableError } from "cloudflare:workflows";
-import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
+// failure here changes nothing that the processing Workflow did. Its modules are heavy, so
+// enrichment-workflow.ts imports this file only when an instance runs (#768).
+import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { convertMailAttachments } from "../extraction/attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "../extraction/attachment-passwords.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
 import { checkMailBimi } from "../security/bimi.ts";
 import { checkMailSmime } from "../security/smime-check.ts";
 import { indexContent } from "./archive-indexing.ts";
-import { enrichmentInstanceId, parseEnrichmentParams } from "./enrichment-start.ts";
 import type { EnrichmentParams } from "./enrichment-start.ts";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
@@ -179,30 +177,22 @@ async function conversionSteps(
   }
 }
 
-export class MailEnrichment extends WorkflowEntrypoint<Env, EnrichmentParams> {
-  override async run(event: WorkflowEvent<EnrichmentParams>, step: WorkflowStep) {
-    const params = parseEnrichmentParams(event.payload);
-    if (!params || event.instanceId !== enrichmentInstanceId(params.rawKey, params.attempt))
-      throw new NonRetryableError("Invalid mail enrichment identity");
-    const { rawKey, attempt, imported } = params;
-    // Every stage also refuses imported mail itself, but for the signature.
-    if (imported) {
-      await signatureStep(this.env, step, rawKey);
-      return { status: "enriched" };
-    }
-    // In this order: what the owner sees when opening the mail first, and the conversions,
-    // whose OCR can take minutes, last. Each catches its own failures.
-    await imageSteps(this.env, step, rawKey);
-    const fetchedLinks = await linkSteps(this.env, step, rawKey);
-    await bimiStep(this.env, step, rawKey);
-    await signatureStep(this.env, step, rawKey);
-    await conversionSteps(
-      this.env,
-      step,
-      rawKey,
-      processingInstanceId(rawKey, attempt),
-      fetchedLinks,
-    );
-    return { status: "enriched" };
+/** Runs every stage for one mail. Each catches its own failures. */
+export async function enrichMail(
+  env: Env,
+  step: WorkflowStep,
+  { rawKey, attempt, imported }: EnrichmentParams,
+): Promise<void> {
+  // Every stage also refuses imported mail itself, but for the signature.
+  if (imported) {
+    await signatureStep(env, step, rawKey);
+    return;
   }
+  // In this order: what the owner sees when opening the mail first, and the conversions,
+  // whose OCR can take minutes, last.
+  await imageSteps(env, step, rawKey);
+  const fetchedLinks = await linkSteps(env, step, rawKey);
+  await bimiStep(env, step, rawKey);
+  await signatureStep(env, step, rawKey);
+  await conversionSteps(env, step, rawKey, processingInstanceId(rawKey, attempt), fetchedLinks);
 }
