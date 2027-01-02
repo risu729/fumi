@@ -2338,6 +2338,7 @@ describe("web mail search", () => {
     expect(
       await indexMailContent(env, {
         raw_key: rawKey,
+        received_at: fields.receivedAt ?? "2026-12-11T03:00:00.000Z",
         manifest_key: `synthetic/manifest/${rawKey}`,
         body_text_key: text.key,
         body_html_key: null,
@@ -2404,28 +2405,9 @@ describe("web mail search", () => {
       now,
       timeZone: "Asia/Tokyo",
     });
-    // Newest match first, as the content search orders them; the live mail matched in
+    // Newest mail first, as the content search orders them; the live mail matched in
     // its body and its attachment and shows once, with its first match.
     expect(result.rows).toEqual([
-      {
-        id: "mail_synthetic-import",
-        receivedAt: "2026-11-01T00:00:00.000Z",
-        from: "records@example.invalid",
-        to: null,
-        subject: "Records",
-        preview: null,
-        code: null,
-        signInLink: null,
-        outcome: null,
-        files: 0,
-        sms: null,
-        state: null,
-        note: null,
-        logo: null,
-        excerpt: "Copy of INVOICE 4821 for your records.",
-        imported: true,
-        fileNames: [],
-      },
       {
         id: "mail_synthetic-live",
         receivedAt: "2026-12-11T05:00:00.000Z",
@@ -2450,6 +2432,25 @@ describe("web mail search", () => {
         excerpt: "Invoice 4821, details.",
         imported: false,
         fileNames: ["notes.txt"],
+      },
+      {
+        id: "mail_synthetic-import",
+        receivedAt: "2026-11-01T00:00:00.000Z",
+        from: "records@example.invalid",
+        to: null,
+        subject: "Records",
+        preview: null,
+        code: null,
+        signInLink: null,
+        outcome: null,
+        files: 0,
+        sms: null,
+        state: null,
+        note: null,
+        logo: null,
+        excerpt: "Copy of INVOICE 4821 for your records.",
+        imported: true,
+        fileNames: [],
       },
     ]);
     // Operators narrow the words.

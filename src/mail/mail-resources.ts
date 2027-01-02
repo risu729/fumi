@@ -369,7 +369,7 @@ export async function readMailResource(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   messageId: string,
-  kind: "raw" | "body" | "text" | "attachment",
+  kind: "raw" | "body" | "text" | "html" | "attachment",
   attachmentId?: string,
 ): Promise<Response> {
   requireRead(principal);
@@ -385,7 +385,9 @@ export async function readMailResource(
         ? row.body_json_key
         : kind === "text"
           ? row.body_text_key
-          : null;
+          : kind === "html"
+            ? row.body_html_key
+            : null;
   if (kind === "attachment" && attachmentId)
     key = (await storedFile(env, row, attachmentId))?.key ?? null;
   if (!key) throw new MailReadError("content_unavailable");

@@ -8,6 +8,7 @@ import { MailEnrichment } from "../src/processing/enrichment-workflow.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import { repairMailSmime } from "../src/security/smime-check.ts";
+import { REPAIR_LIMIT } from "../src/search/content-search.ts";
 import { fillStage, retryStage, STAGE_RETRY } from "../src/processing/mail-stages.ts";
 import { handleMailTasks } from "../src/processing/mail-tasks.ts";
 import { parseMailTask, type MailStage } from "../src/shared/mail-tasks.ts";
@@ -566,7 +567,7 @@ describe("a stage that failed (#776)", () => {
     quiet();
     const send = sending();
     const keys: string[] = [];
-    for (let mail = 0; mail < 4; mail++) {
+    for (let mail = 0; mail <= REPAIR_LIMIT; mail++) {
       // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
       const key = await putMail(`Subject: Synthetic ${mail}\r\n\r\nBody\r\n`);
       // oxlint-disable-next-line no-await-in-loop -- As above.

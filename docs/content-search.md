@@ -14,7 +14,8 @@ activation can use paid services; the lexical baseline remains local.
 Fumi message ID, an untrusted excerpt and an authenticated source citation. The
 citation identifies the MIME body or attachment, its SHA-256 and chunk ordinal.
 The original MIME and versioned derivatives remain authoritative. Body citations
-download the decoded UTF-8 plain text through `/api/mail/<id>/text`; attachment
+download the decoded UTF-8 plain text through `/api/mail/<id>/text`, or the HTML
+through `/api/mail/<id>/html` ([HTML bodies](#html-bodies)); attachment
 citations download the exact decoded bytes. Each digest hashes the download
 bytes. Use `read_email` to inspect the message metadata and any omitted
 representations.
@@ -43,6 +44,44 @@ from their own index, and returned before archive matches as `sent_` IDs;
 [sent mail body search](sent-body-search.md). Everything else on this page
 describes the archive index.
 
+## HTML bodies
+
+A message without plain text, or with a blank one, is searched by the text that
+a reader sees of its HTML, as `htmlToText` of `src/extraction/html-text.ts`
+gives it for previews and routing
+([#802](https://github.com/risu729/fumi/issues/802)). On 2027-01-02 that was
+10,484 of 55,700 mails in production, which no search for a phrase had found
+before.
+
+- The chunks are of the part `body`, with the representation `html_to_text`. The
+  text is not stored apart from them: the citation's hash and link are of the
+  HTML itself, as it was in the mail.
+- `/api/mail/<id>/html` serves that HTML as a file to save, never as a page.
+- A mail whose plain text has any visible character is searched by that text
+  alone, also when the text only says to read the HTML.
+- An HTML body without text, such as one image, is indexed with no chunk and
+  `html_body_without_text` in its coverage.
+
+## Order
+
+Results come newest message first, mail and SMS together, and the last chunk of
+a message before its first. That is the order of `search_emails`.
+
+The index returns matches by descending chunk ID and stops at a full page, so
+the ID holds the time: the second of `received_at` times 1,024, plus a number
+within that second. A message without a time, or from before 1970-01-13, comes
+last. `insertChunk` in `src/search/search-text.ts` gives the ID to mail, and the
+trigger of migration `0092` to SMS. When a second already has 1,024 chunks, an
+index pass defers the next mail of that second, and an SMS of it is stored but
+not searched; the most in production was 31.
+
+Until 2027-01-02 IDs counted up from 1, so results followed the time of
+indexing. Filling in the HTML bodies that way would have put 10,484 mails of
+2020 to 2026 before every newer mail.
+
+The wider IDs make the full-text index larger: 1.6 times with synthetic text
+(8,000 messages, 12 MB of text, SQLite 3).
+
 ## SMS
 
 The archive index also holds the text of every SMS from the owner's phone
@@ -57,9 +96,7 @@ too.
   `sms-v1`, in the transaction that stores it, and delete them with it. So no
   SMS waits for an index pass, and a `duplicate` or `malformed` delivery, which
   has no `sms_messages` row, never gets an entry. The chunks follow the limits
-  below, in characters, up to the first NUL character if the text has one. SMS
-  stored before the migration got their entries with it, so they sort as entries
-  of 2027-01-02.
+  below, in characters, up to the first NUL character if the text has one.
 - `after:`, `before:`, `is:`, `outcome:` and `-outcome:` match SMS as they match
   live mail. `from:`, `to:`, `subject:`, `rfc822msgid:`, `has:attachment` and
   `in:` match none; `-is:spam` keeps every SMS that is not spam.
@@ -87,32 +124,36 @@ converted attachment text; a `text/plain` attachment that is not UTF-8 is only
 omitted), because reading the same object again gives the same answer. D1 and R2
 request failures still use the step retries.
 
-The repair in the hourly sweep indexes at most three extracted messages per
+The repair in the hourly sweep indexes at most 50 extracted messages per
 invocation, and goes on in tasks while there are more. Between full passes at
 the [scan cadence](processing-workflows.md#scheduled-scan-cadence) it reads only
 projection retries that are due and messages whose projection a trigger removed
 (`mail_search_pending`). It selects present Email Routing sources before
-historical Gmail sources, then uses remaining capacity for backfill. Retry
-delays still apply within both groups. Each invocation reports `indexed`, the
-messages whose projection it published, and `deferred`, the messages it left for
-a later pass, in the `content_search` log and the archive repair
-`content_search` stage. A failed read waits for its retry delay. An extraction
-or conversion change during the invocation publishes nothing, and the next
-invocation selects the message again, without a delay, while its extraction
-stays complete. It processes messages and attachments sequentially. It indexes
-at most the first 100,000 UTF-16 code units of the decoded plain-text body and
-the first 16,000 of up to eight UTF-8 `text/plain` attachments, each at most 64
-KiB. Chunks start every 3,300 units and contain 3,500, so a 200-unit overlap
-lets supported phrases cross chunk boundaries. No limit, chunk boundary or
-excerpt edge splits a surrogate pair: an end inside a pair moves one unit
-earlier to leave it out, and a start inside a pair moves one unit earlier to
-include it. A chunk can therefore hold 3,501 units, and an overlap 199 to 201,
-which still holds any 200-unit phrase. Citations name the chunk ordinal, not
-offsets, so they still point to the chunk that holds the text. Documents indexed
-before this rule keep their stored chunks until an extraction or conversion
-change invalidates their projection and repair rebuilds it. One source can
-produce multiple hits. Results are ordered by index entry, newest chunk ID
-first, not by relevance, with at most 50 chunks per page.
+historical Gmail sources, each newest first. Entries of an older version come
+after every message that no search finds yet, and get at least half of what a
+run has left for them and retries. Retry delays still apply within both groups.
+Each invocation reports `indexed`, the messages whose projection it published,
+and `deferred`, the messages it left for a later pass, in the `content_search`
+log and the archive repair `content_search` stage. A failed read waits for its
+retry delay. An extraction or conversion change during the invocation publishes
+nothing, and the next invocation selects the message again, without a delay,
+while its extraction stays complete. It processes messages and attachments
+sequentially. It indexes at most the first 100,000 UTF-16 code units of the
+body's text and the first 16,000 of up to eight UTF-8 `text/plain` attachments,
+each at most 64 KiB. Chunks start every 3,300 units and contain 3,500, so a
+200-unit overlap lets supported phrases cross chunk boundaries. No limit, chunk
+boundary or excerpt edge splits a surrogate pair: an end inside a pair moves one
+unit earlier to leave it out, and a start inside a pair moves one unit earlier
+to include it. A chunk can therefore hold 3,501 units, and an overlap 199 to
+201, which still holds any 200-unit phrase. Citations name the chunk ordinal,
+not offsets, so they still point to the chunk that holds the text. One source
+can produce multiple hits. Results are ordered [by time](#order), not by
+relevance, with at most 50 chunks per page.
+
+`VERSION` in `src/search/content-search.ts` names what an entry holds, and each
+entry records its own. A new version makes the next hourly run a full pass that
+rebuilds the entries of older ones, which stay searched until then. One that
+cannot be rebuilt is tried again with the next full passes.
 
 The full-text index row ID is the chunk ID, so the search orders and bounds
 pages on it and FTS5 returns matches already in that order. A page stops after
@@ -123,17 +164,15 @@ that the local query plan has no temporary sort and bound that row count;
 production D1 work was not measured. Metadata filters are checked per match
 during that walk, so a filter that rejects most matches still walks them until a
 page fills, and one that rejects them all walks every match of the phrase below
-the cursor. The archive order and results are those of earlier versions. Tokens
-now also name the phase, sent or archive
-([sent mail body search](sent-body-search.md#api)), and tokens of earlier
-versions still work as archive-phase tokens.
+the cursor. Tokens also name the phase, sent or archive
+([sent mail body search](sent-body-search.md#api)).
 
 Completed searchable conversion derivatives add at most four attachments and
 64,000 UTF-16 code units per message; a derivative cut one unit short to keep a
 pair whole still uses the rest of that budget. Derived citations expose both
 derivative and original hashes/URLs, with the representation explicitly labeled.
-Decrypted PDF binaries, ZIP extraction manifests, HTML-only bodies and non-UTF-8
-text are not silently treated as text. Unsupported, pending or blocked
+Decrypted PDF binaries, ZIP extraction manifests and non-UTF-8 text are not
+silently treated as text. Unsupported, pending or blocked
 conversion is excluded. Per-message coverage lists conversion state and omitted
 or truncated content. Aggregate coverage reports indexed versus extracted
 messages; pending/blocked MIME extraction, and an extraction whose original is
@@ -184,10 +223,12 @@ D1 atomically replaces one message's chunks and coverage under an extraction
 manifest and conversion-state snapshot fence. Conversion changes invalidate its
 projection. Extraction removal or manifest replacement removes its old
 projection through triggers. Stale workers cannot publish against an invalidated
-manifest. Index rows use monotonic IDs; continuation tokens bind the query and
-filters and move backwards through those IDs. New or rebuilt entries do not
-enter later pages. Concurrent removal/reindexing can omit results, so restart a
-search after indexing settles when completeness matters.
+manifest. Continuation tokens bind the query and filters and move backwards
+through the chunk IDs. Mail that arrives meanwhile is newer than the page, so it
+does not enter later pages; older mail that is indexed meanwhile, such as an
+import, does. An entry that is removed and written again meanwhile can be
+missing or come twice, so restart a search after indexing settles when
+completeness matters.
 
 The index is rebuildable from MIME derivatives. It does not delete originals or
 implement a retention policy. Keep the index private with the existing D1

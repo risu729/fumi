@@ -232,8 +232,9 @@ threads use retained account and thread IDs, with a Fumi message anchor as
 public thread ID. Live thread links are direct untrusted header hints. Neither
 claims a complete conversation model.
 
-`search_mail_content` is a separate lexical baseline over bounded plain-text
-bodies and supported UTF-8 text attachments. It returns citations and explicit
+`search_mail_content` is a separate lexical baseline over bounded message
+text (the plain-text body or, without one, the text of the HTML body) and
+supported UTF-8 text attachments. It returns citations and explicit
 indexing/representation coverage. See [content search](content-search.md) for
 limits, phrase syntax and activation. Metadata search semantics are unchanged.
 It also searches the plain-text bodies of fumi-sent mail, and

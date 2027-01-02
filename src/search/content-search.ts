@@ -18,8 +18,10 @@ import {
   resolveAttachmentMime,
 } from "../extraction/attachment-mime.ts";
 import {
-  BODY_SEARCH_CHARACTERS,
+  bodyChunks,
   chunks,
+  HTML_TEXT,
+  insertChunk,
   InvalidSearchSource,
   UnsupportedEncoding,
   verifiedText,
@@ -29,9 +31,15 @@ import { CURRENT_IDENTITY_SQL } from "../catalog/mail-identity.ts";
 import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
 import { searchSentBodies, sentBodyCoverage, type SentChunkRow } from "./sent-body-search.ts";
 
-const VERSION = "text-v2";
+/**
+ * What the index holds of a message, and how. A new version rebuilds the entry of every
+ * message (`repairContentSearch`); until then the old entry is searched.
+ * text-v3: HTML bodies, and chunk IDs by time (#802).
+ */
+const VERSION = "text-v3";
 interface Extraction {
   raw_key: string;
+  received_at: string | null;
   manifest_key: string;
   body_text_key: string | null;
   body_html_key: string | null;
@@ -74,17 +82,17 @@ export async function indexMailContent(
 ) {
   const entries: Chunk[] = [];
   const omitted: string[] = [];
-  if (source.body_text_key) {
-    const digest = source.body_text_key.split("/").at(-1)!;
-    const text = await verifiedText(
-      env.MAIL_ARCHIVE,
-      source.body_text_key,
-      digest,
-      6 * 1024 * 1024,
-    );
-    entries.push(...chunks(truncateCodeUnits(text, BODY_SEARCH_CHARACTERS), "body", digest));
-    if (text.length > BODY_SEARCH_CHARACTERS) omitted.push("body_truncated");
-  } else if (source.body_html_key) omitted.push("html_only_body");
+  const stored = async (key: string) => {
+    const sha256 = key.split("/").at(-1)!;
+    return { sha256, text: await verifiedText(env.MAIL_ARCHIVE, key, sha256, 6 * 1024 * 1024) };
+  };
+  const plain = source.body_text_key ? await stored(source.body_text_key) : null;
+  const body = await bodyChunks(
+    plain,
+    source.body_html_key ? () => stored(source.body_html_key!) : null,
+  );
+  entries.push(...body.entries);
+  omitted.push(...body.omitted);
   const attachments = JSON.parse(source.attachments_json) as Part[];
   const [conversions, fetchedDownloads] = await Promise.all([
     env.MAIL_CATALOG.prepare(
@@ -258,21 +266,10 @@ export async function indexMailContent(
       .prepare(`DELETE FROM mail_search_chunks WHERE raw_key=? AND ${guard}`)
       .bind(source.raw_key, ...guardValues),
     ...entries.map((entry) =>
-      db
-        .prepare(
-          `INSERT INTO mail_search_chunks(raw_key,part,ordinal,text,sha256,original_sha256,representation,source_part) SELECT ?,?,?,?,?,?,?,? WHERE ${guard}`,
-        )
-        .bind(
-          source.raw_key,
-          entry.part,
-          entry.ordinal,
-          entry.text,
-          entry.sha256,
-          entry.original_sha256 ?? entry.sha256,
-          entry.representation ?? "original_text",
-          entry.source_part ?? entry.part,
-          ...guardValues,
-        ),
+      insertChunk(db, source.raw_key, Date.parse(source.received_at ?? ""), entry, {
+        sql: guard,
+        values: guardValues,
+      }),
     ),
     db
       .prepare(`INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json,next_attempt_at) SELECT ?,?,'ready',?,0 WHERE ${guard}
@@ -281,6 +278,9 @@ export async function indexMailContent(
   ]);
   return (results.at(-1)?.meta.changes ?? 0) > 0;
 }
+
+const PROJECTION_COLUMNS =
+  "e.raw_key,s.received_at,e.manifest_key,e.body_text_key,e.body_html_key,e.attachments_json";
 
 function processingFence(expectedInstanceId?: string) {
   return expectedInstanceId === undefined
@@ -291,6 +291,11 @@ function processingFence(expectedInstanceId?: string) {
       };
 }
 
+/** A searched entry `d` that an older version wrote. */
+const OUTDATED_SQL = (d: string) =>
+  `(${d}.status='ready' AND json_extract(${d}.coverage_json,'$.version') IS NOT '${VERSION}')`;
+
+/** Has the mail tried again in five minutes. An entry of an older version stays searched. */
 async function deferContentIndex(
   env: MailReadEnvironment,
   source: Extraction,
@@ -301,7 +306,8 @@ async function deferContentIndex(
   await env.MAIL_CATALOG.prepare(`INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json,next_attempt_at)
     SELECT ?,?,'retry','{}',? WHERE EXISTS (SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE e.raw_key=? AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=?${attempt.sql})
     ON CONFLICT(raw_key) DO UPDATE SET next_attempt_at=excluded.next_attempt_at
-    WHERE mail_search_documents.status='retry' AND mail_search_documents.manifest_key=excluded.manifest_key`)
+    WHERE mail_search_documents.manifest_key=excluded.manifest_key
+      AND (mail_search_documents.status='retry' OR ${OUTDATED_SQL("mail_search_documents")})`)
     .bind(
       source.raw_key,
       source.manifest_key,
@@ -323,14 +329,13 @@ export async function indexContentSearchSource(
 ) {
   const attempt = processingFence(expectedInstanceId);
   const source =
-    await env.MAIL_CATALOG.prepare(`SELECT e.raw_key,e.manifest_key,e.body_text_key,e.body_html_key,e.attachments_json,d.status AS search_status,d.manifest_key AS search_manifest
+    await env.MAIL_CATALOG.prepare(`SELECT ${PROJECTION_COLUMNS},d.status='ready' AND d.manifest_key=e.manifest_key AND NOT ${OUTDATED_SQL("d")} AS indexed
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
     WHERE e.raw_key=? AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}${attempt.sql}`)
       .bind(rawKey, ...attempt.bindings)
-      .first<Extraction & { search_status: string | null; search_manifest: string | null }>();
+      .first<Extraction & { indexed: 0 | 1 | null }>();
   if (!source) return { status: "skipped" };
-  if (source.search_status === "ready" && source.search_manifest === source.manifest_key)
-    return { status: "ready" };
+  if (source.indexed) return { status: "ready" };
   try {
     return {
       status: (await indexMailContent(env, source, expectedInstanceId)) ? "ready" : "skipped",
@@ -345,15 +350,17 @@ export async function indexContentSearchSource(
   }
 }
 
-/** The messages that one run of the repair reads. */
-export const REPAIR_LIMIT = 3;
-/** Messages without a current projection. */
-const MISSING_PROJECTION_SQL = `${CURRENT_EXTRACTION_SQL} AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key)`;
-/** Messages without a current projection or with a projection retry due. */
-const PROJECTION_WORK_SQL = `${CURRENT_EXTRACTION_SQL} AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key OR (d.status='retry' AND d.next_attempt_at<=?))`;
-const PROJECTION_COLUMNS =
-  "e.raw_key,e.manifest_key,e.body_text_key,e.body_html_key,e.attachments_json";
-const PROJECTION_ORDER = `ORDER BY CASE s.source_kind WHEN 'email_routing' THEN 0 ELSE 1 END,COALESCE(d.next_attempt_at,0),e.raw_key LIMIT ?`;
+/** The messages that one run of the repair reads, one after the other. */
+export const REPAIR_LIMIT = 50;
+/** Messages without a projection of this version, but for one that failed just now. */
+const MISSING_PROJECTION_SQL = `${CURRENT_EXTRACTION_SQL} AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key OR (${OUTDATED_SQL("d")} AND d.next_attempt_at<=?))`;
+/** The same, and messages with a projection retry due. */
+const PROJECTION_WORK_SQL = `${CURRENT_EXTRACTION_SQL} AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key OR ((d.status='retry' OR ${OUTDATED_SQL("d")}) AND d.next_attempt_at<=?))`;
+/** Whether the message of a row is searched already, by the entry of an older version. */
+const SEARCHED_SQL = "COALESCE(d.status='ready' AND d.manifest_key=e.manifest_key,0)";
+// What no search finds goes first, so that a new version cannot hold it up. Then the newest
+// first: while a new version is filled in, what it has is the newest mail.
+const PROJECTION_ORDER = `ORDER BY ${SEARCHED_SQL},CASE s.source_kind WHEN 'email_routing' THEN 0 ELSE 1 END,COALESCE(d.next_attempt_at,0),s.received_at DESC,e.raw_key LIMIT ?`;
 
 /**
  * The MIME Workflow indexes each message itself; this pass repairs what it missed. A
@@ -365,11 +372,12 @@ export async function repairContentSearch(
   env: MailReadEnvironment,
   now = Date.now(),
   scheduled = false,
+  limit = REPAIR_LIMIT,
 ) {
   const db = env.MAIL_CATALOG;
   let rows: Extraction[];
   let missing = 0;
-  const window = scheduled ? await openScan(db, "content_search", "", now) : FULL_SCAN;
+  const window = scheduled ? await openScan(db, "content_search", VERSION, now) : FULL_SCAN;
   if (!scheduled) {
     rows = (
       await db
@@ -377,25 +385,28 @@ export async function repairContentSearch(
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
     WHERE ${PROJECTION_WORK_SQL} ${PROJECTION_ORDER}`)
-        .bind(now, REPAIR_LIMIT)
+        .bind(now, limit)
         .all<Extraction>()
     ).results;
   } else {
     // Due retries are left to the indexed query below, so they cannot keep a full pass
     // from ever coming back below its limit.
-    rows = window.full
+    const found = window.full
       ? (
           await db
-            .prepare(`SELECT ${PROJECTION_COLUMNS}
+            .prepare(`SELECT ${PROJECTION_COLUMNS},${SEARCHED_SQL} AS searched
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
     WHERE ${MISSING_PROJECTION_SQL} ${PROJECTION_ORDER}`)
-            .bind(REPAIR_LIMIT)
-            .all<Extraction>()
+            .bind(now, limit)
+            .all<Extraction & { searched: 0 | 1 }>()
         ).results
       : [];
-    missing = rows.length;
-    if (rows.length < REPAIR_LIMIT) {
+    missing = found.length;
+    const unsearched = found.filter((row) => !row.searched);
+    const outdated = found.filter((row) => row.searched);
+    rows = unsearched;
+    if (rows.length < limit) {
       const chosen = new Set(rows.map((row) => row.raw_key));
       const due = (
         await db
@@ -405,11 +416,13 @@ export async function repairContentSearch(
     CROSS JOIN mail_extractions e ON e.raw_key=c.raw_key CROSS JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
     WHERE ${PROJECTION_WORK_SQL} ${PROJECTION_ORDER}`)
-          .bind(now, now, REPAIR_LIMIT)
+          // Half of a run is kept for the older entries, also when many retries keep failing.
+          .bind(now, now, outdated.length ? Math.ceil(limit / 2) : limit)
           .all<Extraction>()
       ).results;
-      rows.push(
-        ...due.filter((row) => !chosen.has(row.raw_key)).slice(0, REPAIR_LIMIT - rows.length),
+      rows = [...unsearched, ...due.filter((row) => !chosen.has(row.raw_key)), ...outdated].slice(
+        0,
+        limit,
       );
     }
   }
@@ -445,8 +458,7 @@ export async function repairContentSearch(
       LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
       WHERE e.raw_key=mail_search_pending.raw_key AND ${CURRENT_EXTRACTION_SQL}
       AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key))`).run();
-    if (window.full && missing < REPAIR_LIMIT)
-      await closeScan(db, "content_search", "", window, now);
+    if (window.full && missing < limit) await closeScan(db, "content_search", VERSION, window, now);
   }
   await repairSearchCoverage(db, now, scheduled);
   return { indexed, deferred };
@@ -567,6 +579,10 @@ function archiveMatch(row: ArchiveChunkRow, query: string, base: string) {
       },
       coverage,
     };
+  const file = (path: string) =>
+    new URL(`/api/mail/mail_${encodeURIComponent(row.external_id)}/${path}`, base).href;
+  // What the chunk was read from, whose bytes its hash is of.
+  const body = row.representation === HTML_TEXT ? "html" : "text";
   return {
     message_id: `mail_${row.external_id}`,
     group_id: row.group_id,
@@ -577,14 +593,16 @@ function archiveMatch(row: ArchiveChunkRow, query: string, base: string) {
       sha256: row.sha256,
       representation: row.representation ?? "original_text",
       original_sha256: row.original_sha256 ?? row.sha256,
-      original_file_uri: new URL(
-        `/api/mail/mail_${encodeURIComponent(row.external_id)}/${row.part === "body" ? "text" : `attachments/${row.source_part ?? row.part}`}`,
-        base,
-      ).href,
-      file_uri: new URL(
-        `/api/mail/mail_${encodeURIComponent(row.external_id)}/${row.part.startsWith("converted_") ? `conversions/${row.source_part}/${row.sha256}` : row.part === "body" ? "text" : `attachments/${row.part}`}`,
-        base,
-      ).href,
+      original_file_uri: file(
+        row.part === "body" ? body : `attachments/${row.source_part ?? row.part}`,
+      ),
+      file_uri: file(
+        row.part.startsWith("converted_")
+          ? `conversions/${row.source_part}/${row.sha256}`
+          : row.part === "body"
+            ? body
+            : `attachments/${row.part}`,
+      ),
     },
     coverage,
   };
@@ -706,7 +724,7 @@ export async function searchMailContent(
     coverage: {
       version: VERSION,
       ...coverage,
-      searches: "bounded_plain_text_utf8_attachments_and_completed_derivatives",
+      searches: "bounded_body_text_utf8_attachments_and_completed_derivatives",
       // The counts above are of mail; every stored SMS is indexed.
       sms_searched: sms,
       pending_and_unsupported_content_excluded: true,
