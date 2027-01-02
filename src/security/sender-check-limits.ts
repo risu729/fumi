@@ -6,8 +6,8 @@ export const SENDER_CHECK_LIMITS = {
   /** Checks of one mail; a mail still failing after them stays `check_failed`.
    * Choice: at `retryMs` apart and more, the last comes after most of an hour. */
   attempts: 5,
-  /** A temporary failure of a BIMI check, or of a revocation list for S/MIME, is retried for this
-   * long after receipt.
+  /** A temporary failure of a BIMI check is retried for this long after receipt. For S/MIME it
+   * bounds only how far back live mail without a result is looked for.
    * Choice: an older mail has been read by then. */
   repairWindowMs: 2 * 24 * 60 * 60 * 1000,
   /** Mails the scheduled pass checks or retries at once.

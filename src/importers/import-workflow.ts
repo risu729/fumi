@@ -22,7 +22,7 @@ export interface ImportParams {
 
 const IMPORT_WORKFLOW_LIMITS = {
   /** Chunks one Workflow instance runs before the hourly sweep starts a fresh one.
-   * Platform: an instance has 10,000 steps. A chunk takes two or three, so this is 6,000 at most. */
+   * Platform: an instance has 10,000 steps. A chunk takes one or two, so this is 4,000 at most. */
   chunks: 2000,
 } as const;
 /** One chunk. Choice: R2 or D1 may be away for some minutes, which five tries outlast.
