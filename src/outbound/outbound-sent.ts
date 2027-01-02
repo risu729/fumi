@@ -1,6 +1,8 @@
 // The record of what was sent: one operation and its archived message, the list, and the
 // fields copied from it for search and conversations. Sent mail is the mailbox's, whoever
 // sent it: `principal_id` records who did (ADR 0008).
+import { withTimeout } from "../shared/bounded-io.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
 import { messageIds } from "../shared/message-ids.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -83,10 +85,13 @@ async function sentRecordImpl(ctx: OutboundContext, principal: MailPrincipal, op
   return { operation, input: await sentInput(ctx, operation) };
 }
 
+/** How long the answer to a send waits for the list of its files. */
+const ATTACHMENTS_TIMEOUT_MS = 5000;
+
 /** The name and size of each file that a send carries, or will at its time: null when its
- * message cannot be read, since the send itself stands. */
+ * message cannot be read in time, since the send itself stands. */
 export async function sentAttachments(ctx: OutboundContext, operationId: string) {
-  try {
+  const list = async () => {
     // A schedule keeps its message until the operation of its dispatch takes it over.
     const row = await db(ctx)
       .prepare(
@@ -101,13 +106,11 @@ export async function sentAttachments(ctx: OutboundContext, operationId: string)
       filename,
       size,
     }));
+  };
+  try {
+    return await withTimeout(list(), ATTACHMENTS_TIMEOUT_MS, () => new Error("timeout"));
   } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "sent_attachments_failed",
-        error: error instanceof Error ? error.name : "unknown",
-      }),
-    );
+    console.error(JSON.stringify({ event: "sent_attachments_failed", ...safeErrorSummary(error) }));
     return null;
   }
 }

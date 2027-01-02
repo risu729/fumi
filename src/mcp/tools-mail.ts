@@ -27,6 +27,7 @@ import { getSentMail, listSentMail } from "../outbound/outbound-sent.ts";
 import { searchMailContent } from "../search/content-search.ts";
 import { searchMessages } from "../search/mail-search.ts";
 import { MAX_SEARCH_FILTERS } from "../search/query-parser.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { truncateCodeUnits } from "../shared/utf16.ts";
@@ -120,12 +121,7 @@ async function readEntry(call: ToolCall, id: string, format: Format, labels: Rul
   } catch (error) {
     if (error instanceof MailReadError || error instanceof OutboundError)
       return { id, error: { code: error.code } };
-    console.error(
-      JSON.stringify({
-        event: "mcp_read_failed",
-        error: error instanceof Error ? error.name : "unknown",
-      }),
-    );
+    console.error(JSON.stringify({ event: "mcp_read_failed", ...safeErrorSummary(error) }));
     return { id, error: { code: "internal_error" } };
   }
 }
@@ -237,7 +233,7 @@ query joins operators with AND; quote a value with spaces; at most 1000 characte
 - in:inbox (live mail and Gmail's INBOX; not the to-do list), in:sent (sent_ and imported sent mail).
 - has:attachment. has:pending_download: mail with a link that fumi chose to download but could not, because it asked for a sign-in or opened a web page; read_messages shows its url in downloads.
 - rfc822msgid:<Message-ID>.
-is: and outcome: never match sent_ or imported mail; in:, has:, subject: and rfc822msgid: never match SMS.
+is: and outcome: never match sent_ or imported mail (-is:spam keeps them); in:, has:, subject: and rfc822msgid: never match SMS.
 format: full, or ids for message_ids alone. archive_source and label_ids (Gmail label IDs) search stored mail only; label_ids ["SENT"] alone lists every send, also rejected ones. An SMS result has at most ${SMS_READ_LIMITS.searchText} characters of text. Follow next_page_token with the same other arguments. ${EXPAND_NOTE} ${WEB_URL_NOTE} ${UNTRUSTED_NOTE}`,
     readOnly: true,
     invalidInput: (path) => new InvalidToolArguments(path),
@@ -319,6 +315,8 @@ ${WEB_URL_NOTE} ${UNTRUSTED_NOTE}`,
     scopes: { all: ["mail:read"] },
     description: `Find a phrase of 3 to 200 characters, as written, in the bodies of received, imported and fumi-sent mail, in SMS, and in text attachments, downloaded files and converted documents (OCR). Each match has the message_id, an excerpt and a citation of its source; the newest message comes first. filters takes the operators of search_messages, for example channel:sms or from:. coverage says what is not searched yet; there is no semantic search. Follow next_page_token with the same query and filters. The same passage in another copy of a mail is left out unless expand_copies is true. ${WEB_URL_NOTE} ${UNTRUSTED_NOTE}`,
     readOnly: true,
+    invalidInput: (path) => new InvalidToolArguments(path),
+    failureCode: "search_unavailable",
     async run(input, { env, p, base }) {
       return withMatchUrls(await searchMailContent(env, p, input, base), base);
     },

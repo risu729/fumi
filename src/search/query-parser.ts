@@ -75,7 +75,10 @@ function searchInstant(value: string) {
     new Date(start).toISOString().slice(0, 10) !== day
   )
     throw new MailReadError("invalid_search_date");
-  return new Date(at).toISOString();
+  const instant = new Date(at).toISOString();
+  // An offset can move the time out of the four-digit years, whose strings sort by time.
+  if (!/^\d{4}-/.test(instant)) throw new MailReadError("invalid_search_date");
+  return instant;
 }
 
 /** `in:` is accepted only where sent mail is searched: search_messages and

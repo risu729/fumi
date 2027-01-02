@@ -211,8 +211,12 @@ of tools and the size of their descriptions and input schemas, which went from
 
 What went with the old tools: SMS text shorter than 3 characters or in an exact
 letter case cannot be searched for, `sender` and `line_number` no longer match
-the whole value only, and a conversation has no `max_messages` and no
-`expand_copies`.
+the whole value only. A conversation has no `max_messages`, `expand_copies`,
+`threading`, `group_id` or `copies`, and gives the messages nearest to the one
+asked for instead of the newest. A search for links that could not be downloaded
+gives their mail, in the order of the mail; the link itself and its `expires_at`
+come from `read_messages`. An ID that cannot be read is an entry with `error` in
+a result that succeeded, also when it is the only one.
 
 ### Metadata search
 
@@ -289,7 +293,7 @@ direct connection to fumi is `search_messages`. A name that fumi no longer has
   hidden by permissions get the same answer. Check the integration's name
   mapping and refresh its list. Do not expand the grant to diagnose it.
 - An invoked tool can return `isError: true` with `structuredContent.error` and
-  the same error in its text. For the search and read tools and
+  the same error in its text. For the two search tools, `read_messages` and
   `set_mail_state`, `invalid_arguments` names the first known schema path when
   available, without echoing values or extra keys. `search_unavailable` means
   the search failed unexpectedly. It says nothing about the number of messages.
@@ -541,9 +545,10 @@ nearest in time to the one asked for. An SMS has no others. Until 2027-01-02
 no `sent_` ID.
 
 Every `mail_` ID read uses the index on `archive_sources.external_id`, and the
-walk those of [`0020_thread_lookup.sql`](../migrations/0020_thread_lookup.sql)
-and of the reply links ([how it walks](web-client.md#conversation)), so its cost
-does not grow with the archive.
+walk the one on `messageId` of
+[`0020_thread_lookup.sql`](../migrations/0020_thread_lookup.sql) and those of
+the reply links ([how it walks](web-client.md#conversation)), so its cost does
+not grow with the archive.
 
 ## Attachment limits
 

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { McpEnvironment, ToolName } from "../src/mcp/mcp-tool.ts";
 import { sha256Hex } from "../src/shared/sha256.ts";
+import { sentAttachments } from "../src/outbound/outbound-sent.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
@@ -190,6 +191,30 @@ describe("forwards over MCP", () => {
       state: "accepted",
       attachments: null,
     });
+    expect(String(log.mock.calls[0]?.[0])).toContain("sent_attachments_failed");
+  });
+
+  it("does not hold the answer to a send for a store that stalls", async () => {
+    const { call } = tools();
+    const sent = await call("send_email", {
+      ...message,
+      subject: "Synthetic",
+      idempotency_key: "stalled",
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const get = vi.fn<() => Promise<never>>(() => new Promise(() => undefined));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const listed = sentAttachments(
+        { ...env, MAIL_ARCHIVE: { get } } as never,
+        String(sent["operation_id"]),
+      );
+      await vi.waitFor(() => expect(get).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await listed).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
     expect(String(log.mock.calls[0]?.[0])).toContain("sent_attachments_failed");
   });
 });

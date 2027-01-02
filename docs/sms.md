@@ -97,8 +97,8 @@ rest of its routing follows at once in the
 - Lines: every SMS is kept, whichever SIM received it (owner, 2026-12-10 13:20
   UTC, [ADR 0010](adr/0010-sms-from-the-owners-phone.md)). `recipient` and
   `simNumber` are stored as the phone sent them, and `line_number` is the
-  owner's number for that SIM from the configuration (below), so `to:` of
-  `search_messages` results show the line.
+  owner's number for that SIM from the configuration (below), so the results
+  of `search_messages` name the line and its `to:` finds it.
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every
   retry. `payload.messageId` is content-derived and is stored only as a column.
 

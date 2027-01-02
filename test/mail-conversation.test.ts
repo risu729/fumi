@@ -6,7 +6,7 @@ import {
   readMailConversation,
   readSentConversation,
 } from "../src/mail/mail-conversation.ts";
-import { buildMailReplyLinks } from "../src/mail/mail-reply-links.ts";
+import { buildMailReplyLinks, repairMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { OutboundContext } from "../src/outbound/outbound-input.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
@@ -217,6 +217,21 @@ describe("conversation", () => {
     ).run();
     expect(ids(await readMailConversation(env, owner, root))).toEqual([root]);
     await buildMailReplyLinks(env, "ingest/2026-12-10/reply/raw.eml");
+    expect(ids(await readMailConversation(env, owner, root))).toEqual([root, reply]);
+  });
+
+  it("passes over a mail whose stored metadata is not JSON, and its links", async () => {
+    const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
+    await mail("broken", 1, { inReplyTo: "<root@example.invalid>" });
+    const reply = await mail("reply", 2, { inReplyTo: "<root@example.invalid>" });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET metadata_json='{not json' WHERE instance_id='broken'",
+    ).run();
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_reply_links"),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_reply_link_sources"),
+    ]);
+    await repairMailReplyLinks(env);
     expect(ids(await readMailConversation(env, owner, root))).toEqual([root, reply]);
   });
 
