@@ -4,6 +4,7 @@ import { DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
   type AttachmentReference,
+  COMPOSE_SCOPES,
   db,
   digestPattern,
   fail,
@@ -15,7 +16,7 @@ import {
 } from "./outbound-input.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { controlFree, truncateBytes } from "../shared/plain-text.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import { type MailPrincipal, meetsPolicy } from "../shared/principal.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 
 /** The same filename and type limits as upload_attachment, for archived parts. */
@@ -95,8 +96,7 @@ async function uploadAttachmentImpl(
   principal: MailPrincipal,
   input: { filename: string; content_type: string; content_base64: string },
 ) {
-  if (!principal.scopes.includes("mail:draft") && !principal.scopes.includes("mail:send"))
-    fail("forbidden");
+  if (!meetsPolicy(principal, COMPOSE_SCOPES)) fail("forbidden");
   const { filename, contentType } = attachmentName(input.filename, input.content_type);
   if (
     typeof input.content_base64 !== "string" ||
@@ -132,8 +132,7 @@ async function bindArchivedAttachmentImpl(
   sha256: string,
 ) {
   scope(principal, "mail:read");
-  if (!principal.scopes.includes("mail:draft") && !principal.scopes.includes("mail:send"))
-    fail("forbidden");
+  if (!meetsPolicy(principal, COMPOSE_SCOPES)) fail("forbidden");
   if (!Number.isSafeInteger(index) || index < 0 || !digestPattern.test(sha256))
     fail("invalid_attachment");
   const source = await db(ctx)

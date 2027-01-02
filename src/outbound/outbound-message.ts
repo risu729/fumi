@@ -15,6 +15,7 @@ import {
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
   type AttachmentReference,
+  COMPOSE_SCOPES,
   db,
   fail,
   normalize,
@@ -30,7 +31,7 @@ import {
 } from "./outbound-input.ts";
 import { operationFor, sentInput, sentMessageId } from "./outbound-sent.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "../shared/mail-record.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import { type MailPrincipal, meetsPolicy } from "../shared/principal.ts";
 
 /** Parent attachments join after the author's, under the same send limits. */
 function parentAttachments(input: NormalizedMail, parent: ParentMail): AttachmentReference[] {
@@ -143,8 +144,7 @@ export async function compose(
 }
 
 async function previewMailImpl(ctx: OutboundContext, principal: MailPrincipal, input: unknown) {
-  if (!principal.scopes.includes("mail:draft") && !principal.scopes.includes("mail:send"))
-    fail("forbidden");
+  if (!meetsPolicy(principal, COMPOSE_SCOPES)) fail("forbidden");
   return {
     input: publicMail(
       await compose(ctx, await normalize(ctx, principal, input, { currentParent: true })),

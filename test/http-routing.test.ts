@@ -17,6 +17,7 @@ const settings = {
   MAIL_GRANTS: JSON.stringify({
     "user:owner": { scopes: [...MAIL_SCOPES], fromAddresses: [] },
     "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
+    "user:sender": { scopes: ["mail:send"], fromAddresses: [] },
   }),
 } as unknown as Env;
 
@@ -90,7 +91,7 @@ beforeAll(async () => {
     return Response.json({ keys: [jwk] });
   });
   await Promise.all(
-    ["owner", "reader", "stranger"].map(async (sub) => {
+    ["owner", "reader", "sender", "stranger"].map(async (sub) => {
       tokens[sub] = await new SignJWT({ type: "app", sub })
         .setProtectedHeader({ alg: "RS256", kid: "synthetic-key" })
         .setIssuer(issuer)
@@ -285,6 +286,13 @@ describe("HTTP routing", () => {
         "/api/admin/routing/x",
       ],
       everyMethod(reader),
+      403,
+      "forbidden",
+    );
+    // Without mail:read the answer is the same whether or not the mail or the path exists.
+    await expectError(
+      ["/api/mail/", "/api/mail/x", "/api/mail/x/raw", "/api/mail/x/attachments/a"],
+      everyMethod({ as: "sender" }),
       403,
       "forbidden",
     );

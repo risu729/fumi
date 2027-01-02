@@ -103,7 +103,7 @@ export async function handleAttachmentDownload(
     .bind(id, tokenSha256, now)
     .first<PendingDownload>();
   if (!row) throw new HttpError(404, DOWNLOAD.notFound);
-  const grant = transferGrant(env, row.principal_id, "mail:read");
+  const grant = transferGrant(env, row.principal_id, { all: ["mail:read"] });
   let file;
   try {
     file = await readAttachmentFile(env, grant, row.message_id, row.attachment_id);

@@ -1,12 +1,7 @@
 import type { Context } from "hono";
 import { handleMcp } from "../mcp/mcp.ts";
 import { DOWNLOAD, handleAttachmentDownload } from "../mail/attachment-download.ts";
-import {
-  MAIL_LIVE_PATH,
-  notifyMailLive,
-  notifyMailLiveLater,
-  openMailLive,
-} from "../mail/mail-live.ts";
+import { MAIL_LIVE_PATH, notifyMailLive, openMailLive } from "../mail/mail-live.ts";
 import { handleAttachmentUpload, UPLOAD } from "../outbound/attachment-upload.ts";
 import {
   accessJwt,
@@ -51,7 +46,7 @@ app.all(
   accessJwt,
   allowMethods("GET"),
   sameOrigin({ requireOriginHeader: true }),
-  requireScope("mail:read"),
+  requireScope({ all: ["mail:read"] }),
   (c) => openMailLive(c.req.raw, c.env),
 );
 app.all(`/api/web/${REST}`, origin, accessJwt, webClient);
@@ -119,11 +114,6 @@ for (const path of [
 app.route("/api/mail", mailRoutes);
 app.route("/api/admin/archive/repair", archiveRepairRoutes);
 app.route("/api/admin/archive", processingRetryRoutes);
-app.use(`/api/admin/routing/${REST}`, async (c, next) => {
-  await next();
-  // A retry, reconciliation or receipt can change the outcome the list shows.
-  if (c.req.method === "POST" && c.res.ok) notifyMailLiveLater(c.env);
-});
 app.route("/api/admin/routing", routingAdminRoutes);
 
 for (const path of API_PATHS) app.all(path, unknownPath);

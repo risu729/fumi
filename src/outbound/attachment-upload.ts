@@ -5,9 +5,9 @@
 import { HttpError } from "../shared/auth.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { attachmentName } from "./outbound-attachments.ts";
-import { OUTBOUND_LIMITS } from "./outbound-input.ts";
+import { COMPOSE_SCOPES, OUTBOUND_LIMITS } from "./outbound-input.ts";
 import { OutboundError } from "./outbound-error.ts";
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { type MailPrincipal, meetsPolicy } from "../shared/principal.ts";
 import {
   issueTransfer,
   transferGrant,
@@ -36,8 +36,6 @@ export const UPLOAD: TransferKind = {
   ttlMs: UPLOAD_LIMITS.ttlMs,
   notFound: "upload_not_found",
 };
-/** An upload needs one of these, when it is created and again at the PUT. */
-const STAGE_SCOPES = ["mail:draft", "mail:send"];
 const digestPattern = /^[a-f0-9]{64}$/;
 
 export interface UploadContext {
@@ -73,7 +71,7 @@ export async function createAttachmentUpload(
   input: { filename: string; content_type: string; size: number; sha256: string },
   now = Date.now(),
 ) {
-  if (!principal.id || !STAGE_SCOPES.some((scope) => hasScope(principal, scope)))
+  if (!principal.id || !meetsPolicy(principal, COMPOSE_SCOPES))
     throw new OutboundError("forbidden");
   const { filename, contentType } = attachmentName(input.filename, input.content_type);
   if (!digestPattern.test(input.sha256)) throw new OutboundError("invalid_attachment");
@@ -168,7 +166,8 @@ export async function handleAttachmentUpload(
   };
   if (tokenSha256 !== row.token_sha256) throw await failed(404, UPLOAD.notFound);
   if (size !== row.size) throw await failed(409, "size_mismatch");
-  transferGrant(env, row.principal_id, ...STAGE_SCOPES);
+  // The scopes that creating the target needed.
+  transferGrant(env, row.principal_id, COMPOSE_SCOPES);
 
   const expected = row.sha256;
   const verified = (object: R2Object | null) =>

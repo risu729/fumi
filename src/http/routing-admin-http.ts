@@ -10,6 +10,7 @@ import {
   requireScope,
   REST,
 } from "../shared/http.ts";
+import { notifyMailLiveLater } from "../mail/mail-live.ts";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
 import { routingRuntime } from "../routing/routing-runtime.ts";
 import {
@@ -48,7 +49,12 @@ async function policyStatus(db: D1Database) {
 /** `/api/admin/routing/…`: the operator's controls of routing (docs/routing-dispatch.md). */
 export const routingAdminRoutes = new Hono<Authenticated>();
 
-routingAdminRoutes.use(`/${REST}`, requireScope("mail:routing"), noQueryParams);
+routingAdminRoutes.use(`/${REST}`, requireScope({ all: ["mail:routing"] }), noQueryParams);
+routingAdminRoutes.use(`/${REST}`, async (c, next) => {
+  await next();
+  // A retry, reconciliation or receipt can change the outcome the list shows.
+  if (c.req.method === "POST" && c.res.ok) notifyMailLiveLater(c.env);
+});
 
 routingAdminRoutes.all("/status", allowMethods("GET"), async (c) =>
   Response.json(await routingDispatchStatus(c.env.MAIL_CATALOG)),

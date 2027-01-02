@@ -19,6 +19,22 @@ export const MAIL_SCOPES = [
   "mail:state",
 ] as const;
 
-export function hasScope(principal: MailPrincipal, scope: string): boolean {
+export type MailScope = (typeof MAIL_SCOPES)[number];
+type Scopes = readonly [MailScope, ...MailScope[]];
+
+/**
+ * What a caller needs, for an MCP tool and an HTTP route alike: every scope of `all`, and at
+ * least one of `any`. The type refuses a policy that names no scope.
+ */
+export type ScopePolicy = { all: Scopes; any?: Scopes } | { all?: undefined; any: Scopes };
+
+export function hasScope(principal: MailPrincipal, scope: MailScope): boolean {
   return principal.scopes.includes(scope);
+}
+
+export function meetsPolicy(principal: MailPrincipal, { all, any }: ScopePolicy): boolean {
+  return (
+    (all ?? []).every((scope) => hasScope(principal, scope)) &&
+    (!any || any.some((scope) => hasScope(principal, scope)))
+  );
 }

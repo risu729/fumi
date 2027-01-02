@@ -12,7 +12,7 @@ import { INLINE_ATTACHMENT_BASE64_CHARACTERS } from "../outbound/outbound-input.
 import { getSentMail, getSentText } from "../outbound/outbound-sent.ts";
 import { RuleChangeError } from "../routing/routing-rule-changes.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { type MailPrincipal, meetsPolicy } from "../shared/principal.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "./mcp-schemas.ts";
 import {
   InvalidToolArguments,
@@ -41,11 +41,8 @@ const tools: { [Name in ToolName]: Tool<Name> } = {
 const toolOf = (name: ToolName): Omit<Tool, "run"> => tools[name];
 
 function allowed(name: ToolName, p: MailPrincipal) {
-  const { scopes, anyScope } = toolOf(name);
-  return (
-    scopes.every((scope) => hasScope(p, scope)) &&
-    (!anyScope || anyScope.some((scope) => hasScope(p, scope)))
-  );
+  const { scopes } = toolOf(name);
+  return scopes === "any-grant" || meetsPolicy(p, scopes);
 }
 
 function result({ image_bytes, ...data }: Record<string, unknown>): CallToolResult {

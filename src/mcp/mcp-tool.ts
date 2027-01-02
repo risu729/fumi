@@ -4,7 +4,7 @@ import type { MailLiveEnvironment } from "../mail/mail-live.ts";
 import type { OutboundContext } from "../outbound/outbound-input.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { SENT_ID } from "../shared/mail-record.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import type { MailPrincipal, ScopePolicy } from "../shared/principal.ts";
 import type { toolSchemas } from "./mcp-schemas.ts";
 
 export interface McpEnvironment extends OutboundContext, MailLiveEnvironment {
@@ -21,10 +21,9 @@ export interface ToolCall {
 export type ToolName = keyof typeof toolSchemas;
 
 export interface Tool<Name extends ToolName = ToolName> {
-  /** The principal needs every one of these, or the tool is neither listed nor called. */
-  scopes: readonly string[];
-  /** And at least one of these, where given. */
-  anyScope?: readonly string[];
+  /** What the principal needs, or the tool is neither listed nor called. "any-grant" is for
+   * `get_profile` alone (test/mcp-scopes.test.ts). */
+  scopes: ScopePolicy | "any-grant";
   description: string;
   readOnly?: true;
   /** Calling it again with the same arguments changes nothing more; a read-only tool always. */

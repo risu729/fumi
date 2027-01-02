@@ -21,7 +21,7 @@ import {
 import { logStageError } from "../shared/error-summary.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { armScheduledSendsLater } from "./schedule-alarm.ts";
 import { scheduledReply } from "./scheduled-reply.ts";
 
@@ -43,9 +43,9 @@ function fail(code: string): never {
 function authorize(principal: MailPrincipal, draft = false, reads = false) {
   if (
     !principal.id ||
-    !principal.scopes.includes("mail:send") ||
-    (draft && !principal.scopes.includes("mail:draft")) ||
-    (reads && !principal.scopes.includes("mail:read"))
+    !hasScope(principal, "mail:send") ||
+    (draft && !hasScope(principal, "mail:draft")) ||
+    (reads && !hasScope(principal, "mail:read"))
   )
     fail("forbidden");
 }

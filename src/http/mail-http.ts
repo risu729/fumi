@@ -1,17 +1,17 @@
 import { Hono } from "hono";
 import { handleMailResource } from "../mcp/mcp.ts";
 import { readAttachmentConversion } from "../mail/mail-resources.ts";
-import { allowMethods, type Authenticated, REST } from "../shared/http.ts";
+import { allowMethods, type Authenticated, requireScope, REST } from "../shared/http.ts";
 
 const ID = ":id{[^/%]+}";
 const SHA = "[a-f0-9]{64}";
 const CONVERSION = `/${ID}/conversions/:part{(?:part|link)_\\d+}/:sha{${SHA}}`;
 
 /** `/api/mail/<id>/…`: the files that `read_email` and `read_attachment` name. The reads
- * check `mail:read` themselves. */
+ * check `mail:read` again. */
 export const mailRoutes = new Hono<Authenticated>();
 
-mailRoutes.use(`/${REST}`, allowMethods("GET"));
+mailRoutes.use(`/${REST}`, requireScope({ all: ["mail:read"] }), allowMethods("GET"));
 mailRoutes.all(`/${ID}/:kind{raw|body|text}`, (c) =>
   handleMailResource(
     c.req.raw,
