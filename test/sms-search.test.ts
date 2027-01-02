@@ -7,6 +7,7 @@ import { repairContentSearch, searchMailContent } from "../src/search/content-se
 import { chunks } from "../src/search/search-text.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
+import { readMessage } from "./read-message.ts";
 
 // SMS in the content index of mail, kept there by the triggers of migration 0090 (#788).
 // Synthetic text only; each test searches a phrase of its own.
@@ -95,7 +96,7 @@ describe("SMS in the content search", () => {
     expect(await entries(stored!.rawKey)).toEqual([]);
   });
 
-  it("returns an SMS by its own ID, with the hash that read_sms returns", async () => {
+  it("returns an SMS by its own ID, with the hash that read_messages returns", async () => {
     const [sms] = await insertSms(db, [{ at, body: "合成の確認コードは Needle です" }]);
     const page = await dispatchMailTool(
       "search_mail_content",
@@ -104,13 +105,7 @@ describe("SMS in the content search", () => {
       reader,
       base,
     );
-    const read = (await dispatchMailTool(
-      "read_sms",
-      { sms_id: sms!.id },
-      context(),
-      reader,
-      base,
-    )) as { raw_sha256: string };
+    const read = await readMessage(context(), reader, sms!.id);
     expect(page).toMatchObject({
       matches: [
         {
@@ -122,7 +117,7 @@ describe("SMS in the content search", () => {
             part: "body",
             chunk: 0,
             representation: "original_text",
-            raw_sha256: read.raw_sha256,
+            raw_sha256: read["raw_sha256"],
           },
           coverage: { version: "sms-v1", omitted: [], chunks: 1 },
         },
@@ -173,23 +168,21 @@ describe("SMS in the content search", () => {
     for (const mailOnly of [
       "in:inbox",
       "in:sent",
-      "from:81",
-      "to:synthetic",
+      "channel:mail",
       "subject:synthetic",
       "has:attachment",
+      "has:pending_download",
       "rfc822msgid:synthetic@example.invalid",
     ])
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
       expect(await found("synthetic filter", mailOnly)).toEqual([]);
-    // The metadata search stays one of mail.
-    for (const query of ["is:todo", "is:kept", "outcome:none"]) {
+    for (const filter of ["channel:sms", "from:+8100", "after:2026-12-20T12:00+09:00"])
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
-      const mail = await dispatchMailTool("search_emails", { query }, context(), reader, base);
-      expect(mail).toMatchObject({ emails: [] });
-      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
-      const ids = await dispatchMailTool("search_email_ids", { query }, context(), reader, base);
-      expect(ids).toMatchObject({ message_ids: [] });
-    }
+      expect(await found("synthetic filter", filter)).toEqual([fresh!.id, done!.id]);
+    expect(await found("synthetic filter", "from:elsewhere")).toEqual([]);
+    expect(await found("synthetic filter", "after:2026-12-20T12:00:00.001+09:00")).toEqual([
+      fresh!.id,
+    ]);
   });
 
   it("leaves SMS out for a caller that cannot show them", async () => {
@@ -200,6 +193,9 @@ describe("SMS in the content search", () => {
     const mail = await search("synthetic mail only", "", { sms: false });
     expect(mail.matches).toEqual([]);
     expect(mail.coverage.sms_searched).toBe(false);
+    await expect(
+      search("synthetic mail only", "channel:sms", { sms: false }),
+    ).rejects.toMatchObject({ code: "unsupported_query" });
   });
 
   it("leaves out an SMS whose original is missing", async () => {

@@ -300,7 +300,7 @@ describe("Cloudflare authentication results", () => {
     ).toEqual(expected);
   });
 
-  it("goes with read_email and the sender details, and says when Gmail forwarded the mail", async () => {
+  it("goes with read_messages and the sender details, and says when Gmail forwarded the mail", async () => {
     await clearMail(env.MAIL_CATALOG);
     const rawKey = await insertMail(env.MAIL_CATALOG, "synthetic-auth");
     await env.MAIL_ARCHIVE.put(rawKey, received + cloudflare + sender);

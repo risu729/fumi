@@ -41,7 +41,7 @@ export type SmimeResult =
 
 export type SmimeValidation = "mailbox" | "organization" | "sponsor" | "individual";
 
-/** What the details and `read_email` show of the signer certificate. */
+/** What the details and `read_messages` show of the signer certificate. */
 export interface SmimeSigner {
   organization: string | null;
   country: string | null;

@@ -55,7 +55,7 @@ export interface PluginOfferRequest {
   schemaVersion: 1;
   kind: "owner" | "notification";
   operationId: string;
-  /** Notification requests only: the `read_email` ID of the message. */
+  /** Notification requests only: the `read_messages` ID of the message. */
   messageId?: string;
   source: { eventId: string; rawSha256: string; receivedAt: string | null };
   pluginId?: string;

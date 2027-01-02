@@ -1,9 +1,12 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { conversationOf } from "../src/mail/mail-conversation.ts";
+import { readMail } from "../src/mail/mail-read.ts";
+import { repairMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import { readMailAttachment, readMailResource } from "../src/mail/mail-resources.ts";
 import { resolveMailRawKey } from "../src/mail/mail-rows.ts";
+import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -430,7 +433,7 @@ describe("bounded private mail reads", () => {
     // Compare booleans: printing a lone surrogate breaks the test runner's UTF-8 transport.
     expect(preview === "x".repeat(15_999)).toBe(true);
   });
-  it("reads direct reply links oldest first without claiming complete threading", async () => {
+  it("finds the mail that a reply answers by its header", async () => {
     await insert("parent", "2026-11-10T00:00:00.000Z");
     const child = await insert(
       "child",
@@ -438,14 +441,8 @@ describe("bounded private mail reads", () => {
       { subject: "Reply" },
       "<parent@example.invalid>",
     );
-    const thread = await readMailThread(
-      env,
-      principal,
-      { message_id: child },
-      "https://fumi.example.invalid",
-    );
-    expect(thread.messages.map((m) => m.id)).toEqual(["mail_parent", "mail_child"]);
-    expect(thread.threading).toBe("direct_message_id_header_links_only");
+    const { members } = (await conversationOf(env, principal, child))!;
+    expect(members.map((m) => m.id)).toEqual(["mail_parent", "mail_child"]);
   });
   it("enforces read authorization for attachment and raw content", async () => {
     await expect(
@@ -458,7 +455,7 @@ describe("bounded private mail reads", () => {
       ),
     ).rejects.toMatchObject({ code: "forbidden" });
   });
-  it("reads a full page of large thread bodies within the bounded runtime", async () => {
+  it("reads a whole conversation of large bodies within the bounded runtime", async () => {
     for (let index = 0; index < 20; index += 1) {
       // oxlint-disable-next-line no-await-in-loop -- Build a valid full thread without concurrent fixture buffers.
       await insert(
@@ -475,12 +472,14 @@ describe("bounded private mail reads", () => {
     await env.MAIL_CATALOG.prepare(
       "UPDATE mail_extractions SET body_json_key='synthetic/large-body'",
     ).run();
-    const thread = await readMailThread(
-      env,
+    await repairMailReplyLinks(env);
+    const thread = (await dispatchMailTool(
+      "read_messages",
+      { message_ids: ["mail_large-0"], conversation: true },
+      env as never,
       principal,
-      { message_id: "mail_large-0", max_messages: 20 },
       "https://fumi.example.invalid",
-    );
+    )) as { messages: unknown[] };
     expect(thread.messages).toHaveLength(20);
     for (const message of thread.messages) {
       expect(message).toMatchObject({

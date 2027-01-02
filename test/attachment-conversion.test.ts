@@ -11,7 +11,6 @@ import {
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
 import { readMail } from "../src/mail/mail-read.ts";
 import {
-  listPendingDownloads,
   readAttachmentConversion,
   readMailAttachment,
   readMailResource,
@@ -22,6 +21,7 @@ import {
   Uint8ArrayWriter,
   ZipWriter,
 } from "@zip.js/zip.js/lib/zip-core-custom.js";
+import { searchMail } from "../src/search/mail-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
@@ -278,8 +278,8 @@ describe("private bounded attachment conversion", () => {
       representation: "managed_document_text",
       original_file_uri: `${base}/api/mail/mail_with-download/attachments/link_3`,
     });
-    // The downloads are read like attachments: listed by read_email, served with their
-    // conversions, and listed while they wait for a browser.
+    // The downloads are read like attachments: listed by read_messages, served with their
+    // conversions, and found while they wait for a browser.
     await env.MAIL_ARCHIVE.put("synthetic/body-json", JSON.stringify({ text: "Body", html: null }));
     const id = "mail_with-download";
     const read = (await readMail(env, reader, id, "full", base)) as { downloads: unknown[] };
@@ -338,29 +338,10 @@ describe("private bounded attachment conversion", () => {
     )
       .bind(live.raw)
       .run();
-    const first = await listPendingDownloads(env, reader, { max_results: 1 }, now);
-    expect(first.downloads).toMatchObject([
-      {
-        message_id: id,
-        download_id: "link_8",
-        url: "https://files.example.com/page",
-        state: "pending_html",
-        expired: true,
-      },
-    ]);
-    const second = await listPendingDownloads(
-      env,
-      reader,
-      { max_results: 1, next_page_token: first.next_page_token! },
-      now,
-    );
-    expect(second).toMatchObject({
-      downloads: [{ download_id: "link_7", state: "pending_login", expired: null }],
-      next_page_token: null,
-    });
-    await expect(listPendingDownloads(env, { ...reader, scopes: [] }, {})).rejects.toThrow(
-      "forbidden",
-    );
+    const pending = { query: "has:pending_download" };
+    expect((await searchMail(env, reader, pending)).emails.map((mail) => mail.id)).toEqual([id]);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads WHERE state<>'fetched'");
+    expect((await searchMail(env, reader, pending)).emails).toEqual([]);
     // Converted once: a second run of the step finds nothing new.
     expect(await convertMailAttachments(liveAll, live.raw, now)).toMatchObject({ processed: 0 });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");

@@ -122,7 +122,7 @@ describe("BIMI view", () => {
     expect(bimiForMcp(bimi)).toMatchObject({ holder: null, mark_type: null, trademark: null });
   });
 
-  it("puts the logo on the list row, the page and the details, and bimi in read_email", async () => {
+  it("puts the logo on the list row, the page and the details, and bimi in read_messages", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-logo", { rawKey: "ingest/logo/raw.eml" });
     await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
       rawKey: "ingest/plain/raw.eml",

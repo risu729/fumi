@@ -25,7 +25,7 @@ export interface RoutingDispatchSource {
    * on those bytes alone. */
   basis: "mime" | "failed" | "sms" | "ingress";
   rawKey: string;
-  /** The `read_email` ID of this live message, `mail_<ingestId>`, or the `read_sms` ID
+  /** The `read_messages` ID of this live message, `mail_<ingestId>`, or the `read_messages` ID
    * of an SMS, `sms_<uuid>`. */
   messageId: string;
   rawSha256: string;

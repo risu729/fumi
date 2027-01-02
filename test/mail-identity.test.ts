@@ -8,7 +8,7 @@ import {
   repairMailIdentity,
 } from "../src/catalog/mail-identity.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
-import { readMailThread } from "../src/mail/mail-read.ts";
+import { conversationOf } from "../src/mail/mail-conversation.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
@@ -921,7 +921,7 @@ describe("collapsed reads", () => {
     ]);
   });
 
-  it("collapses repeated live deliveries in a thread read", async () => {
+  it("collapses repeated live deliveries in a conversation", async () => {
     const first = await archive(
       "email_routing",
       "2026-11-07T00:00:00.000Z",
@@ -933,27 +933,10 @@ describe("collapsed reads", () => {
       mime(headers({ bh: [BH_A], hop: "alias-b" })),
     );
     await repairMailIdentity(env);
-    const thread = await readMailThread(
-      env,
-      principal,
-      { message_id: second.id },
-      "https://fumi.invalid",
-    );
     // The message asked for represents its own group, even though another copy is earlier.
-    expect(thread.messages.map((mail) => [mail.id, mail.copies])).toEqual([[second.id, 2]]);
-    expect(thread.copies).toBe("one_representative_per_copy_group");
-    expect(
-      (
-        await readMailThread(env, principal, { message_id: first.id }, "https://fumi.invalid")
-      ).messages.map((mail) => mail.id),
-    ).toEqual([first.id]);
-    const expanded = await readMailThread(
-      env,
-      principal,
-      { message_id: second.id, expand_copies: true },
-      "https://fumi.invalid",
-    );
-    expect(expanded.messages.map((mail) => mail.id)).toEqual([first.id, second.id]);
+    for (const { id } of [first, second])
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      expect((await conversationOf(env, principal, id))!.members.map((m) => m.id)).toEqual([id]);
   });
 
   it("does not let an original that is no longer present represent its group", async () => {

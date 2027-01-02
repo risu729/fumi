@@ -16,10 +16,7 @@ import {
 import {
   type Attachment,
   collapsedSql,
-  copyFields,
   extractionCurrent,
-  HEADER_IN_REPLY_TO,
-  HEADER_MESSAGE_ID,
   identitySnapshot,
   MAIL_COLUMNS,
   MAIL_JOINS,
@@ -27,7 +24,6 @@ import {
   type MailRow,
   mailRow,
   mailSummary,
-  NEWEST_FIRST,
   OLDEST_FIRST,
   requireRead,
   shownParts,
@@ -194,107 +190,6 @@ export async function readMail(
     content,
     content_truncated: truncated,
     ...(truncated ? { extraction_file_uri: resourceUri(base, id, "body") } : {}),
-  };
-}
-
-export async function readMailThread(
-  env: MailReadEnvironment,
-  principal: MailPrincipal,
-  args: {
-    message_id?: string | null | undefined;
-    thread_id?: string | null | undefined;
-    max_messages?: number | undefined;
-    expand_copies?: boolean | undefined;
-  },
-  base: string,
-) {
-  requireRead(principal);
-  const anchor = args.message_id ?? args.thread_id;
-  if (!anchor) throw new MailReadError("thread_selector_required");
-  const row = await mailRow(env, anchor);
-  // Thread links follow extraction headers only, as the other members' links do.
-  const read = mailMetadata(row);
-  const meta = read.metadata_source === "mime" ? read.metadata : null;
-  const messageId = meta?.["messageId"];
-  const reply = meta?.["inReplyTo"];
-  const limit = args.max_messages ?? 20;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
-  const expand = args.expand_copies ?? false;
-  const groups = await identitySnapshot(env);
-  // Header links are untrusted conversation hints; they never grant access or prove identity.
-  // Each thread member is found by key: its raw_key comes from indexed lookups. The unary
-  // `+` keeps the planner from scanning every source of the kind instead.
-  const rows =
-    row.source_kind === "gmail"
-      ? (
-          await env.MAIL_CATALOG.prepare(
-            collapsedSql(
-              `+s.source_kind='gmail' AND s.raw_key IN (
-    SELECT raw_key FROM gmail_messages WHERE account_namespace=? AND thread_id=?
-    UNION ALL SELECT raw_key FROM archive_sources WHERE external_id=?)`,
-              NEWEST_FIRST,
-              expand,
-              { preferRawKey: true },
-            ),
-          )
-            .bind(
-              groups,
-              row.source_namespace,
-              row.gmail_thread_id,
-              row.external_id,
-              row.raw_key,
-              limit + 1,
-            )
-            .all<MailRow>()
-        ).results
-      : (
-          await env.MAIL_CATALOG.prepare(
-            collapsedSql(
-              // Live capture, or the PST originals of one mailbox (ADR 0006): header
-              // links stay within the anchor's own source kind and namespace.
-              `+s.source_kind=? AND +s.source_namespace=? AND s.raw_key IN (
-    SELECT raw_key FROM archive_sources WHERE external_id=?
-    UNION ALL SELECT raw_key FROM mail_extractions WHERE extractor_version='mime-v1' AND ${HEADER_MESSAGE_ID}=?
-    UNION ALL SELECT raw_key FROM mail_extractions WHERE extractor_version='mime-v1' AND ${HEADER_IN_REPLY_TO}=?
-    UNION ALL SELECT raw_key FROM mail_extractions WHERE extractor_version='mime-v1' AND ${HEADER_MESSAGE_ID}=?)`,
-              NEWEST_FIRST,
-              expand,
-              { preferRawKey: true },
-            ),
-          )
-            .bind(
-              groups,
-              row.source_kind,
-              row.source_namespace,
-              row.external_id,
-              messageId ?? null,
-              messageId ?? null,
-              reply ?? null,
-              row.raw_key,
-              limit + 1,
-            )
-            .all<MailRow>()
-        ).results;
-  const messages = [];
-  const labels = ruleLabelReader(env);
-  for (const item of rows.slice(0, limit).reverse()) {
-    messages.push({
-      // oxlint-disable-next-line no-await-in-loop -- Parse at most one bounded body at a time; retain only truncated results.
-      ...(await readMail(env, principal, inboundMessageId(item.external_id), "full", base, labels)),
-      ...copyFields(item),
-    });
-  }
-  return {
-    thread_id: inboundMessageId(row.gmail_thread_anchor ?? row.external_id),
-    messages,
-    truncated: rows.length > limit,
-    threading:
-      row.source_kind === "gmail"
-        ? row.gmail_thread_id
-          ? "gmail_account_thread_id"
-          : "gmail_provenance_unavailable"
-        : "direct_message_id_header_links_only",
-    copies: expand ? "every_original" : "one_representative_per_copy_group",
   };
 }
 

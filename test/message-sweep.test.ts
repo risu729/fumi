@@ -109,9 +109,9 @@ it("is tried again when the rules could not be read", async () => {
 it("is queued when a rule set is stored and when dispatch is active again", async () => {
   const swept = { task: "sweep_messages", until: expect.any(Number) };
   await changeRuleSet(bindings, operator, {
-    operation: "retire",
+    operation: "rules",
     expectedRuleSetId: 1,
-    ruleId: "synthetic-sms",
+    remove: ["synthetic-sms"],
   });
   expect(queue.send.mock.calls).toEqual([[swept, { delaySeconds: 0 }]]);
   await drainRoutingDispatch(env.MAIL_CATALOG);

@@ -11,50 +11,79 @@ import {
   listScheduledSends,
   scheduleSend,
 } from "../outbound/outbound-schedule.ts";
-import {
-  forwardMail,
-  getSendStatus,
-  sendDraft,
-  sendMail,
-} from "../outbound/outbound-submission.ts";
+import { getSendStatus, sendDraft, sendMail } from "../outbound/outbound-submission.ts";
+import type { DraftInput } from "../outbound/outbound-input.ts";
+import { sentAttachments } from "../outbound/outbound-sent.ts";
 import { SENT_ID } from "../shared/mail-record.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 import { type McpEnvironment, publicResult, type Tools } from "./mcp-tool.ts";
 
+/** What create_draft and send_email take; preview_email and update_draft name these two. */
+const MESSAGE_NOTE = `The message: to, cc, bcc (arrays), from_address (one you may use, see get_profile), subject, reply_to, and payload with text, html and attachments (attachment_id and sha256 from upload_attachment, create_attachment_upload or copy_attachment). Name recipients explicitly; fumi never infers them.
+- reply_message_id: a mail_ ID, or an accepted sent_ ID to follow up on. The mail is quoted below your text unless quote is false; its files are left out unless include_attachments is true. An empty or the same subject becomes "Re: ...". A reply to live mail is sent from the address it came to when you leave from_address out, except mail Gmail forwarded.
+- forward_message_id: a mail_ ID, instead of reply_message_id. The mail's header block and text go below your note, which may be empty; its files go along unless include_attachments is false. An empty or the same subject becomes "Fwd: ...".
+Both need mail:read.`;
+
 const INCOMPLETE_NOTE =
-  "It can be saved without recipients (to: []) or a body (payload: {}) for the owner to complete; sending it then fails with invalid_recipients or invalid_body.";
+  "A draft may still lack recipients (to: []) or a body (payload: {}) for the owner to fill in; sending it then fails.";
 
-const REPLY_NOTE =
-  "For reply_message_id use a mail_ ID or, for a follow-up, an accepted sent_ ID with an RFC Message-ID. Replies require mail:read and explicit recipients. Use a permitted from_address for new mail, sent_ follow-ups and replies to imported or Gmail-forwarded mail. Other live replies can default to the trusted SMTP envelope recipient, never MIME To. Fumi quotes the parent Gmail-style below your text unless quote is false. Only include_attachments true adds the parent's attachments. An empty or unchanged subject gets Re: unless already prefixed.";
+const SEND_NOTE =
+  "Use only after the user authorized sending this message. idempotency_key names this send: a retry repeats the same key and input, and never sends twice. accepted means the provider took it, not that it arrived; unknown means it may have gone: look at get_send_status, never send it again with a new key. attachments lists the files it carries; null when they could not be read. send_at, only when the user approved that time too: an RFC 3339 time with Z or an offset, up to 30 days ahead; the message goes then or up to 15 minutes later, and is held as needs_review when it is later still, your permissions changed or its conversation has new mail. Without it, it goes now.";
 
-const SCHEDULE_NOTE =
-  "Only with explicit approval of this message and time, set send_at to an RFC 3339 timestamp with Z or a numeric UTC offset, up to 30 days ahead. It goes at that time, never early. Approval survives logout. Over 15 minutes late, changed permissions or observed reply context require new review and a new key. Reuse the same key, input and time for retries. Omit send_at to submit now.";
+/** Archive IDs resolve to raw keys. Sent IDs stay opaque until outbound looks them up; only
+ * a reply takes one. */
+async function withParents<
+  T extends { reply_message_id?: string | undefined; forward_message_id?: string | undefined },
+>(env: McpEnvironment, p: MailPrincipal, input: T) {
+  const { reply_message_id: reply, forward_message_id: forward } = input;
+  return {
+    ...input,
+    ...(reply !== undefined && !SENT_ID.test(reply)
+      ? { reply_message_id: await resolveMailRawKey(env, p, reply) }
+      : {}),
+    ...(forward === undefined
+      ? {}
+      : { forward_message_id: await resolveMailRawKey(env, p, forward) }),
+  };
+}
 
-/** Archive IDs resolve to raw keys. Sent IDs stay opaque until outbound looks them up. */
-async function inputWithReply<T extends { reply_message_id?: string | undefined }>(
-  env: McpEnvironment,
-  p: MailPrincipal,
-  input: T,
-) {
-  const id = input.reply_message_id;
-  return id && !SENT_ID.test(id)
-    ? { ...input, reply_message_id: await resolveMailRawKey(env, p, id) }
-    : input;
+/** A draft's input with the patch applied. It answers or forwards one mail, so naming the
+ * other kind takes the first away, with its quote and its choice about the files. */
+function patched<
+  T extends { reply_message_id?: string | undefined; forward_message_id?: string | undefined },
+>(draft: DraftInput, patch: T) {
+  const kept = { ...draft };
+  const turnsToForward =
+    patch.forward_message_id !== undefined && draft.reply_message_id !== undefined;
+  const turnsToReply =
+    patch.reply_message_id !== undefined && draft.forward_message_id !== undefined;
+  if (turnsToForward || turnsToReply) {
+    delete kept.reply_message_id;
+    delete kept.forward_message_id;
+    delete kept.quote;
+    delete kept.include_attachments;
+  }
+  return { ...kept, ...patch };
+}
+
+/** The result of a send with the files it carries, so that a missing one shows at once. */
+async function withAttachments<T extends { operation_id: string }>(env: McpEnvironment, sent: T) {
+  return { ...sent, attachments: await sentAttachments(env, sent.operation_id) };
 }
 
 export const outboundTools = {
   preview_email: {
     scopes: { any: ["mail:draft", "mail:send"] },
-    description: `Validate a proposed message without submitting it. to/cc/bcc are arrays. payload has text and/or html plus uploaded attachment IDs and SHA-256. ${REPLY_NOTE} Returns the composed message as it would be sent.`,
+    description: `Check a message and see it as it would be sent, with the quote or forwarded mail and its attachments. It takes the message fields of send_email and create_draft. Nothing is sent or saved.`,
     readOnly: true,
     async run(input, { env, p }) {
-      return publicResult(env, await previewMail(env, p, await inputWithReply(env, p, input)));
+      return publicResult(env, await previewMail(env, p, await withParents(env, p, input)));
     },
   },
   upload_attachment: {
     scopes: { any: ["mail:draft", "mail:send"] },
     description:
-      "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed). A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. For a file on disk that a command can PUT, create_attachment_upload keeps its bytes out of the call. Does not send mail.",
+      "Stage one attachment of up to 10 MiB, given as base64. Returns the attachment_id and sha256 for a message's payload. A message carries at most 32 attachments and 16 MiB of them. For a file that a command can PUT, use create_attachment_upload. Sends nothing.",
     run(input, { env, p }) {
       return uploadAttachment(env, p, input);
     },
@@ -62,7 +91,7 @@ export const outboundTools = {
   create_attachment_upload: {
     scopes: { any: ["mail:draft", "mail:send"] },
     description:
-      'Stage a file you hold on disk without passing its bytes through the call: declare its filename, content_type, exact size in bytes and SHA-256 (sha256sum), then PUT exactly those bytes to upload.url with every upload.headers entry within 15 minutes, for example curl -sS --fail-with-body -T <path> -H "X-Fumi-Upload-Token: <token>" <upload.url>. A 200 response with status stored makes attachment_id and sha256 usable in a draft/message payload, like upload_attachment; until then they are refused. The token is single-use and writes only a file with the declared size and SHA-256. Up to 10 MiB per file, 16 MiB of attachments per message, 32 attachments, 16 pending uploads. Does not send mail.',
+      'Stage a file on disk without its bytes in this call: give its filename, content_type, exact size and SHA-256 (sha256sum), then within 15 minutes PUT those bytes to upload.url with every upload.headers entry, for example curl -sS --fail-with-body -T <path> -H "X-Fumi-Upload-Token: <token>" <upload.url>. Once it answers 200 with status stored, attachment_id and sha256 work in a payload. Up to 10 MiB per file and 16 pending uploads. Sends nothing.',
     run(input, { env, p, base }) {
       return createAttachmentUpload(env, p, base, input);
     },
@@ -70,7 +99,7 @@ export const outboundTools = {
   copy_attachment: {
     scopes: { all: ["mail:read"], any: ["mail:draft", "mail:send"] },
     description:
-      "Copy a selected archived attachment, or a file fumi downloaded from the mail's link, into immutable outgoing attachment storage. Supply exact parent message_id, the part_N attachment_id or link_N download_id, and the SHA-256 returned by read_email. The bytes are copied inside Fumi and never pass through the call. Returns an attachment_id/hash usable in drafts and sends. Does not send mail.",
+      "Stage a file of a stored mail for a message of yours, without its bytes in this call: message_id, attachment_id (part_N, or link_N of a download) and the sha256 that read_messages shows. Returns the attachment_id and sha256 for a payload. Sends nothing.",
     async run(a, { env, p }) {
       const link = linkIndex(a.attachment_id);
       return bindArchivedAttachment(
@@ -84,15 +113,15 @@ export const outboundTools = {
   },
   create_draft: {
     scopes: { all: ["mail:draft"] },
-    description: `Save a draft with explicit recipients, a permitted sender, subject and text/html payload. ${REPLY_NOTE} The draft stores your own text, for every sign-in of this mailbox. ${INCOMPLETE_NOTE} preview_email shows the composed message. Returns saved input and revision for review. Does not send.`,
+    description: `Save a draft in the shared mailbox for review; it is not sent. Returns its draft_id, revision and input. ${INCOMPLETE_NOTE} ${MESSAGE_NOTE}`,
     async run(input, { env, p }) {
-      return publicResult(env, await createDraft(env, p, await inputWithReply(env, p, input)));
+      return publicResult(env, await createDraft(env, p, await withParents(env, p, input)));
     },
   },
   get_draft: {
     scopes: { all: ["mail:draft"] },
     description:
-      "Read a saved draft of the shared mailbox, whoever wrote it, including current revision, who began it (created_by) and who changed it last (updated_by), and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
+      "Read a saved draft in full, whoever wrote it: the input, the revision to send or change, and who began and last changed it. Read it before you send it.",
     readOnly: true,
     async run(input, { env, p }) {
       return publicResult(env, await getDraft(env, p, input.draft_id));
@@ -101,7 +130,7 @@ export const outboundTools = {
   list_drafts: {
     scopes: { all: ["mail:draft"] },
     description:
-      "List the mailbox's saved drafts, whoever wrote them (created_by, updated_by), with bounded pagination. Read a selected draft using get_draft.",
+      "List the mailbox's drafts, whoever wrote them: IDs, revisions, times and authors. Read one with get_draft. Follow next_page_token for more.",
     readOnly: true,
     async run(a, { env, p }) {
       const page = await listDrafts(env, p, {
@@ -113,65 +142,53 @@ export const outboundTools = {
   },
   update_draft: {
     scopes: { all: ["mail:draft"] },
-    description: `Patch a saved draft using expected_revision for conflict protection. Omitted fields preserve the current value. A provided payload replaces the whole MIME payload, including attachment references. Arrays may be empty to clear cc/bcc. ${INCOMPLETE_NOTE} ${REPLY_NOTE} Editing stops any pending send of this revision: a scheduled one is cancelled, one the owner just sent by hand is held as needs_review. Returns the newly saved revision.`,
+    description: `Change a saved draft at expected_revision (draft_conflict when it changed since). It takes the message fields of create_draft; those left out stay; payload is replaced whole, with its attachments; [] clears cc or bcc; reply_message_id and forward_message_id replace each other. Returns the new revision. A scheduled send of the old revision is cancelled, and one the owner just sent by hand is held as needs_review. ${INCOMPLETE_NOTE}`,
     async run({ draft_id, expected_revision, ...patch }, { env, p }) {
       const existing = await getDraft(env, p, draft_id);
-      const resolved = await inputWithReply(env, p, patch);
+      const resolved = await withParents(env, p, patch);
       return publicResult(
         env,
-        await updateDraft(env, p, draft_id, expected_revision, { ...existing.input, ...resolved }),
+        await updateDraft(env, p, draft_id, expected_revision, patched(existing.input, resolved)),
       );
     },
   },
   send_email: {
     scopes: { all: ["mail:send"] },
-    description: `Submit the explicit message using a required stable idempotency_key. Use only after user authorization to send. ${REPLY_NOTE} Retries must reuse the identical input/key. accepted is provider acceptance, never proof of recipient delivery. Never retry unknown with a new key. ${SCHEDULE_NOTE}`,
+    description: `Send a new message, a reply or a forward. ${SEND_NOTE} ${MESSAGE_NOTE}`,
     idempotent: true,
     openWorld: true,
     async run({ idempotency_key, send_at, ...mail }, { env, p }) {
-      if (send_at !== undefined)
-        return scheduleSend(env, p, idempotency_key, send_at, {
-          mail,
-          resolve: () => inputWithReply(env, p, mail),
-        });
-      return sendMail(env, p, await inputWithReply(env, p, mail), idempotency_key);
+      return withAttachments(
+        env,
+        send_at === undefined
+          ? await sendMail(env, p, await withParents(env, p, mail), idempotency_key)
+          : await scheduleSend(env, p, idempotency_key, send_at, {
+              mail,
+              resolve: () => withParents(env, p, mail),
+            }),
+      );
     },
   },
   send_draft: {
     scopes: { all: ["mail:draft", "mail:send"] },
-    description:
-      "Send the reviewed draft at expected_revision with a stable idempotency_key. Requires both draft and send scopes. A changed revision is rejected, and so is one already submitted or scheduled under another key (draft_conflict). Editing the draft cancels a scheduled send. accepted is not delivery proof. " +
-      SCHEDULE_NOTE,
+    description: `Send a draft exactly as reviewed, at expected_revision; draft_conflict when it changed since or was already sent or scheduled with another key. Changing the draft cancels a scheduled send. ${SEND_NOTE}`,
     idempotent: true,
     openWorld: true,
-    run(a, { env, p }) {
-      if (a.send_at !== undefined)
-        return scheduleSend(env, p, a.idempotency_key, a.send_at, {
-          draft: { id: a.draft_id, revision: a.expected_revision },
-        });
-      return sendDraft(env, p, a.draft_id, a.expected_revision, a.idempotency_key);
-    },
-  },
-  forward_emails: {
-    scopes: { all: ["mail:read", "mail:send"] },
-    description:
-      'Forward one selected inbound message Gmail-style. Recipients are never inferred. fumi appends a "---------- Forwarded message ---------" block (From, Date, Subject, To, Cc) and the original text below your optional note, turns an empty subject, or the original\'s own, into "Fwd: <original subject>" and attaches the original attachments unless include_attachments is false. message_id must come from read/search. Requires read and send scopes and a stable idempotency_key; user must authorize sending.',
-    idempotent: true,
-    openWorld: true,
-    async run({ message_id, idempotency_key, ...mail }, { env, p }) {
-      return forwardMail(
+    async run(a, { env, p }) {
+      return withAttachments(
         env,
-        p,
-        await resolveMailRawKey(env, p, message_id),
-        await inputWithReply(env, p, mail),
-        idempotency_key,
+        a.send_at === undefined
+          ? await sendDraft(env, p, a.draft_id, a.expected_revision, a.idempotency_key)
+          : await scheduleSend(env, p, a.idempotency_key, a.send_at, {
+              draft: { id: a.draft_id, revision: a.expected_revision },
+            }),
       );
     },
   },
   get_send_status: {
     scopes: { all: ["mail:send"] },
     description:
-      "Read the current schedule state or a submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send. Without mail:read, the recipients of a send of another sign-in are left out (recipients_omitted).",
+      "Show the state of a send, or of a scheduled one, and the delivery evidence per recipient (delivered, bounced and so on). accepted means the provider took it; unknown means it may have gone, which is no reason to send again. Without mail:read, the recipients of another sign-in's send are left out (recipients_omitted).",
     readOnly: true,
     run(input, { env, p }) {
       return getSendStatus(env, p, input.operation_id);
@@ -180,7 +197,7 @@ export const outboundTools = {
   list_scheduled_sends: {
     scopes: { all: ["mail:send"] },
     description:
-      "List the mailbox's scheduled and needs_review operations, whoever scheduled them, by ID and time, including draft revision when applicable. No message content. Follow next_page_token for more.",
+      "List the sends that wait for their time or are held as needs_review, whoever scheduled them: ID, time and draft, without content. Follow next_page_token for more.",
     readOnly: true,
     run(a, { env, p }) {
       return listScheduledSends(env, p, {
@@ -192,7 +209,7 @@ export const outboundTools = {
   cancel_scheduled_send: {
     scopes: { all: ["mail:send"] },
     description:
-      "Cancel a scheduled operation by operation_id before it is claimed. Repeating a cancellation is safe. too_late_to_cancel means submission has started. Check get_send_status.",
+      "Cancel a scheduled or held send by operation_id. Repeating it is safe. too_late_to_cancel means that it has started: see get_send_status.",
     idempotent: true,
     run(input, { env, p }) {
       return cancelScheduledSend(env, p, input.operation_id);

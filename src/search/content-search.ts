@@ -572,7 +572,7 @@ function match(row: ChunkRow, query: string, base: string) {
       message_id: `sms_${row.external_id}`,
       group_id: null,
       excerpt: found,
-      // An SMS has no download: read_sms returns its text, and this hash of its original.
+      // An SMS has no download: read_messages returns its text, and this hash of its original.
       citation: {
         part: row.part,
         chunk: row.ordinal,
@@ -631,6 +631,7 @@ export async function searchMailContent(
   const parsed = parseContentSearch(filter, 3);
   const sent = options.sent === false ? null : parsed.sent;
   const sms = options.sms !== false;
+  if (parsed.onlySms && !sms) throw new MailReadError("unsupported_query");
   if (parsed.items) await freshMailListItems(env);
   // Mail is searched through its current extraction. An SMS has none: triggers keep its
   // entry with its `sms_messages` row (migration 0090). A send has its operation.
@@ -652,6 +653,7 @@ export async function searchMailContent(
     LEFT JOIN archive_sources s ON s.raw_key=c.raw_key
     LEFT JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=d.manifest_key
     LEFT JOIN gmail_messages g ON g.raw_key=s.raw_key AND s.source_kind='gmail'
+    LEFT JOIN sms_messages sm ON sm.raw_key=s.raw_key AND s.source_kind='sms'
     LEFT JOIN mail_identity i ON i.raw_key=c.raw_key AND ${CURRENT_IDENTITY_SQL} AND i.status='complete' AND i.raw_sha256=s.raw_sha256
     WHERE mail_search_fts MATCH ?1 AND mail_search_fts.rowid<?2
     AND (${kinds.map((clauses) => `(${clauses.join(" AND ")})`).join(" OR ")})

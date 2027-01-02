@@ -51,6 +51,8 @@ export type RuleSetOperation =
   | "propose"
   | "update"
   | "retire"
+  /** Several rules in one set; one alone is named as above. */
+  | "change"
   | "rollback"
   | "settings"
   | "manifest";

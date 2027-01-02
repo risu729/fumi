@@ -60,7 +60,7 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
       <MoreItem icon={RouteIcon} onPick={details.show}>
         {HANDLED}
       </MoreItem>
-      {/* The ID that fumi's MCP tools take (`read_sms`), as a mail's page has its own. */}
+      {/* The ID that fumi's MCP tools take (`read_messages`), as a mail's page has its own. */}
       <CopyId id={sms.id} name="SMS ID" />
     </>
   );

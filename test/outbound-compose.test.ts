@@ -6,7 +6,7 @@ import { createDraft, updateDraft } from "../src/outbound/outbound-drafts.ts";
 import { OUTBOUND_LIMITS } from "../src/outbound/outbound-input.ts";
 import { previewMail } from "../src/outbound/outbound-message.ts";
 import { getSentMail } from "../src/outbound/outbound-sent.ts";
-import { forwardMail, sendDraft, sendMail } from "../src/outbound/outbound-submission.ts";
+import { sendDraft, sendMail } from "../src/outbound/outbound-submission.ts";
 import {
   dispatchScheduledSends,
   sendWithUndo,
@@ -254,11 +254,15 @@ describe("Gmail-style reply and forward composition", () => {
     await sendMail(ctx, principal, { ...reply, payload: { text: "Reply body" } }, "spaces");
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
     await seedParent(undefined, [], {});
-    await forwardMail(
+    await sendMail(
       ctx,
       principal,
-      rawKey,
-      { ...reply, reply_message_id: undefined, payload: { text: "\n".repeat(200_000) } },
+      {
+        ...reply,
+        reply_message_id: undefined,
+        payload: { text: "\n".repeat(200_000) },
+        forward_message_id: rawKey,
+      },
       "forward-newlines",
     );
     expect(send).toHaveBeenCalledTimes(3);
@@ -352,7 +356,7 @@ describe("Gmail-style reply and forward composition", () => {
         sendDraft(ctx, principal, draft.draft_id, 1, "stale-draft"),
       ).rejects.toMatchObject({ code: "reply_not_found" });
       await expect(
-        forwardMail(ctx, principal, rawKey, forward, "stale-forward"),
+        sendMail(ctx, principal, { ...forward, forward_message_id: rawKey }, "stale-forward"),
       ).rejects.toMatchObject({ code: "message_not_found" });
       await expect(
         bindArchivedAttachment(ctx, principal, rawKey, 0, await sha256(content)),
@@ -378,7 +382,12 @@ describe("Gmail-style reply and forward composition", () => {
       payload: {},
     };
     const replied = await sendMail(ctx, principal, reply, "settled-reply");
-    const forwarded = await forwardMail(ctx, principal, rawKey, forward, "settled-forward");
+    const forwarded = await sendMail(
+      ctx,
+      principal,
+      { ...forward, forward_message_id: rawKey },
+      "settled-forward",
+    );
     const session = env.MAIL_CATALOG.withSession("first-primary");
     let batches = 0;
     const interrupted = {
@@ -403,7 +412,14 @@ describe("Gmail-style reply and forward composition", () => {
       replied.operation_id,
     );
     expect(
-      (await forwardMail(ctx, principal, rawKey, forward, "settled-forward")).operation_id,
+      (
+        await sendMail(
+          ctx,
+          principal,
+          { ...forward, forward_message_id: rawKey },
+          "settled-forward",
+        )
+      ).operation_id,
     ).toBe(forwarded.operation_id);
     const resumed = await sendMail(ctx, principal, reply, "prepared-stale");
     expect(resumed.state).toBe("accepted");
@@ -536,7 +552,12 @@ describe("Gmail-style reply and forward composition", () => {
       subject: "",
       payload: {},
     };
-    const result = await forwardMail(ctx, principal, rawKey, forward, "forward");
+    const result = await sendMail(
+      ctx,
+      principal,
+      { ...forward, forward_message_id: rawKey },
+      "forward",
+    );
     const message = sent(send);
     expect(message.subject).toBe("Fwd: Synthetic parent");
     expect(message.text).toBe(
@@ -574,11 +595,16 @@ describe("Gmail-style reply and forward composition", () => {
         content_type: "text/plain",
       },
     ]);
-    await forwardMail(
+    await sendMail(
       ctx,
       principal,
-      rawKey,
-      { ...forward, subject: "Fw: kept", payload: { text: "FYI" }, include_attachments: false },
+      {
+        ...forward,
+        subject: "Fw: kept",
+        payload: { text: "FYI" },
+        include_attachments: false,
+        forward_message_id: rawKey,
+      },
       "forward-without-attachments",
     );
     expect(sent(send, 1).subject).toBe("Fw: kept");
@@ -596,7 +622,7 @@ describe("Gmail-style reply and forward composition", () => {
       subject: "",
       payload: { text: "FYI" },
     };
-    await forwardMail(ctx, principal, rawKey, forward, "at-once");
+    await sendMail(ctx, principal, { ...forward, forward_message_id: rawKey }, "at-once");
     const draft = await createDraft(ctx, principal, { ...forward, forward_message_id: rawKey });
     expect(draft.input).toMatchObject({ forward_message_id: rawKey, payload: { text: "FYI" } });
     await sendDraft(ctx, principal, draft.draft_id, 1, "draft");
@@ -647,7 +673,9 @@ describe("Gmail-style reply and forward composition", () => {
       payload: {},
     };
     await seedParent({ text: "x".repeat(OUTBOUND_LIMITS.bodyBytes), html: null });
-    await expect(forwardMail(ctx, principal, rawKey, forward, "too-long")).rejects.toMatchObject({
+    await expect(
+      sendMail(ctx, principal, { ...forward, forward_message_id: rawKey }, "too-long"),
+    ).rejects.toMatchObject({
       code: "forward_too_large",
     });
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
@@ -671,23 +699,29 @@ describe("Gmail-style reply and forward composition", () => {
       ...forward,
       payload: { attachments: [{ attachment_id: own.attachment_id, sha256: own.sha256 }] },
     };
-    await expect(forwardMail(ctx, principal, rawKey, withOwn, "too-many")).rejects.toMatchObject({
+    await expect(
+      sendMail(ctx, principal, { ...withOwn, forward_message_id: rawKey }, "too-many"),
+    ).rejects.toMatchObject({
       code: "original_attachments_too_large",
     });
     await expect(
-      forwardMail(ctx, principal, rawKey, { ...forward, quote: true }, "quoted-forward"),
+      sendMail(
+        ctx,
+        principal,
+        { ...forward, quote: true, forward_message_id: rawKey },
+        "quoted-forward",
+      ),
     ).rejects.toMatchObject({ code: "invalid_input" });
     expect(send).not.toHaveBeenCalled();
-    await forwardMail(
+    await sendMail(
       ctx,
       principal,
-      rawKey,
-      { ...withOwn, include_attachments: false },
+      { ...withOwn, include_attachments: false, forward_message_id: rawKey },
       "too-many-dropped",
     );
     expect(send).toHaveBeenCalledTimes(1);
     expect(sent(send).attachments).toHaveLength(1);
-    await forwardMail(ctx, principal, rawKey, forward, "all-originals");
+    await sendMail(ctx, principal, { ...forward, forward_message_id: rawKey }, "all-originals");
     expect(sent(send, 1).attachments).toHaveLength(OUTBOUND_LIMITS.attachments);
   });
 

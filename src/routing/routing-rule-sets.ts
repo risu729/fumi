@@ -26,11 +26,17 @@ import { queueMessageSweep } from "../shared/mail-tasks.ts";
  * moves to the new set by the same observation step a dispatch pass runs, at once. Rules
  * and expressions are never logged.
  */
-type RuleFields = Omit<RoutingRule, "id">;
+interface RulesChange {
+  operation: "rules";
+  expectedRuleSetId: number;
+  add?: RoutingRule[] | undefined;
+  /** Each whole, in place of the rule with its ID. */
+  update?: RoutingRule[] | undefined;
+  /** IDs. */
+  remove?: string[] | undefined;
+}
 export type RuleSetChange =
-  | { operation: "propose"; expectedRuleSetId: number; rule: RoutingRule }
-  | { operation: "update"; expectedRuleSetId: number; ruleId: string; rule: RuleFields }
-  | { operation: "retire"; expectedRuleSetId: number; ruleId: string }
+  | RulesChange
   | { operation: "rollback"; expectedRuleSetId: number; toRuleSetId: number }
   | {
       operation: "settings";
@@ -68,10 +74,9 @@ const publicRule = (rule: StoredRule): RoutingRule => {
  * apply (fumi#500). */
 function checkExpiry(rule: RoutingRule, now: number) {
   if (rule.expiresAt === undefined) return;
-  if (!v.is(instant, rule.expiresAt))
-    throw new RuleChangeError("invalid_arguments", "rule.expires_at");
+  if (!v.is(instant, rule.expiresAt)) throw new RuleChangeError("invalid_arguments", "expires_at");
   if (Date.parse(rule.expiresAt) <= now)
-    throw new RuleChangeError("rule_expiry_past", "rule.expires_at");
+    throw new RuleChangeError("rule_expiry_past", "expires_at");
 }
 
 /** The next rule set: `current` with the change applied, as id `current.id + 1`, with
@@ -93,6 +98,83 @@ async function nextRuleSet(
   };
 }
 
+/** Runs the check of one rule of a call; its error names the rule and its place in the input. */
+async function checking<T>(place: string, ruleId: string, check: () => T | Promise<T>) {
+  try {
+    return await check();
+  } catch (error) {
+    if (!(error instanceof RuleChangeError)) throw error;
+    throw new RuleChangeError(
+      error.code,
+      error.path === null ? place : `${place}.${error.path}`,
+      ruleId,
+    );
+  }
+}
+
+/** The rules with every change of the call applied, or the error of the first that fails. */
+async function changedRules(current: StoredRule[], change: RulesChange, now: number) {
+  const { add = [], update = [], remove = [] } = change;
+  const named = [
+    ...remove.map((id, index) => ({ id, place: `remove.${index}`, operation: "retire" as const })),
+    ...update.map(({ id }, index) => ({
+      id,
+      place: `update.${index}`,
+      operation: "update" as const,
+    })),
+    ...add.map(({ id }, index) => ({ id, place: `add.${index}`, operation: "propose" as const })),
+  ];
+  if (!named.length) throw new RuleChangeError("invalid_arguments");
+  const seen = new Set<string>();
+  for (const { id, place } of named) {
+    // Two changes of one rule would depend on their order.
+    if (seen.has(id)) throw new RuleChangeError("invalid_arguments", place, id);
+    seen.add(id);
+  }
+  const rules = new Map(current.map((rule) => [rule.id, rule]));
+  for (const { id, place, operation } of named)
+    if (operation === "propose" ? rules.has(id) : !rules.has(id))
+      throw new RuleChangeError(
+        operation === "propose" ? "rule_id_exists" : "rule_not_found",
+        place,
+        id,
+      );
+  for (const id of remove) rules.delete(id);
+  for (const [index, input] of update.entries()) {
+    const before = rules.get(input.id)!;
+    // oxlint-disable-next-line no-await-in-loop -- The error is that of the first rule that fails.
+    const rule = await checking(`update.${index}`, input.id, async () => {
+      const next = normalized(input);
+      await checkRule(next);
+      if (JSON.stringify(next) === JSON.stringify(publicRule(before)))
+        throw new RuleChangeError("rule_unchanged");
+      // An expiry the rule already has may stay as it is, passed or not: the rule's other
+      // fields can still be changed (for example its label before it is removed).
+      if (next.expiresAt !== publicRule(before).expiresAt) checkExpiry(next, now);
+      return next;
+    });
+    rules.set(rule.id, stored(rule, before.addedAt, now));
+  }
+  for (const [index, input] of add.entries()) {
+    // oxlint-disable-next-line no-await-in-loop -- See the updates above.
+    const rule = await checking(`add.${index}`, input.id, async () => {
+      if (rules.size >= ROUTING_LIMITS.rules) throw new RuleChangeError("rule_limit_exceeded");
+      const next = normalized(input);
+      await checkRule(next);
+      checkExpiry(next, now);
+      return next;
+    });
+    rules.set(rule.id, stored(rule, now, now));
+  }
+  const [only, ...others] = named;
+  return {
+    rules: [...rules.values()],
+    ...(others.length
+      ? { operation: "change" as const, ruleId: null }
+      : { operation: only!.operation, ruleId: only!.id }),
+  };
+}
+
 async function buildRuleSet(
   database: D1Database,
   current: StoredRuleSet,
@@ -100,46 +182,17 @@ async function buildRuleSet(
   principal: MailPrincipal,
   now: number,
 ): Promise<StoredRuleSet> {
-  const next: StoredRuleSet = {
+  const next = {
     ...current,
     id: current.id + 1,
     createdAt: now,
     createdBy: principal.id,
-    operation: change.operation,
     ruleId: null,
     rolledBackTo: null,
   };
-  const rules = [...current.rules];
   switch (change.operation) {
-    case "propose": {
-      if (rules.some((rule) => rule.id === change.rule.id))
-        throw new RuleChangeError("rule_id_exists", "rule.id");
-      if (rules.length >= ROUTING_LIMITS.rules)
-        throw new RuleChangeError("rule_limit_exceeded", "rule");
-      const rule = normalized(change.rule);
-      await checkRule(rule);
-      checkExpiry(rule, now);
-      return { ...next, ruleId: rule.id, rules: [...rules, stored(rule, now, now)] };
-    }
-    case "update":
-    case "retire": {
-      const index = rules.findIndex((rule) => rule.id === change.ruleId);
-      if (index < 0) throw new RuleChangeError("rule_not_found", "rule_id");
-      if (change.operation === "retire") {
-        rules.splice(index, 1);
-        return { ...next, ruleId: change.ruleId, rules };
-      }
-      const rule = normalized({ ...change.rule, id: change.ruleId });
-      await checkRule(rule);
-      const before = rules[index]!;
-      if (JSON.stringify(rule) === JSON.stringify(publicRule(before)))
-        throw new RuleChangeError("rule_unchanged", "rule");
-      // An expiry the rule already has may stay as it is, passed or not: the rule's other
-      // fields can still be changed (for example its label before it is retired).
-      if (rule.expiresAt !== publicRule(before).expiresAt) checkExpiry(rule, now);
-      rules[index] = stored(rule, before.addedAt, now);
-      return { ...next, ruleId: change.ruleId, rules };
-    }
+    case "rules":
+      return { ...next, ...(await changedRules(current.rules, change, now)) };
     case "rollback": {
       let target;
       try {
@@ -158,6 +211,7 @@ async function buildRuleSet(
       const liveRules = new Map(current.rules.map((rule) => [rule.id, rule]));
       return {
         ...next,
+        operation: "rollback",
         rolledBackTo: target.id,
         fallback: target.fallback,
         rules: target.rules.map((rule) => {
@@ -190,7 +244,7 @@ async function buildRuleSet(
         settings.notifyReceivedAfter === current.notifyReceivedAfter
       )
         throw new RuleChangeError("configuration_unchanged");
-      return { ...next, ...settings };
+      return { ...next, operation: "settings", ...settings };
     }
   }
 }
@@ -225,6 +279,18 @@ async function failedInsert(database: D1Database, current: StoredRuleSet, next: 
   throw new RuleChangeError("configuration_unavailable");
 }
 
+/** The IDs of the rules a call changed, and those of them that hold back push-only rules. */
+function changeSummary({ add = [], update = [], remove = [] }: RulesChange) {
+  return {
+    added: add.map((rule) => rule.id),
+    updated: update.map((rule) => rule.id),
+    removed: remove,
+    suppresses_push_only_rules: [...add, ...update]
+      .filter(suppressesPushOnlyRules)
+      .map((rule) => rule.id),
+  };
+}
+
 export async function changeRuleSet(
   env: RoutingDispatchEnvironment,
   principal: MailPrincipal,
@@ -252,8 +318,7 @@ export async function changeRuleSet(
   try {
     compiled = await compileRuleSet(next);
   } catch (error) {
-    if (error instanceof RuleSetTooLargeError)
-      throw new RuleChangeError("configuration_too_large", "rule");
+    if (error instanceof RuleSetTooLargeError) throw new RuleChangeError("configuration_too_large");
     throw new RuleChangeError("configuration_invalid");
   }
   try {
@@ -273,7 +338,7 @@ export async function changeRuleSet(
   console.log(
     JSON.stringify({
       event: "routing_rule_set_change",
-      operation: change.operation,
+      operation: next.operation,
       principal_id: principal.id,
       rule_set_id: next.id,
       previous_rule_set_id: current.id,
@@ -281,11 +346,9 @@ export async function changeRuleSet(
     }),
   );
   return {
-    operation: change.operation,
+    operation: next.operation,
     rule_id: next.ruleId,
-    ...("rule" in change
-      ? { suppresses_push_only_rules: suppressesPushOnlyRules(change.rule) }
-      : {}),
+    ...(change.operation === "rules" ? changeSummary(change) : {}),
     rule_set_id: next.id,
     previous_rule_set_id: current.id,
     rolled_back_to: next.rolledBackTo,

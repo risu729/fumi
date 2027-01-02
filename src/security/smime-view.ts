@@ -1,5 +1,5 @@
 // What fumi shows of a mail's S/MIME check (ADR 0024 decisions 5 and 6, docs/smime.md):
-// the record of one mail as the web client and `read_email` show it, and which part is
+// the record of one mail as the web client and `read_messages` show it, and which part is
 // its signature. The check itself is src/security/smime.ts; this module reads `mail_smime` only, so
 // the web client never loads the certificate code.
 
@@ -104,7 +104,7 @@ export async function readMailSmime(db: D1Database, rawKey: string): Promise<Mai
   };
 }
 
-/** The record as `read_email` carries it (ADR 0024 decision 5), in its snake case. */
+/** The record as `read_messages` carries it (ADR 0024 decision 5), in its snake case. */
 export function smimeForMcp(smime: MailSmime | null) {
   if (!smime) return null;
   const signer = smime.signer;

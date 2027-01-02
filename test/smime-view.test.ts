@@ -139,7 +139,7 @@ describe("S/MIME view", () => {
     });
   });
 
-  it("hides the checked signature part and puts smime in the details and read_email", async () => {
+  it("hides the checked signature part and puts smime in the details and read_messages", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-signed", {
       rawKey: "ingest/signed/raw.eml",
       attachments: parts,

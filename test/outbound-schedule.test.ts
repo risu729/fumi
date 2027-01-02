@@ -20,12 +20,7 @@ import {
 } from "../src/outbound/outbound-drafts.ts";
 import type { OutboundContext, MailInput } from "../src/outbound/outbound-input.ts";
 import { getSentMail, listSentMail } from "../src/outbound/outbound-sent.ts";
-import {
-  forwardMail,
-  getSendStatus,
-  sendDraft,
-  sendMail,
-} from "../src/outbound/outbound-submission.ts";
+import { getSendStatus, sendDraft, sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const owner: MailPrincipal = {
@@ -450,7 +445,7 @@ describe("scheduled submission in workerd", () => {
     const reply = { ...mail, reply_message_id: await received("parent"), quote: false };
     const first = await scheduleSend(ctx, owner, "reply", at, schedule(reply));
     await expect(
-      forwardMail(ctx, owner, reply.reply_message_id, mail, "reply"),
+      sendMail(ctx, owner, { ...mail, forward_message_id: reply.reply_message_id }, "reply"),
     ).rejects.toMatchObject({ code: "idempotency_conflict" });
     await received("new", true);
     await dispatchScheduledSends(ctx, () => due);

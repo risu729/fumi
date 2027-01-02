@@ -346,7 +346,7 @@ export async function readMailState(
   };
 }
 
-/** The state of a `mail_` ID for read_email: null for imported mail and when it has none. */
+/** The state of a `mail_` ID for read_messages: null for imported mail and when it has none. */
 export async function stateOfMail(
   env: MailStateEnvironment,
   id: string,
@@ -411,7 +411,7 @@ export async function stateOfMail(
   };
 }
 
-/** The state of an `sms_` ID for read_sms. */
+/** The state of an `sms_` ID for read_messages. */
 export async function stateOfSms(env: MailStateEnvironment, id: string) {
   const row = await db(env)
     .prepare("SELECT raw_key,received_at FROM sms_messages WHERE sms_id=?")

@@ -83,6 +83,35 @@ async function sentRecordImpl(ctx: OutboundContext, principal: MailPrincipal, op
   return { operation, input: await sentInput(ctx, operation) };
 }
 
+/** The name and size of each file that a send carries, or will at its time: null when its
+ * message cannot be read, since the send itself stands. */
+export async function sentAttachments(ctx: OutboundContext, operationId: string) {
+  try {
+    // A schedule keeps its message until the operation of its dispatch takes it over.
+    const row = await db(ctx)
+      .prepare(
+        `SELECT input_key,input_hash FROM outbound_operations WHERE operation_id=?1
+        UNION ALL SELECT input_key,input_hash FROM outbound_schedules
+          WHERE operation_id=?1 AND input_key IS NOT NULL LIMIT 1`,
+      )
+      .bind(operationId)
+      .first<{ input_key: string; input_hash: string }>();
+    if (!row) return null;
+    return (await sentInput(ctx, row)).payload.attachments.map(({ filename, size }) => ({
+      filename,
+      size,
+    }));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "sent_attachments_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return null;
+  }
+}
+
 /** The composed message archived as the operation's input.json, verified by its digest. */
 export async function sentInput(
   ctx: OutboundContext,

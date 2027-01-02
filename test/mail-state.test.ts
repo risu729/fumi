@@ -9,6 +9,7 @@ import { readMailState, setMailStates } from "../src/mail/mail-state.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
+import { readMessage } from "./read-message.ts";
 
 // Synthetic rows only.
 const base = "https://fumi.example.invalid";
@@ -63,7 +64,7 @@ describe("mail state", () => {
     });
   });
 
-  it("marks done and kept, keeps history and returns it from read_email", async () => {
+  it("marks done and kept, keeps history and returns it from read_messages", async () => {
     let now = Date.UTC(2026, 11, 12, 4);
     const tick = () => (now += 1000);
     expect(
@@ -80,13 +81,7 @@ describe("mail state", () => {
       { ids: [LIVE], state: "done", expected_state: "kept", actor: "claude" },
       { now: tick },
     );
-    const mail = await dispatchMailTool(
-      "read_email",
-      { message_id: LIVE, format: "metadata" },
-      context(),
-      marker,
-      base,
-    );
+    const mail = await readMessage(context(), marker, LIVE, "metadata");
     expect(mail["mail_state"]).toEqual({
       value: "done",
       at: "2026-12-12T04:00:02.000Z",
@@ -201,17 +196,19 @@ describe("mail state", () => {
     expect(changes?.n).toBe(3);
   });
 
-  it("returns mail_state from batch_read_email", async () => {
+  it("returns mail_state for each of several messages", async () => {
     await set({ ids: [LIVE], state: "done", actor: "claude" });
     const batch = await dispatchMailTool(
-      "batch_read_email",
-      { message_ids: [LIVE], format: "metadata" },
+      "read_messages",
+      { message_ids: [OTHER, LIVE], format: "metadata" },
       context(),
       marker,
       base,
     );
-    const items = batch["emails"] as Array<{ data?: { mail_state?: { value: string } } }>;
-    expect(items[0]?.data?.mail_state?.value).toBe("done");
+    expect(batch["messages"]).toMatchObject([
+      { id: OTHER, mail_state: null },
+      { id: LIVE, mail_state: { value: "done" } },
+    ]);
   });
 
   it("refuses a change when the state is not the expected one", async () => {
@@ -247,13 +244,7 @@ describe("mail state", () => {
       ],
     });
     await set({ ids: [LIVE], state: "done", actor: "claude" });
-    const other = await dispatchMailTool(
-      "read_email",
-      { message_id: OTHER, format: "metadata" },
-      context(),
-      marker,
-      base,
-    );
+    const other = await readMessage(context(), marker, OTHER, "metadata");
     expect(other["mail_state"]).toBeNull();
   });
 
@@ -287,15 +278,9 @@ describe("mail state", () => {
       ["kept", "new"],
       [null, "kept"],
     ]);
-    // read_email's output schema takes the change to new.
-    const read = await dispatchMailTool(
-      "read_email",
-      { message_id: OTHER, format: "metadata" },
-      context(),
-      marker,
-      base,
-    );
-    expect(v.is(toolOutputSchemas.read_email, read)).toBe(true);
+    // The output schema takes the change to new.
+    const read = await readMessage(context(), marker, OTHER, "metadata");
+    expect(v.is(toolOutputSchemas.read_messages, { messages: [read] })).toBe(true);
     // New again on an item nobody decided changes nothing.
     expect((await mark("new")).results).toEqual([{ id: OTHER, state: "new", changed: false }]);
     // A stale expected state is refused, and nothing is deleted.
@@ -339,7 +324,7 @@ describe("mail state", () => {
     expect(await set({ ids: [sms!.id], state: "done", actor: "claude" })).toEqual({
       results: [{ id: sms!.id, state: "done", changed: true }],
     });
-    const read = await dispatchMailTool("read_sms", { sms_id: sms!.id }, context(), marker, base);
+    const read = await readMessage(context(), marker, sms!.id);
     expect((read["mail_state"] as { value: string }).value).toBe("done");
   });
 
@@ -359,7 +344,7 @@ describe("mail state", () => {
     const plain = await connect(reader);
     try {
       const names = (await plain.listTools()).tools.map((tool) => tool.name);
-      expect(names).toContain("read_email");
+      expect(names).toContain("read_messages");
       expect(names).not.toContain("set_mail_state");
     } finally {
       await plain.close();

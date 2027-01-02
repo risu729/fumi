@@ -3,7 +3,8 @@ import { applyD1Migrations, introspectWorkflowInstance } from "cloudflare:test";
 import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { gmailIngestId, storeGmailSource } from "../src/importers/gmail-archive-store.ts";
-import { readMail, readMailThread } from "../src/mail/mail-read.ts";
+import { conversationOf } from "../src/mail/mail-conversation.ts";
+import { readMail } from "../src/mail/mail-read.ts";
 import { readMailResource } from "../src/mail/mail-resources.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
@@ -250,15 +251,9 @@ describe("historical Gmail retrieval integration", () => {
     const a = await readMail(env, reader, first.id, "minimal");
     const b = await readMail(env, reader, second.id, "minimal");
     expect(a.thread_id).toBe(b.thread_id);
-    const thread = await readMailThread(
-      env,
-      reader,
-      { message_id: second.id },
-      "https://mail.example.invalid",
-    );
-    expect(thread.threading).toBe("gmail_account_thread_id");
-    expect(new Set(thread.messages.map((m) => m.id))).toEqual(new Set([first.id, second.id]));
-    expect(thread.messages.map((m) => m.id)).not.toContain(other.id);
+    const { members } = (await conversationOf(env, reader, second.id))!;
+    expect(new Set(members.map((m) => m.id))).toEqual(new Set([first.id, second.id]));
+    expect(members.map((m) => m.id)).not.toContain(other.id);
   });
 
   it("keeps legacy SENT operations separate and requires explicit sender for imported replies", async () => {
@@ -270,15 +265,15 @@ describe("historical Gmail retrieval integration", () => {
       } as unknown as SendEmail,
     };
     const historical = await dispatchMailTool(
-      "search_emails",
+      "search_messages",
       { archive_source: "gmail", label_ids: ["SENT"] },
       email,
       reader,
       "https://mail.example.invalid",
     );
-    expect(historical["emails"]).toMatchObject([{ id: imported.id, label_ids: ["SENT"] }]);
+    expect(historical["messages"]).toMatchObject([{ id: imported.id, label_ids: ["SENT"] }]);
     const operations = await dispatchMailTool(
-      "search_emails",
+      "search_messages",
       { label_ids: ["SENT"] },
       email,
       reader,

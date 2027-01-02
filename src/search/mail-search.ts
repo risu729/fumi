@@ -1,4 +1,4 @@
-// The metadata search over archived mail and fumi-sent mail.
+// The metadata search over archived mail, fumi-sent mail and, over MCP, SMS.
 import * as v from "valibot";
 import {
   collapsedSql,
@@ -9,7 +9,14 @@ import {
   requireRead,
 } from "../mail/mail-rows.ts";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
-import { archiveFilterSql, parseSearchFilters, sentFilterSql } from "./query-parser.ts";
+import {
+  archiveFilterSql,
+  onlySms,
+  parseSearchFilters,
+  type SearchFilter,
+  sentFilterSql,
+  smsCanMatch,
+} from "./query-parser.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import {
   inboundMessageId,
@@ -22,6 +29,7 @@ import {
 import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 import type { SearchState } from "../shared/search-values.ts";
+import { SMS_COLUMNS, type SmsRow, smsSummary } from "../sms/sms-read.ts";
 
 export interface SearchArgs {
   archive_source?: "all" | "gmail" | "email_routing" | "mailbox_export" | undefined;
@@ -34,7 +42,8 @@ export interface SearchArgs {
 
 const rowid = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const cursorSchema = v.strictObject({
-  /** 2 since fumi-sent mail joined the search; earlier tokens are rejected. */
+  /** 2 since fumi-sent mail joined the search; earlier tokens are rejected. A search with
+   * SMS and one without differ in `query`. */
   version: v.literal(2),
   snapshot: rowid,
   /** mail_identity rowid snapshot; copy groups are fixed for the whole traversal. */
@@ -43,7 +52,7 @@ const cursorSchema = v.strictObject({
   sent: rowid,
   /** Order key of the last result: its time as an ISO string ('' for none) and public ID. */
   beforeTime: v.string(),
-  beforeId: v.pipe(v.string(), v.regex(/^(?:mail|sent)_/)),
+  beforeId: v.pipe(v.string(), v.regex(/^(?:mail|sent|sms)_/)),
   query: v.string(),
 });
 type Cursor = v.InferOutput<typeof cursorSchema>;
@@ -138,6 +147,42 @@ async function searchSentMail(
     rows: page!.results as SentRow[],
     unavailable: (unavailable!.results[0] as { count: number }).count,
   };
+}
+
+/**
+ * SMS after the cursor, newest first, through the order index of their source kind. The
+ * filters are those of the archive: they read the phone's fields where a mail has headers.
+ */
+async function searchSmsRows(
+  env: MailReadEnvironment,
+  page: {
+    /** Bounds of the order key, as the archive walk has them, without a source kind. */
+    range: string[];
+    rangeValues: string[];
+    filters: { clauses: string[]; values: (string | number)[] };
+    snapshot: number;
+    cursor: Cursor | null;
+    limit: number;
+  },
+) {
+  const clauses = ["s.source_kind='sms'", ...page.range, "s.rowid<=?", ...page.filters.clauses];
+  const values = [...page.rangeValues, page.snapshot, ...page.filters.values];
+  if (page.cursor) {
+    clauses.push(
+      "(COALESCE(s.received_at,'') < ? OR (COALESCE(s.received_at,'') = ? AND 'sms_'||s.external_id < ?))",
+    );
+    values.push(page.cursor.beforeTime, page.cursor.beforeTime, page.cursor.beforeId);
+  }
+  return (
+    await env.MAIL_CATALOG.prepare(
+      `SELECT ${SMS_COLUMNS} FROM archive_sources s INDEXED BY archive_sources_search_kind_order
+       JOIN sms_messages sm ON sm.raw_key=s.raw_key
+       LEFT JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
+       WHERE ${clauses.join(" AND ")} ORDER BY ${NEWEST_FIRST} LIMIT ?`,
+    )
+      .bind(...values, page.limit + 1)
+      .all<SmsRow>()
+  ).results;
 }
 
 /** Walk sizes as multiples of limit + 1. Past the last, one statement collapses everything. */
@@ -266,10 +311,49 @@ function newerFirst(a: { time: string; id: string }, b: { time: string; id: stri
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
-export async function searchMail(
+/** How a page walks the order of time: the source kind that alone can match, the bounds of the
+ * order key, and whether an index finds the few matches without a walk. */
+function pageOrder(filters: SearchFilter[], source: string, cursor: Cursor | null) {
+  // Bounds of the page order that the filters and the cursor imply, so the walk starts
+  // and stops in the index: received_at >= v (or < v) implies the same of the order key.
+  const range: string[] = [];
+  const rangeValues: string[] = [];
+  for (const filter of filters)
+    if (filter.kind === "date") {
+      range.push(`COALESCE(s.received_at,'') ${filter.operator === "after" ? ">=" : "<"} ?`);
+      rangeValues.push(filter.value);
+    }
+  if (cursor) {
+    range.push("COALESCE(s.received_at,'')<=?");
+    rangeValues.push(cursor.beforeTime);
+  }
+  // An archive_source walks the order within its kind, so a search of live captures
+  // never reads the Gmail copies around and below them. is: and (-)outcome: select live mail
+  // only, so they walk the live captures too, and is:new only those since the start time.
+  // A range or index for one state cannot constrain a union with another state.
+  const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.values] : []));
+  const requiresState = (state: SearchState) =>
+    states.some((group) => group.length === 1 && group[0] === state);
+  const liveOnly =
+    states.length > 0 ||
+    filters.some((filter) => filter.kind === "outcome" || (filter.kind === "spam" && filter.value));
+  const walkKind = source !== "all" ? source : liveOnly ? "email_routing" : null;
+  if (requiresState("new"))
+    range.push("COALESCE(s.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)");
+  // A Message-ID, a link that waits or kept mail matches a few originals found through
+  // their own indexes; a walk of the page order would read every original before them.
+  const direct =
+    filters.some((filter) => filter.kind === "message_id" || filter.kind === "pending_download") ||
+    requiresState("kept");
+  return { walkKind, range, rangeValues, direct };
+}
+
+/** One page of archived and sent mail, and with `withSms` of SMS, in one order of time. */
+async function searchPage(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   args: SearchArgs,
+  withSms: boolean,
 ) {
   requireRead(principal);
   const source = args.archive_source ?? "all";
@@ -280,6 +364,9 @@ export async function searchMail(
     throw new MailReadError("unsupported_label");
   const query = args.query ?? "";
   const filters = parseSearchFilters(query, true);
+  const smsOnly = onlySms(filters);
+  // A caller that cannot show SMS has nothing to answer.
+  if (smsOnly && !withSms) throw new MailReadError("unsupported_query");
   const parsed = archiveFilterSql(filters);
   // fumi-sent mail is not an archive source, so naming archive sources leaves it out;
   // its only label is SENT.
@@ -287,11 +374,22 @@ export async function searchMail(
     args.archive_source === undefined && labels.every((label) => label === "SENT")
       ? sentFilterSql(filters)
       : null;
+  // An SMS has no label, and naming archive sources asks for archived mail.
+  const smsFilters =
+    withSms && args.archive_source === undefined && !labels.length && smsCanMatch(filters)
+      ? archiveFilterSql(filters, true)
+      : null;
   const limit = args.max_results ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
   const cursor = args.next_page_token ? decodeCursor(args.next_page_token) : null;
   const expand = args.expand_copies ?? false;
-  const binding = JSON.stringify([query, args.archive_source ?? null, labels, expand]);
+  const binding = JSON.stringify([
+    query,
+    args.archive_source ?? null,
+    labels,
+    expand,
+    ...(withSms ? ["sms"] : []),
+  ]);
   if (cursor && cursor.query !== binding) throw new MailReadError("page_query_mismatch");
   if (parsed.items) await freshMailListItems(env);
   const snapshots =
@@ -315,57 +413,40 @@ export async function searchMail(
     );
     values.push(label, label);
   }
-  // Bounds of the page order that the filters and the cursor imply, so the walk starts
-  // and stops in the index: received_at >= v (or < v) implies the same of the order key.
-  const range: string[] = [];
-  const rangeValues: string[] = [];
-  for (const filter of filters)
-    if (filter.kind === "date") {
-      range.push(`COALESCE(s.received_at,'') ${filter.operator === "after" ? ">=" : "<"} ?`);
-      rangeValues.push(`${filter.value}T00:00:00.000Z`);
-    }
-  if (cursor) {
-    range.push("COALESCE(s.received_at,'')<=?");
-    rangeValues.push(cursor.beforeTime);
-  }
-  // An archive_source walks the order within its kind, so a search of live captures
-  // never reads the Gmail copies around and below them. is: and (-)outcome: select live mail
-  // only, so they walk the live captures too, and is:new only those since the start time.
-  // A range or index for one state cannot constrain a union with another state.
-  const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.values] : []));
-  const requiresState = (state: SearchState) =>
-    states.some((group) => group.length === 1 && group[0] === state);
-  const liveOnly =
-    states.length > 0 ||
-    filters.some((filter) => filter.kind === "outcome" || (filter.kind === "spam" && filter.value));
-  const walkKind = source !== "all" ? source : liveOnly ? "email_routing" : null;
-  if (walkKind !== null) {
-    range.unshift("s.source_kind=?");
-    rangeValues.unshift(walkKind);
-  }
-  if (requiresState("new"))
-    range.push("COALESCE(s.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)");
-  const [archived, sent] = await Promise.all([
-    archivePage(env, {
-      index:
-        walkKind === null ? "archive_sources_search_order" : "archive_sources_search_kind_order",
-      // A Message-ID or kept mail matches a few originals found through their own
-      // indexes; a walk of the page order would read every original before them.
-      direct: filters.some((filter) => filter.kind === "message_id") || requiresState("kept"),
-      where: clauses.join(" AND "),
-      values,
-      range,
-      rangeValues,
-      // The cursor follows representatives, so it applies after the copies collapse.
-      after: cursor
-        ? "(COALESCE(s.received_at,'') < ? OR (COALESCE(s.received_at,'') = ? AND 'mail_'||s.external_id < ?))"
-        : "",
-      afterValues: cursor ? [cursor.beforeTime, cursor.beforeTime, cursor.beforeId] : [],
-      groups: snapshots.groups,
-      expand,
-      limit,
-    }),
+  const { walkKind, range, rangeValues, direct } = pageOrder(filters, source, cursor);
+  const [archived, sent, sms] = await Promise.all([
+    smsOnly
+      ? []
+      : archivePage(env, {
+          index:
+            walkKind === null
+              ? "archive_sources_search_order"
+              : "archive_sources_search_kind_order",
+          direct,
+          where: clauses.join(" AND "),
+          values,
+          range: [...(walkKind === null ? [] : ["s.source_kind=?"]), ...range],
+          rangeValues: [...(walkKind === null ? [] : [walkKind]), ...rangeValues],
+          // The cursor follows representatives, so it applies after the copies collapse.
+          after: cursor
+            ? "(COALESCE(s.received_at,'') < ? OR (COALESCE(s.received_at,'') = ? AND 'mail_'||s.external_id < ?))"
+            : "",
+          afterValues: cursor ? [cursor.beforeTime, cursor.beforeTime, cursor.beforeId] : [],
+          groups: snapshots.groups,
+          expand,
+          limit,
+        }),
     sentFilters ? searchSentMail(env, sentFilters, snapshots.sent, cursor, limit) : null,
+    smsFilters
+      ? searchSmsRows(env, {
+          range,
+          rangeValues,
+          filters: smsFilters,
+          snapshot: snapshots.snapshot,
+          cursor,
+          limit,
+        })
+      : null,
   ]);
   // Each source returns at most limit + 1 rows after the cursor in the same order, so
   // the first limit rows of their merge are the page and the next row proves more.
@@ -380,13 +461,13 @@ export async function searchMail(
       id: `sent_${row.operation_id}`,
       sent: row,
     })),
+    ...(sms ?? []).map((row) => ({ time: row.received_at, id: row.sms_id, sms: row })),
   ].sort(newerFirst);
   const page = merged.slice(0, limit);
   const last = page.at(-1);
   return {
-    emails: page.map((entry) =>
-      "archived" in entry ? mailSummary(entry.archived) : sentSummary(entry.sent, !expand),
-    ),
+    page,
+    expand,
     next_page_token:
       merged.length > limit && last
         ? encodePageToken({
@@ -413,14 +494,17 @@ export async function searchMail(
             metadata_unavailable: sent.unavailable,
           }
         : { searched: false },
+      ...(withSms ? { sms_searched: sms !== null } : {}),
     },
     supported_query_operators: [
       "from:",
       "to:",
       "subject:",
-      "after:YYYY-MM-DD",
-      "before:YYYY-MM-DD",
+      "after:",
+      "before:",
       "has:attachment",
+      "has:pending_download",
+      ...(withSms ? ["channel:mail", "channel:sms"] : []),
       "in:inbox",
       "in:sent",
       "is:new",
@@ -434,5 +518,44 @@ export async function searchMail(
       "-outcome:",
       "rfc822msgid:",
     ],
+  };
+}
+
+/** Mail alone, for the web client. */
+export async function searchMail(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  args: SearchArgs,
+) {
+  const { page, expand, ...rest } = await searchPage(env, principal, args, false);
+  return {
+    emails: page.flatMap(
+      (entry): (ReturnType<typeof mailSummary> | ReturnType<typeof sentSummary>)[] =>
+        "archived" in entry
+          ? [mailSummary(entry.archived)]
+          : "sent" in entry
+            ? [sentSummary(entry.sent, !expand)]
+            : [],
+    ),
+    ...rest,
+  };
+}
+
+/** Mail and SMS, for the search_messages tool. */
+export async function searchMessages(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  args: SearchArgs,
+) {
+  const { page, expand, ...rest } = await searchPage(env, principal, args, true);
+  return {
+    messages: page.map((entry) =>
+      "archived" in entry
+        ? mailSummary(entry.archived)
+        : "sent" in entry
+          ? sentSummary(entry.sent, !expand)
+          : smsSummary(entry.sms),
+    ),
+    ...rest,
   };
 }
