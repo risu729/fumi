@@ -511,7 +511,7 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       Worker on actual local workerd. Unsupported or oversized formats retain
       explicit coverage. Controlled production PDF decryption is verified;
       hostile-input CPU/memory limit enforcement remains a separate acceptance.
-- [ ] Download files from links in mail and process them like attachments
+- [x] Download files from links in mail and process them like attachments
   ([#146](https://github.com/risu729/fumi/issues/146), owner, 2026-11-21 19:44
   UTC). See [link downloads](link-downloads.md) for the design; the owner
   decided parts C and D on 2026-12-12
@@ -523,10 +523,10 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
         production does not call. It reuses the routing classifier's model, key
         and daily budget behind its own opt-in until the owner picks the model
         and key.
-  - [ ] C: receipt-workflow steps for live mail, D1 ledger, R2 storage,
+  - [x] C: receipt-workflow steps for live mail, D1 ledger, R2 storage,
         conversion and decryption, after a Haiku/Sonnet/Opus comparison picks
         the model.
-  - [ ] D: downloaded files through the attachment MCP tools, and a pending
+  - [x] D: downloaded files through the attachment MCP tools, and a pending
         download listing.
 
 ## Phase 4: owner web client

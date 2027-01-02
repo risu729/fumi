@@ -8,7 +8,11 @@
 //
 // Only a live mail received moments ago is fetched: a retry, repair or re-extraction of
 // an older mail, or an import, never "opens" it again. A mail that may not load remote
-// images by itself (spam, src/mail/remote-image-gate.ts) is never fetched.
+// images by itself (spam), or that routing ignored, is never fetched
+// (src/mail/remote-image-gate.ts).
+//
+// R2 deletes a stored image after `STORED_IMAGE_DAYS`; its row stays and says that its
+// sender was asked once, so an opening does not ask again by itself.
 import { apiOrigin, type AuthEnvironment } from "../shared/auth.ts";
 import { cleanMailHtml } from "../mail/mail-html.ts";
 import { directImage, fetchRemoteImage, type MailImageOptions } from "../mail/mail-image.ts";
@@ -185,23 +189,33 @@ export async function prefetchImages(
 
 /**
  * What the image route does for one key of a mail: serve the bytes stored at receipt,
- * refuse because the fetch at receipt failed (fetching now would report the opening), or
- * fetch it now (nothing was fetched at receipt: imported, older, held then shown, or the
- * steps have not run yet).
+ * refuse because the fetch at receipt failed (fetching now would report the opening), fetch
+ * it now (nothing was fetched at receipt: imported, older, ignored, held then shown, or the
+ * steps have not run yet), or, for one that was stored and that R2 has deleted since
+ * (`expired`), fetch it only when the owner asked for it.
  */
 export async function receiptImage(
   env: MailReadEnvironment,
   rawKey: string,
   imageKey: string,
-): Promise<{ kind: "stored"; bytes: Uint8Array } | { kind: "failed" } | { kind: "fetch" }> {
-  const object = await env.MAIL_ARCHIVE.get(storedImageKey(rawKey, imageKey));
-  if (object) return { kind: "stored", bytes: new Uint8Array(await object.arrayBuffer()) };
+): Promise<
+  { kind: "stored"; bytes: Uint8Array } | { kind: "failed" } | { kind: "fetch" | "expired" }
+> {
+  const read = async () => {
+    const object = await env.MAIL_ARCHIVE.get(storedImageKey(rawKey, imageKey));
+    return object && { kind: "stored" as const, bytes: new Uint8Array(await object.arrayBuffer()) };
+  };
+  const stored = await read();
+  if (stored) return stored;
   const row = await env.MAIL_CATALOG.prepare(
     "SELECT outcome FROM mail_remote_images WHERE raw_key=? AND image_key=?",
   )
     .bind(rawKey, imageKey)
     .first<{ outcome: string }>();
-  return row && row.outcome !== "stored" ? { kind: "failed" } : { kind: "fetch" };
+  if (!row) return { kind: "fetch" };
+  if (row.outcome !== "stored") return { kind: "failed" };
+  // Read again: the fetch at receipt may have stored it between the two reads.
+  return (await read()) ?? { kind: "expired" };
 }
 
 /** The outcome of an image whose sender answered 403 to fumi. */
@@ -228,7 +242,8 @@ export async function refusedImages(
 /**
  * Record that a sender refused fumi an image at opening (a mail not fetched at receipt),
  * so the next opening lets the frame load it. Only for an image the frame may load: any
- * other failure may pass, so a later opening asks again.
+ * other failure may pass, so a later opening asks again. `expired`: the row still says that
+ * the image is stored, but R2 has deleted it, so the refusal replaces it.
  */
 export async function recordRefusal(
   env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
@@ -236,13 +251,16 @@ export async function recordRefusal(
   imageKey: string,
   address: string,
   outcome: string,
+  expired = false,
 ): Promise<void> {
   if (outcome !== REFUSED || !directImage(address)) return;
   try {
     await env.MAIL_CATALOG.prepare(
-      "INSERT OR IGNORE INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)",
+      `INSERT INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)
+        ON CONFLICT DO UPDATE SET outcome=excluded.outcome,type=NULL,size=NULL,
+          fetched_at=excluded.fetched_at WHERE ? AND mail_remote_images.outcome='stored'`,
     )
-      .bind(rawKey, imageKey, outcome, Date.now())
+      .bind(rawKey, imageKey, outcome, Date.now(), expired ? 1 : 0)
       .run();
   } catch {
     // The image is unavailable either way; the next opening tries again.

@@ -77,6 +77,8 @@ Date: 2026-12-12
    ([ADR 0016 amendment](0016-remote-mail-images-through-fumi.md#amendment-2026-12-24)).
 4. **Kept with the mail.** Stored images have no end date for now, like
    downloads from mail links (owner, 2026-12-12); revisit if storage grows.
+   Since 2027-01-02 they end after 180 days
+   ([amendment](#amendment-2027-01-02)).
 5. **Spam shows no remote images until the owner asks.** A mail treated as spam
    is not fetched at receipt, and its frame has every remote image source
    removed and the policy `img-src data:` only, as before ADR 0016, with a "Show
@@ -142,3 +144,31 @@ Date: 2026-12-12
   (`mail-images/<raw key>/<image key>`), not its id: the receipt workflow knows
   the original's key, and it is unique per mail. Stored bytes that no longer
   pass as an image are answered with 502, not fetched again.
+
+## Amendment 2027-01-02
+
+The owner decided on 2026-12-31 that stored images end after 90 to 180 days
+through an R2 lifecycle rule
+([#783](https://github.com/risu729/fumi/issues/783)), which replaces decision 4.
+The same issue narrows decision 2: mail that routing ignored is not fetched at
+receipt. From 2026-12-12 to 2027-01-02
+fumi stored 2,989 images of 675 mails, 122 MB, or about 2 GB a year. Routing
+had ignored 56 mails with images, 13 MB of it. The points below were chosen by
+agents.
+
+- **180 days**, the longest the owner named, because the storage is small and a
+  deleted image may be gone from its sender too. The rule is on `mail-images/`
+  alone and lives in `risu729/infra`; `STORED_IMAGE_DAYS` repeats its number.
+  The first image reaches that age on 2027-06-10.
+- **No sender is asked by itself after that.** The image route used to fetch an
+  image when its object was missing, which would have told the sender of the
+  opening. Now the mail's page says that the images are no longer stored and
+  offers "Load from sender", with the mechanism of decision 5's button. It is
+  the age in D1 that decides this, not a look at each object, so the page and
+  the frame agree. R2 deletes an object within about a day of its end, and until
+  then the button shows the stored one.
+- **Ignored mail** asks its senders when it is opened, as imported mail does,
+  without a button: only the fetch at receipt is left out. `mayLoadRemoteImages`
+  is unchanged.
+- An image loaded again is not stored again, and the row of a deleted one is
+  kept, as it says that the image was fetched once.

@@ -1,7 +1,12 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/mail/remote-image-gate.ts";
+import {
+  mayFetchAtReceipt,
+  mayLoadRemoteImages,
+  STORED_IMAGE_DAYS,
+  storedImagesExpired,
+} from "../src/mail/remote-image-gate.ts";
 
 const sha = "a".repeat(64);
 /** One catalogued original, and its routing job when `job` is given. */
@@ -67,6 +72,8 @@ describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
         { job: { state: "ignored", outcome: "leave", spam: 0, sha: "b".repeat(64) } },
         false,
       ],
+      // Ignored mail loads when it is opened, but nothing is fetched for it at receipt.
+      ["ignored", { job: { state: "ignored", outcome: "ignore", spam: 0 } }, true, false],
       ["left", { job: { state: "ignored", outcome: "leave", spam: 0 } }, true],
       ["notify-pending", { job: { state: "waiting", outcome: "notify", spam: 0 } }, true],
       ["owner-handled", { job: { state: "complete", outcome: null, spam: 0 } }, true],
@@ -96,5 +103,31 @@ describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
       .bind(sha)
       .run();
     expect(await mayLoadRemoteImages(env, "mail_shared")).toBe(false);
+  });
+  it("calls a mail's stored images expired once R2 deletes them by their age", async () => {
+    const fetchedAt = Date.parse("2026-12-12T15:44:00.000Z");
+    const expires = fetchedAt + STORED_IMAGE_DAYS * 24 * 60 * 60_000;
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    for (const [id, outcome] of [
+      ["stored", "stored"],
+      ["refused", "http_403"],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- One synthetic mail at a time.
+      await mail(id);
+      // oxlint-disable-next-line no-await-in-loop -- After its mail.
+      await env.MAIL_CATALOG.prepare(
+        "INSERT INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)",
+      )
+        .bind(`synthetic/${id}/raw.eml`, "a".repeat(32), outcome, fetchedAt)
+        .run();
+    }
+    await mail("never-fetched", { kind: "gmail", notify: 0 });
+    expect(await storedImagesExpired(env, "mail_stored", expires - 1)).toBe(false);
+    expect(await storedImagesExpired(env, "mail_stored", expires)).toBe(true);
+    // Nothing was stored for these, so nothing expires.
+    expect(await storedImagesExpired(env, "mail_refused", expires)).toBe(false);
+    expect(await storedImagesExpired(env, "mail_never-fetched", expires)).toBe(false);
+    expect(await storedImagesExpired(env, "sms_stored", expires)).toBe(false);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
   });
 });

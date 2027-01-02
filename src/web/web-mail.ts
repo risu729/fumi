@@ -7,7 +7,7 @@ import { readRuleLabels } from "../routing/routing-dispatch-config.ts";
 import { labelled, mailOutcome } from "../mail/mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
 import { partsShownInFrame } from "../mail/mail-html.ts";
-import { mayLoadRemoteImages } from "../mail/remote-image-gate.ts";
+import { mayLoadRemoteImages, storedImagesExpired } from "../mail/remote-image-gate.ts";
 import { readHandling, readMailHandling } from "./mail-handling.ts";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { type ListedMail, type ListedSms, readMailRows } from "../mail/mail-list-rows.ts";
@@ -535,17 +535,20 @@ async function read(
   let reservations: Reservation[];
   let state: MailState | null;
   let remoteImages: boolean;
+  let imagesExpired: boolean;
   let start: string | null;
   try {
-    [mail, labels, html, reservations, state, remoteImages, start] = await Promise.all([
-      readMailPage(env, principal, id),
-      readRuleLabels(env),
-      readMailHtml(env, principal, id, { withImagePartsOnly: true }),
-      safeReservations(env, principal, id, timeZone),
-      safeStateOfMail(env, id),
-      mayLoadRemoteImages(env, id),
-      safeStateStart(env),
-    ]);
+    [mail, labels, html, reservations, state, remoteImages, imagesExpired, start] =
+      await Promise.all([
+        readMailPage(env, principal, id),
+        readRuleLabels(env),
+        readMailHtml(env, principal, id, { withImagePartsOnly: true }),
+        safeReservations(env, principal, id, timeZone),
+        safeStateOfMail(env, id),
+        mayLoadRemoteImages(env, id),
+        storedImagesExpired(env, id, now()),
+        safeStateStart(env),
+      ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
     throw error;
@@ -593,7 +596,13 @@ async function read(
       state: webState(state, canSetState(principal), readsNew(mail.received_at, start)),
       body: mail.body,
       html: mail.html,
-      remoteImagesHeld: mail.html && !remoteImages,
+      remoteImagesHeld: !mail.html
+        ? null
+        : !remoteImages
+          ? "spam"
+          : imagesExpired
+            ? "expired"
+            : null,
       attachments: mail.attachments.flatMap((entry) => {
         const {
           index,

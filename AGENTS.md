@@ -325,6 +325,12 @@ agents
 - Binary data goes in R2 (`MAIL_ARCHIVE`), never in a `BLOB` column: what fumi
   derives from a mail under a key with its SHA-256, written before the D1 row
   that names it ([what D1 holds](docs/archive-catalog.md#what-d1-holds)).
+- Say of every new R2 prefix how long it is kept, in the table of
+  [how long things are kept](docs/architecture.md#how-long-things-are-kept): for
+  good, or until an R2 lifecycle rule in `risu729/infra` deletes it. Make fumi
+  handle a deleted object before the rule is live, and never put a rule on
+  `ingest/`, `sms/`, `outbound/`, `mail-downloads/` or `derived/`
+  ([#783](https://github.com/risu729/fumi/issues/783)).
 - The inbox list's table `mail_list_items` is derived: D1 triggers mark its
   rows, and `src/mail/mail-list-items.ts` alone computes them. Call
   `freshMailListItems` before you read it. Change what the list shows there,

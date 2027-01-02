@@ -1410,7 +1410,7 @@ describe("web mail list", () => {
         html: true,
         answers: false,
         // Not treated as spam: its remote images load by themselves (ADR 0019).
-        remoteImagesHeld: false,
+        remoteImagesHeld: null,
         attachments: [
           {
             name: "statement.pdf",
