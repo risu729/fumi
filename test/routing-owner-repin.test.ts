@@ -10,11 +10,7 @@ import {
   routingDispatchStatus,
 } from "../src/routing/routing-dispatch-control.ts";
 import { repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
-import {
-  compareManifestVersions,
-  repinOwnerManifests,
-  SIGHTING_MAX_AGE_MS,
-} from "../src/routing/routing-owner-repin.ts";
+import { repinOwnerManifests } from "../src/routing/routing-owner-repin.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic owners only.
@@ -86,13 +82,6 @@ async function configure(config: unknown = artifact(), activate = true) {
 async function stored() {
   return (await loadDispatchConfiguration(env))!;
 }
-async function sightings() {
-  return (
-    await env.MAIL_CATALOG.prepare(
-      "SELECT plugin_id,sha256 FROM routing_owner_manifest_sightings",
-    ).all<{ plugin_id: string; sha256: string }>()
-  ).results;
-}
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
@@ -100,33 +89,10 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_owner_manifest_sightings"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
   ]);
-});
-
-describe("manifest versions", () => {
-  it.each([
-    ["1.0.0", "1.0.0", 0],
-    ["1.10.0", "1.9.0", 1],
-    ["1.0.0", "1.0.1", -1],
-    ["2", "1.9.9", 1],
-    ["1.0", "1.0.0", 0],
-    ["1.0.0-beta", "1.0.0-alpha", 1],
-    ["1.0.0", "1.0.0-rc.1", 1],
-    ["1.0.0-rc.1", "1.0.0-rc.1.1", -1],
-    ["1.0.0-rc.2", "1.0.0-rc.10", -1],
-    ["1.0.0-1", "1.0.0-alpha", -1],
-    ["01.5", "1.3", 1],
-    ["1.3", "01.5", -1],
-    ["1.00", "1.0", 0],
-    ["99999999999999999999", "99999999999999999998", 1],
-    ["1.a", "1.2", 1],
-  ])("compares %s with %s", (a, b, sign) => {
-    expect(Math.sign(compareManifestVersions(a, b))).toBe(sign);
-  });
 });
 
 describe("owner manifest re-pin", () => {
@@ -148,21 +114,13 @@ describe("owner manifest re-pin", () => {
       owners: [{ pluginId: PLUGIN, outcome: "unchanged" }],
     });
     expect((await stored()).stored.id).toBe(before.stored.id);
-    expect(await sightings()).toEqual([]);
   });
 
-  it("pins new bytes seen on two passes as the next revision, without activating it", async () => {
+  it("pins new bytes on the first read as the next revision, without activating it", async () => {
     await configure();
     const before = await stored();
     const binding = owner(NEXT);
     const run = environment(binding);
-    expect(await repinOwnerManifests(run)).toEqual({
-      status: "checked",
-      owners: [{ pluginId: PLUGIN, outcome: "first_sighting" }],
-    });
-    expect((await stored()).stored.id).toBe(4);
-    expect(await sightings()).toEqual([{ plugin_id: PLUGIN, sha256: await dispatchDigest(NEXT) }]);
-
     expect(await repinOwnerManifests(run)).toEqual({
       status: "pinned",
       owners: [{ pluginId: PLUGIN, outcome: "pinned" }],
@@ -177,7 +135,6 @@ describe("owner manifest re-pin", () => {
       version: "1.1.0",
       offerInputFields: ["subject", "text"],
     });
-    expect(await sightings()).toEqual([]);
     // Not activated here: the stored revision is ahead until the next repair moves to it.
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(4);
     await repairRoutingDispatch(env, {}, undefined, true);
@@ -193,7 +150,6 @@ describe("owner manifest re-pin", () => {
     await configure();
     const before = await stored();
     const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
     expect(await repinOwnerManifests(run)).toEqual({
       status: "pinned",
       owners: [{ pluginId: PLUGIN, outcome: "pinned" }],
@@ -251,7 +207,7 @@ describe("owner manifest re-pin", () => {
         };
       },
     });
-    const run = { ...environment(owner(NEXT)), MAIL_CATALOG: catalog };
+    const run = { ...environment(owner(PINNED, NEXT)), MAIL_CATALOG: catalog };
     await repinOwnerManifests(run);
     armed = true;
     expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
@@ -266,8 +222,7 @@ describe("owner manifest re-pin", () => {
           `SELECT count(*) AS n FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}=5`,
         ).first(),
       ).toEqual({ n: 0 });
-    // The sighting survives the lost race: once dispatch runs set 6, the next pass pins
-    // on it without waiting for another sighting window.
+    // Once dispatch runs set 6, the next pass pins on it.
     await repairRoutingDispatch(env, {}, undefined, true);
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(6);
     expect(await repinOwnerManifests(run)).toMatchObject({ status: "pinned" });
@@ -280,42 +235,33 @@ describe("owner manifest re-pin", () => {
     await configure(artifact("named"));
     const binding = owner(NEXT);
     const run = { ...environment(undefined), ROUTING_OWNER_RPC_1: binding };
-    await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
-    expect(binding.calls).toBe(2);
+    expect(binding.calls).toBe(1);
   });
 
-  it("starts the two-pass count again when the bytes differ between passes", async () => {
+  it("follows an owner back to older bytes, whatever their version", async () => {
     await configure();
-    const other = manifest({ version: "1.2.0" });
-    const run = environment(owner(NEXT, other, other));
-    await repinOwnerManifests(run);
-    expect((await repinOwnerManifests(run)).owners).toEqual([
-      { pluginId: PLUGIN, outcome: "first_sighting" },
-    ]);
-    expect((await repinOwnerManifests(run)).status).toBe("pinned");
-    expect((await stored()).stored.owners.map((entry) => entry.manifestJson)).toEqual([other]);
-  });
-
-  it("forgets a sighting once the owner publishes the pinned bytes again", async () => {
-    await configure();
-    const run = environment(owner(NEXT, PINNED, NEXT));
-    await repinOwnerManifests(run);
-    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("unchanged");
-    expect(await sightings()).toEqual([]);
-    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("first_sighting");
+    const sameVersion = manifest({ match: 'subject.contains("other")' });
+    for (const [index, json] of [NEXT, PINNED, sameVersion].entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      expect((await repinOwnerManifests(environment(owner(json)))).status).toBe("pinned");
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      await repairRoutingDispatch(env, {}, undefined, true);
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      const { stored: set } = await stored();
+      expect(set.id).toBe(5 + index);
+      expect(set.owners.map((entry) => entry.manifestJson)).toEqual([json]);
+    }
   });
 
   it("keeps the pinned copy while the owner cannot be read", async () => {
     await configure();
     const before = await stored();
-    const run = environment(owner(NEXT, new Error("synthetic outage"), NEXT));
-    await repinOwnerManifests(run);
+    const run = environment(owner(new Error("synthetic outage"), NEXT));
     expect((await repinOwnerManifests(run)).owners).toEqual([
       { pluginId: PLUGIN, outcome: "unreadable" },
     ]);
     expect((await stored()).stored.id).toBe(before.stored.id);
-    // A read in between does not count against the sighting.
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
   });
 
@@ -329,20 +275,15 @@ describe("owner manifest re-pin", () => {
   it.each([
     ["refused_plugin_id", manifest({ pluginId: "synthetic-other" })],
     ["refused_mode", manifest({ mode: "observer" })],
-    ["refused_version", manifest({ version: "0.9.0" })],
-    // New bytes need a new version: two deployments cannot take turns being pinned.
-    ["refused_version", manifest({ match: 'subject.contains("other")' })],
     // The channel rule of the loader: an owner evaluated for SMS must be offered `channel`.
     ["refused_invalid", manifest({ version: "1.1.0", inputFields: ["subject", "channel"] })],
-  ])("refuses %s and never records a sighting", async (outcome, json) => {
+  ])("refuses %s", async (outcome, json) => {
     await configure();
     const before = await stored();
-    const run = environment(owner(json));
-    for (let pass = 0; pass < 2; pass++)
-      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
-      expect((await repinOwnerManifests(run)).owners).toEqual([{ pluginId: PLUGIN, outcome }]);
+    expect((await repinOwnerManifests(environment(owner(json)))).owners).toEqual([
+      { pluginId: PLUGIN, outcome },
+    ]);
     expect((await stored()).stored.id).toBe(before.stored.id);
-    expect(await sightings()).toEqual([]);
   });
 
   it("pins an observer's update, and never makes an owner of it (ADR 0031)", async () => {
@@ -350,29 +291,25 @@ describe("owner manifest re-pin", () => {
     config.routing.manifests = [{ json: manifest({ mode: "observer" }) }];
     await configure(config);
     const owning = environment(owner(NEXT));
-    for (let pass = 0; pass < 2; pass++)
-      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
-      expect((await repinOwnerManifests(owning)).owners).toEqual([
-        { pluginId: PLUGIN, outcome: "refused_mode" },
-      ]);
+    expect((await repinOwnerManifests(owning)).owners).toEqual([
+      { pluginId: PLUGIN, outcome: "refused_mode" },
+    ]);
     const observing = environment(owner(manifest({ mode: "observer", version: "1.1.0" })));
-    await repinOwnerManifests(observing);
     expect((await repinOwnerManifests(observing)).status).toBe("pinned");
     expect((await stored()).observers).toHaveLength(1);
     expect((await stored()).owners).toEqual([]);
   });
 
-  it("holds confirmed bytes while dispatch is not active on the stored revision", async () => {
+  it("holds new bytes while dispatch is not active on the stored revision", async () => {
     await configure(artifact(), false);
     const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
     expect(await repinOwnerManifests(run)).toEqual({
       status: "held",
       hold: "not_active",
       owners: [{ pluginId: PLUGIN, outcome: "waiting" }],
     });
     expect((await stored()).stored.id).toBe(4);
-    // Activated later, the next pass writes without a third sighting.
+    // Activated later, the next pass writes.
     expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
   });
@@ -382,52 +319,8 @@ describe("owner manifest re-pin", () => {
     // What the repair leaves after a revision moves during a drain.
     await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_control SET paused=1").run();
     const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("not_active");
     expect((await stored()).stored.id).toBe(4);
-  });
-
-  it("does not count a sighting older than fifteen minutes", async () => {
-    await configure();
-    const run = environment(owner(NEXT));
-    const start = Date.now();
-    await repinOwnerManifests(run, start);
-    expect(
-      (await repinOwnerManifests(run, start + SIGHTING_MAX_AGE_MS + 1)).owners[0]!.outcome,
-    ).toBe("first_sighting");
-    expect((await repinOwnerManifests(run, start + SIGHTING_MAX_AGE_MS + 2)).status).toBe("pinned");
-  });
-
-  it("counts the window from the previous read while a guard holds", async () => {
-    await configure(artifact(), false);
-    const run = environment(owner(NEXT));
-    const start = Date.now();
-    expect((await repinOwnerManifests(run, start)).owners[0]!.outcome).toBe("first_sighting");
-    for (let minutes = 5; minutes <= 25; minutes += 5)
-      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
-      expect(await repinOwnerManifests(run, start + minutes * 60_000)).toMatchObject({
-        status: "held",
-        owners: [{ outcome: "waiting" }],
-      });
-    expect(await activateRoutingDispatch(env)).toBe("active");
-    expect((await repinOwnerManifests(run, start + 30 * 60_000)).status).toBe("pinned");
-  });
-
-  it("starts again after a refused read or a sighting from a later clock", async () => {
-    await configure();
-    const run = environment(owner(NEXT, manifest({ version: "0.9.0" }), NEXT));
-    const start = Date.now();
-    const outcomes = [];
-    for (const at of [start, start + 1, start + 2])
-      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
-      outcomes.push((await repinOwnerManifests(run, at)).owners[0]!.outcome);
-    expect(outcomes).toEqual(["first_sighting", "refused_version", "first_sighting"]);
-
-    await env.MAIL_CATALOG.prepare("UPDATE routing_owner_manifest_sightings SET seen_at=?")
-      .bind(start + 10 * 60_000)
-      .run();
-    expect((await repinOwnerManifests(run, start + 3)).owners[0]!.outcome).toBe("first_sighting");
-    expect((await repinOwnerManifests(run, start + 60_000)).status).toBe("pinned");
   });
 
   it("pins one owner while another owner's bytes are refused", async () => {
@@ -444,7 +337,6 @@ describe("owner manifest re-pin", () => {
       inputFields: ["subject", "channel"],
     });
     const run = { ...environment(owner(NEXT)), ROUTING_OWNER_RPC_1: owner(invalid) };
-    await repinOwnerManifests(run);
     expect(await repinOwnerManifests(run)).toEqual({
       status: "pinned",
       owners: [
@@ -458,42 +350,42 @@ describe("owner manifest re-pin", () => {
     ]);
   });
 
-  it("forgets the sighting of an owner that is no longer enabled", async () => {
-    await configure();
-    await repinOwnerManifests(environment(owner(NEXT)));
-    await configure({ ...artifact("owner", false), revision: 5 }, false);
-    await repinOwnerManifests(environment(owner(NEXT)));
-    expect(await sightings()).toEqual([]);
-  });
-
   it("holds while an operator has paused dispatch", async () => {
     await configure();
     await drainRoutingDispatch(env.MAIL_CATALOG);
     const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("not_active");
     expect((await stored()).stored.id).toBe(4);
   });
 
-  it.each(["sending", "uncertain"])("holds while an outbox row is %s", async (state) => {
-    await configure();
-    await env.MAIL_CATALOG.prepare(
-      `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+  it.each(["sending", "uncertain"])(
+    "pins while an outbox row is %s, and leaves the row alone",
+    async (state) => {
+      await configure();
+      await env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
         extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,
-        state,created_at,updated_at) VALUES(?,?,?,4,2,?,1,'m','t','{}','{}',?,'[]',?,1,1)`,
-    )
-      .bind(
-        "a".repeat(64),
-        "ingest/synthetic/raw.eml",
-        `owner:${PLUGIN}`,
-        "b".repeat(64),
-        "c".repeat(64),
-        state,
+        state,lease_until,created_at,updated_at) VALUES(?,?,?,4,2,?,1,'m','t',?,'{}',?,'[]',?,?,1,1)`,
       )
-      .run();
-    const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
-    expect((await repinOwnerManifests(run)).hold).toBe("in_flight");
-    expect((await stored()).stored.id).toBe(4);
-  });
+        .bind(
+          "a".repeat(64),
+          "ingest/synthetic/raw.eml",
+          `owner:${PLUGIN}`,
+          "b".repeat(64),
+          JSON.stringify({ kind: "rpc", serviceRef: "owner", timeoutMs: 5000 }),
+          "c".repeat(64),
+          state,
+          state === "sending" ? Date.now() + 60_000 : 0,
+        )
+        .run();
+      const run = environment(owner(NEXT));
+      expect((await repinOwnerManifests(run)).status).toBe("pinned");
+      expect((await stored()).stored.id).toBe(5);
+      await repairRoutingDispatch(env, {}, undefined, true);
+      expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(5);
+      expect(
+        await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_outbox").first("state"),
+      ).toBe(state);
+    },
+  );
 });

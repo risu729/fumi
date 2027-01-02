@@ -87,7 +87,7 @@ routingAdminRoutes.all("/activate", allowMethods("POST"), emptyBody, async (c) =
   const { mode } = await routingDispatchStatus(c.env.MAIL_CATALOG);
   return Response.json({ status, mode });
 });
-// The scheduled owner-manifest pass, run now: it counts as one of the two reads.
+// The scheduled owner-manifest pass, run now, such as once an owner's deployment has ended.
 routingAdminRoutes.all("/repin", allowMethods("POST"), emptyBody, async (c) =>
   Response.json(await repinOwnerManifests(c.env)),
 );

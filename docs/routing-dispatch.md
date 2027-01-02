@@ -697,9 +697,9 @@ The details are the agent's, not confirmed by the owner one by one.
 ### Owner manifest updates
 
 fumi pins an owner's new manifest by itself
-([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md) decisions 4
-and 5). Each scheduled pass, before the dispatch repair, calls `manifest()` on
-the binding of every enabled adoption (the `ROUTING_OWNER_RPC_<i>` its `ref`
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), amendment
+2027-01-02). Each scheduled pass, before the dispatch repair, calls `manifest()`
+on the binding of every enabled adoption (the `ROUTING_OWNER_RPC_<i>` its `ref`
 names) under the five-second deadline, with the same checks as the
 `owner-manifest` control below. For each owner it records one outcome:
 
@@ -708,52 +708,42 @@ names) under the five-second deadline, with the same checks as the
 | `unchanged` | The bytes equal the pinned copy |
 | `unreadable` | No binding, an error, a timeout, or bytes that fail the manifest checks or their SHA-256; the pinned copy stays |
 | `refused_plugin_id`, `refused_mode` | Another `pluginId`, or another `mode` than the pinned copy |
-| `refused_version` | A `version` that is not above the pinned one: lower, or new bytes under the same version |
-| `refused_invalid` | The rule set with only this owner's manifest replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it; or, for every confirmed owner, the rule set with all of them would |
-| `first_sighting` | New bytes, stored in D1 `routing_owner_manifest_sightings` (`plugin_id`, `sha256`, `seen_at`; migration 0036) |
-| `waiting` | The same new bytes as the previous read, held by a guard below |
+| `refused_invalid` | The rule set with only this owner's manifest replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it; or, for every owner with new bytes, the rule set with all of them would |
+| `waiting` | New bytes, not written for the reason in `hold` below |
 | `pinned` | Written in the next revision |
 
-A refused publication is never pinned, is logged as an error on every pass, and
-clears the owner's sighting. New bytes are pinned only when a read returns the
-SHA-256 that the previous read of the same bytes stored at most 15 minutes
-earlier (each such read renews the time, so a long hold never restarts the
-count); other new bytes replace the sighting, and the pinned bytes, a refusal or
-the owner's adoption no longer being enabled clear it. An unreadable read leaves
-it. Because new bytes also need a higher `version`, an owner whose gradual
-deployment serves old and new bytes in turn moves forward once and never back.
-Versions follow semantic-version order on any string the manifest allows: the
-part before the first `-` compares on `.`, numbers as numbers and below text (an
-empty part is text, so `1..2` is above `1.99.0`), a missing part as `0`
-(`1.10.0` is above `1.9.0`, `1.0` equals `1.0.0`), and a prerelease after `-` is
-below its release (`1.0.0-rc.1` is below `1.0.0`).
+New bytes are pinned the first time they are read, whatever their `version`: an
+owner that is rolled back gets its older manifest pinned again, and one whose
+gradual deployment serves two manifests in turn can have them pinned in turn
+until the deployment ends. A refused publication is never pinned, and is logged
+as an error on every pass.
 
-Confirmed bytes are written only while dispatch is active on the stored rule
-set: the control row has the stored revision and its configuration SHA-256,
-accepts, and is not paused, and no outbox row is `sending` or `uncertain`.
-Otherwise the pass reports `held` with `not_active` or `in_flight`, and a later
-pass writes without a new sighting. The write takes the stored rule set, raises
-its `id` by one, replaces only the confirmed owners' manifests, checks the
-result as any rule set, and inserts it in D1 (operation `manifest`, by `fumi`);
-a lost race reports `held` with `conflict` and the next pass reads again. The
-pass never activates: the dispatch repair right after it takes up the new
-revision as for any revision, and a revision taken up during an operator's drain
-stays paused and sends nothing.
+New bytes are written only while dispatch is active on the stored rule set: the
+control row has the stored revision, accepts, and is not paused. Otherwise the
+pass reports `held` with `not_active`, and a later pass writes. Offers in flight
+or without a known outcome do not hold an update. Once such an offer is known to
+have had no effect, it is sent again with the body that it was first sent with,
+while the new manifest still matches the source and asks for every field in that
+body; the retries that the ingress pass makes within seconds stop at the new
+revision, and a later pass makes them. The write takes the stored rule set,
+raises its `id` by one, replaces only these owners' manifests, checks the result
+as any rule set, and inserts it in D1 (operation `manifest`, by `fumi`); a lost
+race reports `held` with `conflict` and the next pass reads again. The pass
+never activates: the dispatch repair right after it takes up the new revision as
+for any revision, and a revision taken up during an operator's drain stays
+paused and sends nothing.
 
 The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 `invalid_config`, `checked`, `held`, `pinned`), `hold` and each owner's
 `pluginId` and outcome; nothing from the manifest.
 `POST /api/admin/routing/repin` (`mail:routing`, no query or body) runs the same
-pass at once and returns the same object; it counts as one of the two reads.
+pass at once and returns the same object.
 
 An administrator who changes the configuration by hand inserts the next rule set
 with SQL, as a copy of the newest with the change, behind the same condition on
 the newest `id`; the next pass takes it up. Never change the rows of a
 stored set: an isolate that compiled it keeps the old rules, and another one
-runs the new ones. Going back to an
-owner's older manifest (after the owner rolls back) is such a hand-written
-revision with the older bytes; until then the pass reports `refused_version` for
-them.
+runs the new ones.
 
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID
 of the static rule that decided the ordinary routing (a `notify`, `leave` or
@@ -1404,21 +1394,22 @@ and specialist lanes are `owner:<pluginId>`. They do not contain manifest
 version, config hash, generation or retry number. An accepted operation
 therefore cannot replay when a plugin or endpoint is upgraded. The first bounded
 payload and its request hash are frozen before any network call. Retries reuse
-them. A changed source revision or grant is held when it conflicts with an
-attempted payload; it cannot silently send stale content or mutate the meaning
-of an idempotency key. A changed decision never conflicts with an attempted
-notification, which keeps [its own](#owner-failures). A frozen payload that no
-attempt has claimed has never left fumi; it is rebuilt from the current
-revision, source, grant, decision and credentials instead of being held. The
-sending claim compares the stored request hash, source identity and grant with
-the row the worker read, so a row another worker rebuilt meanwhile is held, not
-sent under a hash or source D1 does not keep, and the next pass rebuilds or
-sends it. Likewise, a worker holds instead of sending a row it did not check:
-one another worker inserted first with a different request hash, or one that
-reappeared after this worker deleted it for a rebuild. The next pass sends that
-row if the decision is unchanged and rebuilds it if the decision or credentials
-changed and no attempt has claimed it. Current source revisions are retained in
-the source job even when such a conflict is held.
+them. A changed source revision, or a grant that no longer has every field of
+the payload, is held when it conflicts with an attempted payload; it cannot
+silently send stale content or mutate the meaning of an idempotency key. A
+changed decision never conflicts with an attempted notification, which keeps
+[its own](#owner-failures). A frozen payload that no attempt has claimed has
+never left fumi; it is rebuilt from the current revision, source, grant,
+decision and credentials instead of being held. The sending claim compares the
+stored request hash, source identity and grant with the row the worker read, so
+a row another worker rebuilt meanwhile is held, not sent under a hash or source
+D1 does not keep, and the next pass rebuilds or sends it. Likewise, a worker
+holds instead of sending a row it did not check: one another worker inserted
+first with a different request hash, or one that reappeared after this worker
+deleted it for a rebuild. The next pass sends that row if the decision is
+unchanged and rebuilds it if the decision or credentials changed and no attempt
+has claimed it. Current source revisions are retained in the source job even
+when such a conflict is held.
 
 An immutable owner request contains `schemaVersion: 1`, `kind: "owner"`,
 `operationId`, `source: {eventId, rawSha256, receivedAt}`, `pluginId`, manifest

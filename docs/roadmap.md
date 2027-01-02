@@ -271,6 +271,12 @@ alone do not establish production delivery.
       updates by itself, with its guards. Pateat's adoption uses the new shape.
       Done: the new shape is the only one, production moved to it, and the
       scheduled pass pins manifest updates.
+- [ ] Simplify the contract with Workers of the same account
+      ([#814](https://github.com/risu729/fumi/issues/814), owner 2027-01-01
+      17:53 UTC). Done: a new manifest is pinned on the first read. Next, once
+      every owner accepts offers without them: dropping the request digest, the
+      manifest digest and the attempt's expiry, then the OIDC token if Pateat
+      does not keep its caller check.
 - [x] Give adopted observers a copy of new mail
       ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner 2026-12-25),
       first for Kogane's card payment notices. In production since 2026-12-25,

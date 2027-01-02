@@ -200,6 +200,12 @@ const sourceChanged = (row: Outbox, { item }: RoutingOffer) =>
   row.manifest_key !== item.manifestKey;
 const grantChanged = (row: Outbox, { fields }: RoutingOffer) =>
   JSON.stringify(fields) !== row.grant_fields_json;
+/** Whether the owner may still be sent every field of a body that left fumi. Its manifest can
+ * have asked for more since, which the frozen body does not have. */
+const stillGranted = (row: Outbox, { fields }: RoutingOffer) =>
+  (JSON.parse(row.grant_fields_json) as string[]).every((field) =>
+    (fields as string[]).includes(field),
+  );
 /** Deletes a row that no attempt has claimed, so that it is built again. False when a row is
  * still there: it was claimed or inserted by a concurrent worker whose decision was never
  * checked here; the next pass reads it from the start. */
@@ -338,7 +344,7 @@ function claimStatement(
   turn: RoutingTurn,
   offer: RoutingOffer,
   attempt: Attempt,
-  requestSha256: string,
+  sent: Pick<Outbox, "request_sha256" | "grant_fields_json">,
 ) {
   const { config } = turn;
   const { item, adapter } = offer;
@@ -363,11 +369,11 @@ function claimStatement(
       attempt.fingerprint,
       now,
       attempt.operationId,
-      requestSha256,
+      sent.request_sha256,
       item.rawSha256,
       item.extractionUpdatedAt,
       item.manifestKey,
-      JSON.stringify(offer.fields),
+      sent.grant_fields_json,
       MAX_ATTEMPTS,
       now - SIGN_IN_KEEP_MS,
       ...fence.binds(),
@@ -416,6 +422,7 @@ async function buildRow(
     // The same source gives the same body on every pass, so an owner is never offered it.
     return item.basis !== "mime" && item.basis !== "sms" ? { ended: "held" } : unavailable();
   const hash = await dispatchDigest(body);
+  const grant = JSON.stringify(offer.fields);
   // The insert, the read of the row that won and its claim, in one round trip: a mail waits
   // for each.
   const statements = [
@@ -437,13 +444,16 @@ async function buildRow(
         attempt.fingerprint,
         body,
         hash,
-        JSON.stringify(offer.fields),
+        grant,
         now,
         now,
       ),
     outboxRow(db, operationId),
   ];
-  const claim = turn.budget.remaining > 0 ? claimStatement(turn, offer, attempt, hash) : null;
+  const claim =
+    turn.budget.remaining > 0
+      ? claimStatement(turn, offer, attempt, { request_sha256: hash, grant_fields_json: grant })
+      : null;
   if (claim) statements.push(claim.statement);
   const [, inserted, sending] = await db.batch<Outbox>(statements);
   const row = inserted?.results[0];
@@ -556,7 +566,7 @@ export async function attemptOffer(turn: RoutingTurn, offered: RoutingOffer): Pr
     !credentialsReplaceable(row, config.stored.generation)
   )
     return "held";
-  if (row && grantChanged(row, offer)) return "held";
+  if (row && !stillGranted(row, offer)) return "held";
   const attempt: Attempt = {
     operationId,
     transport,
@@ -572,7 +582,7 @@ export async function attemptOffer(turn: RoutingTurn, offered: RoutingOffer): Pr
   }
   if (budget.remaining <= 0) return "held";
   if (!claim) {
-    const { statement, expiresAt } = claimStatement(turn, offer, attempt, row.request_sha256);
+    const { statement, expiresAt } = claimStatement(turn, offer, attempt, row);
     claim = { won: (await statement.run()).meta.changes > 0, expiresAt };
   }
   if (!claim.won) return "held";
