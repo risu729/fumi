@@ -7,7 +7,7 @@ import { importConfig, startRun, stopFailedRun } from "../src/importers/import-r
 import { importStepError, resumeImport } from "../src/importers/import-workflow.ts";
 import { PST, PST_CHUNK_ITEMS, runPstChunk, type PstConfig } from "../src/importers/pst-import.ts";
 import { parsePstProvenance, pstIngestId } from "../src/catalog/pst-provenance.ts";
-import { reconcileArchive } from "../src/catalog/reconcile.ts";
+import { observeArchive } from "./observe-archive.ts";
 
 const workflow = {
   createBatch: vi
@@ -197,12 +197,10 @@ describe("Outlook PST import", () => {
       headers: "synthesized",
     });
 
-    // The reconciler accepts the receipts and rebuilds the PST provenance from them.
+    // Recording the originals again accepts the receipts and rebuilds their provenance.
     await env.MAIL_CATALOG.prepare("DELETE FROM pst_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
-    for (let page = 0; page < 100; page++)
-      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
-      if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
+    await observeArchive(env);
     expect(
       await count(
         "SELECT COUNT(*) AS n FROM archive_sources WHERE source_kind='mailbox_export' AND raw_state='present' AND receipt_state='valid'",
@@ -435,7 +433,7 @@ describe("Outlook PST import", () => {
   it("decides an item whose catalog rows were lost by the receipt an earlier run wrote", async () => {
     const size = await upload(items(2));
     expect(await drain(config("first", size))).toMatchObject({ status: "complete" });
-    // The archive keeps raw objects and receipts; the catalog has not been reconciled yet.
+    // The archive keeps raw objects and receipts; the catalog does not have them yet.
     await env.MAIL_CATALOG.prepare("DELETE FROM pst_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
     expect(await drain(config("again", size))).toMatchObject({ status: "complete" });
@@ -449,7 +447,7 @@ describe("Outlook PST import", () => {
     ).toEqual([{ run_id: "first" }]);
 
     // A reconverted item has other bytes; the stored raw object differs, so the run stops
-    // until the reconciler restores the catalog row it can then be compared with.
+    // until the catalog row is restored that it can then be compared with.
     await env.MAIL_CATALOG.prepare("DELETE FROM pst_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
     const other = await upload([{ n: 0, body: "Other boundary." }, { n: 1 }]);
@@ -458,9 +456,7 @@ describe("Outlook PST import", () => {
       code: "pst_source_conflict",
       position: 1,
     });
-    for (let page = 0; page < 100; page++)
-      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
-      if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
+    await observeArchive(env);
     expect(await drain(config("reconverted", other, { attempt: 1 }))).toMatchObject({
       status: "complete",
     });
@@ -479,9 +475,7 @@ describe("Outlook PST import", () => {
     await env.MAIL_ARCHIVE.delete(keys[1]!.replace(/raw\.eml$/, "receipt.json"));
     await env.MAIL_CATALOG.prepare("DELETE FROM pst_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
-    for (let page = 0; page < 100; page++)
-      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
-      if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
+    await observeArchive(env);
     expect(
       (
         await env.MAIL_CATALOG.prepare(

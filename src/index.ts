@@ -1,5 +1,4 @@
 // Mail content cannot choose actions; HTTP tools require server-resolved grants.
-import { reconcileArchive } from "./catalog/reconcile.ts";
 import { repairProcessing } from "./processing/processing-jobs.ts";
 import { handleHttp } from "./http/http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
@@ -7,8 +6,7 @@ import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
 import { repairMailListItems } from "./mail/mail-list-items.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
-import { reconcileSms } from "./sms/sms-ingest.ts";
-import { startSmsProcessing } from "./processing/sms-processing.ts";
+import { auditRecentArchive } from "./processing/archive-recovery.ts";
 import { fillStage } from "./processing/mail-stages.ts";
 import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
 import { sweepMessages } from "./processing/message-sweep.ts";
@@ -34,19 +32,19 @@ export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { PstImport, TakeoutImport } from "./importers/imports.ts";
 
-/** One stage of a cron run. False when it did not do all of its work. */
-type Stage = (env: Env) => Promise<boolean>;
+/** One stage of a cron run, which was due at `now`. False when it did not do all of its work. */
+type Stage = (env: Env, now: number) => Promise<boolean>;
 
 /** A stage that logs its result as `event`. A failure holds no other stage. */
 const stage =
   <Result extends object>(
     event: string,
-    work: (env: Env) => Promise<Result>,
+    work: (env: Env, now: number) => Promise<Result>,
     incomplete: (result: Result) => boolean = () => false,
   ): Stage =>
-  async (env) => {
+  async (env, now) => {
     try {
-      const result = await work(env);
+      const result = await work(env, now);
       const failed = incomplete(result);
       const line = JSON.stringify({ event, ...result });
       if (failed) console.error(line);
@@ -68,17 +66,19 @@ const stage =
 const CRON_STAGES: Record<string, readonly Stage[]> = {
   [DAILY_CRON]: [
     // A new upload clears the expired ones too; this covers the last ones before a pause.
-    stage("attachment_upload_cleanup", cleanupAttachmentUploads),
+    stage("attachment_upload_cleanup", (env) => cleanupAttachmentUploads(env)),
   ],
   // What a lost or given up task left undone (docs/mail-tasks.md#the-hourly-sweep).
   [HOURLY_CRON]: [
+    // First: what it finds is routed by its own Workflow, not by the sweep.
+    stage("archive_audit", auditRecentArchive, ({ failed }) => failed > 0),
     stage(
       "message_sweep",
       (env) => sweepMessages(env),
       ({ routing }) => routing === "invalid_config" || routing === "stale",
     ),
-    stage("outbound_reconcile", reconcileProviderEvents),
-    stage("send_failure_push", pushFailedSends),
+    stage("outbound_reconcile", (env) => reconcileProviderEvents(env)),
+    stage("send_failure_push", (env) => pushFailedSends(env)),
     // Only while an import is configured (docs/bulk-imports.md).
     resumeBulkImports,
     // Each goes on in tasks when it leaves work (src/processing/mail-stages.ts).
@@ -100,7 +100,6 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
       async (env) => ({ by: "repair", ...(await repairScheduledSends(env)) }),
       ({ deferred, armed }) => deferred > 0 || armed === false,
     ),
-    stage("archive_reconcile", (env) => reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)),
     stage("processing_repair", (env) =>
       repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true, (rawKey) =>
         queueMessageLook(env, rawKey),
@@ -119,13 +118,6 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
       "mail_list_items",
       (env) => repairMailListItems(env),
       ({ failed }) => Boolean(failed),
-    ),
-    // A raw SMS object without trustworthy metadata needs an operator; it is never turned
-    // into a row.
-    stage(
-      "sms_reconcile",
-      (env) => reconcileSms(env, Date.now(), (key) => startSmsProcessing(env, key)),
-      ({ invalid }) => Boolean(invalid),
     ),
   ],
 };
@@ -186,7 +178,7 @@ export default {
     let complete = true;
     for (const run of stages) {
       // oxlint-disable-next-line no-await-in-loop -- In order, and one at a time.
-      if (!(await run(env))) complete = false;
+      if (!(await run(env, controller.scheduledTime))) complete = false;
     }
     if (!complete) throw new Error(`The cron ${controller.cron} did not complete`);
   },

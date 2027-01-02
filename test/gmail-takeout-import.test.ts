@@ -18,7 +18,7 @@ import {
 } from "../src/importers/import-workflow.ts";
 import { resumeImports } from "../src/importers/resume-imports.ts";
 import { parseGmailProvenance } from "../src/catalog/gmail-provenance.ts";
-import { reconcileArchive } from "../src/catalog/reconcile.ts";
+import { observeArchive } from "./observe-archive.ts";
 import { ImportError } from "../src/importers/archive-original.ts";
 import { TAKEOUT_BUFFER_BYTES } from "../src/importers/gmail-takeout-mbox.ts";
 
@@ -173,14 +173,11 @@ describe("Google Takeout import", () => {
       takeout: { runId: "run-1", objectKey: "acct/2026-11-22/part-1.mbox", labels: "Inbox,Opened" },
     });
 
-    // The reconciler accepts the receipts and rebuilds labels from them.
+    // Recording the originals again accepts the receipts and rebuilds the labels.
     await env.MAIL_CATALOG.prepare("DELETE FROM gmail_takeout_labels").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM gmail_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
-    // Each sweep call reads one bounded page of the archive bucket.
-    for (let page = 0; page < 100; page++)
-      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
-      if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
+    await observeArchive(env);
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT COUNT(*) AS n FROM archive_sources WHERE raw_state='present' AND receipt_state='valid'",

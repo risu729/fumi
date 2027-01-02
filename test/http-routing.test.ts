@@ -35,6 +35,7 @@ const withJwt = [
   "/api/admin/archive/reextract/",
   "/api/admin/archive/reextract/x",
   "/api/admin/archive/repair",
+  "/api/admin/archive/audit",
   "/api/admin/routing/",
   "/api/admin/routing/x",
 ];
@@ -65,6 +66,8 @@ const unknown = [
   "/api/admin/archive/reextract",
   "/api/admin/archive/repair/",
   "/api/admin/archive/repair/x",
+  "/api/admin/archive/audit/",
+  "/api/admin/archive/audit/x",
   "/api/admin/routing",
   "/api/admin/routing-compare",
   "/api/admin/routing-compare/x",
@@ -283,6 +286,7 @@ describe("HTTP routing", () => {
         "/api/admin/archive/retry/x",
         "/api/admin/archive/reextract/x",
         "/api/admin/archive/repair",
+        "/api/admin/archive/audit",
         "/api/admin/routing/x",
       ],
       everyMethod(reader),
@@ -297,7 +301,12 @@ describe("HTTP routing", () => {
       "forbidden",
     );
     const owner = { as: "owner" };
-    await expectError(["/api/admin/archive/repair"], [owner], 405, "method_not_allowed");
+    await expectError(
+      ["/api/admin/archive/repair", "/api/admin/archive/audit"],
+      [owner],
+      405,
+      "method_not_allowed",
+    );
     await expectError(
       ["/api/admin/archive/retry/x", "/api/admin/archive/reextract/x", "/api/admin/routing/x"],
       [owner],

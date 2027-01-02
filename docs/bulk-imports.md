@@ -116,7 +116,7 @@ When the run is `complete`:
 - Keep original bytes and provenance as in
   [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md) and
   [ADR 0006](adr/0006-outlook-pst-import.md): a receipt schema that the
-  reconciler can restore the rows from, and `notify_events=0`.
+  catalog can restore the rows from, and `notify_events=0`.
 - Test it with a synthetic export from upload to `complete`, as
   [`test/gmail-takeout-import.test.ts`](../test/gmail-takeout-import.test.ts)
   and [`test/pst-import.test.ts`](../test/pst-import.test.ts) do.

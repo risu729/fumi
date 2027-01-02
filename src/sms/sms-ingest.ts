@@ -26,15 +26,6 @@ export const SMS_LIMITS = {
   bodyBytes: 16 * 1024,
   /** Largest distance between X-Timestamp and the Worker clock. */
   clockSkewSeconds: 5 * 60,
-  /** A raw object without a receipt is left alone this long, so the reconcile never
-   * races a request still in flight. */
-  reconcileGraceMs: 10 * 60 * 1000,
-  /** Objects listed per page. */
-  reconcileList: 1000,
-  /** List pages per day's prefix. */
-  reconcilePages: 4,
-  /** UTC days the reconcile looks back over, today included. */
-  reconcileDays: 3,
 } as const;
 
 export interface SmsIngestEnvironment extends SmsSecrets {
@@ -194,7 +185,7 @@ const payloadSchema = v.object({
   ),
 });
 
-/** Shape only: no configuration, so the reconcile can parse a stored body the same way. */
+/** Shape only: no configuration, so a stored body is parsed the same way later. */
 export function parseSmsWebhook(bytes: Uint8Array): ParsedSms {
   let value: unknown;
   try {
@@ -291,7 +282,7 @@ interface SmsReceipt {
 
 /**
  * Turns one stored raw body into its row and writes the receipt beside it. The request
- * and the reconcile both call this, so an interrupted request finishes the same way.
+ * and `finishSms` both call this, so an interrupted request finishes the same way.
  */
 async function finalizeRaw(
   env: SmsIngestEnvironment,
@@ -361,7 +352,7 @@ async function finalizeRaw(
         .bind(sms.deviceId, sms.envelopeId)
         .first<{ sms_id: string }>();
       if (!existing) throw new Error("SMS row conflict without a row");
-      // The reconcile finishing a request that inserted its row but no receipt.
+      // A request that inserted its row but no receipt is being finished.
       if (existing.sms_id === id) receipt.status = "stored";
       else {
         receipt.status = "duplicate";
@@ -476,101 +467,53 @@ export async function handleSmsIngest(
   return reply(200, { status });
 }
 
-export interface SmsReconcileResult {
-  listed: number;
-  repaired: number;
-  malformed: number;
-  pending: number;
-  invalid: number;
+const storedReceiptSchema = v.object({ status: v.picklist(["stored", "duplicate", "malformed"]) });
+
+/** The outcome that the receipt beside an SMS has, or null without a readable one. */
+async function receiptOutcome(bucket: R2Bucket, prefix: string): Promise<SmsOutcome | null> {
+  const object = await bucket.get(`${prefix}/receipt.json`);
+  if (!object) return null;
+  if (object.size > SMS_LIMITS.bodyBytes) {
+    await object.body.cancel();
+    return null;
+  }
+  const text = await object.text();
+  try {
+    return v.parse(storedReceiptSchema, JSON.parse(text)).status;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Finishes raw bodies that a request stored but never receipted (the Worker stopped, or
- * D1 failed after R2), over the last three UTC days' `sms/<day>/` prefixes. A raw object
- * is trusted only with the metadata the request wrote after verifying its signature.
+ * Finishes an SMS that the catalog lacks, as its own request would have: that request stored
+ * the body, and then the Worker stopped or D1 failed. A body is trusted only with the metadata
+ * that the request wrote after it checked the signature (`invalid` otherwise). One whose
+ * receipt says `duplicate` or `malformed` is finished, and never gets a row.
  */
-export async function reconcileSms(
+export async function finishSms(
   env: SmsIngestEnvironment,
-  now = Date.now(),
-  /** Called with the raw key of each SMS this stored. */
-  onStored?: (rawKey: string) => Promise<void>,
-): Promise<SmsReconcileResult> {
-  const result: SmsReconcileResult = {
-    listed: 0,
-    repaired: 0,
-    malformed: 0,
-    pending: 0,
-    invalid: 0,
-  };
-  // A repaired row gets its line number from the configuration in force now; without a
-  // usable configuration it keeps none.
-  let lineFor = noLines;
-  try {
-    ({ lineFor } = await parseSmsIngestConfig(env));
-  } catch {
-    // The request path reports an invalid configuration; the repair still stores.
+  rawKey: string,
+): Promise<SmsOutcome | "missing" | "invalid"> {
+  const prefix = rawKey.slice(0, rawKey.lastIndexOf("/"));
+  const outcome = await receiptOutcome(env.MAIL_ARCHIVE, prefix);
+  if (outcome === "duplicate" || outcome === "malformed") return outcome;
+  const stored = await env.MAIL_ARCHIVE.get(rawKey);
+  if (!stored) return "missing";
+  const metadata = v.safeParse(rawMetadataSchema, stored.customMetadata);
+  if (
+    !metadata.success ||
+    metadata.output.receivedAt.slice(0, 10) !== rawKey.split("/")[1] ||
+    stored.size > SMS_LIMITS.bodyBytes
+  ) {
+    await stored.body.cancel();
+    return "invalid";
   }
-  const days = Array.from({ length: SMS_LIMITS.reconcileDays }, (_, back) =>
-    new Date(now - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-  );
-  for (const day of days) {
-    let listed = 0;
-    const raws = new Map<string, R2Object>();
-    const receipts = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      // oxlint-disable-next-line no-await-in-loop -- Pages of one prefix are sequential.
-      const page = await env.MAIL_ARCHIVE.list({
-        prefix: `sms/${day}/`,
-        ...(cursor ? { cursor } : {}),
-        limit: SMS_LIMITS.reconcileList,
-        include: ["customMetadata"],
-      });
-      for (const object of page.objects) {
-        result.listed++;
-        listed++;
-        const slash = object.key.lastIndexOf("/");
-        const prefix = object.key.slice(0, slash);
-        const name = object.key.slice(slash + 1);
-        if (name === "raw.json") raws.set(prefix, object);
-        else if (name === "receipt.json") receipts.add(prefix);
-      }
-      cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor && listed < SMS_LIMITS.reconcileList * SMS_LIMITS.reconcilePages);
-    for (const [prefix, object] of raws) {
-      if (receipts.has(prefix)) continue;
-      if (now - object.uploaded.getTime() < SMS_LIMITS.reconcileGraceMs) {
-        result.pending++;
-        continue;
-      }
-      const parsed = v.safeParse(rawMetadataSchema, object.customMetadata);
-      if (
-        !parsed.success ||
-        !parsed.output.receivedAt.startsWith(day) ||
-        object.size > SMS_LIMITS.bodyBytes
-      ) {
-        result.invalid++;
-        continue;
-      }
-      const metadata = parsed.output;
-      // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
-      const stored = await env.MAIL_ARCHIVE.get(object.key);
-      if (!stored) continue;
-      // oxlint-disable-next-line no-await-in-loop -- Bounded by the size check above.
-      const bytes = new Uint8Array(await stored.arrayBuffer());
-      // oxlint-disable-next-line no-await-in-loop -- Bounded by the size check above.
-      const sha256 = await sha256Hex(bytes);
-      if (sha256 !== metadata.sha256) {
-        result.invalid++;
-        continue;
-      }
-      // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
-      const status = await finalizeRaw(env, prefix, bytes, sha256, metadata.receivedAt, lineFor);
-      if (status === "malformed") result.malformed++;
-      else result.repaired++;
-      // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
-      if (status === "stored") await onStored?.(object.key);
-    }
-  }
-  return result;
+  const { receivedAt, sha256 } = metadata.output;
+  const bytes = new Uint8Array(await stored.arrayBuffer());
+  if ((await sha256Hex(bytes)) !== sha256) return "invalid";
+  // Its row gets the line number from the configuration in force now, or none without a usable
+  // one: the request path reports an invalid configuration.
+  const { lineFor } = await parseSmsIngestConfig(env).catch(() => ({ lineFor: noLines }));
+  return finalizeRaw(env, prefix, bytes, sha256, receivedAt, lineFor);
 }

@@ -101,7 +101,7 @@ interface Provenance {
 export interface OriginalFormat<P extends Provenance> {
   /** Starts the error codes: `gmail` gives `gmail_source_conflict`. */
   code: string;
-  /** The code of a receipt larger than the reconciler reads. */
+  /** The code of a receipt larger than the catalog reads. */
   receiptTooLarge: string;
   parse: (value: unknown) => P | null;
   receivedAt: (provenance: P) => string;
@@ -120,7 +120,7 @@ export interface OriginalFormat<P extends Provenance> {
  *   the previous-key check is skipped.
  * - `checkpoint`: an `archive_scan` row shared by the caller's consecutive stores. The
  *   commit fences on `revision >= checkpoint.revision` and on no newer observation of
- *   this raw key, so an older revision stays valid for a key the reconciler has not seen;
+ *   this raw key, so an older revision stays valid for a key the catalog has not seen;
  *   a refused commit reads the row again and replaces the shared value.
  */
 export interface StoreContext {
@@ -134,7 +134,7 @@ export function splitRawKey(rawKey: string) {
   return { prefix, ingestId: prefix.slice(prefix.lastIndexOf("/") + 1) };
 }
 
-/** Whether a receipt fits what the reconciler reads; a larger one is never stored. */
+/** Whether a receipt fits what the catalog reads; a larger one is never stored. */
 export const receiptFits = (provenance: unknown) =>
   encoder.encode(JSON.stringify(provenance)).byteLength <= MAX_RECEIPT_BYTES;
 
@@ -231,7 +231,7 @@ export async function storeOriginal<P extends Provenance>(
     // StoreContext); after a refused commit it is read again.
     const checkpoint =
       (attempt === 0 ? shared?.value : undefined) ??
-      // oxlint-disable-next-line no-await-in-loop -- Retry only bounded observation CAS conflicts with the live reconciler.
+      // oxlint-disable-next-line no-await-in-loop -- Retry only bounded observation CAS conflicts with other observations.
       (await readCheckpoint(session));
     if (shared) shared.value = checkpoint;
     // oxlint-disable-next-line no-await-in-loop -- Catalog and provenance commit in one fenced transaction.

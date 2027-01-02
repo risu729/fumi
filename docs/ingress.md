@@ -126,7 +126,8 @@ Worker version without v3 support reports such a receipt as
 `unsupported_receipt`. The reader and the writer ship together (owner decision,
 2026-11-22): a rollback to such a version only degrades the rows with v3
 receipts, which lose the default reply sender and the routing envelope until a
-v3-capable version is deployed again and the reconciler rescans them. Nothing is
+v3-capable version is deployed again and an [audit](archive-catalog.md#audits)
+reads them again, the full one for receipts older than three days. Nothing is
 lost. Receipts written before this change have no class: their `forward_failed`
 and missing `smtpStatus` mean unknown, not a confirmed rejection. The `ingest`
 log line adds `forwardCode` and, when present, `smtpStatus` for a failed
@@ -186,11 +187,11 @@ missing receipt is an orphan to reconcile, not proof that forwarding failed. A
 receipt with a missing original is an archive gap. R2 outage and invocation
 termination can prevent both records. Payload-free logs can identify failed
 attempts but cannot reconstruct missing MIME bytes. The separate
-[catalog reconciler](archive-catalog.md) can repair D1 metadata from remaining
-R2 evidence. The new
-[Workflows stage](processing-workflows.md) also indexes immediately and repairs
-missing starts; production activation was verified on 2026-11-10. Neither can
-restore missing originals, and no alert destination is configured.
+[archive audits](archive-catalog.md#audits) can repair D1 metadata from
+remaining R2 evidence. The new [Workflows stage](processing-workflows.md) also
+indexes immediately and repairs missing starts; production activation was
+verified on 2026-11-10. Neither can restore missing originals, and no alert
+destination is configured.
 
 Use a private R2 bucket: no r2.dev public access, no public custom domain, and
 no HTTP endpoint serving messages. Keep envelope addresses and forwarding

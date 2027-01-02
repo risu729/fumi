@@ -2,8 +2,8 @@
 
 Status: initial R2 capture and Gmail forwarding implemented, 2026-11-07; the
 remaining flow is partly an implementation proposal. Ingress uses R2 originals
-and private receipt sidecars. A D1 catalog and separate scheduled R2 reconciler
-are implemented. Cloudflare Workflows adds a catalog stage and durable job
+and private receipt sidecars. A D1 catalog and separate audits of R2 are
+implemented. Cloudflare Workflows adds a catalog stage and durable job
 ledger, with production activation verified on 2026-11-10. Queues, outbox and
 downstream consumers remain future work. See
 [processing Workflows](processing-workflows.md),
@@ -147,8 +147,8 @@ page/part locations and success/unsupported/error states.
 
 D1 holds structured metadata and processing status; an outbox remains planned.
 Workflows owns durable step retries and checkpoints. Queues remain optional for
-future backpressure. A small scheduled reconciler repairs R2 objects lacking
-metadata and jobs not yet started. Future outbox consumers
+future backpressure. An hourly audit repairs R2 objects lacking metadata and
+jobs not yet started. Future outbox consumers
 must be idempotent. Define object-key conventions that support recovery without
 putting subject lines or addresses in keys. Add a Durable Object only for a
 demonstrated coordination need, such as active-account fencing or a serialized

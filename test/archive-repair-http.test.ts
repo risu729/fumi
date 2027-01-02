@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { archiveRepairRoutes } from "../src/http/archive-repair-http.ts";
+import { archiveAuditRoutes, archiveRepairRoutes } from "../src/http/archive-repair-http.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { mounted } from "./mounted-routes.ts";
 
@@ -9,7 +9,9 @@ const repair = vi.hoisted(() => ({
   attachments: vi.fn(),
   content: vi.fn(),
   passwords: vi.fn(),
+  audit: vi.fn(),
 }));
+vi.mock("../src/processing/archive-recovery.ts", () => ({ startArchiveAudit: repair.audit }));
 vi.mock("../src/processing/processing-jobs.ts", () => ({ repairProcessing: repair.processing }));
 vi.mock("../src/extraction/attachment-conversion.ts", () => ({
   repairAttachmentConversions: repair.attachments,
@@ -207,5 +209,33 @@ describe("bounded authenticated archive repair", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the full archive audit", () => {
+  const audit = mounted("/api/admin/archive/audit", archiveAuditRoutes);
+  const at = url.replace(/repair$/, "audit");
+  const start = (query = "", init: RequestInit = {}) =>
+    new Request(`${at}${query}`, { method: "POST", ...init });
+
+  it("only queues its task, for an operator and without input", async () => {
+    repair.audit.mockResolvedValue(true);
+    expect((await audit(start(), env, { ...operator, scopes: ["mail:read"] })).status).toBe(403);
+    expect((await audit(start("?prefix=sms/"), env, operator)).status).toBe(400);
+    expect((await audit(start("", { body: "{}" }), env, operator)).status).toBe(400);
+    expect(repair.audit).not.toHaveBeenCalled();
+    const response = await audit(start(), env, operator);
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ status: "queued" });
+    expect(repair.audit).toHaveBeenCalledOnce();
+  });
+
+  it("says so when the task was not queued", async () => {
+    repair.audit.mockResolvedValueOnce(false);
+    expect((await audit(start(), env, operator)).status).toBe(503);
+    repair.audit.mockRejectedValueOnce(new Error("private-database-detail"));
+    const response = await audit(start(), env, operator);
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain("private-database-detail");
   });
 });

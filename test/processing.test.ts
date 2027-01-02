@@ -22,8 +22,9 @@ import {
   dispatchProcessingJobs,
   PROCESSING_LOCATION_HINT,
 } from "../src/processing/processing-jobs.ts";
-import { reconcileArchive, indexArchiveSource } from "../src/catalog/reconcile.ts";
-import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
+import { indexArchiveSource } from "../src/catalog/reconcile.ts";
+import { readCheckpoint } from "../src/catalog/catalog.ts";
+import { recoverSource } from "../src/processing/archive-recovery.ts";
 import worker from "../src/index.ts";
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
 import { readMail } from "../src/mail/mail-read.ts";
@@ -317,24 +318,7 @@ describe("mail processing Workflows in workerd", () => {
     });
   });
 
-  it("prevents an older scan from overwriting an immediate observation", async () => {
-    const source = await putSource();
-    const session = env.MAIL_CATALOG.withSession("first-primary");
-    const stale = await readCheckpoint(session);
-    await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key);
-    expect(
-      await commitPage(
-        session,
-        stale,
-        [],
-        [{ key: source.key, code: "missing_raw" }],
-        "stale-cursor",
-      ),
-    ).toEqual({ committed: false, indexed: 0, issues: 0 });
-    expect(await readCheckpoint(session)).toEqual({ cursor: null, revision: 1, pass: 0 });
-  });
-
-  it("repairs pending jobs even when the archive scan fails", async () => {
+  it("repairs pending jobs even when another stage fails", async () => {
     const source = await putSource();
     const now = Date.now();
     const binding = {
@@ -348,15 +332,19 @@ describe("mail processing Workflows in workerd", () => {
       now - PROCESSING_CHECK_INTERVAL_MS,
     );
     binding.get.mockClear();
-    vi.spyOn(env.MAIL_ARCHIVE, "list").mockRejectedValueOnce(new Error("Synthetic list failure"));
+    await env.MAIL_CATALOG.exec("ALTER TABLE mail_list_items RENAME TO mail_list_items_away");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    await expect(
-      worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), {
-        ...env,
-        MAIL_PROCESSING: binding,
-      } as unknown as Env),
-    ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
+    try {
+      await expect(
+        worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), {
+          ...env,
+          MAIL_PROCESSING: binding,
+        } as unknown as Env),
+      ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
+    } finally {
+      await env.MAIL_CATALOG.exec("ALTER TABLE mail_list_items_away RENAME TO mail_list_items");
+    }
     expect(binding.get).toHaveBeenCalledOnce();
   });
 
@@ -1050,10 +1038,7 @@ describe("mail processing Workflows in workerd", () => {
     ).rejects.toThrow();
     database.mockRestore();
     expect(await job(source.key)).toBeNull();
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect(await repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING)).toMatchObject({
-      discovered: 1,
-    });
+    await recoverSource(env, source.key);
     await instance.waitForStatus("complete");
     expect(await job(source.key)).toMatchObject({ state: "complete" });
   });

@@ -1,17 +1,15 @@
 # Archive catalog and reconciliation
 
-This implementation adds a D1 catalog and a bounded scheduled reconciler for the
-existing R2 archive, including v1 forwarding, v3 classified
-forwarding-failure receipts
+The D1 catalog records what the R2 archive holds, and an hourly audit of the
+last days brings in what a stopped request left out. It reads the receipts of
+the archive, including v1 forwarding, v3 classified forwarding-failure receipts
 ([forward failure reasons](ingress.md#forward-failure-reasons)), v4
 [Gmail relay](gmail-relay.md#archived-relays) and v5
 [receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5)
 (v2 standalone receipts were retired on 2026-12-31 in
 [#804](https://github.com/risu729/fumi/issues/804)). It preserves
 `ingest/YYYY-MM-DD/<UUID>/raw.eml` and `receipt.json` without rewriting or
-moving them. Production D1 provisioning, migration and schedule activation are
-separate rollout steps; local synthetic tests do not establish production
-recovery.
+moving them.
 
 ## Identity and evidence
 
@@ -22,14 +20,14 @@ content evidence, never a unique message identifier. The separate
 [historical Gmail importer](gmail-import.md) retains
 account/message/thread/label provenance with deterministic UUID-shaped Fumi
 identities. Its `gmail` source kind has no SMTP forwarding outcome and never
-emits historical mail notifications. The reconciler restores its provider
+emits historical mail notifications. Recording it restores its provider
 provenance from the private Gmail receipt; incomplete pairs remain coverage
 issues. Outgoing submissions retain their own independent identities. The
 `mailbox_export` source kind (migration `0026_mailbox_export_source.sql`,
 [ADR 0006](adr/0006-outlook-pst-import.md)) holds originals converted from a
 mailbox export such as an [Outlook PST file](outlook-pst-import.md). Like
 `gmail`, the catalog refuses SMTP forwarding evidence and notifications for it.
-The reconciler restores each original's `pst_messages` row from its
+Recording restores each original's `pst_messages` row from its
 `outlook-pst-v1` receipt, as it does Gmail provenance; a raw object marked
 `mailbox_export` without a valid receipt is a coverage issue. The migration
 rebuilds `archive_sources` with every rowid and index kept and restores both
@@ -55,8 +53,8 @@ Migration `0076_sms_source.sql` admits the `sms` source kind
 it. Its source ID is the kind `sms`, the namespace `sms-v1` and the uuid of its
 R2 prefix, and [ingest](sms.md#storage) writes it with the `sms_messages` row in
 one batch. `receipt_snapshot` and `forward_status` stay null, and `raw_size` is
-null for an SMS stored before the Worker that writes it. The reconciler below
-does not observe SMS: [their own](sms.md#storage) finishes an interrupted one.
+null for an SMS stored before the Worker that writes it. An
+[audit](#audits) finishes an interrupted one.
 An SMS has no MIME original, no SMTP forwarding outcome and no `mail_` ID, so
 every query that reads the catalog as mail filters with `MAIL_SOURCE_SQL`
 (`src/shared/mail-record.ts`), unless it names one source kind or joins a table
@@ -150,79 +148,93 @@ The catalog is reconstructible from retained R2 evidence. Losing D1 also loses
 its historical observations of objects subsequently deleted or changed;
 reconstruction cannot recreate evidence absent from R2.
 
-## Bounded reconciliation
+## Recording what R2 holds
 
-The Email handler schedules background D1/Workflow job creation once the
-original and receipt writes settle, without waiting for the Gmail forward
-([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). A D1
-outage or schema failure cannot fail Gmail forwarding. See
-[processing Workflows](processing-workflows.md) for immediate indexing and
-missing-start repair. The scheduled handler also performs one R2 list page of at
-most 20 objects, inspecting candidates discovered from either sibling filename.
-It reads raw metadata only and bounds receipt reads to 16 KiB. It validates the
-schema, ingest ID, date and sibling key before indexing. It never follows an
-arbitrary object reference from a receipt.
+The request that receives a mail or SMS writes its original and receipt to R2
+and then its row in D1. For mail, a background start does the latter without
+waiting for the Gmail forward
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)), and
+the [processing Workflow](processing-workflows.md) records the source again. A
+D1 outage or schema failure cannot fail Gmail forwarding.
 
-Each page's catalog writes and scan-checkpoint advancement share one D1 batch.
-Every mutation is guarded by the checkpoint revision, including the final
-compare-and-swap. A losing concurrent invocation cannot commit stale
-observations or rewind the cursor. Transient R2 or D1 errors prevent checkpoint
-advancement. Invalid evidence receives a durable closed issue code so one bad
-object does not permanently block the scan.
+To record a mail, fumi reads the metadata of its original and at most 16 KiB of
+its receipt (`indexArchiveSource`, `src/catalog/reconcile.ts`). It validates the
+schema, ingest ID, date and sibling key. It never downloads the MIME bytes and
+never follows an object reference from a receipt. Invalid evidence gets a
+durable issue with a closed code; a transient R2 or D1 error commits nothing.
 
-Immediate single-source observations use the source's last observation revision
-instead of requiring an unchanged global revision across R2 reads. Unrelated
-imports, Workflows or scan pages therefore do not starve a source's catalog
-step. A newer observation of the same raw key still rejects every stale
-mutation, including issues, Gmail provenance, events and the revision increment.
-Workflow attempt ownership remains required when supplied.
+All writes of one source and the increment of the global `revision` in
+`archive_scan` share one D1 batch (`commitSource`, `src/catalog/catalog.ts`). A
+source's `observed_revision` is the revision of its last commit. An observation
+is refused as a whole, with its issues, provenance and increment, when another
+one of the same raw key was committed since it read the revision, or when the
+Workflow attempt that made it is no longer the running one. Other sources commit
+meanwhile without disturbing it.
 
-All source mutations and their global revision increment share one atomic D1
-batch. A committed source's `observed_revision` is strictly below the current
-global revision: the batch stamps the current revision, then increments it. Its
-own stamp remains eligible for later statements inside that batch. This orders
-source/page races without weakening a scan page's strict compare-and-swap.
-Source commits never write the scan cursor or pass, including when another page
-advanced them during observation. No migration or automatic retry of failed jobs
-is implied.
+## Audits
 
-`observed_revision` identifies a source's last committed scan observation.
-Logged `pass` identifies the traversal just processed; a terminal page persists
-the next pass number. `issues` counts issue rows inserted or refreshed in that
-page, including conflicts. Issue history is retained, so this count is not the
-number of currently unresolved problems across the archive.
+An audit compares the keys in R2 with the catalog and brings in what the catalog
+lacks (`src/catalog/archive-audit.ts` finds it,
+`src/processing/archive-recovery.ts` brings it in,
+[#778](https://github.com/risu729/fumi/issues/778)). It covers `ingest/` and
+`sms/`. One R2 listing and one D1 query cover up to 1,000 objects, about 500
+messages. fumi reads nothing more of a message that the catalog has as R2
+holds it. A message is looked at again when
 
-Pagination uses R2's opaque cursor and `truncated`, not the returned object
-count. At traversal end, the cursor resets and the pass increments. Repeated
-sweeps find late writes behind an earlier cursor. A completed pass is one
-traversal, not proof that every mail was captured or all siblings existed at the
-same instant.
+- it has no row in `archive_sources`;
+- its original or receipt is there and the row says otherwise, or the reverse;
+- the size of its original is not the one in the row;
+- the row calls one of its objects invalid, which may have been replaced since.
 
-The configured cadence is one page every five minutes. This is an initial repair
-mechanism for the small live archive, not low-latency indexing for a large
-historical import. Each pass costs at least one listing per 20 objects plus
-sibling reads and D1 writes. Workflows provides immediate indexing with stable
-source keys; mail whose background start fails may wait an entire scan pass.
-Before bulk backfill, tune incremental processing and sweep throughput using
-measured volume and cost.
+A mail is then recorded as [above](#recording-what-r2-holds) and its processing
+requested. An SMS is finished as [its request](sms.md#storage) would have
+finished it. A message whose newest object is under 10 minutes old is left to
+its own request and counted as `waiting`.
 
-The reconciler does not forward mail, recreate R2 receipts, restore MIME from
-Gmail, extract attachments, run models or emit notifications. If both R2 objects
-are absent, it cannot discover the lost invocation. Ingestion-outcome monitoring
-and alert delivery remain future work. Gmail-based recovery is out of scope:
-forwarding is temporary, and the eventual capture/recovery path must work
-without Gmail. Historical Gmail backfill remains a separate migration task.
-Retention/deletion must include catalog tombstones before automatic object
-deletion is introduced.
+| Audit  | Covers                                 | Runs                                                                 |
+| ------ | -------------------------------------- | -------------------------------------------------------------------- |
+| Recent | The last 3 UTC days, today included    | Every hour, at minute 41, as the first stage                         |
+| Full   | The whole archive, from the beginning | Only when an operator asks: `POST /api/admin/archive/audit` |
+
+The recent audit brings in at most 100 messages a run and leaves the others to
+the next one. Its log line `archive_audit` has `listed` (objects), `recovered`,
+`failed`, `settled`, `waiting`, `gaps` and `left`. `gaps` counts the messages
+that lack an object, as the catalog already says. `settled` counts those that
+differ and that no audit can bring in: an SMS that is `duplicate` or `malformed`
+and so has no row, a mail that the catalog has under another key, and one with
+an object that cannot be read. They come up in every audit that covers them. A
+message that could not be brought in is logged as `archive_recovery`, holds no
+other, and fails the run.
+
+The full audit is for a new or restored catalog, and for an outage longer than
+the days of the recent one. The route needs the `mail:import` grant, takes no
+parameters and answers 202 once its [task](mail-tasks.md) `audit_archive` is
+queued. It reads 200 objects at a time. Each run of the task starts no further
+page after a minute or 50 recovered messages, logs `archive_full_audit` and
+queues the next. Its place is the last key it passed, in `archive_scan.cursor`,
+and null when none runs. (Until the first full audit it can also hold an R2
+cursor of the sweep that read the whole archive until 2027-01-02.) `pass` counts
+the audits, and before them the sweeps, that ended. Asking again starts from the
+beginning, and of two runs at one place the later one stops (`overtaken`).
+
+Nothing starts a full audit again whose task ended in the dead letter queue,
+after about 15 minutes of failures. `listing_in_progress` of
+[`get_mail_health`](archive-health.md) then stays 1: ask for the audit again.
+
+An audit is one traversal, not proof that every mail was captured or that all
+siblings existed at the same instant. When both R2 objects are absent, it cannot
+discover the lost invocation. It does not forward mail, write a mail's receipt,
+restore MIME from Gmail or delete anything. Retention or deletion of objects
+must include catalog tombstones before it is introduced.
 
 ## Verification and rollout
 
-`mise run test` exercises the migration and reconciler against local workerd
+`mise run test` exercises the migration and the audits against local workerd
 R2/D1 with synthetic fixtures. `mise run test:artifact` executes native Email
 and Cron events against the production bundle. It delivers synthetic mail before
-the D1 schema exists, then applies migrations locally and verifies scheduled
-recovery and Workflow completion. A second message is cataloged without another
-scan. These checks do not access production mail.
+the D1 schema exists, then applies migrations locally and verifies recovery by
+the hourly audit and Workflow completion. A second message is cataloged without
+another audit. These checks do not access production mail.
 
 The deploy job in CI applies pending migrations to the database that
 `FUMI_CATALOG_DATABASE_ID` names, after checking that it is `fumi-catalog`
@@ -252,9 +264,9 @@ database. Provisioning uses separately authorized credentials.
    03:03 UTC). A change to `triggers` in `cloudflare.config.ts` reaches
    production with the next deployment, so review it like any other production
    change. Trigger synchronization does not alter Email Routing.
-6. Verify scheduled runs, checkpoint progress, catalog rows against R2 evidence,
-   and unchanged Gmail delivery. Production acceptance remains pending until
-   then.
+6. Verify scheduled runs, catalog rows against R2 evidence and unchanged Gmail
+   delivery. For an archive that is older than the catalog, run a full
+   [audit](#audits).
 
 Rollback restores the prior Worker version. CI synchronizes triggers on every
 deploy, so to keep the Cron schedule off, remove it from `triggers` in the same

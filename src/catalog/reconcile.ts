@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { commitPage, commitSource, readCheckpoint } from "./catalog.ts";
+import { commitSource, readCheckpoint } from "./catalog.ts";
 import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 import type { ArchiveCandidate as Candidate } from "./archive-key.ts";
@@ -17,7 +17,6 @@ import {
   type PstProvenance,
 } from "./pst-provenance.ts";
 
-export const RECONCILE_PAGE_SIZE = 20;
 export const MAX_RECEIPT_BYTES = 16 * 1024;
 const RECEIPT_READ_TIMEOUT_MS = 5_000;
 
@@ -27,14 +26,6 @@ interface RawEvidence {
   to: string;
   size: number;
   sha256: string;
-}
-
-export interface ReconcileResult {
-  status: "advanced" | "complete" | "stale";
-  listed: number;
-  indexed: number;
-  issues: number;
-  pass: number;
 }
 
 const envelopeSchema = v.object({ envelopeFrom: v.string(), envelopeTo: v.string() });
@@ -164,7 +155,7 @@ async function observe(
 ): Promise<{ observation: SourceObservation; issues: CatalogIssue[] }> {
   const rawKey = `${candidate.prefix}/raw.eml`;
   const receiptKey = `${candidate.prefix}/receipt.json`;
-  // Service failures reject the whole page. Only confirmed absence is "missing".
+  // A failing service rejects the observation. Only confirmed absence is "missing".
   const raw = await bucket.head(rawKey);
   const rawKind = raw?.customMetadata?.["sourceKind"];
   if (rawKind === "gmail" || rawKind === "mailbox_export" || !raw) {
@@ -189,7 +180,7 @@ async function observe(
       (raw?.customMetadata?.["sourceKind"] === "gmail" && gmailNamespace(namespace))
     ) {
       const valid = raw !== null && provenance !== null && gmailRawMatches(raw, provenance);
-      // Partial writes are coverage issues; they never block the rest of a sweep
+      // Partial writes are coverage issues; they never block the rest of an audit
       // or acquire fabricated SMTP forwarding evidence. Import replay repairs them.
       return {
         observation: {
@@ -269,46 +260,6 @@ async function observe(
   };
 }
 
-/** One bounded, replayable page. This never writes R2 or invokes mail delivery. */
-export async function reconcileArchive(bucket: R2Bucket, db: D1Database): Promise<ReconcileResult> {
-  const session = db.withSession("first-primary");
-  const checkpoint = await readCheckpoint(session);
-  const listed = await bucket.list({
-    prefix: "ingest/",
-    limit: RECONCILE_PAGE_SIZE,
-    ...(checkpoint.cursor === null ? {} : { cursor: checkpoint.cursor }),
-  });
-  if (listed.truncated && !listed.cursor) throw new Error("Archive listing cursor is missing");
-  const candidates = new Map<string, Candidate>();
-  const issues: CatalogIssue[] = [];
-  for (const object of listed.objects) {
-    const candidate = archiveCandidate(object.key);
-    if (!candidate) {
-      issues.push({ key: object.key, code: "invalid_key" });
-      continue;
-    }
-    candidates.set(candidate.prefix, candidate);
-  }
-  const observations: SourceObservation[] = [];
-  // Twenty objects cap both candidate count and concurrent request fanout.
-  // Keep candidates sequential; each observes only one raw/receipt pair at once.
-  for (const candidate of candidates.values()) {
-    // oxlint-disable-next-line no-await-in-loop -- Keep archive reads bounded to one pair at a time.
-    const observed = await observe(bucket, candidate);
-    observations.push(observed.observation);
-    issues.push(...observed.issues);
-  }
-  const nextCursor = listed.truncated ? listed.cursor! : null;
-  const result = await commitPage(session, checkpoint, observations, issues, nextCursor);
-  return {
-    status: !result.committed ? "stale" : listed.truncated ? "advanced" : "complete",
-    listed: listed.objects.length,
-    indexed: result.indexed,
-    issues: result.issues,
-    pass: checkpoint.pass,
-  };
-}
-
 /** Whether a source is in the catalog with both of its objects, as the head start at
  * receipt (ADR 0029) leaves it. Both are written once, so observing them again tells
  * nothing new. */
@@ -323,7 +274,7 @@ export async function catalogued(db: D1Database, rawKey: string): Promise<boolea
   );
 }
 
-/** Index one source without moving the sweep cursor or claiming a completed pass. */
+/** Writes what R2 holds of one source to the catalog, with its issues. Never writes R2. */
 export async function indexArchiveSource(
   bucket: R2Bucket,
   db: D1Database,

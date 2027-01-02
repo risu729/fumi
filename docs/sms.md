@@ -2,7 +2,7 @@
 
 Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31
-UTC). Implemented: the ingest path, storage and the reconcile below
+UTC). Implemented: the ingest path, storage and the recovery below
 (`src/sms/sms-ingest.ts`, migrations `0030_sms_messages.sql`,
 `0031_sms_line_number.sql` and `0078_sms_sources.sql`), and `search_sms` and
 `read_sms` (`src/sms/sms-read.ts`). The production setup and its checks are
@@ -171,18 +171,20 @@ errors, because a real SMS may be waiting on them: `sms_config_invalid`,
   ([one catalog](archive-catalog.md#one-catalog-for-every-channel)), written in
   the same batch. A `duplicate` or `malformed` body gets no row in either table.
 
-The scheduled run (every 5 minutes) reconciles the `sms/` prefixes of the last
-three UTC days (today included), at most four list pages of 1,000 objects each
-per day: a `raw.json` without a `receipt.json`, older than 10 minutes, is
-finished the same way a request finishes it (row, or `duplicate`, then the
-receipt; a raw whose own row already exists gets a `stored` receipt). Its row
-gets `line_number` from the map in force at repair time, or none when the
-configuration cannot be parsed then. It trusts a raw object only when its
-metadata says `signature: verified` and its bytes match the recorded SHA-256;
-otherwise it counts it as `invalid`, logs `{"event":"sms_reconcile",...}` as an
-error and leaves it for an operator. A raw object from before the last three UTC
-days is not looked at again, so an outage of the scheduled run longer than two
-days needs a manual check.
+When a request stops before its receipt, an
+[audit](archive-catalog.md#audits) finishes it (`finishSms`), and starts its
+processing when it is stored: every hour for the last three UTC days, and for
+any day when an operator starts the full audit. It does what the request would
+have done: the row, or `duplicate` or `malformed`, then the receipt. A raw
+object whose own row exists already gets a `stored` receipt. An SMS with a
+`duplicate` or `malformed` receipt is never given a row, a preview or a search
+entry. The row gets `line_number` from the map in force then, or none when the
+configuration cannot be parsed.
+
+fumi trusts a raw object only when its metadata says `signature: verified` and
+its bytes match the recorded SHA-256. Otherwise the audit logs
+`archive_recovery` with the code `sms_not_verified`, fails its run and leaves
+the object for an operator.
 
 ## Configuration
 
@@ -248,7 +250,7 @@ in the MCP Portal: that search covers the text of SMS too.
   `text_truncated`. It reads `sms_messages` itself
   ([why not the index](content-search.md#sms)). Storing an SMS writes that index
   too: if the write fails, the whole row does, the route answers 500, and the
-  phone's retry or the reconcile stores it later.
+  phone's retry or an [audit](archive-catalog.md#audits) stores it later.
 - `search_mail_content`: a phrase of 3 or more characters, in any letter case,
   over mail and SMS together ([content search](content-search.md#sms)).
 - `read_sms`: one `sms_` ID with the whole `text`, `gateway_message_id` (the

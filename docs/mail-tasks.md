@@ -37,6 +37,7 @@ harm. Queues delivers at least once and keeps no order.
 | `sweep_messages` | When a rule set is stored, dispatch is activated or owners' answers are recorded or asked for; and by a run that left messages | [The sweep of messages](#the-sweep-of-messages) |
 | `retry_stage` | When a stage of a mail failed or its row is to be tried again, for when that is due | Does [that stage](#a-stage-of-a-mail) of that mail |
 | `fill_stage` | When a run of the hourly sweep left mails that lack a stage, for 15 seconds later | Does that stage for some more of them |
+| `audit_archive` | When an operator asks for it; then by each run for the next | Goes on with the [full audit](archive-catalog.md#audits) of the archive |
 
 `settle_send` never sends mail. It is queued beside the call to Cloudflare, not
 after it, so a request that stops right after the call has its task.
@@ -147,11 +148,12 @@ of a stage reaches the whole archive that way.
 
 ## The hourly sweep
 
-The cron `41 * * * *` does once an hour what a lost or given up message left
-undone: `message_sweep` ([the sweep of messages](#the-sweep-of-messages)),
-`outbound_reconcile`, `send_failure_push` and the
-[stages of a mail](#a-stage-of-a-mail). While a [bulk import](bulk-imports.md)
-is configured, it also starts that import. A
+The cron `41 * * * *` first compares the last days of the archive with the
+catalog (`archive_audit`, [audits](archive-catalog.md#audits)). Then it does
+what a lost or given up message left undone: `message_sweep`
+([the sweep of messages](#the-sweep-of-messages)), `outbound_reconcile`,
+`send_failure_push` and the [stages of a mail](#a-stage-of-a-mail). While a
+[bulk import](bulk-imports.md) is configured, it also starts that import. A
 stage that fails holds no other, and the run is then reported failed. The sweep
 is only this safety net: work that waits for it every time is missing its task.
 

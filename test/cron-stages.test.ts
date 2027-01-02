@@ -9,6 +9,7 @@ import entry from "../src/index.ts?raw";
 const ALLOWED = {
   DAILY_CRON: ["attachment_upload_cleanup"],
   HOURLY_CRON: [
+    "archive_audit",
     "message_sweep",
     "outbound_reconcile",
     "send_failure_push",
@@ -24,13 +25,11 @@ const ALLOWED = {
   ],
   REPAIR_CRON: [
     "scheduled_sends",
-    "archive_reconcile",
     "processing_repair",
     "mail_sign_in_links",
     "sign_in_offers",
     "repinOwners",
     "mail_list_items",
-    "sms_reconcile",
   ],
 };
 
@@ -52,5 +51,7 @@ it("runs only the allowed stages in the crons (#776)", () => {
   // The handler itself only runs that list.
   expect(entry).not.toContain("waitUntil");
   const handler = entry.slice(entry.indexOf("async scheduled("), entry.indexOf("  email:"));
-  expect(handler.match(/\bawait [^;{]+/g)).toEqual(["await run(env))) complete = false"]);
+  expect(handler.match(/\bawait [^;{]+/g)).toEqual([
+    "await run(env, controller.scheduledTime))) complete = false",
+  ]);
 });

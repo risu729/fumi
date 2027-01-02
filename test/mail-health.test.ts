@@ -420,6 +420,17 @@ describe("bounded read-only archival health evidence", () => {
       zero_failures_proves_complete: false,
     });
     expect(counts(result.sections.archive_scan)["completed_listing_passes"]).toBe(0);
+    expect(counts(result.sections.archive_scan)["listing_in_progress"]).toBe(0);
+  });
+  it.each([
+    ["ingest/2026-01-02/", 1],
+    ["sms/", 1],
+    // An R2 cursor that the former sweep left.
+    ["opaque==", 0],
+  ])("reports a full audit that is at %s", async (cursor, running) => {
+    await env.MAIL_CATALOG.prepare("UPDATE archive_scan SET cursor=?").bind(cursor).run();
+    const result = await getMailHealth(env, reader, now);
+    expect(counts(result.sections.archive_scan)["listing_in_progress"]).toBe(running);
   });
   it("distinguishes observed originals, retained ingress failures and unknown malformed receipt evidence", async () => {
     await source("stored");

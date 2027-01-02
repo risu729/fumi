@@ -1,12 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, expect, it } from "vitest";
-import {
-  commitPage,
-  commitSource,
-  readCheckpoint,
-  type SourceObservation,
-} from "../src/catalog/catalog.ts";
+import { commitSource, readCheckpoint, type SourceObservation } from "../src/catalog/catalog.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { beginProcessing, processingInstanceId } from "../src/processing/processing-jobs.ts";
 import { gmailIngestId, storeGmailSource } from "../src/importers/gmail-archive-store.ts";
@@ -94,7 +89,7 @@ it("does not insert Gmail provenance or events behind a stale same-key observati
     rawState: "invalid" as const,
     receiptState: "invalid" as const,
   };
-  expect((await commitPage(db, checkpoint, [newer], [], "winner-cursor")).committed).toBe(true);
+  expect((await commitSource(db, checkpoint, newer, [])).committed).toBe(true);
   const gmail = {
     schemaVersion: "gmail-import-v1" as const,
     accountNamespace: "synthetic-cas",
@@ -123,7 +118,7 @@ it("does not insert Gmail provenance or events behind a stale same-key observati
       "SELECT raw_state,receipt_state,notify_events FROM archive_sources",
     ).first(),
   ).toEqual({ raw_state: "invalid", receipt_state: "invalid", notify_events: 0 });
-  expect(await readCheckpoint(db)).toEqual({ cursor: "winner-cursor", revision: 1, pass: 0 });
+  expect(await readCheckpoint(db)).toEqual({ cursor: null, revision: 1, pass: 0 });
 });
 
 it("preserves previously authorized live event provenance when a later observation omits it", async () => {
@@ -142,52 +137,17 @@ it("preserves previously authorized live event provenance when a later observati
   ).toBe(1);
 });
 
-it.each(["page", "source"] as const)(
-  "orders a same-source %s winner against its stale competitor",
-  async (first) => {
-    const db = session(),
-      checkpoint = await readCheckpoint(db);
-    const newer = observation(1, { rawState: "invalid" });
-    const commit =
-      first === "page"
-        ? commitPage(db, checkpoint, [newer], [], "winner-cursor")
-        : commitSource(db, checkpoint, newer, []);
-    expect((await commit).committed).toBe(true);
-    const stale =
-      first === "page"
-        ? commitSource(db, checkpoint, observation(1), [{ key: "stale", code: "invalid_key" }])
-        : commitPage(
-            db,
-            checkpoint,
-            [observation(1)],
-            [{ key: "stale", code: "invalid_key" }],
-            "stale-cursor",
-          );
-    expect(await stale).toEqual({ committed: false, indexed: 0, issues: 0 });
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT raw_state FROM archive_sources").first("raw_state"),
-    ).toBe("invalid");
-    expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS count FROM archive_issues").first(),
-    ).toEqual({ count: 0 });
-    expect(await readCheckpoint(db)).toEqual({
-      cursor: first === "page" ? "winner-cursor" : null,
-      revision: 1,
-      pass: 0,
-    });
-  },
-);
-
-it("allows an unrelated source after a page advances without restoring an older cursor or pass", async () => {
+it("leaves the place and the count of a full audit as they are", async () => {
+  await env.MAIL_CATALOG.prepare("UPDATE archive_scan SET cursor='ingest/',pass=3").run();
   const db = session(),
-    first = await readCheckpoint(db);
-  expect((await commitPage(db, first, [observation(2)], [], "next-page")).committed).toBe(true);
-  expect((await commitSource(db, first, observation(1), [])).committed).toBe(true);
-  expect(await readCheckpoint(db)).toEqual({ cursor: "next-page", revision: 2, pass: 0 });
-  const second = await readCheckpoint(db);
-  expect((await commitPage(db, second, [observation(3)], [], null)).committed).toBe(true);
-  expect((await commitSource(db, second, observation(4), [])).committed).toBe(true);
-  expect(await readCheckpoint(db)).toEqual({ cursor: null, revision: 4, pass: 1 });
+    checkpoint = await readCheckpoint(db);
+  expect((await commitSource(db, checkpoint, observation(1), [])).committed).toBe(true);
+  expect(await readCheckpoint(db)).toEqual({ cursor: "ingest/", revision: 1, pass: 3 });
+  expect(
+    await env.MAIL_CATALOG.prepare("SELECT observed_pass FROM archive_sources").first(
+      "observed_pass",
+    ),
+  ).toBe(3);
 });
 
 it("keeps an obsolete Workflow attempt from publishing a source or advancing the global epoch", async () => {

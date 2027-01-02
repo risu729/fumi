@@ -17,7 +17,7 @@ import { handleSmsIngest, SMS_INGEST_PATH } from "../sms/sms-ingest.ts";
 import { offerStoredSms } from "../sms/sms-owner.ts";
 import { startSmsProcessing } from "../processing/sms-processing.ts";
 import { queueMessageLook } from "../shared/mail-tasks.ts";
-import { archiveRepairRoutes } from "./archive-repair-http.ts";
+import { archiveAuditRoutes, archiveRepairRoutes } from "./archive-repair-http.ts";
 import { mailRoutes } from "./mail-http.ts";
 import { processingRetryRoutes } from "./processing-retry-http.ts";
 import { routingAdminRoutes } from "./routing-admin-http.ts";
@@ -112,6 +112,7 @@ app.all("/mcp", origin, accessJwt, allowMethods("POST", "GET", "DELETE"), async 
 });
 for (const path of [
   `/api/mail/${REST}`,
+  "/api/admin/archive/audit",
   "/api/admin/archive/repair",
   `/api/admin/archive/retry/${REST}`,
   `/api/admin/archive/reextract/${REST}`,
@@ -120,6 +121,7 @@ for (const path of [
   app.use(path, origin, accessJwt);
 
 app.route("/api/mail", mailRoutes);
+app.route("/api/admin/archive/audit", archiveAuditRoutes);
 app.route("/api/admin/archive/repair", archiveRepairRoutes);
 app.route("/api/admin/archive", processingRetryRoutes);
 app.route("/api/admin/routing", routingAdminRoutes);

@@ -67,6 +67,9 @@ const mailTaskSchema = v.variant("task", [
     /** When the next sweep takes over. */
     until: time,
   }),
+  /** Goes on with the audit of the whole archive, whose place is in D1
+   * (src/processing/archive-recovery.ts). */
+  v.strictObject({ task: v.literal("audit_archive") }),
 ]);
 export type MailTask = v.InferOutput<typeof mailTaskSchema>;
 

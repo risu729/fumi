@@ -323,7 +323,7 @@ export async function receiveEmail(
   }
   if (archive.status === "stored" || receiptStatus === "stored") {
     // Delivery has already been attempted. A D1/Workflow outage or the head start never
-    // changes its result; R2 sweeps recover work lost beyond the background lifetime.
+    // changes its result; the hourly audit recovers work lost beyond the background lifetime.
     // Only a message whose original and receipt are both stored can be catalogued as
     // live mail, and a large one is not kept in memory for a head start.
     const rawKey = `${prefix}/raw.eml`;
