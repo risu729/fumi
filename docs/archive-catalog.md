@@ -81,9 +81,9 @@ migration that adds a `BLOB` column.
 [#769](https://github.com/risu729/fumi/issues/769), approved by the owner
 2027-01-01 17:53 UTC) holds one row per live mail and SMS with what the inbox
 list shows of it: subject, sender, first recipient, preview, code, number of
-files, routing outcome, stored state, note and logo. Of an SMS it holds the
-outcome, the state and the note; its text stays in `sms_messages`. Imported mail
-is in no inbox list and has no row.
+files, routing outcome, stored state, note and logo. An SMS has no subject: its
+sender is in `from_address` and the owner's line in `to_address`; its full text
+stays in `sms_messages`. Imported mail is in no inbox list and has no row.
 
 It is derived data and never a source of truth:
 

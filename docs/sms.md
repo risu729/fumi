@@ -151,6 +151,10 @@ errors, because a real SMS may be waiting on them: `sms_config_invalid`,
   `malformed` (with `reason`: `invalid_json`, `invalid_envelope`,
   `invalid_payload` or `event_not_accepted`).
 
+- D1 `mail_previews`: the start of the text and its verification code for the
+  web client, written in the same batch as the next row
+  ([verification codes](verification-codes.md)).
+
 - D1 `sms_messages` (migration `0030_sms_messages.sql`): `sms_id` (`sms_<uuid>`,
   the same uuid as the R2 prefix), `device_id`, `envelope_id`, `message_id`,
   `sender`, `recipient`, `sim_number`, `body`, `device_received_at` (as the
