@@ -96,7 +96,10 @@ Added by an agent and not confirmed by the owner:
   copying what a Worker from before it writes while the new one takes over. The
   other way is not covered: after a rollback the older Worker does not see what
   this one sent. It would route only mail it has no decision for, and tayori
-  drops a second notification with the same `webhook-id` for 7 days.
+  drops a second notification with the same `webhook-id` for 7 days. It also
+  sends none that still waits for a try, and ends those as `retry_expired` a day
+  after they were made. After a rollback, go forward again within a day, or
+  notify the owner of what is pending in another way.
 - `explain_routing` and `routing_rule_usage` show what plugins were given apart
   from the owners' offers.
 

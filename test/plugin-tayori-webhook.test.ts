@@ -62,6 +62,36 @@ async function refused() {
   return sms!.rawKey;
 }
 
+const destination = {
+  id: "synthetic-receiver",
+  adapter: {
+    kind: "webhook" as const,
+    url: "https://receiver.example.com/in",
+    authRef: "synthetic",
+    timeoutMs: 1000,
+  },
+};
+/** Puts a rule set in force that notifies every SMS. */
+async function configure(revision: number, to: typeof destination | null) {
+  await storeRuleSet({
+    revision,
+    generation: revision,
+    enabled: true,
+    routing: {
+      configJson: JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [{ id: "synthetic-sms", priority: 1, match: 'channel == "sms"', outcome: "notify" }],
+        fallback: "leave",
+      }),
+      manifests: [],
+    },
+    destination: to,
+    notifyReceivedAfter: "2027-01-01T00:00:00.000Z",
+  });
+  await activateRoutingDispatch(env, run);
+}
+
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
 });
@@ -76,31 +106,7 @@ beforeEach(async () => {
   await clearMail(env.MAIL_CATALOG);
   await clearRoutingConfiguration();
   await env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control").run();
-  await storeRuleSet({
-    revision: 1,
-    generation: 1,
-    enabled: true,
-    routing: {
-      configJson: JSON.stringify({
-        schemaVersion: 1,
-        adoptions: [],
-        rules: [{ id: "synthetic-sms", priority: 1, match: 'channel == "sms"', outcome: "notify" }],
-        fallback: "leave",
-      }),
-      manifests: [],
-    },
-    destination: {
-      id: "synthetic-receiver",
-      adapter: {
-        kind: "webhook",
-        url: "https://receiver.example.com/in",
-        authRef: "synthetic",
-        timeoutMs: 1000,
-      },
-    },
-    notifyReceivedAfter: "2027-01-01T00:00:00.000Z",
-  });
-  await activateRoutingDispatch(env, run);
+  await configure(1, destination);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -122,6 +128,38 @@ it("tries again after 1, 4, 16 and 60 minutes, and then gives up", async () => {
   expect(await body()).toEqual({ payload_json: null });
   // What routing decided stands.
   expect(await job()).toEqual(decided);
+});
+
+it("gives up a notification whose Worker stopped in its last try", async () => {
+  await refused();
+  await env.MAIL_CATALOG.prepare(
+    "UPDATE plugin_deliveries SET attempts=5,failure_code=NULL,next_attempt_at=?",
+  )
+    .bind(START + 60 * MINUTE)
+    .run();
+  clock = START + 59 * MINUTE;
+  await repair();
+  expect(await delivery()).toEqual({ state: "pending", failure_code: null, attempts: 5 });
+  clock = START + 60 * MINUTE;
+  await repair();
+  expect(sent).toHaveLength(1);
+  expect(await delivery()).toEqual({ state: "dead", failure_code: "retry_exhausted", attempts: 5 });
+  expect(await body()).toEqual({ payload_json: null });
+});
+
+it("keeps a notification while there is no destination", async () => {
+  await refused();
+  await configure(2, null);
+  clock += 24 * 60 * MINUTE;
+  await repair();
+  expect(sent).toHaveLength(1);
+  expect(await delivery()).toMatchObject({ state: "pending", attempts: 1 });
+  await configure(3, destination);
+  status = 202;
+  clock += MINUTE;
+  await repair();
+  expect(sent).toHaveLength(2);
+  expect(await delivery()).toMatchObject({ state: "handled", attempts: 2 });
 });
 
 it("logs each try, and nothing of the message or the receiver", async () => {

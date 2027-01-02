@@ -6500,6 +6500,72 @@ describe("copies of one message", () => {
     ]);
   });
 
+  /** Two copies whose notifications were both recorded before either was sent. The second's
+   * try got no answer, and the first's came after it. */
+  async function recordedTogether() {
+    await configure(artifact());
+    const { first, second } = await copies();
+    const destination = service("retryable_error");
+    const run = runtime({ "active-a": destination.binding });
+    const racing = runtime({ "active-a": destination.binding });
+    racing.notification = {
+      ...tayoriNotifications,
+      async send(...args) {
+        await dispatchRoutingSource(env, second.rawKey, run);
+        await tayoriNotifications.send(...args);
+      },
+    };
+    await dispatchRoutingSource(env, first.rawKey, racing);
+    destination.setOffer("handled");
+    const id = {
+      first: await routingOperationId(first.rawKey, "action"),
+      second: await routingOperationId(second.rawKey, "action"),
+    };
+    return { first, second, run, id, sent: () => destination.requests.map((r) => r.operationId) };
+  }
+
+  it("does not send a recorded notification while a copy waits for its retry", async () => {
+    const { first, run, id, sent } = await recordedTogether();
+    expect(sent()).toEqual([id.second]);
+    expect(
+      Object.fromEntries(
+        (await rows()).map((row) => [row.operation_id, [row.state, row.attempts]]),
+      ),
+    ).toEqual({ [id.first]: ["pending", 0], [id.second]: ["pending", 1] });
+    // The copy's retry is accepted, so this one is withdrawn and its source decided again.
+    for (let pass = 0; pass < 3; pass++) {
+      // oxlint-disable-next-line no-await-in-loop -- One pass after another.
+      await advance();
+      // oxlint-disable-next-line no-await-in-loop -- One pass after another.
+      await repairPluginDeliveries(env, run);
+    }
+    expect(sent()).toEqual([id.second, id.second]);
+    expect(await job(first.rawKey)).toMatchObject({
+      state: "waiting",
+      failure_code: "copy_notified",
+    });
+    await repairRoutingDispatch(env, run);
+    expect(await job(first.rawKey)).toEqual({
+      state: "ignored",
+      failure_code: "copy_notified",
+      outcome: "leave",
+    });
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("sends a recorded notification after 15 minutes of waiting for a copy", async () => {
+    const { second, run, id, sent } = await recordedTogether();
+    await env.MAIL_CATALOG.prepare("UPDATE plugin_deliveries SET next_attempt_at=? WHERE raw_key=?")
+      .bind(clock + 86_400_000, second.rawKey)
+      .run();
+    clock += 14 * 60_000;
+    await repairPluginDeliveries(env, run);
+    expect(sent()).toEqual([id.second]);
+    clock += 2 * 60_000;
+    await repairPluginDeliveries(env, run);
+    expect(sent()).toEqual([id.second, id.first]);
+  });
+
   it("is not recorded while the other copy is being sent", async () => {
     await configure(artifact());
     const { first, second } = await copies();

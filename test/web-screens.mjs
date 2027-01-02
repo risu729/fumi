@@ -1607,7 +1607,7 @@ async function visit(size, colorScheme) {
       "Classifier",
       "Notify the bot now · Category security · urgentThe classifier found something to act on.Current policy · Model claude-synthetic-modelUpdated <time>",
       "Notification",
-      "Request accepted · Category securityA routing rule or default applied.HTTP acceptance does not confirm delivery to the bot.Updated <time>",
+      "Request accepted · Category security · 1 attemptA routing rule or default applied.HTTP acceptance does not confirm delivery to the bot.Updated <time>",
       "Owner",
       "synthetic-codesNot sentNo fresh code or sign-in link was available for this plugin.Updated <time>",
       "Owner",

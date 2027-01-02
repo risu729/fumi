@@ -1,7 +1,11 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { compareMailListItems, repairMailListItems } from "../src/mail/mail-list-items.ts";
+import {
+  compareMailListItems,
+  LIST_PROJECTION_VERSION,
+  repairMailListItems,
+} from "../src/mail/mail-list-items.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -126,7 +130,7 @@ describe("the list table", () => {
     expect(await item(rawKey)).toMatchObject({
       source_kind: "email_routing",
       external_id: ID,
-      projection_version: 1,
+      projection_version: LIST_PROJECTION_VERSION,
       received_at: "2026-12-11T03:00:00.000Z",
       raw_state: "present",
       raw_sha256: SHA,
@@ -402,7 +406,7 @@ describe("what marks an item as out of date", () => {
       db().prepare("UPDATE mail_extractions SET updated_at=9"),
     ]);
     expect(await marked()).toEqual([]);
-    expect((await item(rawKey))?.["projection_version"]).toBe(1);
+    expect((await item(rawKey))?.["projection_version"]).toBe(LIST_PROJECTION_VERSION);
   });
 
   it("is a state set or taken back", async () => {

@@ -804,8 +804,9 @@ resolved from the private optional `ROUTING_DISPATCH_AUTH` secret map. Bound RPC
 services use trusted capability mappings, never mail-selected bindings. A
 reference resolves only to an entry that the secret map or capability mapping
 defines itself. Any other name, including an inherited object member such as
-`constructor`, is unmapped: a new operation is held before an outbox row or
-offer exists, as for a missing reference. No optional secret/service is declared
+`constructor`, is unmapped, like a missing reference: an owner's offer is held
+before an outbox row exists, and a notification waits unsent
+([notifications](#notifications)). No optional secret/service is declared
 required by deployment.
 
 RPC owners are named in the repository variable `FUMI_ROUTING_RPC_OWNERS`
@@ -888,8 +889,9 @@ receiver changes the outcome or the mail's state.
   holds the newest rule set, the original is still the one it was made from and
   not before the [cutoff](#notification-cutoff), and no owner or copy settled
   the message. What ends it for good is recorded as `not_applicable` with its
-  code (`owner_handled`, `received_before_cutoff`, `copy_handled`,
-  `copy_notified`, `source_changed`), and its source is decided again.
+  code: `owner_handled`, `received_before_cutoff`, `copy_handled` or
+  `copy_notified`, after which its source is decided again, or `source_changed`,
+  which leaves nothing to decide.
 - **Retry.** A non-2xx response, a timeout, a transport failure or an
   interrupted try resends the same body with the same `webhook-id`, after 1, 4,
   16 and then 60 minutes (the scheduled pass runs every five minutes, up to five
@@ -908,7 +910,9 @@ receiver changes the outcome or the mail's state.
   Each POST carries Standard Webhooks headers: `webhook-id` (the stable
   `operationId`), `webhook-timestamp` and `webhook-signature` over the exact
   frozen body. There is no bearer header. Under a reference whose value is not a
-  valid `whsec_` secret nothing is sent, and the delivery waits.
+  valid `whsec_` secret nothing is sent, and the delivery waits. It waits in the
+  same way while the newest rule set has `destination: null`, and is sent once
+  there is a destination again, unless the cutoff then excludes it.
 - **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
   `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
   the classification, with `input: {}`. A destination with `offerFields` is

@@ -86,7 +86,8 @@ const jobDelivery = (sql: string): SqlCondition => ({
 /**
  * Writes the decision of the source that the turn holds, and with `notify` its delivery, in
  * one transaction. A delivery that never left fumi belongs to an earlier decision and goes
- * with it, and a new one replaces one that was withdrawn. True when the source now has a new delivery to send.
+ * with it, and a new one replaces one that was withdrawn. True when the source now has a new
+ * delivery to send.
  *
  * The delivery is added only while the turn still holds the source as it read it, no owner
  * is known to have handled it (a late answer can be reconciled while the classifier runs)

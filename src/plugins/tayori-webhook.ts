@@ -15,7 +15,7 @@ import { TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
 import { canonicalOfferJson, dispatchDigest, exchangeWebhook } from "../routing/plugin-offer.ts";
 import { copyRoutedSql, copySettledSql } from "../routing/routing-copies.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
-import { routingOperationId } from "../routing/routing-dispatch-outbox.ts";
+import { OWNER_SETTLE_MS, routingOperationId } from "../routing/routing-dispatch-outbox.ts";
 import { LIVE_SOURCE_SQL } from "../routing/routing-dispatch-source.ts";
 import { ready, transportFor } from "../routing/routing-dispatch-transport.ts";
 import { beforeNotifyCutoff, type NotificationSink } from "../routing/routing-notification.ts";
@@ -38,7 +38,7 @@ import {
   recordAnswer,
   type PluginDelivery,
 } from "./deliveries.ts";
-import type { RoutingPlugin } from "./plugin.ts";
+import { PLUGIN_TRIES, type RoutingPlugin } from "./plugin.ts";
 
 /** Notifications one scheduled pass tries again. */
 const RETRY_BATCH = 5;
@@ -132,8 +132,10 @@ export async function retryNotifications(
 ): Promise<number> {
   const due = await db
     .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
-      WHERE plugin_id=? AND state='pending' AND next_attempt_at<=? ORDER BY next_attempt_at LIMIT ?`)
-    .bind(TAYORI_WEBHOOK_PLUGIN, clock(runtime), RETRY_BATCH)
+      WHERE plugin_id=? AND state='pending' AND next_attempt_at<=? AND attempts<?
+      ORDER BY next_attempt_at LIMIT ?`)
+    // One whose Worker stopped in its last try has none left: `expireDeliveries` ends it.
+    .bind(TAYORI_WEBHOOK_PLUGIN, clock(runtime), PLUGIN_TRIES.short, RETRY_BATCH)
     .all<PluginDelivery>();
   const tried = await Promise.all(
     due.results.map((delivery) => tryNotification(env, db, config, delivery, runtime)),
@@ -167,7 +169,13 @@ async function tryNotification(
   const { receivedAt } = (
     JSON.parse(delivery.payload_json!) as { source: { receivedAt: string | null } }
   ).source;
-  const copies = copyRoutedSql("plugin_deliveries.raw_key", false, now);
+  // As in `recordDecision`, one that never left waits for a copy between two tries, which the
+  // receiver may have got. One that was tried does not: two of them would wait for each other.
+  const settling =
+    delivery.attempts === 0 &&
+    receivedAt !== null &&
+    now < Date.parse(receivedAt) + OWNER_SETTLE_MS;
+  const copies = copyRoutedSql("plugin_deliveries.raw_key", settling, now);
   // Nothing leaves while dispatch is paused or off, or once the decision is no longer the one
   // in force: a delivery that never left waits for its job (`recordDecision`).
   const claimed =
