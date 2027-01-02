@@ -3,34 +3,33 @@ import entry from "../src/index.ts?raw";
 
 /**
  * What each cron may do. Work that an event starts, its retries included, is not added here:
- * it is a task of the Queue or a Workflow step (docs/mail-tasks.md#adding-a-task). A stage
- * leaves REPAIR_CRON, the five-minute one, when its retries have such a task (#775, #776).
+ * it is a task of the Queue or a Workflow step (docs/mail-tasks.md#adding-a-task). A stage that
+ * finds what such a task lost may run each hour. REPAIR_CRON, the five-minute one, is only for
+ * the alarm of a scheduled send, which has 15 minutes (ADR 0025).
  */
 const ALLOWED = {
   DAILY_CRON: ["attachment_upload_cleanup"],
   HOURLY_CRON: [
     "archive_audit",
+    "processing_repair",
     "message_sweep",
+    "sign_in_offers",
+    "owner_manifest_repin",
     "outbound_reconcile",
     "send_failure_push",
     "resumeBulkImports",
     "mail_identity",
     "mail_preview",
+    "mail_sign_in_links",
     "mail_reply_links",
     "mail_correspondents",
     "attachment_conversion",
     "content_search",
     "mail_bimi",
     "mail_smime",
-  ],
-  REPAIR_CRON: [
-    "scheduled_sends",
-    "processing_repair",
-    "mail_sign_in_links",
-    "sign_in_offers",
-    "repinOwners",
     "mail_list_items",
   ],
+  REPAIR_CRON: ["scheduled_sends"],
 };
 
 it("runs only the allowed stages in the crons (#776)", () => {

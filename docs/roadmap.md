@@ -148,7 +148,8 @@ alone do not establish production delivery.
       ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md), owner
       2026-12-12). Since 2027-01-02 what failed is tried again by
       [tasks of a Queue](mail-tasks.md), and an hourly sweep finds what they
-      lost.
+      lost. The five-minute cron only repairs the alarm of a scheduled send
+      ([#778](https://github.com/risu729/fumi/issues/778)).
 - [x] Dropped: keep importing Gmail SENT mail after the historical cutoff. It
       was on hold since 2026-11-17; the owner no longer needs it, because
       hand-written mail moves to fumi's web client (phase 4) and stays in fumi's
@@ -269,7 +270,7 @@ alone do not establish production delivery.
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate
       read the new owner shape (`{ref, pluginId, priority, enabled}` plus the
       pinned manifest) as well as the old one; the production artifacts move to
-      it and the old shape is removed; then the 5-minute pass applies manifest
+      it and the old shape is removed; then a scheduled pass applies manifest
       updates by itself, with its guards. Pateat's adoption uses the new shape.
       Done: the new shape is the only one, production moved to it, and the
       scheduled pass pins manifest updates.

@@ -292,8 +292,8 @@ mail page can show. The Workflow step `sign-in-link-v1`
 
 The row also keeps the verified `domain` (or `NULL`), the candidates with their
 URLs, the same without URLs for the expired line, and the cross-device word. The
-scheduled pass (`scrubMailSignInLinks`, every five minutes) clears the URLs at
-`expires_at` and deletes the row 12 hours later. Readers
+hourly sweep (`scrubMailSignInLinks`) clears the URLs at `expires_at`, so at
+most an hour after it, and deletes the row 12 hours later. Readers
 (`src/extraction/sign-in-link-view.ts`) apply the same times and use a row only
 while its `raw_sha256` is the source's, so nothing waits for the pass. They also
 show a URL only when it starts with `https://`.

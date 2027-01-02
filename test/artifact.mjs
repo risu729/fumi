@@ -13,7 +13,7 @@ const { encryptedPdf, password: syntheticPdfPassword } = JSON.parse(
 const config = await readBuiltWorker();
 assert.equal(config.env.INGRESS_MODE, undefined);
 assert.equal(config.env.FORWARD_TO.type, "secret");
-// The five-minute pass, the hourly sweep and the daily one; the Worker tells them apart by the schedule.
+// The five-minute check, the hourly sweep and the daily one; the Worker tells them apart by the schedule.
 assert.deepEqual(
   config.triggers.filter(({ type }) => type === "scheduled").map(({ schedule }) => schedule),
   ["*/5 * * * *", "41 * * * *", "17 3 * * *"],
@@ -354,7 +354,7 @@ try {
     2,
   );
   const searchScan = await runtime.dispatchFetch(
-    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
+    "http://localhost/cdn-cgi/local/scheduled?cron=41%20*%20*%20*%20*&format=json",
   );
   assert.equal(searchScan.status, 200);
   assert.equal((await searchScan.json()).outcome, "ok");

@@ -184,18 +184,18 @@ objects, accounts or behaviour:
 - The checkpoint `gmail_takeout_runs.next_offset` is the stream offset of the
   next unprocessed entry. It advances in the same D1 batch that records the
   entry in `gmail_takeout_items` with one outcome:
-  - `imported`: stored through `storeGmailSource`, with receipt
-    schema `gmail-takeout-v1` (below). The entry's pending `mime-v1` processing
-    job is inserted in the same batch, and jobs are started after their batch
-    commits, 25 at a time with one `createBatch` and at the end of the step,
-    even a failed one. Each step first starts up to 100 due jobs that were never
+  - `imported`: stored through `storeGmailSource`, with receipt schema
+    `gmail-takeout-v1` (below). The entry's pending `mime-v1` processing job is
+    inserted in the same batch, and jobs are started after their batch commits,
+    25 at a time with one `createBatch` and at the end of the step, even a
+    failed one. Each step first starts up to 100 due jobs that were never
     started, such as those of a step that stopped before its end; a start that
     is not acknowledged stays pending with `dispatch_unavailable` for that and
     for the [processing repair](processing-workflows.md). The instance status is
-    checked by the processing repair five minutes later, not right after the
-    start. If the Worker stops after storing the entry but before recording it,
-    the retry finds this run's own receipt at the same offset and records
-    `imported`, with its job.
+    checked by the hourly processing repair, not right after the start. If the
+    Worker stops after storing the entry but before recording it, the retry
+    finds this run's own receipt at the same offset and records `imported`, with
+    its job.
   - `verified`: the account already has this message ID with the same raw
     SHA-256.
   - `conflict`: the account already has this message ID with a different raw

@@ -11,7 +11,7 @@ import { type MailTaskEnvironment, queueMessageSweep } from "../shared/mail-task
 /**
  * fumi applies an owner's manifest update by itself (ADR 0015, amendment 2027-01-02).
  *
- * The five-minute cron reads every enabled owner's `manifest()` through the binding its
+ * The hourly cron reads every enabled owner's `manifest()` through the binding its
  * adoption names, and pins bytes that differ from the pinned copy the first time it reads
  * them: never with another `pluginId` or another mode than the pinned one, never when the
  * loader would refuse them, and only while dispatch is active on the stored revision and not

@@ -10,7 +10,7 @@ export type PipelineVersion = typeof PIPELINE_VERSION;
 function isPipelineVersion(value: unknown): value is PipelineVersion {
   return value === PIPELINE_VERSION;
 }
-export const PROCESSING_REPAIR_LIMIT = 10;
+export const PROCESSING_REPAIR_LIMIT = 100;
 export const PROCESSING_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 /** How long the claim of a caller that has not started a job yet holds it. Its own call has
  * ended by then, and a second start of the same instance does nothing. */

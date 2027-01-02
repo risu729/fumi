@@ -550,3 +550,12 @@ Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809).
   is for owners that cannot say this themselves.
 - **Observers** may ask for `signIn` too, after the owners and under the same
   limits ([ADR 0031](0031-give-observers-a-copy-of-mail.md), last amendment).
+
+## Amendment 2027-01-02: a look removes codes and links, not a cron
+
+Decision 9 is unchanged: an offered code or link leaves D1 15 minutes after its
+row was created. [#778](https://github.com/risu729/fumi/issues/778) changes what
+does it. A [look at the message](../mail-tasks.md#a-look-at-one-message) is
+queued for that time, where a five-minute cron searched for such rows before. A
+look that was lost is made up for by the hourly sweep, so in that case the code
+can stay for up to an hour longer.

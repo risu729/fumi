@@ -1,16 +1,23 @@
 /**
  * Looks at a live message again when something of it is due: an undecided routing job, an
- * owner's offer to repeat or to ask about, or a plugin's delivery to repeat
+ * owner's offer to repeat or to ask about, a plugin's delivery to repeat, or a code or link
+ * that has to leave D1
  * ([mail tasks](../../docs/mail-tasks.md)). The processing Workflow queues the first look as
  * its last step, and each look the next one, until nothing of the message is due any more.
  */
 import type { WorkflowStep } from "cloudflare:workers";
 import { notifyMailLive } from "../mail/mail-live.ts";
+import { DELIVERIES, expireSignInDeliveries } from "../plugins/deliveries.ts";
 import { repairPluginDeliveries } from "../plugins/post-routing.ts";
 import { BUILTIN_PLUGINS } from "../plugins/registry.ts";
 import { routingRuntime } from "../plugins/routing-runtime.ts";
 import { MAX_RECONCILIATIONS } from "../routing/routing-dispatch-control.ts";
-import { MAX_ATTEMPTS } from "../routing/routing-dispatch-outbox.ts";
+import {
+  expireSignInRows,
+  MAX_ATTEMPTS,
+  SIGN_IN_KEEP_MS,
+  SIGN_IN_ROW_SQL,
+} from "../routing/routing-dispatch-outbox.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../routing/routing-dispatch-transport.ts";
 import { queueMailTask, type MailTaskEnvironment } from "../shared/mail-tasks.ts";
@@ -50,8 +57,18 @@ const DUE_SQL = `SELECT
   (SELECT max(j.next_attempt_at,j.lease_until) FROM routing_dispatch_jobs j
     WHERE j.raw_key=?1 AND j.state='waiting') AS waiting,
   (SELECT max(j.next_attempt_at,j.lease_until) FROM routing_dispatch_jobs j
-    WHERE j.raw_key=?1 AND j.state='held') AS held`;
-type Due = Record<"asked" | "offer" | "delivery" | "waiting" | "held", number | null>;
+    WHERE j.raw_key=?1 AND j.state='held') AS held,
+  (SELECT MIN(due) FROM (
+    SELECT max(created_at+${SIGN_IN_KEEP_MS},iif(state='sending',lease_until,0)) AS due
+    FROM routing_dispatch_outbox WHERE raw_key=?1 AND ${SIGN_IN_ROW_SQL}
+      AND (state IN ('ready','retry','revoked') OR (state IN ('uncertain','sending')
+        AND coalesce(json_type(payload_json,'$.input.signIn'),
+          json_type(payload_json,'$.input.text')) IS NOT NULL))
+    UNION ALL
+    SELECT max(created_at+${SIGN_IN_KEEP_MS},
+      iif(attempts>0 AND failure_code IS NULL,updated_at+${DELIVERIES.tryMs},0))
+    FROM plugin_deliveries WHERE raw_key=?1 AND state='pending' AND ${SIGN_IN_ROW_SQL})) AS sign_in`;
+type Due = Record<"asked" | "offer" | "delivery" | "waiting" | "held" | "sign_in", number | null>;
 
 /** What a dispatch of the message answered. */
 type RoutingStatus = Awaited<ReturnType<typeof dispatchRoutingSource>>["status"];
@@ -68,10 +85,6 @@ export async function nextLook(
   status: RoutingStatus = "complete",
 ): Promise<number | null> {
   const age = now - since;
-  // A rule set that is turned on again brings a full scan (docs/routing-dispatch.md).
-  if (age >= MESSAGE_LOOK.endMs || status === "disabled") return null;
-  // While dispatch is paused, only offers that left are asked about.
-  const active = status !== "paused";
   const due = await db
     .withSession("first-primary")
     .prepare(DUE_SQL)
@@ -83,8 +96,14 @@ export async function nextLook(
   const add = (at: number | null, least: number) => {
     if (at !== null) waits.push(Math.max(at - now, least));
   };
+  // Codes and links leave D1 on time, whatever dispatch does (ADR 0014 decision 9).
+  add(due.sign_in, MESSAGE_LOOK.gapMs);
+  // A rule set that is turned on again brings a full scan (docs/routing-dispatch.md).
+  const ended = age >= MESSAGE_LOOK.endMs || status === "disabled";
+  // While dispatch is paused, only offers that left are asked about.
+  const active = !ended && status !== "paused";
   if (active) add(due.delivery, gap);
-  if (age < MESSAGE_LOOK.routingMs) {
+  if (!ended && age < MESSAGE_LOOK.routingMs) {
     add(due.asked, gap);
     if (active) {
       add(due.offer, gap);
@@ -105,6 +124,10 @@ export async function lookAtMessage(
   since: number,
   runtime: RoutingDispatchRuntime = routingRuntime(env),
 ): Promise<number | null> {
+  // First, as what follows fails when the routing configuration cannot be read.
+  const session = env.MAIL_CATALOG.withSession("first-primary");
+  const start = runtime.now?.() ?? Date.now();
+  await Promise.all([expireSignInRows(session, start), expireSignInDeliveries(session, start)]);
   const { status, processed } = await dispatchRoutingSource(env, rawKey, runtime, true);
   // After routing, which may have added a delivery or settled the owner that held one.
   const { status: plugins, expired, retried } = await repairPluginDeliveries(env, runtime, rawKey);

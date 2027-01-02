@@ -56,8 +56,10 @@ Date: 2026-12-18
    for live mail; every attachment of a new live mail, and every file that ADR
    0023 downloads, is converted, OCR included. Imported mail is not converted by
    this decision.
-3. **The five-minute pass keeps repairs and timers only.** (agent) The passes
-   for A-1 to A-4 stay as repairs that retry failed or missed items in bounded
+3. **The five-minute pass keeps repairs and timers only.** (agent; since
+   2027-01-02 they run [every hour](../mail-tasks.md#the-hourly-sweep), and the
+   five-minute one only repairs the alarm of a scheduled send) The passes for
+   A-1 to A-4 stay as repairs that retry failed or missed items in bounded
    batches, like the preview, reply-link and content-search repairs today. New
    main work goes into the receipt workflow, not into this pass.
 4. (agent) Step order: identity beside routing after MIME extraction, for live

@@ -82,8 +82,8 @@ export class ReceiptRunner extends DurableObject<Env> {
 
   /**
    * Answers once the mail has its job row, and goes on in the object's own lifetime: the
-   * scheduled repair requests the Workflow of a job whose object stopped. Without the row
-   * only the event of its receipt would find the mail, so it rejects then and the email handler
+   * event of its receipt starts the Workflow of a job whose object stopped. Without the row
+   * it rejects and the email handler
    * requests the Workflow itself.
    */
   async accept(mail: StoredMail): Promise<void> {

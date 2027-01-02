@@ -42,20 +42,24 @@ const stage =
   <Result extends object>(
     event: string,
     work: (env: Env, now: number) => Promise<Result>,
+    /** Whether the result is an error: the log line is one, and the run fails. */
     incomplete: (result: Result) => boolean = () => false,
+    /** Whether the log line is an error although the run did its work. */
+    refused: (result: Result) => boolean = () => false,
   ): Stage =>
   async (env, now) => {
+    const started = Date.now();
     try {
       const result = await work(env, now);
       const failed = incomplete(result);
-      const line = JSON.stringify({ event, ...result });
-      if (failed) console.error(line);
+      const line = JSON.stringify({ event, ...result, durationMs: Date.now() - started });
+      if (failed || refused(result)) console.error(line);
       else console.log(line);
       return !failed;
     } catch (error) {
       // Storage errors can hold private keys or SQL parameters: only a safe summary is logged
       // (#816).
-      logStageError(event, "deferred", error);
+      logStageError(event, "deferred", error, { durationMs: Date.now() - started });
       return false;
     }
   };
@@ -74,10 +78,31 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
   [HOURLY_CRON]: [
     // First: what it finds is routed by its own Workflow, not by the sweep.
     stage("archive_audit", auditRecentArchive, ({ failed }) => failed > 0),
+    stage("processing_repair", (env) =>
+      repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true, (rawKey) =>
+        queueMessageLook(env, rawKey),
+      ),
+    ),
     stage(
       "message_sweep",
       (env) => sweepMessages(env),
       ({ routing }) => routing === "invalid_config" || routing === "stale",
+    ),
+    // Codes and links leave D1 after 15 minutes through a look at their message (ADR 0014
+    // decision 9). This is for a look that was lost.
+    stage("sign_in_offers", async (env) => {
+      const db = env.MAIL_CATALOG.withSession("first-primary");
+      await Promise.all([expireSignInRows(db, Date.now()), expireSignInDeliveries(db, Date.now())]);
+      return {};
+    }),
+    // A refused manifest stays refused until the owner fixes it: an error log, but not a failed
+    // run every hour. The sweep above reports a bad rule set.
+    stage(
+      "owner_manifest_repin",
+      (env) => repinOwnerManifests(env),
+      undefined,
+      ({ status, owners }) =>
+        status === "invalid_config" || owners.some(({ outcome }) => outcome.startsWith("refused_")),
     ),
     stage("outbound_reconcile", (env) => reconcileProviderEvents(env)),
     stage("send_failure_push", (env) => pushFailedSends(env)),
@@ -86,40 +111,28 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
     // Each goes on in tasks when it leaves work (src/processing/mail-stages.ts).
     stage("mail_identity", (env) => fillStage(env, "mail_identity")),
     stage("mail_preview", (env) => fillStage(env, "mail_preview")),
+    stage("mail_sign_in_links", (env) => scrubMailSignInLinks(env)),
     stage("mail_reply_links", (env) => fillStage(env, "mail_reply_links")),
     stage("mail_correspondents", (env) => fillStage(env, "mail_correspondents")),
     stage("attachment_conversion", (env) => fillStage(env, "attachment_conversion")),
     // After the conversions, which change what is searched.
     stage("content_search", (env) => fillStage(env, "content_search")),
-    // Last: these two fetch from other hosts.
+    // These two fetch from other hosts.
     stage("mail_bimi", (env) => fillStage(env, "mail_bimi")),
     stage("mail_smime", (env) => fillStage(env, "mail_smime")),
-  ],
-  [REPAIR_CRON]: [
-    // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
-    stage(
-      "scheduled_sends",
-      async (env) => ({ by: "repair", ...(await repairScheduledSends(env)) }),
-      ({ deferred, armed }) => deferred > 0 || armed === false,
-    ),
-    stage("processing_repair", (env) =>
-      repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true, (rawKey) =>
-        queueMessageLook(env, rawKey),
-      ),
-    ),
-    stage("mail_sign_in_links", (env) => scrubMailSignInLinks(env)),
-    // Codes and links leave D1 after 15 minutes, whatever dispatch does (ADR 0014 decision 9).
-    stage("sign_in_offers", async (env) => {
-      const db = env.MAIL_CATALOG.withSession("first-primary");
-      await Promise.all([expireSignInRows(db, Date.now()), expireSignInDeliveries(db, Date.now())]);
-      return {};
-    }),
-    repinOwners,
-    // After the repairs above, whose writes mark items. A reader refreshes them too.
+    // Last: after the stages above, whose writes mark items. A reader refreshes them too.
     stage(
       "mail_list_items",
       (env) => repairMailListItems(env),
       ({ failed }) => Boolean(failed),
+    ),
+  ],
+  [REPAIR_CRON]: [
+    // Alone: a send whose alarm was lost has 15 minutes (ADR 0025).
+    stage(
+      "scheduled_sends",
+      async (env) => ({ by: "repair", ...(await repairScheduledSends(env)) }),
+      ({ deferred, armed }) => deferred > 0 || armed === false,
     ),
   ],
 };
@@ -131,22 +144,6 @@ async function resumeBulkImports(env: Env): Promise<boolean> {
     return await resumeImports(env);
   } catch (error) {
     logStageError("bulk_imports", "deferred", error);
-    return false;
-  }
-}
-
-/** A refused publication stays refused until the owner fixes it: an error log, but not a
- * failed run every five minutes. The hourly sweep reports a bad rule set. */
-async function repinOwners(env: Env): Promise<boolean> {
-  try {
-    const repin = await repinOwnerManifests(env);
-    const refused = repin.owners.some((owner) => owner.outcome.startsWith("refused_"));
-    const line = JSON.stringify({ event: "owner_manifest_repin", ...repin });
-    if (repin.status === "invalid_config" || refused) console.error(line);
-    else console.log(line);
-    return true;
-  } catch (error) {
-    logStageError("owner_manifest_repin", "deferred", error);
     return false;
   }
 }

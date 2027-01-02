@@ -96,9 +96,9 @@ It is derived data and never a source of truth:
   they were read with.
 - **Who computes.** Every reader calls `freshMailListItems` once before it reads
   the table: up to 200 marked items, the newest first, so a change shows at the
-  next read. With none marked that is one indexed lookup. The scheduled pass
-  does the same for up to 1,000 (`mail_list_items` in the log). A failed write
-  is logged and never fails the read.
+  next read. With none marked that is one indexed lookup. The hourly sweep does
+  the same for up to 10,000 (`mail_list_items` in the log). A failed write is
+  logged and never fails the read.
 - **Who reads.** The inbox list (`listItems`, one statement for mail and SMS),
   its count of mail being read, `state` of `search_sms`, and the `is:`,
   `outcome:` and `is:spam` operators everywhere (`src/search/query-parser.ts`
@@ -112,8 +112,8 @@ It is derived data and never a source of truth:
   and for one outcome (migration `0091_one_list_order.sql`), so no filter sorts
   but `is:todo`, which sorts the few kept and new items it finds. The index that
   starts with the kind serves SMS alone and the count of mail being read.
-- **A change of the computation** raises `LIST_PROJECTION_VERSION`, and the
-  scheduled pass computes every item again. So does
+- **A change of the computation** raises `LIST_PROJECTION_VERSION`, and the next
+  hourly sweep computes every item again. So does
   `UPDATE mail_list_items SET projection_version=0`.
 - **A new column that the computation reads** joins the `UPDATE OF` list and the
   `WHEN` condition of its table's trigger, in a migration that drops and creates
