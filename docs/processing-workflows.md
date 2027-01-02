@@ -188,7 +188,8 @@ Its stages run one after another, and each catches its own failure:
 - `queue-stages-v1`, the last step, queues the task of each of the last three
   that failed or is to be tried again.
 - Images and links are fetched only for a mail received in the last 30 minutes
-  that routing decided and did not mark as spam (ADR 0021 decision 6). 16 slow
+  that routing decided and neither marked as spam (ADR 0021 decision 6) nor
+  ignored ([#783](https://github.com/risu729/fumi/issues/783)). 16 slow
   links can delay the later stages by up to about 16 minutes.
 - The instance ID is `enrich-v1-<day>-<uuid>-<attempt>`, so a start that is
   tried again makes no second instance. Its parameters are the raw key, the

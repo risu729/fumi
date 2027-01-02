@@ -2,20 +2,25 @@
 
 Status: accepted by the owner on 2026-12-12, answering the open decisions in
 [link downloads](../link-downloads.md) for parts C and D of
-[#146](https://github.com/risu729/fumi/issues/146). At 04:27 UTC:
-"past mail can be out of scope" (imported mail). At 04:39 UTC, in one message:
-D1 may be used; no daily cap, about 16 downloads per mail; raise conversion's
-size limit as far as Worker memory allows and the download limit to
-match; convert what is downloaded; store files in R2 and keep URLs in D1 even
-when they hold a token; compare Haiku, Sonnet and Opus for accuracy and take the
-fastest adequate one; allow `http:` but not non-default ports; new mail only,
-since older links may have expired; no end date for stored files until storage
-becomes a problem. At 04:48 UTC: the same `ROUTING_ANTHROPIC_API_KEY`, counted
-apart from routing's daily budget with no cap. At 05:01 UTC, after a measured
-estimate of 50 to 65 calls a day, every new mail with a candidate goes to the
-model ("then do that"). Step names, the ledger's shape, the spam rule and the
-other points marked (agent) were chosen by agents and are not confirmed by the
-owner. Not implemented yet.
+[#146](https://github.com/risu729/fumi/issues/146). At 04:27 UTC: "past mail can
+be out of scope" (imported mail). At 04:39 UTC, in one message: D1 may be used;
+no daily cap, about 16 downloads per mail; raise conversion's size limit as far
+as Worker memory allows and the download limit to match; convert what is
+downloaded; store files in R2 and keep URLs in D1 even when they hold a token;
+compare Haiku, Sonnet and Opus for accuracy and take the fastest adequate one;
+allow `http:` but not non-default ports; new mail only, since older links may
+have expired; no end date for stored files until storage becomes a problem. At
+04:48 UTC: the same `ROUTING_ANTHROPIC_API_KEY`, counted apart from routing's
+daily budget with no cap. At 05:01 UTC, after a measured estimate of 50 to 65
+calls a day, every new mail with a candidate goes to the model ("then do that").
+Step names, the ledger's shape, the spam rule and the other points marked
+(agent) were chosen by agents and are not confirmed by the owner. Implemented
+and live since 2026-12-18 ([fumi#535](https://github.com/risu729/fumi/pull/535),
+[fumi#537](https://github.com/risu729/fumi/pull/537),
+[fumi#538](https://github.com/risu729/fumi/pull/538) and
+[fumi#539](https://github.com/risu729/fumi/pull/539); see
+[link downloads](../link-downloads.md)). Amended on
+[2027-01-02](#amendment-2027-01-02).
 
 Date: 2026-12-18
 
@@ -80,3 +85,15 @@ Date: 2026-12-18
   "what the code cannot enforce"); the spam rule and the policy narrow this but
   do not remove it.
 - Storage grows with every download until a retention rule is added.
+
+## Amendment 2027-01-02
+
+- **Kept for good.** The owner decided on 2026-12-31
+  ([#783](https://github.com/risu729/fumi/issues/783))
+  that downloaded files never get an end date: the link expires, so the stored
+  file is the only copy. This settles the "revisit if storage grows" of decision
+  5. The caps per mail and per file stay.
+- **Ignored mail is left out** (agent, which the same issue left open). Mail
+  that routing ignored is neither sent to the model nor fetched, like spam. From
+  2026-12-18 to 2027-01-02 the model was asked about 71 ignored mails and chose
+  no link in any of them. The links stay in the mail.

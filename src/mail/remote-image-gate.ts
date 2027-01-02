@@ -12,10 +12,10 @@ import { MAIL_SOURCE_SQL, type MailReadEnvironment } from "../shared/mail-record
 
 /** A job for the current bytes of the archive source `s` that decided without the spam
  * flag. Bound values: none. */
-const DECIDED_NOT_SPAM = `EXISTS(SELECT 1 FROM routing_dispatch_jobs j WHERE j.raw_key=s.raw_key
-    AND j.source_sha256=s.raw_sha256
+const decidedNotSpam = (also = "") => `EXISTS(SELECT 1 FROM routing_dispatch_jobs j
+    WHERE j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
     AND (j.spam=0 OR (j.spam IS NULL AND (j.state IN ('complete','ignored','dead')
-      OR j.outcome IN ('notify','leave','ignore')))))`;
+      OR j.outcome IN ('notify','leave','ignore'))))${also})`;
 
 /** One mail by its ID, answering `condition` over its source `s`; false for an ID that
  * is not exactly one catalogued source, which no reader serves either. */
@@ -44,16 +44,18 @@ export async function mayLoadRemoteImages(
   return answer(
     env,
     mailId,
-    `(NOT (s.source_kind='email_routing' AND s.notify_events=1) OR ${DECIDED_NOT_SPAM})`,
+    `(NOT (s.source_kind='email_routing' AND s.notify_events=1) OR ${decidedNotSpam()})`,
   );
 }
 
 /**
- * True when the enrichment Workflow may fetch the mail's remote images before anyone opens
- * it (ADR 0019 decision 2). Stricter than opening: only a live mail that routing decided
- * without the spam flag, since fetching spam's images would tell its sender the address
- * is live (owner, 2026-12-12 04:51 UTC: "DO NOT open images for them"). The step runs
- * after routing; a mail routing has not decided by then is not fetched at receipt.
+ * True when the enrichment Workflow may fetch what the mail names before anyone opens it:
+ * its remote images (ADR 0019 decision 2) and the files it links to (ADR 0023). Stricter
+ * than opening: only a live mail that routing decided without the spam flag, since fetching
+ * spam's images would tell its sender the address is live (owner, 2026-12-12 04:51 UTC: "DO
+ * NOT open images for them"), and not one that routing chose to ignore, which is rarely
+ * opened (#783), also when an `ignore` rule pushes it. The step runs after routing; a mail
+ * routing has not decided by then is not fetched at receipt.
  */
 export async function mayFetchAtReceipt(
   env: MailReadEnvironment,
@@ -62,6 +64,6 @@ export async function mayFetchAtReceipt(
   return answer(
     env,
     mailId,
-    `(s.source_kind='email_routing' AND s.notify_events=1 AND ${DECIDED_NOT_SPAM})`,
+    `(s.source_kind='email_routing' AND s.notify_events=1 AND ${decidedNotSpam(" AND j.outcome IS NOT 'ignore'")})`,
   );
 }

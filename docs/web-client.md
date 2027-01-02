@@ -1762,8 +1762,19 @@ HTML is never part of the page's own HTML.
   serves the stored bytes (typed again by their first bytes), answers 502
   without asking the sender when the fetch at receipt failed or the stored bytes
   no longer pass as an image (asking now would report the opening), and fetches
-  as before when nothing was fetched at receipt. Stored images are kept with no
-  end date for now.
+  as before when nothing was fetched at receipt. Mail that routing ignored is
+  not fetched at receipt either since 2027-01-02, and loads its images when it
+  is opened.
+
+- **Images no longer stored.** R2 deletes a stored image 180 days after it was
+  fetched, by a lifecycle rule on `mail-images/` in `risu729/infra` (owner,
+  2026-12-31). Its row in `mail_remote_images` stays. An opening then fetches
+  the image from its sender through fumi, as for a mail never fetched at receipt
+  (owner, 2027-01-02 10:17 UTC,
+  [ADR 0019 amendment](adr/0019-prefetch-remote-mail-images-at-receipt.md#amendment-2027-01-02)).
+  The rules for spam and for tracking images apply as always. It is not stored
+  again. A sender that answers 403 then is recorded in place of `stored`, so the
+  next opening treats the image as above.
 
 - **Held images (spam).** A mail treated as spam loads no remote image until the
   owner asks (owner, 2026-12-12 04:51 UTC,
@@ -1777,12 +1788,13 @@ HTML is never part of the page's own HTML.
   imported mail and for a live capture that does not notify. For a held mail the
   cleaner gives remote images no path (`none` in CSS), the frame's policy is
   `img-src data:` plus the mail's own `inline/` path, and the image route
-  answers 403 `images_held`. The mail page (`remoteImagesHeld`) says "Images are
-  held back." above the mail with a "Show images" button; it loads the frame
-  again from `/api/web/mail/<id>/html?images=shown`, whose image paths end in
-  `?shown`, the only image requests the route serves for that mail. The choice
-  lasts for that viewing: opening the mail again, or another mail, starts held.
-  Images attached to the mail (`cid:`) still show, since they reach no sender.
+  answers 403 `images_held`. The mail page (`remoteImagesHeld`) says
+  "Images are held back." above the mail with a "Show images" button; it loads
+  the frame again from `/api/web/mail/<id>/html?images=shown`, whose image paths
+  end in `?shown`, the only image requests the route serves for that mail. The
+  choice lasts for that viewing: opening the mail again, or another mail, starts
+  held. Images attached to the mail (`cid:`) still show, since they reach no
+  sender.
 
 - **Attached images.** As decided in ADR 0013, with the path changed to name the
   part by its index (see the note in ADR 0013's status). A `cid:` address in an

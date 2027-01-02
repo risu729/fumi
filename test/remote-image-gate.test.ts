@@ -67,6 +67,8 @@ describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
         { job: { state: "ignored", outcome: "leave", spam: 0, sha: "b".repeat(64) } },
         false,
       ],
+      // Ignored mail loads when it is opened, but nothing is fetched for it at receipt.
+      ["ignored", { job: { state: "ignored", outcome: "ignore", spam: 0 } }, true, false],
       ["left", { job: { state: "ignored", outcome: "leave", spam: 0 } }, true],
       ["notify-pending", { job: { state: "waiting", outcome: "notify", spam: 0 } }, true],
       ["owner-handled", { job: { state: "complete", outcome: null, spam: 0 } }, true],

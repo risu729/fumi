@@ -161,6 +161,36 @@ No DO per message by
 default. Workflows is the selected orchestration layer; D1 terminal
 state persists beyond the managed execution-history retention.
 
+## How long things are kept
+
+Decided by the owner on 2026-12-31
+([#783](https://github.com/risu729/fumi/issues/783)). Every object in the
+private bucket is either kept for good or has an end that is written here. A new
+prefix gets a row in the same change, and one that ends gets its lifecycle rule
+in `risu729/infra`:
+
+| In R2 | Kept |
+| --- | --- |
+| `ingest/`, `sms/`, `imports/`: originals and receipts | For good |
+| `outbound/`: sent mail and its attachments | For good; the object of an upload that expired is [deleted](agent-mail.md) by fumi |
+| `mail-downloads/`: [files that mail links to](link-downloads.md) | For good: the link expires, so this is the only copy |
+| `derived/mime-v1/`, `derived/attachment-v1/`: bodies, attachments, conversions and OCR | As long as the original, so for good |
+| `derived/bimi-v1/logo/`: [drawn logos](bimi.md#what-is-stored) | For good, see below |
+| `mail-images/`: [images fetched at receipt](web-client.md#mail-html) | 180 days, by a lifecycle rule on exactly this prefix |
+
+What ends in D1, fumi deletes itself: tokens of uploads and downloads minutes
+after they expire, a sign-in link 12 hours after, and the CRLs of S/MIME, which
+[stay in D1](adr/0024-verify-smime-signatures.md#amendment-2027-01-02-crls-stay-in-d1),
+a week after their `nextUpdate`.
+
+The decision also named up to 30 days for BIMI logos. That was for a cache, and
+they are not one: a mail is checked once, its row names the logo for good, and
+nothing would fetch or draw it again, so a deleted logo would be gone from every
+mail that shows it. All 85 took 516 kB on 2027-01-02. They have no rule.
+
+A lifecycle rule goes by the age of the object and knows nothing of D1. Before a
+prefix gets one, its reader has to handle a row whose object is gone.
+
 ## Gmail import and search
 
 Historical Gmail backfill moved to Google Takeout exports

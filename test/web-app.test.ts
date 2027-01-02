@@ -1401,6 +1401,59 @@ describe("web client", () => {
     }
   });
 
+  it("fetches an image that R2 has deleted again, and keeps a refusal then", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    const kept = "https://img.example.com/mail/kept.png";
+    const refused = "https://img.example.com/mail/refused.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/expired-html",
+      `<p><img src="${kept}"><img src="${refused}"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-expired", {
+      bodyHtmlKey: "synthetic/web-app/expired-html",
+    });
+    // Both were stored at receipt, and neither object is there any more.
+    const rawKey = "ingest/2026-12-11/synthetic-expired/raw.eml";
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at)
+        VALUES(?,?,'stored','image/png',16,0),(?,?,'stored','image/png',16,0)`,
+    )
+      .bind(rawKey, await imageKey(kept), rawKey, await imageKey(refused))
+      .run();
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      return String(url) === refused
+        ? new Response(null, { status: 403 })
+        : new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const image = async (address: string) =>
+      (
+        await send(`/api/web/mail/mail_synthetic-expired/image/${await imageKey(address)}`, {
+          as: "reader",
+          headers: { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" },
+        })
+      ).response.status;
+    try {
+      expect(await image(kept)).toBe(200);
+      expect(await image(refused)).toBe(502);
+      // The frame names the sender that refused fumi, as for an image never stored.
+      const frame = await send("/api/web/mail/mail_synthetic-expired/html", {
+        as: "reader",
+        headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+      });
+      expect(frame.text).toContain(`<img src="${refused}" loading="lazy">`);
+    } finally {
+      warn.mockRestore();
+      fetched.mockImplementation(certs);
+      await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    }
+  });
+
   it("lets the frame load an image whose sender refused fumi (ADR 0016)", async () => {
     await clearMail(env.MAIL_CATALOG);
     await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");

@@ -6,8 +6,9 @@
 //
 // Only a live mail received moments ago is handled, like remote images (ADR 0019): a
 // retry, repair or re-extraction of an older mail, or an import, never fetches its links,
-// which may have expired or been used. Spam is never sent to the model or fetched
-// (src/mail/remote-image-gate.ts). URLs never enter Workflow step state or logs.
+// which may have expired or been used. Spam, and mail that routing ignored, is never sent
+// to the model or fetched (src/mail/remote-image-gate.ts). URLs never enter Workflow step
+// state or logs.
 import { extractLinkCandidates } from "../extraction/link-extraction.ts";
 import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "../extraction/link-fetch.ts";
 import { isClaudeRefusal, type ClaudeEnvironment } from "../shared/claude-credential.ts";
@@ -54,7 +55,7 @@ async function liveSource(env: MailReadEnvironment, rawKey: string): Promise<Sou
     .first<Source>();
 }
 
-/** Why a mail is not handled now: received too long ago, or spam (or not decided). */
+/** Why a mail is not handled now: received too long ago, or spam, ignored or not decided. */
 async function receiptRefusal(
   env: MailReadEnvironment,
   source: Source,
@@ -98,8 +99,8 @@ async function pendingIndexes(env: MailReadEnvironment, rawKey: string): Promise
 /**
  * Ask the model which links of a new live mail download a file, once per mail, and
  * record the choice. Returns the candidate indexes still to download, or a status saying
- * why there are none: `skipped` (not a current live mail), `late`, `held` (spam or not
- * decided), or the selection's own status (`no_candidates`, `selection_disabled`…).
+ * why there are none: `skipped` (not a current live mail), `late`, `held` (spam,
+ * ignored or not decided), or the selection's own status (`no_candidates`, `selection_disabled`…).
  * Indexes only: URLs stay in D1.
  */
 export async function selectMailLinks(

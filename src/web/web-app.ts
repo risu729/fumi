@@ -195,7 +195,8 @@ async function mailImage(
   });
   const address = images.get(key);
   if (address === undefined) throw new HttpError(404, "not_found");
-  // Fetched at receipt (ADR 0019): served from R2, and a failed one is not asked again.
+  // Fetched at receipt (ADR 0019): served from R2, and a failed one is not asked again. One
+  // that R2 has deleted since is fetched like one never stored.
   const receipt = await receiptImage(env, rawKey, key);
   if (receipt.kind === "stored") {
     const stored = storedImageResponse(receipt.bytes, request.method === "HEAD");
@@ -205,7 +206,8 @@ async function mailImage(
   }
   if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
   return remoteImageResponse(address, request.method === "HEAD", {
-    failed: (outcome) => recordRefusal(env, rawKey, key, address, outcome),
+    failed: (outcome) =>
+      recordRefusal(env, rawKey, key, address, outcome, receipt.kind === "expired"),
   });
 }
 
