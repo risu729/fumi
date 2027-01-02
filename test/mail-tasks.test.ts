@@ -299,7 +299,7 @@ describe("the hourly sweep", () => {
     vi.spyOn(env.MAIL_CATALOG, "withSession").mockImplementation(() => {
       throw new Error("synthetic D1 outage");
     });
-    await expect(hourly()).rejects.toThrow("The hourly sweep did not complete");
+    await expect(hourly()).rejects.toThrow(`The cron ${HOURLY_CRON} did not complete`);
     expect(events(failed)).toEqual(
       expect.arrayContaining(["outbound_reconcile", "send_failure_push", "sent_body_search"]),
     );

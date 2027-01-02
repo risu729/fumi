@@ -19,7 +19,7 @@ export interface ImportParams {
   runId: string;
 }
 
-/** Chunks one Workflow instance runs before the cron starts a fresh one. */
+/** Chunks one Workflow instance runs before the hourly sweep starts a fresh one. */
 const MAX_CHUNKS = 2000;
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
@@ -84,7 +84,7 @@ export async function driveImport<Config extends ImportConfig>(
       if (isConfigurationCode(importer, code)) throw new NonRetryableError(code);
       // Also a step that timed out, which has logged nothing itself.
       logFailure("workflow", error);
-      // Every retry failed: record the fixed code so the cron does not restart forever.
+      // Every retry failed: record the fixed code so the sweep does not restart forever.
       // oxlint-disable-next-line no-await-in-loop -- Runs once, as the instance ends.
       await step.do(`stop-${chunk}`, retry, () =>
         stopFailedRun(env.MAIL_CATALOG, importer, runId, event.instanceId, code),

@@ -353,7 +353,7 @@ try {
   );
   assert.equal((await catalog.prepare("SELECT pass FROM archive_scan").first()).pass, 1);
   const searchScan = await runtime.dispatchFetch(
-    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*&format=json",
+    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
   );
   assert.equal(searchScan.status, 200);
   assert.equal((await searchScan.json()).outcome, "ok");
@@ -410,7 +410,7 @@ try {
     0,
   );
   const pdfScan = await runtime.dispatchFetch(
-    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*&format=json",
+    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
   );
   const pdfScanResult = await pdfScan.json();
   assert.equal(pdfScan.status, 200, JSON.stringify(pdfScanResult));

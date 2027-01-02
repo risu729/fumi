@@ -1,6 +1,8 @@
 export const compatibilityDate = "2026-11-07";
 /** The daily cron, 03:17 UTC, apart from the five-minute one. */
 export const DAILY_CRON = "17 3 * * *";
+/** The cron of the repairs, every five minutes. */
+export const REPAIR_CRON = "*/5 * * * *";
 /** The hourly cron, at minute 41, which no run of the two others starts in. */
 export const HOURLY_CRON = "41 * * * *";
 /** The Queue of Cloudflare's delivery events. */

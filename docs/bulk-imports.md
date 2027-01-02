@@ -28,7 +28,8 @@ loads ([`test/module-layout.test.ts`](../test/module-layout.test.ts)):
   the catalog row in one fenced commit.
 - [`imports.ts`](../src/importers/imports.ts): the two Workflow classes, which
   load their importer when an instance runs.
-- [`resume-imports.ts`](../src/importers/resume-imports.ts): the cron's check.
+- [`resume-imports.ts`](../src/importers/resume-imports.ts): the hourly
+  check.
 
 | | Google Takeout | Outlook PST |
 | --- | --- | --- |
@@ -38,12 +39,17 @@ loads ([`test/module-layout.test.ts`](../test/module-layout.test.ts)):
 | Tables | `gmail_takeout_runs`, `gmail_takeout_items` | `pst_import_runs`, `pst_import_items` |
 | An item's position | stream offset | manifest line |
 
-The five-minute cron looks at an import only while its secret is set. Without
-the secret it reads and logs nothing. With it, a run that is `complete` or
-`stopped` costs one D1 read each time, and a `running` one gets a new Workflow
-instance when its last one ended. There is no route that starts a run: the
-secret is the only way to choose an export, and an HTTP request could only start
-what the cron starts within five minutes.
+The [hourly sweep](mail-tasks.md#the-hourly-sweep) looks at an import only while
+its secret is set. Without the secret it reads and logs nothing. With it, a run
+that is `complete` or `stopped` costs one D1 read each time, and a `running` one
+gets a new Workflow instance when its last one ended. There is no route that
+starts a run: the secret is the only way to choose an export, and an HTTP
+request could only start what the sweep starts within an hour.
+
+A run waits for a sweep only to be started, and after an instance that died or
+did its 2,000 steps. The run starts the processing of the mail it stored itself,
+25 at a time, which indexes each one
+([imported mail](processing-workflows.md#imported-mail)).
 
 ## Running an import
 
@@ -66,8 +72,8 @@ Import one mailbox at a time, after the owner's go for that mailbox.
    [Worker secrets](repository-conventions.md#worker-secrets), with a new
    `runId`. The fields are in
    [Google Takeout](gmail-import.md#google-takeout-transport) and
-   [Outlook PST](outlook-pst-import.md#configuration). The next cron pass starts
-   the Workflow.
+   [Outlook PST](outlook-pst-import.md#configuration). The next hourly
+   sweep, at minute 41, starts the Workflow.
 
 5. **Follow it** in D1, here for Takeout:
 
@@ -105,8 +111,8 @@ When the run is `complete`:
 - Describe the format as an `Importer` (see `TAKEOUT` and `PST`) and write only
   how its export is read. Take the configuration, lease, checkpoint, storage and
   Workflow from the shared files.
-- Add it to `resumeImports`. Do not add a pass to the cron that runs without a
-  configured import.
+- Add it to `resumeImports`. Do not add a stage to a cron: the processing of an
+  imported mail is started by the import.
 - Keep original bytes and provenance as in
   [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md) and
   [ADR 0006](adr/0006-outlook-pst-import.md): a receipt schema that the

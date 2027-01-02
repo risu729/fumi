@@ -57,7 +57,8 @@ after it, so a request that stops right after the call has its task.
 ## The hourly sweep
 
 The cron `41 * * * *` does once an hour what a lost or given up message left
-undone: `outbound_reconcile`, `send_failure_push` and `sent_body_search`. A
+undone: `outbound_reconcile`, `send_failure_push` and `sent_body_search`. While
+a [bulk import](bulk-imports.md) is configured, it also starts that import. A
 stage that fails holds no other, and the run is then reported failed. The sweep
 is only this safety net: work that waits for it every time is missing its task.
 

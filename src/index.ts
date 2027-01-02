@@ -28,6 +28,7 @@ import {
   DELIVERY_EVENTS_QUEUE,
   HOURLY_CRON,
   MAIL_TASKS_QUEUE,
+  REPAIR_CRON,
 } from "../worker-runtime.ts";
 
 export { MailLive } from "./mail/mail-live.ts";
@@ -37,50 +38,144 @@ export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { PstImport, TakeoutImport } from "./importers/imports.ts";
 
-/** What only needs to run once a day. */
-async function sweepDaily(env: Env): Promise<void> {
-  try {
-    // A new upload clears the expired ones too; this covers the last ones before a pause.
-    const uploads = await cleanupAttachmentUploads(env);
-    console.log(JSON.stringify({ event: "attachment_upload_cleanup", ...uploads }));
-  } catch (error) {
-    logStageError("attachment_upload_cleanup", "deferred", error);
-    throw new Error("The daily sweep did not complete", { cause: error });
-  }
-}
+/** One stage of a cron run. False when it did not do all of its work. */
+type Stage = (env: Env) => Promise<boolean>;
 
-/** Runs and logs one stage of a sweep. False when it did not do all of its work, which holds
- * no other stage. */
-async function swept<Result extends object>(
-  event: string,
-  stage: () => Promise<Result>,
-  incomplete: (result: Result) => boolean = () => false,
-): Promise<boolean> {
+/** A stage that logs its result as `event`. A failure holds no other stage. */
+const stage =
+  <Result extends object>(
+    event: string,
+    work: (env: Env) => Promise<Result>,
+    incomplete: (result: Result) => boolean = () => false,
+  ): Stage =>
+  async (env) => {
+    try {
+      const result = await work(env);
+      const failed = incomplete(result);
+      const line = JSON.stringify({ event, ...result });
+      if (failed) console.error(line);
+      else console.log(line);
+      return !failed;
+    } catch (error) {
+      // Storage errors can hold private keys or SQL parameters: only a safe summary is logged
+      // (#816).
+      logStageError(event, "deferred", error);
+      return false;
+    }
+  };
+
+/**
+ * What the crons do, in this order. Nothing is added here because it is easy to find in D1:
+ * work that an event starts, and its retries, are tasks or Workflow steps (AGENTS.md).
+ * test/cron-stages.test.ts holds the list of what is allowed.
+ */
+const CRON_STAGES: Record<string, readonly Stage[]> = {
+  [DAILY_CRON]: [
+    // A new upload clears the expired ones too; this covers the last ones before a pause.
+    stage("attachment_upload_cleanup", cleanupAttachmentUploads),
+  ],
+  // What a lost or given up task left undone (docs/mail-tasks.md#the-hourly-sweep).
+  [HOURLY_CRON]: [
+    stage("outbound_reconcile", reconcileProviderEvents),
+    stage("send_failure_push", pushFailedSends),
+    stage(
+      "sent_body_search",
+      (env) => indexSentBodies(env),
+      ({ deferred }) => deferred > 0,
+    ),
+    // Only while an import is configured (docs/bulk-imports.md).
+    resumeBulkImports,
+  ],
+  [REPAIR_CRON]: [
+    // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
+    stage(
+      "scheduled_sends",
+      async (env) => ({ by: "repair", ...(await repairScheduledSends(env)) }),
+      ({ deferred, armed }) => deferred > 0 || armed === false,
+    ),
+    stage("archive_reconcile", (env) => reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)),
+    stage("processing_repair", (env) =>
+      repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true),
+    ),
+    stage("mail_identity", (env) => repairMailIdentity(env, undefined, undefined, true)),
+    // A stage imports its heavy modules itself, so that a cold start for mail or a request
+    // evaluates none of them (#768).
+    stage("attachment_conversion_repair", async (env) => {
+      const [{ repairAttachmentConversions }, { resolveAttachmentPasswords }] = await Promise.all([
+        import("./extraction/attachment-conversion.ts"),
+        import("./extraction/attachment-passwords.ts"),
+      ]);
+      return repairAttachmentConversions({
+        ...env,
+        resolveAttachmentPasswords: (input) => resolveAttachmentPasswords(env, input),
+      });
+    }),
+    stage("mail_preview_repair", (env) => repairMailPreviews(env, Date.now(), true)),
+    stage("mail_sign_in_links", (env) => scrubMailSignInLinks(env)),
+    stage("mail_reply_links", (env) => repairMailReplyLinks(env, Date.now(), true)),
+    stage("mail_correspondents", (env) => repairMailCorrespondents(env, Date.now(), true)),
+    stage("content_search_repair", (env) => repairContentSearch(env, Date.now(), true)),
+    // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
+    repinOwners,
+    stage(
+      "routing_dispatch",
+      (env) => repairRoutingDispatch(env, routingRuntime(env), undefined, true),
+      ({ status }) => status === "invalid_config" || status === "stale",
+    ),
+    // After the repairs above, whose writes mark items. A reader refreshes them too.
+    stage(
+      "mail_list_items",
+      (env) => repairMailListItems(env),
+      ({ failed }) => Boolean(failed),
+    ),
+    // A raw SMS object without trustworthy metadata needs an operator; it is never turned
+    // into a row.
+    stage(
+      "sms_reconcile",
+      (env) => reconcileSms(env, Date.now(), (key) => startSmsProcessing(env, key)),
+      ({ invalid }) => Boolean(invalid),
+    ),
+    // After the dispatch repair and everything else but the senders' checks: a plugin that
+    // does not answer holds nothing up (ADR 0031).
+    stage("plugin_deliveries", (env) => repairPluginDeliveries(env)),
+    // Last: it fetches from senders' hosts and draws logos, the slowest stage here.
+    stage("mail_bimi", async (env) => {
+      const { repairMailBimi } = await import("./security/bimi.ts");
+      return repairMailBimi(env);
+    }),
+    // S/MIME signatures (ADR 0024): retries and mail archived before the check started.
+    stage("mail_smime", async (env) => {
+      const { repairMailSmime } = await import("./security/smime-check.ts");
+      return repairMailSmime(env);
+    }),
+  ],
+};
+
+/** Logs each configured import itself. */
+async function resumeBulkImports(env: Env): Promise<boolean> {
   try {
-    const result = await stage();
-    const failed = incomplete(result);
-    const line = JSON.stringify({ event, ...result });
-    if (failed) console.error(line);
-    else console.log(line);
-    return !failed;
+    const { resumeImports } = await import("./importers/resume-imports.ts");
+    return await resumeImports(env);
   } catch (error) {
-    logStageError(event, "deferred", error);
+    logStageError("bulk_imports", "deferred", error);
     return false;
   }
 }
 
-/** Finds what a lost or given up mail task left undone (docs/mail-tasks.md#the-hourly-sweep). */
-async function sweepHourly(env: Env): Promise<void> {
-  const stages = [
-    await swept("outbound_reconcile", () => reconcileProviderEvents(env)),
-    await swept("send_failure_push", () => pushFailedSends(env)),
-    await swept(
-      "sent_body_search",
-      () => indexSentBodies(env),
-      ({ deferred }) => deferred > 0,
-    ),
-  ];
-  if (stages.includes(false)) throw new Error("The hourly sweep did not complete");
+/** A refused publication stays refused until the owner fixes it: an error log, but not a
+ * failed run every five minutes. The dispatch repair reports a bad rule set. */
+async function repinOwners(env: Env): Promise<boolean> {
+  try {
+    const repin = await repinOwnerManifests(env);
+    const refused = repin.owners.some((owner) => owner.outcome.startsWith("refused_"));
+    const line = JSON.stringify({ event: "owner_manifest_repin", ...repin });
+    if (repin.status === "invalid_config" || refused) console.error(line);
+    else console.log(line);
+    return true;
+  } catch (error) {
+    logStageError("owner_manifest_repin", "deferred", error);
+    return false;
+  }
 }
 
 export default {
@@ -107,175 +202,14 @@ export default {
     if (failures?.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
   },
   async scheduled(controller, env): Promise<void> {
-    if (controller.cron === DAILY_CRON) return sweepDaily(env);
-    if (controller.cron === HOURLY_CRON) return sweepHourly(env);
-    let failed = false;
-    // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
-    try {
-      const schedules = await repairScheduledSends(env);
-      console.log(JSON.stringify({ event: "scheduled_sends", by: "repair", ...schedules }));
-      if (schedules.deferred || schedules.armed === false) failed = true;
-    } catch (error) {
-      logStageError("scheduled_sends", "deferred", error);
-      failed = true;
+    const stages = CRON_STAGES[controller.cron];
+    if (!stages) throw new Error("Unexpected cron");
+    let complete = true;
+    for (const run of stages) {
+      // oxlint-disable-next-line no-await-in-loop -- In order, and one at a time.
+      if (!(await run(env))) complete = false;
     }
-    try {
-      const result = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-      console.log(JSON.stringify({ event: "archive_reconcile", ...result }));
-    } catch (error) {
-      // Storage errors can include private keys or SQL parameters; log only sanitized diagnostics (#816).
-      logStageError("archive_reconcile", "failed", error);
-      failed = true;
-    }
-    try {
-      const processing = await repairProcessing(
-        env.MAIL_CATALOG,
-        env.MAIL_PROCESSING,
-        Date.now(),
-        true,
-      );
-      console.log(JSON.stringify({ event: "processing_repair", ...processing }));
-    } catch (error) {
-      logStageError("processing_repair", "failed", error);
-      failed = true;
-    }
-    try {
-      const identity = await repairMailIdentity(env, undefined, undefined, true);
-      console.log(JSON.stringify({ event: "mail_identity", ...identity }));
-    } catch (error) {
-      logStageError("mail_identity", "deferred", error);
-      failed = true;
-    }
-    // A stage of this pass imports its heavy modules itself, so that a cold start for mail
-    // or a request evaluates none of them (#768).
-    try {
-      const [{ repairAttachmentConversions }, { resolveAttachmentPasswords }] = await Promise.all([
-        import("./extraction/attachment-conversion.ts"),
-        import("./extraction/attachment-passwords.ts"),
-      ]);
-      const conversions = await repairAttachmentConversions({
-        ...env,
-        resolveAttachmentPasswords: (input) => resolveAttachmentPasswords(env, input),
-      });
-      console.log(JSON.stringify({ event: "attachment_conversion_repair", ...conversions }));
-    } catch (error) {
-      logStageError("attachment_conversion_repair", "deferred", error);
-      failed = true;
-    }
-    try {
-      const previews = await repairMailPreviews(env, Date.now(), true);
-      console.log(JSON.stringify({ event: "mail_preview_repair", ...previews }));
-    } catch (error) {
-      logStageError("mail_preview_repair", "deferred", error);
-      failed = true;
-    }
-    try {
-      const signIn = await scrubMailSignInLinks(env);
-      console.log(JSON.stringify({ event: "mail_sign_in_links", ...signIn }));
-    } catch (error) {
-      logStageError("mail_sign_in_links", "deferred", error);
-      failed = true;
-    }
-    try {
-      const links = await repairMailReplyLinks(env, Date.now(), true);
-      console.log(JSON.stringify({ event: "mail_reply_links", ...links }));
-    } catch (error) {
-      logStageError("mail_reply_links", "deferred", error);
-      failed = true;
-    }
-    try {
-      const correspondents = await repairMailCorrespondents(env, Date.now(), true);
-      console.log(JSON.stringify({ event: "mail_correspondents", ...correspondents }));
-    } catch (error) {
-      logStageError("mail_correspondents", "deferred", error);
-      failed = true;
-    }
-    try {
-      const search = await repairContentSearch(env, Date.now(), true);
-      console.log(JSON.stringify({ event: "content_search_repair", ...search }));
-    } catch (error) {
-      logStageError("content_search_repair", "deferred", error);
-      failed = true;
-    }
-    try {
-      const { resumeImports } = await import("./importers/resume-imports.ts");
-      if (!(await resumeImports(env))) failed = true;
-    } catch (error) {
-      logStageError("bulk_imports", "deferred", error);
-      failed = true;
-    }
-    try {
-      // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
-      const repin = await repinOwnerManifests(env);
-      const refused = repin.owners.some((owner) => owner.outcome.startsWith("refused_"));
-      // A refused publication stays refused until the owner fixes it: an error log, but not
-      // a failed pass every five minutes. The dispatch repair below reports a bad rule set.
-      if (repin.status === "invalid_config" || refused) {
-        console.error(JSON.stringify({ event: "owner_manifest_repin", ...repin }));
-      } else {
-        console.log(JSON.stringify({ event: "owner_manifest_repin", ...repin }));
-      }
-    } catch (error) {
-      logStageError("owner_manifest_repin", "deferred", error);
-      failed = true;
-    }
-    try {
-      const routing = await repairRoutingDispatch(env, routingRuntime(env), undefined, true);
-      if (["invalid_config", "stale"].includes(routing.status)) failed = true;
-      console.log(JSON.stringify({ event: "routing_dispatch", ...routing }));
-    } catch (error) {
-      logStageError("routing_dispatch", "deferred", error);
-      failed = true;
-    }
-    try {
-      // After the repairs above, whose writes mark items. A reader refreshes them too.
-      const items = await repairMailListItems(env);
-      console.log(JSON.stringify({ event: "mail_list_items", ...items }));
-      if (items.failed) failed = true;
-    } catch (error) {
-      logStageError("mail_list_items", "deferred", error);
-      failed = true;
-    }
-    try {
-      const sms = await reconcileSms(env, Date.now(), (key) => startSmsProcessing(env, key));
-      if (sms.invalid) {
-        // A raw SMS object without trustworthy metadata needs an operator; it is never
-        // turned into a row.
-        console.error(JSON.stringify({ event: "sms_reconcile", ...sms }));
-        failed = true;
-      } else console.log(JSON.stringify({ event: "sms_reconcile", ...sms }));
-    } catch (error) {
-      logStageError("sms_reconcile", "deferred", error);
-      failed = true;
-    }
-    // After the dispatch repair and everything else but the senders' checks: a plugin
-    // that does not answer holds nothing up (ADR 0031).
-    try {
-      const plugins = await repairPluginDeliveries(env);
-      console.log(JSON.stringify({ event: "plugin_deliveries", ...plugins }));
-    } catch (error) {
-      logStageError("plugin_deliveries", "deferred", error);
-      failed = true;
-    }
-    // Last: it fetches from senders' hosts and draws logos, the slowest pass here.
-    try {
-      const { repairMailBimi } = await import("./security/bimi.ts");
-      const bimi = await repairMailBimi(env);
-      console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
-    } catch (error) {
-      logStageError("mail_bimi", "deferred", error);
-      failed = true;
-    }
-    // S/MIME signatures (ADR 0024): retries and mail archived before the check started.
-    try {
-      const { repairMailSmime } = await import("./security/smime-check.ts");
-      const smime = await repairMailSmime(env);
-      console.log(JSON.stringify({ event: "mail_smime", ...smime }));
-    } catch (error) {
-      logStageError("mail_smime", "deferred", error);
-      failed = true;
-    }
-    if (failed) throw new Error("Archive reconciliation did not complete");
+    if (!complete) throw new Error(`The cron ${controller.cron} did not complete`);
   },
   email: receiveEmail,
 } satisfies ExportedHandler<Env>;
