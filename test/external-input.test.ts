@@ -25,20 +25,20 @@ function argument(text: string, open: number): string {
 const OWN_COLUMN = /^(?:(?:[\w!]+\??\.)*\w+_json!?(?: \?\? "(?:\[\]|\{\})")?|payloadJson),?$/;
 
 /** ` as Event`, ` as unknown as Event` and `.id as string`, after a read of JSON. */
-const CAST = /^[\s)]*(?:\??\.\w+)*[\s)]*as\s+(?!unknown\b(?!\s+as\b))/;
+const CAST = /^[\s)]*(?:\??\.\w+|\[[^\]]*\])*[\s)]*as(?!\s+unknown\b(?!\s+as\b))\s/;
 
 /** `const event: Event = `, up to a read of JSON. */
 const DECLARED =
   /\b(?:const|let)\s+[\w{}\s,]+:(?!\s*unknown\b)(?:\{[^{}]*\}|[^=;{}])+=\s*\(?(?:await\s+)?[\w.]*$/;
 
-/** Reads of JSON whose type a cast or a declaration claims. It sees one expression: a type
- * that a function's signature claims is for the review. */
+/** Reads of JSON whose type a cast or a declaration claims. It sees the common forms
+ * only: a type that a function's signature claims, say, is for the review. */
 function unchecked(text: string): string[] {
   return [...text.matchAll(/\bJSON\.parse\(|\.json(?:<[^()]*>)?\((?=\))/g)].flatMap((match) => {
     const open = match.index + match[0].length - 1;
     const read = argument(text, open);
     const claimed =
-      match[0].startsWith(".json<") ||
+      /^\.json<(?!unknown>)/.test(match[0]) ||
       CAST.test(text.slice(open + read.length + 2)) ||
       DECLARED.test(text.slice(Math.max(0, match.index - 300), match.index));
     return claimed && !OWN_COLUMN.test(read.trim()) ? [`${match[0]}${read})`] : [];
@@ -58,6 +58,7 @@ it("finds JSON that gets its type from a cast", () => {
     "const body: Body = await response.json();",
     "const event = JSON.parse(body) as unknown as Event;",
     "const id = JSON.parse(body).id as string;",
+    'const id = JSON.parse(body)["id"] as string;',
     "const event: { id: string; at: number } = JSON.parse(body);",
     "const event = JSON.parse(bodyJson) as Event;",
   ])

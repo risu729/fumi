@@ -152,8 +152,8 @@ of other services ([#767](https://github.com/risu729/fumi/issues/767)).
   in [`src/security/bimi-logo.ts`](src/security/bimi-logo.ts)
   ([ADR 0018](docs/adr/0018-show-bimi-logos-verified-by-fumi.md)).
 
-[`test/external-input.test.ts`](test/external-input.test.ts) fails for JSON that
-gets its type from a cast or a declaration in the same expression.
+[`test/external-input.test.ts`](test/external-input.test.ts) fails for most JSON
+that gets its type from a cast or a declaration. It does not see every form.
 
 ## One mailbox
 
