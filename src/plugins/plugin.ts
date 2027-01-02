@@ -8,8 +8,9 @@ import type { OfferResult } from "../routing/plugin-offer.ts";
 import type { ShadowCandidate } from "../routing/routing.ts";
 import type { SafeErrorSummary } from "../shared/error-summary.ts";
 
-/** When a try without a final answer is made again: the wait after each. The scheduled pass
- * makes each retry, so up to five minutes later. */
+/** When a try without a final answer is made again: the wait after each. A look at
+ * the message makes each retry when it is due (src/processing/message-look.ts), and the
+ * scheduled pass those that no look was queued for. */
 export const PLUGIN_RETRIES = {
   /** Never: what is late is worthless, or cannot be given twice. */
   none: [],

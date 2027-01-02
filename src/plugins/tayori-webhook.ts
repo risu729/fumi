@@ -125,19 +125,27 @@ export const tayoriNotifications: NotificationSink = {
   },
 };
 
-/** The notifications that are due, each tried once. The number of tries made. */
+/** The notifications that are due, or that of one message, each tried once. The number of tries
+ * made. */
 export async function retryNotifications(
   env: RoutingDispatchEnvironment,
   db: Session,
   config: DispatchConfiguration,
   runtime: Runtime,
+  rawKey?: string,
 ): Promise<number> {
   const due = await db
     .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
       WHERE plugin_id=? AND state='pending' AND next_attempt_at<=? AND attempts<?
-      ORDER BY next_attempt_at LIMIT ?`)
+      ${rawKey === undefined ? "" : "AND raw_key=?"} ORDER BY next_attempt_at LIMIT ?`)
     // One whose Worker stopped in its last try has none left: `expireDeliveries` ends it.
-    .bind(TAYORI_WEBHOOK_PLUGIN, clock(runtime), PLUGIN_TRIES.short, RETRY_BATCH)
+    .bind(
+      TAYORI_WEBHOOK_PLUGIN,
+      clock(runtime),
+      PLUGIN_TRIES.short,
+      ...(rawKey === undefined ? [] : [rawKey]),
+      RETRY_BATCH,
+    )
     .all<PluginDelivery>();
   const tried = await Promise.all(
     due.results.map((delivery) => tryNotification(env, db, config, delivery, runtime)),

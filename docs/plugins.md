@@ -46,6 +46,8 @@ Every observer, built in or external, has one row per message in D1
   (`outcome_uncertain`). `short`: after 1, 4, 16 and 60 minutes, then
   `retry_exhausted`. `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour
   and then every 3 hours, for 24 hours (`retry_expired`).
+  [A look at the message](mail-tasks.md#a-look-at-one-message) makes each retry
+  when it is due; the scheduled pass makes those that no look was queued for.
 - **Body.** `payload_json` is there only while the same body may be sent again.
   A plugin that is never retried stores none.
 - **Facts.** `result_json`: what a push reached, or why a notification was sent

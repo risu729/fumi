@@ -24,20 +24,56 @@ Each has a dead letter queue named after it with `-dlq`, which has no consumer.
 ## A message
 
 `src/shared/mail-tasks.ts` has the list of tasks and checks every message
-against it. A message names a task and at most the ID of a row: no mail content,
-no address and nothing to write. The consumer reads the row in D1 to see what is
-still to be done, so a message that comes twice or late does no harm. Queues
-delivers at least once and keeps no order.
+against it. A message names a task and at most the ID of a row and a time: no
+mail content, no address and nothing to write. The consumer reads the row in D1
+to see what is still to be done, so a message that comes twice or late does no
+harm. Queues delivers at least once and keeps no order.
 
 | Task                | Sent                                                                                                                                         | What it does                                                                                                                                                                                                                     |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `settle_send`       | When a send is handed to Cloudflare, for 60 seconds later                                                                                    | Stores the acceptance from its receipt in R2, gives it delivery events that came before its provider ID was stored, indexes its body, and pushes if it was refused. While its result is unknown it looks again at 5 and 30 minutes |
 | `push_failed_sends` | When a scheduled send is held, also by an edit of its draft; when the push after a send or a batch of delivery events failed; and by a pass that left work or must wait five minutes | [Pushes about mail that could not be delivered](web-client.md#notifications)                                                                                                                                                     |
+| `look_at_message` | By the last step of the Workflow of a new mail or SMS, `queue-look-v1`, when something of it is due later, or its routing or its copies for observers failed; then by each look for the next | [A look at one message](#a-look-at-one-message) |
 | `retry_stage` | When a stage of a mail failed or its row is to be tried again, for when that is due | Does [that stage](#a-stage-of-a-mail) of that mail |
 | `fill_stage` | When a run of the hourly sweep left mails that lack a stage, for 15 seconds later | Does that stage for some more of them |
 
 `settle_send` never sends mail. It is queued beside the call to Cloudflare, not
 after it, so a request that stops right after the call has its task.
+
+## A look at one message
+
+`look_at_message` has the raw key of one live message and the time its first
+look was queued. A look routes the message again if its job is undecided and due
+([routing dispatch](routing-dispatch.md)), and then repeats its plugin
+deliveries that are due and gives it to the plugins that have not got it
+([deliveries](plugins.md#deliveries)). Both take their own claims in D1, so a
+look that comes twice offers and notifies once. As in the scheduled pass, a mail
+that is decided keeps its outcome, also after a change of the rules.
+
+The next look is for when the first of these is due, read from D1 by the raw
+key:
+
+- a delivery of a plugin that is tried again. A push is not: it has one try
+- an owner's offer to repeat, or one whose result is unknown and can be asked
+  for
+- a routing job that waits, when no offer of it is open
+- a held routing job, for example while the classifier fails
+
+Limits keep a message from being looked at for nothing:
+
+- Two looks are at least 30 seconds apart, and at least a tenth of the time
+  since the first one. For a held job it is at least 5 minutes.
+- After 60 minutes looks no longer wait for routing, and after 24 hours, when
+  every delivery has been given up, there are none.
+- While dispatch is paused, a look only asks about offers that left. While it is
+  off, there are no looks.
+
+An observer that cannot be given the mail, for example because its original
+cannot be read, does not hold the rest: the next look comes after a minute, and
+then after as long as the time since the first one. A look that finds no
+readable routing configuration fails and is tried again like any task. What is
+still open after the last look is the scheduled pass's, as is a message whose
+look was lost.
 
 ## A stage of a mail
 

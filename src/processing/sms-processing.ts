@@ -8,6 +8,7 @@ import { routingRuntime } from "../plugins/routing-runtime.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { logDeferred, retry, shown } from "./mail-steps.ts";
+import { lookStep } from "./message-look.ts";
 import { createInstances } from "./processing-jobs.ts";
 
 const SMS_PIPELINE_VERSION = "sms-v1";
@@ -56,17 +57,21 @@ export async function startSmsProcessing(
   }
 }
 
-/** The steps of one SMS. A failure is left to the scheduled routing pass, as a mail's is. */
+/** The steps of one SMS. What is left undone is looked at again, as for a mail. */
 export async function processSms(env: Env, step: WorkflowStep, rawKey: string) {
+  let routed: Awaited<ReturnType<typeof dispatchRoutingSource>>["status"] | null = null;
   try {
-    await step.do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
-      shown(env, "dispatch-routing-v1", rawKey, () =>
-        dispatchRoutingSource(env, rawKey, routingRuntime(env)),
-      ),
-    );
-    return { status: "routed" };
+    ({ status: routed } = await step.do(
+      "dispatch-routing-v1",
+      { ...retry, timeout: "3 minutes" },
+      () =>
+        shown(env, "dispatch-routing-v1", rawKey, () =>
+          dispatchRoutingSource(env, rawKey, routingRuntime(env)),
+        ),
+    ));
   } catch (error) {
     logDeferred("routing_dispatch", rawKey, error);
-    return { status: "deferred" };
   }
+  await lookStep(env, step, rawKey, routed);
+  return { status: routed === null ? "deferred" : "routed" };
 }

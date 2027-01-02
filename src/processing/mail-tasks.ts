@@ -3,6 +3,7 @@ import { settleSend } from "../outbound/outbound-settle.ts";
 import { pushFailedSends } from "../push/send-push.ts";
 import { fillAgain, retryStage } from "./mail-stages.ts";
 import { logStageError } from "../shared/error-summary.ts";
+import { lookAtMessage } from "./message-look.ts";
 import { parseMailTask, queueMailTask, type MailTask } from "../shared/mail-tasks.ts";
 
 /** Pushes about what failed. When that fails, it becomes a task of its own with its own tries,
@@ -30,6 +31,8 @@ async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
     case "push_failed_sends":
       await pushFailedSends(env);
       return null;
+    case "look_at_message":
+      return lookAtMessage(env, task.rawKey, task.since);
     case "retry_stage":
       return retryStage(env, task);
     case "fill_stage":

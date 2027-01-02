@@ -4,8 +4,10 @@ import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { enrichmentInstanceId, startEnrichment } from "../src/processing/enrichment-start.ts";
 import type { EnrichmentParams } from "../src/processing/enrichment-start.ts";
+import * as messageLook from "../src/processing/message-look.ts";
 import { MailEnrichment } from "../src/processing/enrichment-workflow.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
+import { MAIL_PUSH } from "../src/plugins/web-push.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import { repairMailSmime } from "../src/security/smime-check.ts";
 import { REPAIR_LIMIT } from "../src/search/content-search.ts";
@@ -160,6 +162,7 @@ function process(rawKey: string, answers: Record<string, unknown>) {
         "index-content-search-v1",
         "dispatch-routing-v1",
         "start-enrichment-v1",
+        "queue-look-v1",
       ].map((name) => [name, done]),
     ),
     ...answers,
@@ -231,7 +234,44 @@ describe("enrichment after processing (#773)", () => {
     expect(names).not.toContain("start-enrichment-v1");
     routing.resolve({ status: "complete", changed: false });
     await ended;
-    expect(names.at(-1)).toBe("start-enrichment-v1");
+    expect(names.slice(-2)).toEqual(["start-enrichment-v1", "queue-look-v1"]);
+  });
+
+  it("has a mail looked at again with what its routing and its copies came to (#775)", async () => {
+    const look = vi.spyOn(messageLook, "lookStep").mockResolvedValue();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const routed = await putMail();
+    await process(routed, { "dispatch-routing-v1": { status: "paused" } }).ended;
+    expect(look).toHaveBeenLastCalledWith(env, expect.anything(), routed, "paused");
+    for (const step of ["dispatch-routing-v1", "copy-observers-v1-0"]) {
+      // oxlint-disable-next-line no-await-in-loop -- One mail after the other.
+      const key = await putMail();
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      await process(key, { [step]: new Error("synthetic") }).ended;
+      expect(look).toHaveBeenLastCalledWith(env, expect.anything(), key, null);
+    }
+    // An owner that may still take the mail after the last round of copies.
+    const open = await putMail();
+    const rounds = Array.from({ length: MAIL_PUSH.ownerWaitsMs.length + 1 }, (_, round) => [
+      `copy-observers-v1-${round}`,
+      { status: "owner_pending" },
+    ]);
+    await process(open, Object.fromEntries(rounds)).ended;
+    expect(look).toHaveBeenLastCalledWith(env, expect.anything(), open, null);
+    expect(error).toHaveBeenCalledTimes(2);
+    for (const answer of [{ status: "stale" }, new Error("synthetic")]) {
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      const key = await putMail();
+      const { ended } = process(key, {
+        "extract-mime-v1": new Error("synthetic"),
+        "record-mime-failure-v1": true,
+        "dispatch-routing-failure-v1": answer,
+      });
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      await expect(ended).rejects.toThrow("Mail processing failed");
+      const answered = answer instanceof Error ? null : "stale";
+      expect(look).toHaveBeenLastCalledWith(env, expect.anything(), key, answered);
+    }
   });
 
   it("is not started for a re-extraction", async () => {
@@ -420,7 +460,7 @@ describe("a stage that failed (#776)", () => {
       "start-enrichment-v1": outage,
     });
     await ended;
-    expect(names.at(-1)).toBe("queue-stages-v1");
+    expect(names).toContain("queue-stages-v1");
     expect(tries(send).toSorted()).toEqual([
       ["attachment_conversion", 1],
       ["content_search", 1],

@@ -99,6 +99,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("sends only the named message's notification again (#775)", async () => {
+  const first = await refused();
+  forwarded = true;
+  clock += MINUTE;
+  const other = first.replace(/^sms/, "ingest");
+  expect(await repairPluginDeliveries(env, run, other)).toMatchObject({ retried: 0 });
+  expect(await repairPluginDeliveries(env, run, first)).toMatchObject({ retried: 1 });
+  expect(sent).toHaveLength(2);
+});
+
 it("tries again after 1, 4, 16 and 60 minutes, and then gives up", async () => {
   await refused();
   const decided = await job();
