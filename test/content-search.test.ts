@@ -570,7 +570,9 @@ describe("bounded content retrieval", () => {
       "b".repeat(64),
     );
     // A conversion starts after repair read the conversion snapshot but before it publishes.
-    const spy = vi.spyOn(env.MAIL_CATALOG, "withSession").mockImplementationOnce((constraint) => {
+    // The first session is that of the sends.
+    const spy = vi.spyOn(env.MAIL_CATALOG, "withSession").mockImplementationOnce(open);
+    spy.mockImplementationOnce((constraint) => {
       const session = open(constraint);
       const batch = session.batch.bind(session);
       session.batch = async (statements) => {
@@ -1092,15 +1094,9 @@ async function searchStatement(input: Parameters<typeof searchMailContent>[2]) {
     spy.mockRestore();
   }
 }
-// An archive-phase continuation token, as search issues it.
+// A continuation token, as search issues it.
 function pageToken(before: number, query: string, filter: string) {
-  return encodePageToken({ version: 2, phase: "archive", before, query, filter });
-}
-// The continuation token format every version before sent body search issued.
-function legacyPageToken(before: number, query: string, filter: string) {
-  return btoa(
-    String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ before, query, filter }))),
-  );
+  return encodePageToken({ version: 3, before, query, filter });
 }
 describe("content search paging", () => {
   it("lets FTS5 walk matches in descending rowid order with the cursor as its bound", async () => {
@@ -1294,23 +1290,6 @@ describe("content search paging", () => {
           .slice(0, 3)
           .map((row) => `mail_${row.external_id}#${row.ordinal}`),
       );
-      // A token issued before sent body search continues the same archive traversal.
-      // oxlint-disable-next-line no-await-in-loop -- One filter at a time.
-      const legacy = await searchMailContent(
-        env,
-        reader,
-        {
-          query: "needle",
-          filters,
-          max_results: 7,
-          next_page_token: legacyPageToken(expected[6]!.id, "needle", filters),
-        },
-        base,
-      );
-      expect({
-        ids: legacy.matches.map((match) => `${match.message_id}#${match.citation.chunk}`),
-        token: legacy.next_page_token,
-      }).toEqual(pages[1]);
     }
   });
 });

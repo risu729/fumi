@@ -120,7 +120,6 @@ beforeEach(async () => {
     [
       "mail_reply_links",
       "mail_reply_link_sources",
-      "sent_search_chunks",
       "outbound_provider_events",
       "outbound_recipients",
       "outbound_operations",

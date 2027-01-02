@@ -406,7 +406,10 @@ alone do not establish production delivery.
       (approved by the owner on 2026-11-24 in
       [sent mail body search](sent-body-search.md), which keeps
       `search_mail_semantic` archive-only). Migration `0024` adds the index; a
-      scheduled stage fills it. Verified in production on 2026-11-24.
+      scheduled stage fills it. Verified in production on 2026-11-24. Since
+      migration `0093` (2027-01-02,
+      [#802](https://github.com/risu729/fumi/issues/802)) sent mail is in the
+      one index of all messages.
 - [x] Find Takeout-imported Gmail SENT mail with `in:sent`: the whole Takeout
       label `Sent`, and PST items of a top-level `Sent Items` folder (owner,
       2026-12-11 15:32 UTC,

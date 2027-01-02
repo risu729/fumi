@@ -230,7 +230,7 @@ take:
 | `is:todo` | `is:new` or `is:kept`: what is still to do |
 | `is:done` | live mail marked `done`, unless another live copy of it is still to do |
 | `is:unmarked` | live mail with no decision that predates the start time or has no configured start time |
-| `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets |
+| `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets, and the send that the provider gave it |
 | `is:spam` | live mail whose routing decision marked it as spam ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 4; `routing_outcome.spam`) |
 | `-is:spam` | every other mail, imported and sent mail included |
 | `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_email` and the list's outcome line |
@@ -246,16 +246,15 @@ all match. A search changes no records.
 
 In `search_mail_content` these operators select SMS as they select live mail,
 except `rfc822msgid:`. The other two searches return mail only. Only `-is:spam`
-among these operators can select a `sent_` record. State and outcome operators
-match live mail only, and SMS there. Imported mail stays outside even
-`is:unmarked` and `outcome:none`.
-With copies collapsed, each original is matched first and then grouped, so a
-message is listed by `is:todo` while any live copy is to do, and the copy
-returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
-`INBOX` mail); it is not the to-do list. Before the start time is set, `is:new`
-matches nothing and `is:todo` matches only `kept` mail. `rfc822msgid:` reads the
-header from the MIME extraction, so mail whose extraction is pending or blocked
-is not found yet.
+and `rfc822msgid:` among these operators can select a `sent_` record. State and
+outcome operators match live mail only, and SMS there. Imported mail stays
+outside even `is:unmarked` and `outcome:none`. With copies collapsed, each
+original is matched first and then grouped, so a message is listed by `is:todo`
+while any live copy is to do, and the copy returned is a to-do one. `in:inbox`
+keeps its meaning (every live mail and Gmail `INBOX` mail); it is not the to-do
+list. Before the start time is set, `is:new` matches nothing and `is:todo`
+matches only `kept` mail. `rfc822msgid:` reads the header from the MIME
+extraction, so mail whose extraction is pending or blocked is not found yet.
 
 `outcome:` selects by the result the outcome line shows (`mailOutcome`), which
 the [list table](archive-catalog.md#the-list-table) stores: a delivered

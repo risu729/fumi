@@ -30,6 +30,10 @@ export const MAIL_SOURCE_SQL = `+s.source_kind IN (${MAIL_SOURCE_KINDS.map((kind
  * manifest. Also the namespace of its source. */
 export const SMS_MANIFEST = "sms-v1";
 
+/** The `manifest_key` of a fumi-sent mail's entry in the content index, whose key is that of the
+ * send's input.json. Migration 0093 repeats it. */
+export const SENT_MANIFEST = "sent-v1";
+
 export const inboundMessageId = (id: string) => `mail_${id}`;
 
 /** A public sent-record ID. Its suffix names an outbound operation. */

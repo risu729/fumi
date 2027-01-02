@@ -38,11 +38,17 @@ with the same limit of 1,000 characters and 33 operators
 silently producing empty results. This is lexical retrieval, not semantic or
 hybrid retrieval; AI Search and Vectorize evaluation remains open.
 
-The plain-text bodies of mail the caller sent through fumi are searched too,
-from their own index, and returned before archive matches as `sent_` IDs;
-`filters` accept `in:sent` and `in:inbox` as in `search_emails`. See
-[sent mail body search](sent-body-search.md). Everything else on this page
-describes the archive index.
+## One index
+
+Every kind of message is searched through the same tables, statement, order and
+token: received mail, imported mail,
+[mail sent through fumi](sent-body-search.md) (`sent_` IDs) and [SMS](#sms)
+(`sms_` IDs). An entry is a row of `mail_search_documents` and its rows of
+`mail_search_chunks`, under the key of what it was read from. A new kind of
+message, or a new direction, gets entries here, not an index of its own: sent
+mail had one until 2027-01-02, and with it a second order, second counts and a
+second schedule ([#802](https://github.com/risu729/fumi/issues/802)). `filters`
+accept `in:sent` and `in:inbox` as in `search_emails`.
 
 ## HTML bodies
 
@@ -64,13 +70,14 @@ before.
 
 ## Order
 
-Results come newest message first, mail and SMS together, and the last chunk of
+Results come newest message first, whatever its kind, and the last chunk of
 a message before its first. That is the order of `search_emails`.
 
 The index returns matches by descending chunk ID and stops at a full page, so
-the ID holds the time: the second of `received_at` times 1,024, plus a number
-within that second. A message without a time, or from before 1970-01-13, comes
-last. `insertChunk` in `src/search/search-text.ts` gives the ID to mail, and the
+the ID holds the time: the second of `received_at`, or for a send of its
+`created_at`, times 1,024, plus a number within that second. A message without a
+time, or from before 1970-01-13, comes last. `insertChunk` in
+`src/search/search-text.ts` gives the ID to received and sent mail, and the
 trigger of migration `0092` to SMS. When a second already has 1,024 chunks, an
 index pass defers the next mail of that second, and an SMS of it is stored but
 not searched; the most in production was 31.
@@ -124,9 +131,10 @@ converted attachment text; a `text/plain` attachment that is not UTF-8 is only
 omitted), because reading the same object again gives the same answer. D1 and R2
 request failures still use the step retries.
 
-The repair in the hourly sweep indexes at most 50 extracted messages per
-invocation, and goes on in tasks while there are more. Between full passes at
-the [scan cadence](processing-workflows.md#scheduled-scan-cadence) it reads only
+The repair in the hourly sweep indexes at most 50 messages per invocation,
+[sends](sent-body-search.md#indexing) first, and goes on in tasks while there
+are more. Between full passes at the
+[scan cadence](processing-workflows.md#scheduled-scan-cadence) it reads only
 projection retries that are due and messages whose projection a trigger removed
 (`mail_search_pending`). It selects present Email Routing sources before
 historical Gmail sources, each newest first. Entries of an older version come
@@ -150,10 +158,10 @@ not offsets, so they still point to the chunk that holds the text. One source
 can produce multiple hits. Results are ordered [by time](#order), not by
 relevance, with at most 50 chunks per page.
 
-`VERSION` in `src/search/content-search.ts` names what an entry holds, and each
-entry records its own. A new version makes the next hourly run a full pass that
-rebuilds the entries of older ones, which stay searched until then. One that
-cannot be rebuilt is tried again with the next full passes.
+`INDEX_VERSION` in `src/search/search-text.ts` names what an entry holds, and
+each entry records its own. A new version makes the next hourly run a full pass
+that rebuilds the entries of older ones, which stay searched until then. One
+that cannot be rebuilt is tried again with the next full passes.
 
 The full-text index row ID is the chunk ID, so the search orders and bounds
 pages on it and FTS5 returns matches already in that order. A page stops after
@@ -164,8 +172,7 @@ that the local query plan has no temporary sort and bound that row count;
 production D1 work was not measured. Metadata filters are checked per match
 during that walk, so a filter that rejects most matches still walks them until a
 page fills, and one that rejects them all walks every match of the phrase below
-the cursor. Tokens also name the phase, sent or archive
-([sent mail body search](sent-body-search.md#api)).
+the cursor.
 
 Completed searchable conversion derivatives add at most four attachments and
 64,000 UTF-16 code units per message; a derivative cut one unit short to keep a
@@ -212,10 +219,8 @@ must drop the view and its triggers first, and create them again.
 `test/search-coverage.test.ts` compares the counts with a full count after every
 pair of changes, and checks that the rows a search reads stay the same when the
 archive doubles. It covers `search_mail_content` and `search_emails`, each alone
-and with filters that match. The counts of sent mail still read
-`outbound_operations` in full until
-[#802](https://github.com/risu729/fumi/issues/802) moves sent mail into this
-index.
+and with filters that match. Migration `0093` added the sends that are searched
+to the view, with triggers on `outbound_operations`.
 
 ## Consistency and recovery
 
@@ -228,7 +233,8 @@ through the chunk IDs. Mail that arrives meanwhile is newer than the page, so it
 does not enter later pages; older mail that is indexed meanwhile, such as an
 import, does. An entry that is removed and written again meanwhile can be
 missing or come twice, so restart a search after indexing settles when
-completeness matters.
+completeness matters. Tokens issued before version 3 (2027-01-02) fail with
+`invalid_page_token`: they name a place in one of two indexes.
 
 The index is rebuildable from MIME derivatives. It does not delete originals or
 implement a retention policy. Keep the index private with the existing D1

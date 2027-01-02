@@ -8,7 +8,7 @@ import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { indexSentBodies } from "../src/search/sent-body-search.ts";
+import { repairSentBodies } from "../src/search/sent-body-search.ts";
 
 const base = "https://mail.example.invalid";
 const owner: MailPrincipal = {
@@ -45,6 +45,9 @@ const hex = async (bytes: Uint8Array) =>
     .map((value) => value.toString(16).padStart(2, "0"))
     .join("");
 
+/** The key of a send's input.json, which its entry in the index has too. */
+const inputKey = (id: string) => `outbound/sent/${id.replace(/^sent_/, "")}/input.json`;
+
 /**
  * Sends through fumi's outbound path, then fixes the operation time. The send path
  * indexes the body at once (ADR 0022); this undoes that, so the scheduled repair below
@@ -66,9 +69,11 @@ async function sent(
   const operation = String(status.operation_id);
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare(
-      "UPDATE outbound_operations SET created_at=?, body_search_json=NULL WHERE operation_id=?",
+      "UPDATE outbound_operations SET created_at=? WHERE operation_id=?",
     ).bind(Date.parse(at), operation),
-    env.MAIL_CATALOG.prepare("DELETE FROM sent_search_chunks WHERE operation_id=?").bind(operation),
+    ...["mail_search_chunks", "mail_search_documents"].map((table) =>
+      env.MAIL_CATALOG.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(inputKey(operation)),
+    ),
   ]);
   return `sent_${operation}`;
 }
@@ -128,7 +133,12 @@ function envelope(
 }
 
 /** An indexed archive message: live ingress, or imported Gmail with labels. */
-async function archived(id: string, text: string, labels?: string[]) {
+async function archived(
+  id: string,
+  text: string,
+  labels?: string[],
+  at = "2026-11-11T00:00:00.000Z",
+) {
   const bytes = new TextEncoder().encode(text);
   const sha256 = await hex(bytes);
   const bodyKey = `synthetic/search/${sha256}`;
@@ -137,7 +147,7 @@ async function archived(id: string, text: string, labels?: string[]) {
   const rawKey = `ingest/2026-11-11/${id}/raw.eml`;
   const manifestKey = `synthetic/manifest/${id}`;
   await env.MAIL_CATALOG.prepare(
-    `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES(?,?,?,?,?,'2026-11-11T00:00:00.000Z','present','missing',?,0,0)`,
+    `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES(?,?,?,?,?,?,'present','missing',?,0,0)`,
   )
     .bind(
       gmail ? "gmail" : "email_routing",
@@ -145,6 +155,7 @@ async function archived(id: string, text: string, labels?: string[]) {
       id,
       rawKey,
       `${rawKey}.receipt`,
+      at,
       "a".repeat(64),
     )
     .run();
@@ -168,7 +179,7 @@ async function archived(id: string, text: string, labels?: string[]) {
   expect(
     await indexMailContent(env, {
       raw_key: rawKey,
-      received_at: "2026-11-11T00:00:00.000Z",
+      received_at: at,
       manifest_key: manifestKey,
       body_text_key: bodyKey,
       body_html_key: null,
@@ -195,15 +206,20 @@ async function ids(principal: MailPrincipal, query: string, filters = "") {
     (match) => match.message_id,
   );
 }
-async function bodySearch(operationId: string) {
-  return (
-    await env.MAIL_CATALOG.prepare(
-      "SELECT body_search_json FROM outbound_operations WHERE operation_id=?",
-    )
-      .bind(operationId.replace(/^sent_/, ""))
-      .first<{ body_search_json: string | null }>()
-  )?.body_search_json;
+/** What the entry of a send covers; null while it has none. */
+async function bodySearch(id: string) {
+  const json = await env.MAIL_CATALOG.prepare(
+    "SELECT coverage_json FROM mail_search_documents WHERE raw_key=? AND manifest_key='sent-v1'",
+  )
+    .bind(inputKey(id))
+    .first<string>("coverage_json");
+  return json === null ? null : (JSON.parse(json) as unknown);
 }
+/** How many messages are searched, and how many of them the index has. */
+const counts = async () =>
+  env.MAIL_CATALOG.prepare(
+    "SELECT extracted,indexed FROM mail_search_coverage_totals WHERE id=1",
+  ).first();
 function decode(token: string) {
   return JSON.parse(atob(token)) as Record<string, unknown>;
 }
@@ -212,7 +228,6 @@ beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.batch(
     [
-      "sent_search_chunks",
       "outbound_provider_events",
       "outbound_recipients",
       "outbound_operations",
@@ -236,27 +251,19 @@ describe("sent body search scope", () => {
     const mine = await sent(owner, "mine", "2026-11-11T00:00:00.000Z", {
       payload: { text: "The revised total is 48,200 yen." },
     });
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     const theirs = await sent(other, "theirs", "2026-11-12T00:00:00.000Z", {
       payload: { text: "Their own total is also 48,200 yen." },
     });
-    expect(await indexSentBodies(env)).toEqual({
-      indexed: 1,
-      unavailable: 0,
-      skipped: 0,
-      deferred: 0,
-    });
+    expect(await repairSentBodies(env, 50)).toEqual({ indexed: 1, deferred: 0 });
     const first = await search(owner, { query: "48,200", max_results: 1 });
     expect(first.matches.map((match) => match.message_id)).toEqual([theirs]);
-    expect(first.coverage["sent_operations"]).toEqual({
-      searched: true,
-      states: ["accepted", "unknown"],
-      indexed: 2,
-      pending: 0,
-      unavailable: 0,
-      html_only: 0,
+    expect(first.coverage).toMatchObject({
+      extracted_messages: 2,
+      indexed_messages: 2,
+      sent_operations: { searched: true, states: ["accepted", "unknown"] },
     });
-    expect(decode(first.next_page_token!)).toMatchObject({ version: 2, phase: "sent" });
+    expect(decode(first.next_page_token!)).toMatchObject({ version: 3 });
     const second = await search(other, {
       query: "48,200",
       max_results: 1,
@@ -267,7 +274,7 @@ describe("sent body search scope", () => {
 
   it("requires mail:read, never mail:send", async () => {
     await sent(owner, "mine", "2026-11-11T00:00:00.000Z");
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     const sender: MailPrincipal = { ...owner, scopes: ["mail:send", "mail:draft"] };
     await expect(search(sender, { query: "Synthetic" })).rejects.toMatchObject({
       code: "forbidden",
@@ -288,7 +295,7 @@ describe("sent body search scope", () => {
     const mine = await sent(owner, "mine", "2026-11-11T00:00:00.000Z", {
       payload: { text: "deleted record needle" },
     });
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     expect(await ids(owner, "record needle")).toEqual([mine]);
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare("DELETE FROM outbound_recipients WHERE operation_id=?").bind(
@@ -299,13 +306,12 @@ describe("sent body search scope", () => {
       ),
     ]);
     expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM sent_search_chunks").first("n"),
-    ).toBe(0);
-    expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT COUNT(*) AS n FROM sent_search_fts WHERE sent_search_fts MATCH '\"record needle\"'",
+        "SELECT COUNT(*) AS n FROM mail_search_fts WHERE mail_search_fts MATCH '\"record needle\"'",
       ).first("n"),
     ).toBe(0);
+    expect(await bodySearch(mine)).toBeNull();
+    expect(await counts()).toEqual({ extracted: 0, indexed: 0 });
   });
 });
 
@@ -331,15 +337,14 @@ describe("sent body search filters and states", () => {
       subject: "Lunch",
       payload: { text: "quarterly needle lunch" },
     });
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     const live = await archived("live", "quarterly needle live");
     const gmailSent = await archived("gmail-sent", "quarterly needle gmail sent", ["SENT"]);
     const gmailInbox = await archived("gmail-inbox", "quarterly needle gmail inbox", ["INBOX"]);
     const all = await ids(owner, "quarterly needle");
-    // Sent matches first, newest chunk first, then archive matches.
-    expect(all.slice(0, 2).sort()).toEqual([lunch, report].sort());
-    expect(all.slice(2)).toEqual([gmailInbox, gmailSent, live]);
-    expect((await ids(owner, "quarterly needle", "in:sent")).slice(2)).toEqual([gmailSent]);
+    // One order for all of them, the newest first: the sends are older here.
+    expect(all).toEqual([gmailInbox, gmailSent, live, lunch, report]);
+    expect(await ids(owner, "quarterly needle", "in:sent")).toEqual([gmailSent, lunch, report]);
     expect(await ids(owner, "quarterly needle", "in:SENT")).toHaveLength(3);
     expect(await ids(owner, "quarterly needle", "in:inbox")).toEqual([gmailInbox, live]);
     expect(await ids(owner, "quarterly needle", "in:inbox in:sent")).toEqual([]);
@@ -360,9 +365,18 @@ describe("sent body search filters and states", () => {
     expect(await sentOnly("from:alias@")).toEqual([lunch]);
     expect(await sentOnly("subject:quarterly")).toEqual([report]);
     // after: applies to the archived Gmail SENT copy too (received 2026-11-11).
-    expect(await sentOnly("after:2026-11-06")).toEqual([lunch, gmailSent]);
+    expect(await sentOnly("after:2026-11-06")).toEqual([gmailSent, lunch]);
     expect(await sentOnly("before:2026-11-06")).toEqual([report]);
     expect(await sentOnly("has:attachment")).toEqual([]);
+    // Each operator compares its own value, in sends and in the archive alike.
+    expect(
+      await sentOnly("before:2026-11-06 to:copied@ subject:quarterly from:owner@ after:2026-11-05"),
+    ).toEqual([report]);
+    expect(await ids(owner, "quarterly needle", "subject:inbound from:sender@")).toEqual([
+      gmailInbox,
+      gmailSent,
+      live,
+    ]);
     // Bcc addresses are not in results, citations or the indexed text.
     const page = await search(owner, { query: "quarterly needle" });
     expect(JSON.stringify(page)).not.toContain("hidden@example.invalid");
@@ -371,9 +385,21 @@ describe("sent body search filters and states", () => {
     await env.MAIL_CATALOG.prepare(
       "INSERT INTO gmail_takeout_labels(raw_key,account_namespace,message_id,labels,run_id,entry_offset) VALUES ('ingest/2026-11-11/takeout-sent/raw.eml','account-a','takeout-sent','Archived,Sent','run',0)",
     ).run();
-    expect((await ids(owner, "quarterly needle", "in:sent")).slice(2).sort()).toEqual(
-      [gmailSent, takeoutSent].sort(),
-    );
+    expect(await ids(owner, "quarterly needle", "in:sent")).toEqual([
+      takeoutSent,
+      gmailSent,
+      lunch,
+      report,
+    ]);
+    // A send by the Message-ID that the provider gave it, in brackets or not.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_operations SET provider_message_id='<lunch@provider.invalid>' WHERE operation_id=?",
+    )
+      .bind(lunch.slice(5))
+      .run();
+    for (const id of ["<lunch@provider.invalid>", "lunch@provider.invalid"])
+      // oxlint-disable-next-line no-await-in-loop -- Sequential searches.
+      expect(await ids(owner, "quarterly needle", `rfc822msgid:${id}`)).toEqual([lunch]);
     expect(await ids(owner, "quarterly needle", "in:inbox")).not.toContain(takeoutSent);
   });
 
@@ -412,31 +438,15 @@ describe("sent body search filters and states", () => {
         "UPDATE outbound_operations SET state='prepared' WHERE operation_id=?",
       ).bind(prepared.slice(5)),
     ]);
-    expect(
-      (await search(owner, { query: "state check needle" })).coverage["sent_operations"],
-    ).toMatchObject({ indexed: 0, pending: 3 });
-    expect(await indexSentBodies(env)).toEqual({
-      indexed: 3,
-      unavailable: 0,
-      skipped: 1,
-      deferred: 0,
-    });
-    expect(await indexSentBodies(env)).toEqual({
-      indexed: 0,
-      unavailable: 0,
-      skipped: 0,
-      deferred: 0,
-    });
-    expect(JSON.parse((await bodySearch(rejected))!)).toEqual({
-      version: "sent-text-v1",
-      status: "not_sent",
-    });
+    expect(await counts()).toEqual({ extracted: 3, indexed: 0 });
+    expect(await repairSentBodies(env, 50)).toEqual({ indexed: 3, deferred: 0 });
+    expect(await repairSentBodies(env, 50)).toEqual({ indexed: 0, deferred: 0 });
+    expect(await bodySearch(rejected)).toBeNull();
     expect(await bodySearch(prepared)).toBeNull();
     expect((await ids(owner, "state check needle")).sort()).toEqual(
       [accepted, uncertain, claimed].sort(),
     );
-    const page = await search(owner, { query: "state check needle" });
-    expect(page.coverage["sent_operations"]).toMatchObject({ indexed: 3, pending: 0 });
+    expect(await counts()).toEqual({ extracted: 3, indexed: 3 });
     // An indexed operation whose state leaves the searched states stops matching.
     await env.MAIL_CATALOG.prepare(
       "UPDATE outbound_operations SET state='rejected' WHERE operation_id=?",
@@ -444,30 +454,37 @@ describe("sent body search filters and states", () => {
       .bind(accepted.slice(5))
       .run();
     expect((await ids(owner, "state check needle")).sort()).toEqual([uncertain, claimed].sort());
+    expect(await counts()).toEqual({ extracted: 2, indexed: 2 });
   });
 });
 
 describe("sent body search pages", () => {
-  it("crosses from sent matches into archive matches under one token", async () => {
-    const sends: string[] = [];
-    for (const day of [1, 2, 3]) {
-      // oxlint-disable-next-line no-await-in-loop -- Index each send so chunk IDs follow send order.
-      const send = await sent(owner, `send-${day}`, `2026-11-0${day}T00:00:00.000Z`, {
-        payload: { text: `paging needle ${day}` },
-      });
-      sends.push(send);
-      // oxlint-disable-next-line no-await-in-loop -- See above.
-      await indexSentBodies(env);
+  it("pages through sends, mail and replies in one order of time", async () => {
+    const expected: string[] = [];
+    for (const day of [1, 2, 3, 4]) {
+      expected.unshift(
+        // oxlint-disable-next-line no-await-in-loop -- Ordered synthetic messages.
+        await archived(
+          `archive-${day}`,
+          `paging needle archive ${day}`,
+          undefined,
+          `2026-11-0${day}T00:00:00.000Z`,
+        ),
+      );
+      expected.unshift(
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        await storedOperation(
+          owner,
+          `send_${day}`,
+          envelope({ text: `paging needle ${day}` }, { reply: `mail_archive-${day}` }),
+          { at: `2026-11-0${day}T12:00:00.000Z` },
+        ),
+      );
     }
-    const archive: string[] = [];
-    for (const index of [1, 2, 3, 4])
-      // oxlint-disable-next-line no-await-in-loop -- Ordered synthetic messages.
-      archive.push(await archived(`archive-${index}`, `paging needle archive ${index}`));
-    const expected = [...sends].reverse().concat([...archive].reverse());
+    await repairSentBodies(env, 50);
     expect(await ids(owner, "paging needle")).toEqual(expected);
-    for (const size of [1, 2, 3, 4]) {
+    for (const size of [1, 3, 4]) {
       const seen: string[] = [];
-      const phases: unknown[] = [];
       let token: string | undefined;
       do {
         // oxlint-disable-next-line no-await-in-loop -- Each page needs the previous token.
@@ -479,53 +496,26 @@ describe("sent body search pages", () => {
         expect(page.matches.length).toBeLessThanOrEqual(size);
         seen.push(...page.matches.map((match) => match.message_id));
         token = page.next_page_token ?? undefined;
-        if (token) phases.push(decode(token)["phase"]);
-        // A send indexed during the traversal is not part of it.
+        // A send made during the traversal is newer than the page, so it is not part of it.
         // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic writes.
-        await sent(owner, `late-${size}-${seen.length}`, "2026-11-10T00:00:00.000Z", {
-          payload: { text: "late paging needle" },
-        });
+        await storedOperation(
+          owner,
+          `late_${size}_${seen.length}`,
+          envelope({ text: "late paging needle" }),
+          { at: "2026-11-10T00:00:00.000Z" },
+        );
         // oxlint-disable-next-line no-await-in-loop -- See above.
-        await indexSentBodies(env);
+        await repairSentBodies(env, 50);
       } while (token);
       expect(seen).toEqual(expected);
-      expect(phases).toContain("archive");
       // oxlint-disable-next-line no-await-in-loop -- Reset the late sends between traversals.
-      await env.MAIL_CATALOG.batch([
-        env.MAIL_CATALOG.prepare(
-          "DELETE FROM outbound_recipients WHERE operation_id IN (SELECT operation_id FROM outbound_operations WHERE idempotency_key LIKE 'late-%')",
-        ),
-        env.MAIL_CATALOG.prepare(
-          "DELETE FROM outbound_operations WHERE idempotency_key LIKE 'late-%'",
-        ),
-      ]);
+      await env.MAIL_CATALOG.prepare(
+        "DELETE FROM outbound_operations WHERE operation_id LIKE 'late_%'",
+      ).run();
     }
-    // A page of two holds the last sent match and the first archive match.
-    const first = await search(owner, { query: "paging needle", max_results: 2 });
-    const second = await search(owner, {
-      query: "paging needle",
-      max_results: 2,
-      next_page_token: first.next_page_token!,
-    });
-    expect(second.matches.map((match) => match.message_id)).toEqual([sends[0], archive[3]]);
-    expect(decode(second.next_page_token!)).toMatchObject({ phase: "archive" });
-    // A page that ends with the last sent match continues at the first archive match.
-    const three = await search(owner, { query: "paging needle", max_results: 3 });
-    expect(decode(three.next_page_token!)).toEqual({
-      version: 2,
-      phase: "archive",
-      before: Number.MAX_SAFE_INTEGER,
-      query: "paging needle",
-      filter: "",
-    });
-    // With nothing left in the archive, the last sent match ends the traversal.
-    expect(
-      (await search(owner, { query: "paging needle", filters: "in:sent", max_results: 3 }))
-        .next_page_token,
-    ).toBeNull();
   });
 
-  it("leaves sent bodies out for a caller that cannot show them, and refuses their tokens", async () => {
+  it("leaves sent bodies out for a caller that cannot show them, on every page", async () => {
     const sends: string[] = [];
     for (const day of [1, 2]) {
       // oxlint-disable-next-line no-await-in-loop -- Index each send so chunk IDs follow send order.
@@ -534,13 +524,13 @@ describe("sent body search pages", () => {
       });
       sends.push(send);
       // oxlint-disable-next-line no-await-in-loop -- See above.
-      await indexSentBodies(env);
+      await repairSentBodies(env, 50);
     }
     const archive = [
       await archived("archive-hidden-1", "hidden needle archive 1"),
       await archived("archive-hidden-2", "hidden needle archive 2"),
     ];
-    expect(await ids(owner, "hidden needle")).toEqual([sends[1], sends[0], archive[1], archive[0]]);
+    expect(await ids(owner, "hidden needle")).toEqual([archive[1], archive[0], sends[1], sends[0]]);
     const options = { sent: false };
     const first = await searchMailContent(
       env,
@@ -559,48 +549,21 @@ describe("sent body search pages", () => {
       options,
     );
     expect(second.matches.map((match) => match.message_id)).toEqual([archive[0]]);
-    // A token of the sent phase continues nothing here.
-    const sentPage = await search(owner, { query: "hidden needle", max_results: 1 });
-    expect(decode(sentPage.next_page_token!)).toMatchObject({ phase: "sent" });
-    await expect(
-      searchMailContent(
-        env,
-        owner,
-        { query: "hidden needle", max_results: 1, next_page_token: sentPage.next_page_token! },
-        base,
-        options,
-      ),
-    ).rejects.toMatchObject({ code: "invalid_page_token" });
+    expect(second.next_page_token).toBeNull();
   });
 
-  it("continues a token issued before sent bodies joined as an archive-phase token", async () => {
-    await sent(owner, "mine", "2026-11-01T00:00:00.000Z", { payload: { text: "legacy needle" } });
-    await indexSentBodies(env);
-    const one = await archived("one", "legacy needle one");
-    const two = await archived("two", "legacy needle two");
-    const chunk = await env.MAIL_CATALOG.prepare(
-      "SELECT c.id FROM mail_search_chunks c JOIN archive_sources s ON s.raw_key=c.raw_key WHERE s.external_id='two'",
-    ).first<number>("id");
-    const legacy = btoa(JSON.stringify({ before: chunk, query: "legacy needle", filter: "" }));
-    const page = await search(owner, { query: "legacy needle", next_page_token: legacy });
-    // No sent match: the traversal was in the archive, below the token's chunk.
-    expect(page.matches.map((match) => match.message_id)).toEqual([one]);
-    expect(two).toBe("mail_two");
+  it("refuses tokens of other versions, queries and filters", async () => {
     for (const token of [
-      { version: 3, phase: "archive", before: 5, query: "legacy needle", filter: "" },
-      { version: 2, phase: "other", before: 5, query: "legacy needle", filter: "" },
-      { version: 2, phase: "sent", before: 0, query: "legacy needle", filter: "" },
-      { version: 2, phase: "sent", before: 5, query: "different", filter: "" },
-      // in:inbox never searches sent bodies, so no sent-phase token exists for it.
-      { version: 2, phase: "sent", before: 5, query: "legacy needle", filter: "in:inbox" },
+      // As issued while sent mail had an index of its own.
+      { before: 5, query: "legacy needle", filter: "" },
+      { version: 2, phase: "sent", before: 5, query: "legacy needle", filter: "" },
+      { version: 2, phase: "archive", before: 5, query: "legacy needle", filter: "" },
+      { version: 3, before: 0, query: "legacy needle", filter: "" },
+      { version: 3, before: 5, query: "different", filter: "" },
     ])
       // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic tokens.
       await expect(
-        search(owner, {
-          query: "legacy needle",
-          filters: token.filter,
-          next_page_token: btoa(JSON.stringify(token)),
-        }),
+        search(owner, { query: "legacy needle", next_page_token: btoa(JSON.stringify(token)) }),
       ).rejects.toMatchObject({ code: "invalid_page_token" });
   });
 });
@@ -614,15 +577,10 @@ describe("sent body indexing", () => {
       "immediate",
     );
     const id = `sent_${String(status.operation_id)}`;
-    expect(JSON.parse((await bodySearch(id))!)).toMatchObject({ status: "ready", chunks: 1 });
+    expect(await bodySearch(id)).toMatchObject({ version: "text-v3", chunks: 1 });
     expect(await ids(owner, "immediate needle")).toEqual([id]);
     // The scheduled repair finds nothing left to do.
-    expect(await indexSentBodies(env)).toEqual({
-      indexed: 0,
-      unavailable: 0,
-      skipped: 0,
-      deferred: 0,
-    });
+    expect(await repairSentBodies(env, 50)).toEqual({ indexed: 0, deferred: 0 });
   });
 
   it("marks inputs that can never be read and retries request failures", async () => {
@@ -641,21 +599,16 @@ describe("sent body indexing", () => {
       `outbound/sent/${oversized.slice(5)}/input.json`,
       new Uint8Array(6 * 1024 * 1024 + 1),
     );
-    expect(await indexSentBodies(env)).toEqual({
-      indexed: 0,
-      unavailable: 5,
-      skipped: 0,
-      deferred: 0,
-    });
+    expect(await repairSentBodies(env, 50)).toEqual({ indexed: 5, deferred: 0 });
     for (const id of [missing, changed, oversized, malformed, notJson])
       // oxlint-disable-next-line no-await-in-loop -- Sequential reads.
-      expect(JSON.parse((await bodySearch(id))!)).toEqual({
-        version: "sent-text-v1",
-        status: "unavailable",
+      expect(await bodySearch(id)).toEqual({
+        version: "text-v3",
+        chunks: 0,
+        omitted: ["sent_record_unavailable"],
       });
-    expect((await search(owner, { query: "Synthetic" })).coverage["sent_operations"]).toMatchObject(
-      { indexed: 0, pending: 0, unavailable: 5 },
-    );
+    // They are read once, and count as done.
+    expect(await counts()).toEqual({ extracted: 5, indexed: 5 });
     // An R2 request failure leaves the row for the next run.
     const retried = await sent(owner, "retried", "2026-11-06T00:00:00.000Z");
     const failing = {
@@ -666,35 +619,30 @@ describe("sent body indexing", () => {
         },
       } as unknown as R2Bucket,
     };
-    expect(await indexSentBodies(failing)).toEqual({
-      indexed: 0,
-      unavailable: 0,
-      skipped: 0,
-      deferred: 1,
-    });
+    expect(await repairSentBodies(failing, 50)).toEqual({ indexed: 0, deferred: 1 });
     expect(await bodySearch(retried)).toBeNull();
-    expect(await indexSentBodies(env)).toMatchObject({ indexed: 1, deferred: 0 });
+    expect(await repairSentBodies(env, 50)).toMatchObject({ indexed: 1, deferred: 0 });
   });
 
   it("publishes once when two runs index the same operation", async () => {
     const mine = await sent(owner, "mine", "2026-11-01T00:00:00.000Z", {
       payload: { text: "raced needle" },
     });
-    let inner: Awaited<ReturnType<typeof indexSentBodies>> | undefined;
+    let inner: Awaited<ReturnType<typeof repairSentBodies>> | undefined;
     const racing = {
       MAIL_CATALOG: env.MAIL_CATALOG,
       MAIL_ARCHIVE: {
         get: async (key: string) => {
           // Another run publishes while this one holds the input.
-          inner ??= await indexSentBodies(env);
+          inner ??= await repairSentBodies(env, 50);
           return env.MAIL_ARCHIVE.get(key);
         },
       } as unknown as R2Bucket,
     };
-    expect(await indexSentBodies(racing)).toMatchObject({ indexed: 0, deferred: 0 });
+    expect(await repairSentBodies(racing, 50)).toMatchObject({ deferred: 0 });
     expect(inner).toMatchObject({ indexed: 1 });
     expect(
-      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM sent_search_chunks").first("n"),
+      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_search_chunks").first("n"),
     ).toBe(1);
     expect(await ids(owner, "raced needle")).toEqual([mine]);
   });
@@ -729,11 +677,10 @@ describe("sent body indexing", () => {
       "send_new",
       envelope({ text: "請求書の合計は四万八千二百円です" }),
     );
-    expect(await indexSentBodies(env)).toMatchObject({ indexed: 4 });
-    const coverage = async (id: string) => JSON.parse((await bodySearch(id))!) as unknown;
+    expect(await repairSentBodies(env, 50)).toMatchObject({ indexed: 4 });
+    const coverage = async (id: string) => await bodySearch(id);
     expect(await coverage(reply)).toEqual({
-      version: "sent-text-v1",
-      status: "ready",
+      version: "text-v3",
       chunks: 1,
       omitted: [],
       composed: "reply",
@@ -741,21 +688,16 @@ describe("sent body indexing", () => {
     expect(await coverage(forward)).toMatchObject({ composed: "forward", chunks: 1 });
     expect(await coverage(created)).toMatchObject({ composed: "new" });
     expect(await coverage(htmlOnly)).toEqual({
-      version: "sent-text-v1",
-      status: "ready",
-      chunks: 0,
-      omitted: ["html_only_body"],
+      version: "text-v3",
+      chunks: 1,
+      omitted: [],
       composed: "new",
     });
     expect(await ids(owner, "quoted total")).toEqual([reply]);
     expect(await ids(owner, "forwarded original")).toEqual([forward]);
-    expect(await ids(owner, "html only")).toEqual([]);
+    expect(await ids(owner, "html only")).toEqual([htmlOnly]);
     expect(await ids(owner, "四万八千")).toEqual([created]);
     expect(await ids(owner, "48,200")).toEqual([reply]);
-    expect((await search(owner, { query: "48,200" })).coverage["sent_operations"]).toMatchObject({
-      indexed: 4,
-      html_only: 1,
-    });
   });
 
   it("bounds the indexed body and finds a phrase across a chunk boundary", async () => {
@@ -769,14 +711,13 @@ describe("sent body indexing", () => {
       "send_long",
       envelope({ text: `${"c".repeat(100_000)}beyond the cut needle` }),
     );
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     const page = await search(owner, { query: "boundary needle" });
     expect(page.matches.map((match) => [match.message_id, match.citation["chunk"]])).toEqual([
       [boundary, 1],
     ]);
-    expect(JSON.parse((await bodySearch(long))!)).toEqual({
-      version: "sent-text-v1",
-      status: "ready",
+    expect(await bodySearch(long)).toEqual({
+      version: "text-v3",
       chunks: 31,
       omitted: ["body_truncated"],
       composed: "new",
@@ -791,7 +732,7 @@ describe("sent body citations", () => {
       bcc: ["hidden@example.invalid"],
       payload: { text: "Citation needle with ünïcödé and 日本語", html: "<p>Citation</p>" },
     });
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     const ctx = context();
     const result = await dispatchMailTool(
       "search_mail_content",
@@ -861,9 +802,29 @@ describe("sent body citations", () => {
         "text",
       ),
     ).rejects.toBeInstanceOf(MailReadError);
-    const htmlOnly = await sent(owner, "html", "2026-11-02T00:00:00.000Z", {
-      payload: { html: "<p>HTML only</p>" },
+    const html = "<p>HTML only &amp; ünïcödé</p>";
+    const htmlOnly = await sent(owner, "html", "2026-11-02T00:00:00.000Z", { payload: { html } });
+    await repairSentBodies(env, 50);
+    const [found] = (await search(owner, { query: "only & ün" })).matches;
+    expect(found).toMatchObject({
+      message_id: htmlOnly,
+      citation: {
+        representation: "html_to_text",
+        sha256: await hex(new TextEncoder().encode(html)),
+        file_uri: `${base}/api/mail/${htmlOnly}/html`,
+      },
     });
+    // The HTML itself is a file to save, not a page.
+    const file = await handleMailResource(
+      new Request(`${base}/api/mail/${htmlOnly}/html`),
+      ctx,
+      owner,
+      htmlOnly,
+      "html",
+    );
+    expect(await file.text()).toBe(html);
+    expect(file.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(file.headers.get("Content-Disposition")).toBe("attachment");
     await expect(
       handleMailResource(
         new Request(`${base}/api/mail/${htmlOnly}/text`),
@@ -884,8 +845,8 @@ describe("sent body search cost", () => {
   async function bulk(principal: MailPrincipal, count: number, prefix: string) {
     const statements = Array.from({ length: count }, (_, index) => [
       env.MAIL_CATALOG.prepare(
-        `INSERT INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count,body_search_json)
-         VALUES (?,?,?,?,?,?,?,'accepted',?,?,'Synthetic',0,'{"version":"sent-text-v1","status":"ready","chunks":1,"omitted":[],"composed":"new"}')`,
+        `INSERT INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count)
+         VALUES (?,?,?,?,?,?,?,'accepted',?,?,'Synthetic',0)`,
       ).bind(
         `${prefix}-${index}`,
         principal.id,
@@ -898,20 +859,23 @@ describe("sent body search cost", () => {
         index,
       ),
       env.MAIL_CATALOG.prepare(
-        "INSERT INTO sent_search_chunks(operation_id,part,ordinal,text,sha256) VALUES(?,'body',0,'the common needle',?)",
-      ).bind(`${prefix}-${index}`, "b".repeat(64)),
+        "INSERT INTO mail_search_chunks(raw_key,part,ordinal,text,sha256) VALUES(?,'body',0,'the common needle',?)",
+      ).bind(inputKey(`${prefix}-${index}`), "b".repeat(64)),
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json) VALUES(?,'sent-v1','ready','{}')",
+      ).bind(inputKey(`${prefix}-${index}`)),
     ]).flat();
     for (let start = 0; start < statements.length; start += 300)
       // oxlint-disable-next-line no-await-in-loop -- Keep each synthetic batch small.
       await env.MAIL_CATALOG.batch(statements.slice(start, start + 300));
   }
-  /** The sent statement as searchMailContent prepared and bound it, and its result. */
+  /** The statement as searchMailContent prepared and bound it, and its result. */
   async function sentStatement(input: Parameters<typeof searchMailContent>[2]) {
     const prepare = env.MAIL_CATALOG.prepare.bind(env.MAIL_CATALOG);
     let captured: { sql: string; values: unknown[] } | undefined;
     const spy = vi.spyOn(env.MAIL_CATALOG, "prepare").mockImplementation((sql) => {
       const statement = prepare(sql);
-      if (!sql.includes("sent_search_fts MATCH")) return statement;
+      if (!sql.includes("mail_search_fts MATCH")) return statement;
       const bind = statement.bind.bind(statement);
       statement.bind = (...values: unknown[]) => {
         captured = { sql, values };
@@ -941,7 +905,7 @@ describe("sent body search cost", () => {
         .all<{ detail: string }>();
       const details = plan.results.map((row) => row.detail);
       expect(details.filter((detail) => detail.includes("TEMP B-TREE"))).toEqual([]);
-      const scan = /^SCAN sent_search_fts VIRTUAL TABLE INDEX (\d+):(\S*)$/.exec(details[0]!);
+      const scan = /^SCAN mail_search_fts VIRTUAL TABLE INDEX (\d+):(\S*)$/.exec(details[0]!);
       expect(scan, details.join("\n")).not.toBeNull();
       expect(Number(scan![1]) & 0xc0).toBe(0xc0);
       expect(scan![2]).toContain("<");

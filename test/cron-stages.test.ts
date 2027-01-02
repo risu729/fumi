@@ -12,7 +12,6 @@ const ALLOWED = {
     "message_sweep",
     "outbound_reconcile",
     "send_failure_push",
-    "sent_body_search",
     "resumeBulkImports",
     "mail_identity",
     "mail_preview",

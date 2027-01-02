@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { indexSentBodies } from "../src/search/sent-body-search.ts";
+import { repairSentBodies } from "../src/search/sent-body-search.ts";
 import type { SentListResult, SentPageResult } from "../src/web/web-context.ts";
 import { WEB_MAIL_LIMITS, webMail } from "../src/web/web-mail.ts";
 
@@ -103,7 +103,6 @@ beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_CATALOG.batch(
     [
-      "sent_search_chunks",
       "outbound_provider_events",
       "outbound_recipients",
       "outbound_operations",
@@ -132,7 +131,7 @@ describe("web sent list", () => {
     const imported = await importedSent("synthetic-sent", "2026-12-11T03:00:00.000Z");
     const theirs = await sent(other, "other", "2026-12-11T05:00:00.000Z");
     // The first body chunk is the preview, once the scheduled stage indexed it.
-    await indexSentBodies(env);
+    await repairSentBodies(env, 50);
     await setRecipient(older, "first@example.invalid", "delivered");
     await setRecipient(older, "second@example.invalid", "delivered");
     await setRecipient(older, "copy@example.invalid", "complained");

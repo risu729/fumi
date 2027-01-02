@@ -77,8 +77,8 @@ folders above it in this list:
 - `security/`: sender authentication, BIMI and S/MIME.
 - `routing/`: rules, the classifier, owners, observers and dispatch.
 - `mail/`: reading stored mail, its conversations and its state.
-- `search/`: the query language, the metadata search, and the full-text indexes
-  with their queries.
+- `search/`: the query language, the metadata search, and the full-text index
+  with its query.
 - `outbound/`: drafts, sending and scheduled sends.
 - `sms/`: SMS intake and reads.
 - `push/`: Web Push subscriptions and sending.
@@ -312,6 +312,10 @@ agents
   and state in the shared tables. Never clone a shared table for a channel, and
   filter queries that need mail with `MAIL_SOURCE_SQL`
   ([archive catalog](docs/archive-catalog.md#one-catalog-for-every-channel)).
+- Every kind of message, received, imported, sent and SMS, is searched through
+  the one full-text index (`mail_search_chunks`) and its one statement. Never
+  add search tables, an order or a schedule for one channel or one direction
+  ([content search](docs/content-search.md#one-index)).
 - Binary data goes in R2 (`MAIL_ARCHIVE`), never in a `BLOB` column: what fumi
   derives from a mail under a key with its SHA-256, written before the D1 row
   that names it ([what D1 holds](docs/archive-catalog.md#what-d1-holds)).

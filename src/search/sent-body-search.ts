@@ -1,34 +1,32 @@
 import * as v from "valibot";
-import { SENT_STATES, SENT_STATES_SQL } from "../shared/mail-record.ts";
+import { SENT_MANIFEST, SENT_STATES_SQL } from "../shared/mail-record.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
+import { sha256Hex } from "../shared/sha256.ts";
 import {
-  BODY_SEARCH_CHARACTERS,
-  chunks,
+  bodyChunks,
   InvalidSearchSource,
+  OUTDATED_SQL,
+  publishEntry,
   verifiedText,
 } from "./search-text.ts";
-import { sha256Hex } from "../shared/sha256.ts";
-import { truncateCodeUnits } from "../shared/utf16.ts";
 
 /**
- * Lexical index of the bodies of mail sent through fumi
- * (docs/sent-body-search.md). Its tables are read only through statements that join
- * outbound_operations; archive statements never read them.
+ * The bodies of mail sent through fumi, as entries of the content index that all messages
+ * share (docs/sent-body-search.md). An entry has the key of the send's input.json, and
+ * `searchMailContent` finds it with the rest. Apart from content-search.ts, so that a send
+ * does without what indexes received mail.
  */
-const VERSION = "sent-text-v1";
-/** Operations indexed per scheduled run; each reads one input.json of at most 6 MiB. */
-const SENT_BODY_BATCH = 5;
 const INPUT_BYTES = 6 * 1024 * 1024;
-const UNINDEXED_STATES = "'accepted','unknown','submitting','rejected'";
 
 interface Catalog {
   MAIL_CATALOG: D1Database;
   MAIL_ARCHIVE: R2Bucket;
 }
-interface Unindexed {
+interface Send {
   operation_id: string;
   input_key: string;
   input_hash: string;
-  state: string;
+  created_at: number;
 }
 
 /** What the index reads of an input.json. */
@@ -37,212 +35,108 @@ const sentInput = v.pipe(
   v.parseJson(),
   v.object({
     input: v.object({
-      payload: v.object({ text: v.optional(v.string()), html: v.optional(v.unknown()) }),
+      payload: v.object({ text: v.optional(v.string()), html: v.optional(v.string()) }),
       reply_message_id: v.optional(v.unknown()),
     }),
     forward_message_id: v.optional(v.unknown()),
   }),
 );
 
-/** The searchable fields of a verified input.json, or null when it is not the expected JSON. */
-function sentBody(json: string) {
-  const parsed = v.safeParse(sentInput, json);
-  if (!parsed.success) return null;
-  const { input, forward_message_id: forwarded } = parsed.output;
-  return {
-    text: input.payload.text,
-    html: typeof input.payload.html === "string",
-    composed:
-      typeof forwarded === "string"
-        ? "forward"
-        : typeof input.reply_message_id === "string"
-          ? "reply"
-          : "new",
-  };
-}
-
-/**
- * The hourly repair: index the plain-text bodies of up to five operations, newest first,
- * that neither the send nor its task indexed (ADR 0022, docs/mail-tasks.md). A
- * rejected operation is marked not_sent without reading R2; an input that can never be
- * read is marked unavailable and not read again. A D1 or R2 request failure leaves the
- * row for the next run.
- */
-export async function indexSentBodies(ctx: Catalog) {
-  const db = ctx.MAIL_CATALOG.withSession("first-primary");
-  const rows = (
-    await db
-      .prepare(
-        `SELECT operation_id,input_key,input_hash,state FROM outbound_operations
-         WHERE body_search_json IS NULL AND state IN (${UNINDEXED_STATES})
-         ORDER BY created_at DESC LIMIT ?`,
-      )
-      .bind(SENT_BODY_BATCH)
-      .all<Unindexed>()
-  ).results;
-  const counts = { indexed: 0, unavailable: 0, skipped: 0, deferred: 0 };
-  for (const row of rows) {
-    // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
-    const outcome = await indexRow(ctx, db, row);
-    if (outcome !== "raced") counts[outcome]++;
+/** The composed message of a send, or null when its input.json can never be read: it is not
+ * there, not the one that was sent, or not the expected JSON. */
+async function composedMessage(ctx: Catalog, send: Send) {
+  let json: string;
+  try {
+    json = await verifiedText(ctx.MAIL_ARCHIVE, send.input_key, send.input_hash, INPUT_BYTES);
+  } catch (error) {
+    if (error instanceof InvalidSearchSource) return null;
+    throw error;
   }
-  return counts;
+  const parsed = v.safeParse(sentInput, json);
+  return parsed.success ? parsed.output : null;
 }
 
-/**
- * Index one operation's body right after its send settles (ADR 0022), so it is
- * searchable at once, and again a minute later in the send's task. An operation already
- * indexed, or one the repair would not index, is left alone.
- */
-export async function indexSentBody(ctx: Catalog, operationId: string) {
-  const db = ctx.MAIL_CATALOG.withSession("first-primary");
-  const row = await db
-    .prepare(
-      `SELECT operation_id,input_key,input_hash,state FROM outbound_operations
-       WHERE operation_id=? AND body_search_json IS NULL AND state IN (${UNINDEXED_STATES})`,
-    )
-    .bind(operationId)
-    .first<Unindexed>();
-  return row ? await indexRow(ctx, db, row) : "absent";
-}
+/** The searched sends that the index lacks, or holds as an older version wrote them. */
+const SENDS_SQL = `SELECT o.operation_id,o.input_key,o.input_hash,o.created_at FROM outbound_operations o
+  LEFT JOIN mail_search_documents d ON d.raw_key=o.input_key
+  WHERE ${SENT_STATES_SQL} AND (d.raw_key IS NULL OR d.manifest_key!='${SENT_MANIFEST}' OR ${OUTDATED_SQL("d")})`;
 
-async function indexRow(
+/** Indexes one send. What can never be read gets an entry without text, so that it is read
+ * once; a failed D1 or R2 request leaves the send to the next run. */
+async function indexSend(
   ctx: Catalog,
   db: D1DatabaseSession,
-  row: Unindexed,
-): Promise<"indexed" | "unavailable" | "skipped" | "deferred" | "raced"> {
-  const mark = (status: "unavailable" | "not_sent") =>
-    db
-      .prepare(
-        "UPDATE outbound_operations SET body_search_json=? WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL",
-      )
-      .bind(JSON.stringify({ version: VERSION, status }), row.operation_id, row.input_hash)
-      .run();
+  send: Send,
+): Promise<"indexed" | "deferred"> {
   try {
-    if (row.state === "rejected") {
-      await mark("not_sent");
-      return "skipped";
-    }
-    let json: string | null;
-    try {
-      json = await verifiedText(ctx.MAIL_ARCHIVE, row.input_key, row.input_hash, INPUT_BYTES);
-    } catch (error) {
-      if (!(error instanceof InvalidSearchSource)) throw error;
-      json = null;
-    }
-    const body = json === null ? null : sentBody(json);
-    if (!body) {
-      await mark("unavailable");
-      return "unavailable";
-    }
-    const omitted: string[] = [];
-    const entries =
-      body.text === undefined
-        ? []
-        : chunks(
-            truncateCodeUnits(body.text, BODY_SEARCH_CHARACTERS),
-            "body",
-            await sha256Hex(new TextEncoder().encode(body.text)),
-          );
-    if (body.text === undefined && body.html) omitted.push("html_only_body");
-    if (body.text !== undefined && body.text.length > BODY_SEARCH_CHARACTERS)
-      omitted.push("body_truncated");
-    const coverage = JSON.stringify({
-      version: VERSION,
-      status: "ready",
-      chunks: entries.length,
-      omitted,
-      composed: body.composed,
+    const message = await composedMessage(ctx, send);
+    const part = async (text: string) => ({
+      text,
+      sha256: await sha256Hex(new TextEncoder().encode(text)),
     });
-    // Publish only while the operation is still unindexed with the input this run read.
-    // D1 batches commit atomically, so a run that loses a race writes nothing.
-    const guard =
-      "EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL)";
-    const fence = [row.operation_id, row.input_hash];
-    const results = await db.batch([
-      db
-        .prepare(`DELETE FROM sent_search_chunks WHERE operation_id=? AND ${guard}`)
-        .bind(row.operation_id, ...fence),
-      ...entries.map((entry) =>
-        db
-          .prepare(
-            `INSERT INTO sent_search_chunks(operation_id,part,ordinal,text,sha256) SELECT ?,?,?,?,? WHERE ${guard}`,
-          )
-          .bind(row.operation_id, entry.part, entry.ordinal, entry.text, entry.sha256, ...fence),
-      ),
-      db
-        .prepare(
-          "UPDATE outbound_operations SET body_search_json=? WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL",
-        )
-        .bind(coverage, ...fence),
-    ]);
-    // Another writer indexed it first: neither this run's work nor a failure.
-    return (results.at(-1)?.meta.changes ?? 0) > 0 ? "indexed" : "raced";
-  } catch {
+    const { text, html } = message?.input.payload ?? {};
+    const body = await bodyChunks(
+      text === undefined ? null : await part(text),
+      html === undefined ? null : () => part(html),
+    );
+    await publishEntry(
+      db,
+      { rawKey: send.input_key, time: send.created_at, manifestKey: SENT_MANIFEST },
+      body.entries,
+      message
+        ? {
+            omitted: body.omitted,
+            composed:
+              typeof message.forward_message_id === "string"
+                ? "forward"
+                : typeof message.input.reply_message_id === "string"
+                  ? "reply"
+                  : "new",
+          }
+        : { omitted: ["sent_record_unavailable"] },
+      // A send never changes what it sent, so two runs write the same entry.
+      {
+        sql: "EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id=? AND input_hash=?)",
+        values: [send.operation_id, send.input_hash],
+      },
+    );
+    return "indexed";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "sent_body_search",
+        status: "failed",
+        operationId: send.operation_id,
+        ...safeErrorSummary(error),
+      }),
+    );
     return "deferred";
   }
 }
 
-export interface SentChunkRow {
-  id: number;
-  operation_id: string;
-  part: string;
-  ordinal: number;
-  sha256: string;
-  text: string;
-  input_hash: string;
-  excerpt: string;
-  body_search_json: string;
-}
-
 /**
- * The matching sent chunks below a chunk ID, newest chunk first. FTS5 walks
- * matches in descending rowid and stops after the limit; each match passes or fails the
- * state and filter checks through primary-key lookups.
+ * Indexes a send right after it settles (ADR 0022), so it is searchable at once, and again a
+ * minute later in the send's task. One that is indexed, or not searched, is left alone.
  */
-export async function searchSentBodies(
-  db: D1Database,
-  phrase: string,
-  filters: { clauses: string[]; values: (string | number)[] },
-  before: number,
-  limit: number,
-) {
-  return (
-    await db
-      .prepare(
-        `SELECT c.id,o.operation_id,c.part,c.ordinal,c.sha256,c.text,o.input_hash,
-         snippet(sent_search_fts,0,'','','…',48) AS excerpt,o.body_search_json
-         FROM sent_search_fts
-         JOIN sent_search_chunks c ON c.id=sent_search_fts.rowid
-         JOIN outbound_operations o ON o.operation_id=c.operation_id
-         WHERE sent_search_fts MATCH ? AND sent_search_fts.rowid<?
-         AND ${SENT_STATES_SQL} AND json_extract(o.body_search_json,'$.status')='ready'
-         ${filters.clauses.length ? `AND ${filters.clauses.join(" AND ")}` : ""}
-         ORDER BY sent_search_fts.rowid DESC LIMIT ?`,
-      )
-      .bind(phrase, before, ...filters.values, limit)
-      .all<SentChunkRow>()
-  ).results;
+export async function indexSentBody(ctx: Catalog, operationId: string) {
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const send = await db
+    .prepare(`${SENDS_SQL} AND o.operation_id=?`)
+    .bind(operationId)
+    .first<Send>();
+  return send ? await indexSend(ctx, db, send) : "absent";
 }
 
-/** Indexing coverage of the searchable operations. */
-export async function sentBodyCoverage(db: D1Database) {
-  const counts = await db
-    .prepare(
-      `SELECT
-       COALESCE(SUM(json_extract(o.body_search_json,'$.status')='ready'),0) AS indexed,
-       COALESCE(SUM(o.body_search_json IS NULL),0) AS pending,
-       COALESCE(SUM(json_extract(o.body_search_json,'$.status')='unavailable'),0) AS unavailable,
-       COALESCE(SUM(EXISTS(SELECT 1 FROM json_each(o.body_search_json,'$.omitted') WHERE value='html_only_body')),0) AS html_only
-       FROM outbound_operations o WHERE ${SENT_STATES_SQL}`,
-    )
-    .first<{ indexed: number; pending: number; unavailable: number; html_only: number }>();
-  return {
-    searched: true,
-    states: SENT_STATES,
-    indexed: counts?.indexed ?? 0,
-    pending: counts?.pending ?? 0,
-    unavailable: counts?.unavailable ?? 0,
-    html_only: counts?.html_only ?? 0,
-  };
+/** The sends of one run of the repair (`repairContentSearch`), newest first: those that neither
+ * the send nor its task indexed, and those of an older index version. */
+export async function repairSentBodies(ctx: Catalog, limit: number) {
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const sends = (
+    await db.prepare(`${SENDS_SQL} ORDER BY o.created_at DESC LIMIT ?`).bind(limit).all<Send>()
+  ).results;
+  const counts = { indexed: 0, deferred: 0 };
+  for (const send of sends)
+    // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
+    counts[await indexSend(ctx, db, send)] += 1;
+  return counts;
 }

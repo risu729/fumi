@@ -2,6 +2,16 @@ import { htmlToText } from "../extraction/html-text.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { pairBoundary, truncateCodeUnits } from "../shared/utf16.ts";
 
+/**
+ * What the index holds of a message, and how. A new version rebuilds the entry of every
+ * message (`repairContentSearch`); until then the old entry is searched.
+ * text-v3: HTML bodies, and chunk IDs by time (#802).
+ */
+export const INDEX_VERSION = "text-v3";
+/** A searched entry `d` that an older version wrote. */
+export const OUTDATED_SQL = (d: string) =>
+  `(${d}.status='ready' AND json_extract(${d}.coverage_json,'$.version') IS NOT '${INDEX_VERSION}')`;
+
 /** Chunk length and overlap, in UTF-16 code units, of every lexical index. */
 const CHUNK = 3500;
 const OVERLAP = 200;
@@ -99,13 +109,47 @@ function chunkIds(time: number) {
     : UNDATED;
 }
 
+interface Guard {
+  sql: string;
+  values: unknown[];
+}
+
+/**
+ * Replaces the entry of one message, of any kind, while `guard` holds: its chunks and what
+ * they cover, in one transaction. Returns whether it did.
+ */
+export async function publishEntry(
+  db: D1DatabaseSession,
+  message: { rawKey: string; time: number; manifestKey: string },
+  entries: Chunk[],
+  coverage: Record<string, unknown>,
+  guard: Guard,
+) {
+  const results = await db.batch([
+    db
+      .prepare(`DELETE FROM mail_search_chunks WHERE raw_key=? AND ${guard.sql}`)
+      .bind(message.rawKey, ...guard.values),
+    ...entries.map((entry) => insertChunk(db, message.rawKey, message.time, entry, guard)),
+    db
+      .prepare(`INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json,next_attempt_at) SELECT ?,?,'ready',?,0 WHERE ${guard.sql}
+      ON CONFLICT(raw_key) DO UPDATE SET manifest_key=excluded.manifest_key,status='ready',coverage_json=excluded.coverage_json,next_attempt_at=0`)
+      .bind(
+        message.rawKey,
+        message.manifestKey,
+        JSON.stringify({ version: INDEX_VERSION, chunks: entries.length, ...coverage }),
+        ...guard.values,
+      ),
+  ]);
+  return (results.at(-1)?.meta.changes ?? 0) > 0;
+}
+
 /** Adds one chunk after those that its second already has, while `guard` holds. */
-export function insertChunk(
+function insertChunk(
   db: D1DatabaseSession,
   rawKey: string,
   time: number,
   chunk: Chunk,
-  guard: { sql: string; values: unknown[] },
+  guard: Guard,
 ) {
   const ids = chunkIds(time);
   return db
