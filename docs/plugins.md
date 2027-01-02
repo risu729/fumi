@@ -361,12 +361,16 @@ owner in `FUMI_ROUTING_RPC_OWNERS` since
 [infra#968](https://github.com/risu729/infra/pull/968), deployed at 05:08 UTC.
 The manifest (version 1.0.0) was compared with the deployed Worker's code before
 the adoption, and the first scheduled pass after it (05:16 UTC) read the same
-bytes through the binding (`unchanged`). No real code has been offered yet.
+bytes through the binding (`unchanged`).
 
-[#814](https://github.com/risu729/fumi/issues/814) drops the token and the
-hashes from the offers. The Worker of the adoption refuses such offers, so
-[infra#967](https://github.com/risu729/infra/pull/967), which takes both forms,
-has to be deployed before #814.
+The first real code was `handled` on 2027-01-02 at 05:54 UTC, 3 seconds after
+receipt and without a notification. Pateat was asked first and answered
+`not_applicable`.
+
+The Worker takes offers with and without the token, `requestSha256`,
+`manifestSha256` and the `attempt` since
+[infra#971](https://github.com/risu729/infra/pull/971), deployed at 05:41 UTC,
+so [#814](https://github.com/risu729/fumi/issues/814) can drop them.
 
 ## Acceptance cases
 
