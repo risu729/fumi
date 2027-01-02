@@ -8,6 +8,9 @@ import { MailEnrichment } from "../src/processing/enrichment-workflow.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import { repairMailSmime } from "../src/security/smime-check.ts";
+import { fillStage, retryStage, STAGE_RETRY } from "../src/processing/mail-stages.ts";
+import { handleMailTasks } from "../src/processing/mail-tasks.ts";
+import { parseMailTask, type MailStage } from "../src/shared/mail-tasks.ts";
 import {
   processingInstanceId,
   readProcessingJob,
@@ -289,7 +292,7 @@ describe("enrichment after processing (#773)", () => {
       attempts: 0,
     });
     const { names } = await enrich(imported(signed));
-    expect(names).toEqual(["check-smime-v1"]);
+    expect(names).toEqual(["check-smime-v1", "queue-stages-v1"]);
     expect(await stored("mail_smime", signed)).toMatchObject({ attempts: 1 });
   });
 
@@ -334,7 +337,7 @@ describe("enrichment after processing (#773)", () => {
       live(key),
       Object.fromEntries(stages.map((name) => [name, outage])),
     );
-    expect(names).toEqual(stages);
+    expect(names).toEqual([...stages, "queue-stages-v1"]);
     expect(outcome).toEqual({ status: "enriched" });
     expect(error.mock.calls.map(([line]) => JSON.parse(String(line)).event)).toEqual([
       "mail_remote_images",
@@ -343,24 +346,6 @@ describe("enrichment after processing (#773)", () => {
       "mail_smime",
       "attachment_conversion",
     ]);
-  });
-
-  it("collects OCR for at most ten minutes, and indexes what it brought", async () => {
-    const key = await putMail();
-    const waiting = { processed: 0, submitted: 1 };
-    const collected = Array.from({ length: 10 }, (_, round) => round + 1);
-    const { names } = await enrich(live(key), {
-      "convert-attachments-v1": waiting,
-      ...Object.fromEntries(collected.map((n) => [`collect-attachments-v1-${n}`, waiting])),
-      "collect-attachments-v1-2": { processed: 1, submitted: 1 },
-    });
-    expect(names.slice(names.indexOf("convert-attachments-v1") + 1)).toEqual(
-      collected.flatMap((n) => [
-        `wait-attachment-ocr-v1-${n}`,
-        `collect-attachments-v1-${n}`,
-        ...(n === 2 ? ["index-content-search-v1-converted-2"] : []),
-      ]),
-    );
   });
 
   it("indexes again after a downloaded file", async () => {
@@ -381,6 +366,7 @@ describe("enrichment after processing (#773)", () => {
       "check-smime-v1",
       "convert-attachments-v1",
       "index-content-search-v1-converted-0",
+      "queue-stages-v1",
     ]);
   });
 
@@ -399,5 +385,223 @@ describe("enrichment after processing (#773)", () => {
     ])
       // oxlint-disable-next-line no-await-in-loop -- Nothing runs.
       await expect(run(payload, enrichmentInstanceId(key, 0))).rejects.toThrow("Invalid mail");
+  });
+});
+
+describe("a stage that failed (#776)", () => {
+  const MINUTE = 60_000;
+  const sending = () =>
+    vi.spyOn(env.MAIL_TASKS, "send").mockImplementation(async () => ({}) as never);
+  /** The tries that were queued: their stage and their delay in minutes. */
+  const tries = (send: ReturnType<typeof sending>) =>
+    send.mock.calls.map(([task, options]) => {
+      expect(parseMailTask(task)).toEqual(task);
+      const { stage } = task as { stage: MailStage };
+      return [stage, Math.round(Number(options?.delaySeconds) / 60)];
+    });
+  const retry = (stage: MailStage, rawKey: string, since = Date.now()) =>
+    retryStage(env, { task: "retry_stage", stage, rawKey, since });
+  const quiet = () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    return vi.spyOn(console, "error").mockImplementation(() => undefined);
+  };
+
+  it("is queued by the Workflow of the mail, for a minute later", async () => {
+    quiet();
+    const send = sending();
+    const outage = new Error("Synthetic outage");
+    const { names, ended } = process(await putMail(), {
+      "extract-preview-v1": outage,
+      [`index-${IDENTITY_VERSION}`]: outage,
+      "link-replies-v1": outage,
+      "list-correspondents-v1": outage,
+      "index-content-search-v1": outage,
+      "start-enrichment-v1": outage,
+    });
+    await ended;
+    expect(names.at(-1)).toBe("queue-stages-v1");
+    expect(tries(send).toSorted()).toEqual([
+      ["attachment_conversion", 1],
+      ["content_search", 1],
+      ["mail_bimi", 1],
+      ["mail_correspondents", 1],
+      ["mail_identity", 1],
+      ["mail_preview", 1],
+      ["mail_reply_links", 1],
+      ["mail_smime", 1],
+    ]);
+  });
+
+  it("is queued for a re-extraction and for an imported mail too", async () => {
+    quiet();
+    const send = sending();
+    const outage = new Error("Synthetic outage");
+    for (const [attempt, answer] of [
+      [{ keepRouting: true, imported: false }, { "extract-preview-v1": outage }],
+      [{ keepRouting: false, imported: true }, { "start-enrichment-v1": outage }],
+    ] as const)
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      await process(await putMail(), { "read-attempt-v2": attempt, ...answer }).ended;
+    expect(tries(send)).toEqual([
+      // A new extraction drops the conversions.
+      ["attachment_conversion", 1],
+      ["mail_preview", 1],
+      ["mail_smime", 1],
+    ]);
+  });
+
+  it("is queued for when its row says, and not when nothing is to be tried again", async () => {
+    quiet();
+    const key = await putMail(SIGNED);
+    await processed(key, accepted);
+    const send = sending();
+    await enrich(live(key));
+    expect(tries(send)).toEqual([]);
+    const set = (attempts: number) =>
+      env.MAIL_CATALOG.prepare(
+        "UPDATE mail_bimi SET result='check_failed',attempts=?,checked_at=? WHERE raw_key=?",
+      )
+        .bind(attempts, Date.now(), key)
+        .run();
+    await set(1);
+    await enrich(live(key), { "check-bimi-v1": {} });
+    expect(tries(send)).toEqual([["mail_bimi", 10]]);
+    // The row has the limit on the tries.
+    await set(5);
+    await enrich(live(key), { "check-bimi-v1": {} });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("is done by the task, which a second message does not do again", async () => {
+    quiet();
+    const key = await putMail();
+    await processed(key, accepted);
+    const tables = {
+      mail_identity: "mail_identity",
+      mail_preview: "mail_previews",
+      mail_reply_links: "mail_reply_link_sources",
+      mail_correspondents: "mail_correspondent_sources",
+      content_search: "mail_search_documents",
+    } as const;
+    for (const [stage, table] of Object.entries(tables)) {
+      // oxlint-disable-next-line no-await-in-loop -- One stage at a time.
+      const before = await stored(table, key);
+      expect(before, stage).not.toBeNull();
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      await env.MAIL_CATALOG.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(key).run();
+      for (let message = 0; message < 2; message++)
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        expect(await retry(stage as MailStage, key), stage).toBeNull();
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      expect(await stored(table, key), stage).not.toBeNull();
+    }
+  });
+
+  it("is tried again when its row is due, further and further apart, for a day", async () => {
+    quiet();
+    const key = await putMail();
+    await processed(key, accepted);
+    const fails = async (checkedAt: number) =>
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_bimi(raw_key,result,checked_at,attempts) VALUES(?,'check_failed',?,1)
+          ON CONFLICT(raw_key) DO UPDATE SET checked_at=excluded.checked_at`,
+      )
+        .bind(key, checkedAt)
+        .run();
+    const after = async (age: number) =>
+      Math.round(((await retry("mail_bimi", key, Date.now() - age)) ?? Number.NaN) / MINUTE);
+    await fails(Date.now());
+    expect(await after(0)).toBe(10);
+    expect(await after(5 * 60 * MINUTE)).toBe(30);
+    expect(await after(STAGE_RETRY.endMs)).toBeNaN();
+    // None of these messages used up one of the row's tries.
+    expect(await stored("mail_bimi", key)).toMatchObject({ attempts: 1 });
+    await fails(Date.now() - 11 * MINUTE);
+    expect(await after(0)).toBeNaN();
+    expect(await stored("mail_bimi", key)).toMatchObject({
+      attempts: 2,
+      result: "no_authentication",
+    });
+  });
+
+  it("queues the index of a mail that cannot be indexed after a conversion", async () => {
+    quiet();
+    const send = sending();
+    const key = await putMail();
+    await processed(key, accepted);
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents WHERE raw_key=?")
+      .bind(key)
+      .run();
+    vi.spyOn(env.MAIL_ARCHIVE, "get").mockRejectedValue(new Error("Synthetic outage"));
+    expect(await retry("attachment_conversion", key)).toBeNull();
+    expect(tries(send)).toEqual([["content_search", 1]]);
+  });
+
+  it("leaves the message to Queues when it fails without a record", async () => {
+    const error = quiet();
+    sending();
+    const key = await putMail();
+    await processed(key, accepted);
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_previews WHERE raw_key=?").bind(key).run();
+    vi.spyOn(env.MAIL_ARCHIVE, "get").mockRejectedValue(new Error("private storage diagnostic"));
+    const body = { task: "retry_stage", stage: "mail_preview", rawKey: key, since: Date.now() };
+    const message = { body, attempts: 1, ack: vi.fn(), retry: vi.fn() };
+    await handleMailTasks({ messages: [message] } as unknown as MessageBatch, env);
+    expect(message.ack).not.toHaveBeenCalled();
+    expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+    expect(JSON.stringify(error.mock.calls)).not.toContain("private storage");
+  });
+
+  it("does not fail the Workflow when its try cannot be queued", async () => {
+    const error = quiet();
+    vi.spyOn(env.MAIL_TASKS, "send").mockRejectedValue(new Error("Synthetic outage"));
+    const { ended } = process(await putMail(), { "link-replies-v1": new Error("Synthetic") });
+    expect(await ended).toMatchObject({ status: "extracted" });
+    expect(error.mock.calls.map(([line]) => JSON.parse(String(line)).event)).toContain(
+      "mail_stages",
+    );
+  });
+
+  it("is found by the hourly sweep, which goes on in tasks until the next one", async () => {
+    quiet();
+    const send = sending();
+    const keys: string[] = [];
+    for (let mail = 0; mail < 4; mail++) {
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      const key = await putMail(`Subject: Synthetic ${mail}\r\n\r\nBody\r\n`);
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      await processed(key, accepted);
+      keys.push(key);
+    }
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents"),
+      env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans"),
+    ]);
+    const until = Date.now() + 30 * MINUTE;
+    await fillStage(env, "content_search", until);
+    expect(send.mock.calls).toEqual([
+      [{ task: "fill_stage", stage: "content_search", until }, { delaySeconds: 15 }],
+    ]);
+    send.mockClear();
+    const message = {
+      body: { task: "fill_stage", stage: "content_search", until },
+      attempts: 1,
+      ack: vi.fn(),
+      retry: vi.fn(),
+    };
+    for (let run = 0; run < 20; run++)
+      // oxlint-disable-next-line no-await-in-loop -- One run after the other.
+      await handleMailTasks({ messages: [message] } as unknown as MessageBatch, env);
+    expect(message.ack).toHaveBeenCalledTimes(20);
+    // The last runs found nothing more and queued nothing.
+    expect(send.mock.calls.length).toBeLessThan(20);
+    for (const key of keys)
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      expect(await stored("mail_search_documents", key)).toMatchObject({ status: "ready" });
+    send.mockClear();
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents").run();
+    await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
+    await fillStage(env, "content_search", Date.now());
+    expect(send).not.toHaveBeenCalled();
   });
 });

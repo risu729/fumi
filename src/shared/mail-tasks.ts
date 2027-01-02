@@ -9,6 +9,21 @@ import * as v from "valibot";
 import { withFallbackTimeout } from "./bounded-io.ts";
 import { logStageError } from "./error-summary.ts";
 
+/** What fumi derives from a stored mail and does again when it failed
+ * (src/processing/mail-stages.ts). */
+export const MAIL_STAGES = [
+  "mail_identity",
+  "mail_preview",
+  "mail_reply_links",
+  "mail_correspondents",
+  "content_search",
+  "attachment_conversion",
+  "mail_bimi",
+  "mail_smime",
+] as const;
+export type MailStage = (typeof MAIL_STAGES)[number];
+
+const time = v.pipe(v.number(), v.safeInteger());
 const mailTaskSchema = v.variant("task", [
   /** Looks at a send a while after it was handed to Cloudflare (src/outbound/outbound-settle.ts). */
   v.strictObject({
@@ -17,6 +32,22 @@ const mailTaskSchema = v.variant("task", [
   }),
   /** Pushes about the sends that failed (src/push/send-push.ts). */
   v.strictObject({ task: v.literal("push_failed_sends") }),
+  /** Does one stage of one mail again (src/processing/mail-stages.ts). */
+  v.strictObject({
+    task: v.literal("retry_stage"),
+    stage: v.picklist(MAIL_STAGES),
+    /** The key of the mail's original in R2. */
+    rawKey: v.pipe(v.string(), v.regex(/^ingest\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\/raw\.eml$/)),
+    /** When the first of these tries was queued: they come further apart as it ages. */
+    since: time,
+  }),
+  /** Goes on with a stage of many mails that one run of the hourly sweep did not finish. */
+  v.strictObject({
+    task: v.literal("fill_stage"),
+    stage: v.picklist(MAIL_STAGES),
+    /** When the next sweep takes over. */
+    until: time,
+  }),
 ]);
 export type MailTask = v.InferOutput<typeof mailTaskSchema>;
 

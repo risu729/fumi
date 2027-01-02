@@ -33,9 +33,42 @@ delivers at least once and keeps no order.
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `settle_send`       | When a send is handed to Cloudflare, for 60 seconds later                                                                                    | Stores the acceptance from its receipt in R2, gives it delivery events that came before its provider ID was stored, indexes its body, and pushes if it was refused. While its result is unknown it looks again at 5 and 30 minutes |
 | `push_failed_sends` | When a scheduled send is held, also by an edit of its draft; when the push after a send or a batch of delivery events failed; and by a pass that left work or must wait five minutes | [Pushes about mail that could not be delivered](web-client.md#notifications)                                                                                                                                                     |
+| `retry_stage` | When a stage of a mail failed or its row is to be tried again, for when that is due | Does [that stage](#a-stage-of-a-mail) of that mail |
+| `fill_stage` | When a run of the hourly sweep left mails that lack a stage, for 15 seconds later | Does that stage for some more of them |
 
 `settle_send` never sends mail. It is queued beside the call to Cloudflare, not
 after it, so a request that stops right after the call has its task.
+
+## A stage of a mail
+
+What fumi derives from a stored mail has one table of stages,
+`src/processing/mail-stages.ts`: `mail_identity`, `mail_preview`,
+`mail_reply_links`, `mail_correspondents`, `content_search`,
+`attachment_conversion`, `mail_bimi` and `mail_smime`. The
+[Workflows of the mail](processing-workflows.md) do each once. Their last step,
+`queue-stages-v1`, queues a `retry_stage` for each that failed, and for each
+whose row says that it is to be tried again: an OCR item that the provider still
+works on, an attachment whose password may come in a later mail, a BIMI or
+S/MIME check that could not reach a host.
+
+- A stage that keeps its failures in D1 (conversion, BIMI and S/MIME) is tried
+  again when its row is due, which also limits the tries. The time between two
+  tries is at least a minute and a tenth of the time since the first, so a
+  finished OCR item is collected within about a minute while it is new. After 24
+  hours the hourly sweep takes over.
+- Any other stage throws when it fails, so Queues tries its message again and
+  then leaves it in the dead letter queue.
+- A stage that finds its work done writes nothing.
+- Of the messages that arrive together, those for a stage are done one after the
+  other, because each may hold a whole mail in memory. A conversion that finds
+  another one running comes back a minute or two later.
+- A re-extraction drops the attachments' conversions, so its last step always
+  queues that stage for a live mail.
+
+The sweep does the same stages for the mails that no message was sent for. One
+run does a bounded number of mails. When it leaves others, it queues
+`fill_stage`, which goes on every 15 seconds until the next sweep: a new version
+of a stage reaches the whole archive that way.
 
 ## Retries
 
@@ -57,8 +90,9 @@ after it, so a request that stops right after the call has its task.
 ## The hourly sweep
 
 The cron `41 * * * *` does once an hour what a lost or given up message left
-undone: `outbound_reconcile`, `send_failure_push` and `sent_body_search`. While
-a [bulk import](bulk-imports.md) is configured, it also starts that import. A
+undone: `outbound_reconcile`, `send_failure_push`, `sent_body_search` and the
+[stages of a mail](#a-stage-of-a-mail). While a [bulk import](bulk-imports.md)
+is configured, it also starts that import. A
 stage that fails holds no other, and the run is then reported failed. The sweep
 is only this safety net: work that waits for it every time is missing its task.
 

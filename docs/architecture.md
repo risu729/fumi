@@ -61,7 +61,7 @@ dynamic `import()` where it is used
 | a page or a server function | the [web client](web-client.md#requests), with React |
 | a request to `/mcp` | `src/mcp/mcp.ts`, with the MCP SDK and the tools' schemas |
 | a `MailEnrichment` instance | `src/processing/mail-enrichment.ts`, with the BIMI and S/MIME checks (`pkijs`, `asn1js`, the root certificates, the logo renderer's WebAssembly) and attachment conversion (`zip.js`, the PDF parser) |
-| the five-minute cron | the same checks and conversions |
+| a [task](mail-tasks.md#a-stage-of-a-mail) or hourly run of these stages | the same checks and conversions |
 | the hourly cron | the importers |
 | the archive repair route | attachment conversion |
 | a `TakeoutImport` or `PstImport` instance | its importer |

@@ -1,6 +1,7 @@
 /** Does the tasks of the Queue `fumi-mail-tasks` (src/shared/mail-tasks.ts). */
 import { settleSend } from "../outbound/outbound-settle.ts";
 import { pushFailedSends } from "../push/send-push.ts";
+import { fillAgain, retryStage } from "./mail-stages.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { parseMailTask, queueMailTask, type MailTask } from "../shared/mail-tasks.ts";
 
@@ -29,6 +30,10 @@ async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
     case "push_failed_sends":
       await pushFailedSends(env);
       return null;
+    case "retry_stage":
+      return retryStage(env, task);
+    case "fill_stage":
+      return fillAgain(env, task);
   }
 }
 
@@ -39,24 +44,46 @@ export function retryDelay({ attempts }: Pick<Message, "attempts">): number {
   return Math.min(30 * 2 ** Math.min(attempt - 1, 5), 900);
 }
 
+async function handleMailTask(message: Message, task: MailTask | null, env: Env): Promise<void> {
+  try {
+    // A Worker older than the message may not know it. After its tries it is in the
+    // dead letter queue.
+    if (!task) throw new Error("Unknown mail task");
+    const again = await runMailTask(env, task);
+    // A new message: a wait is not a failed try.
+    if (again !== null && !(await queueMailTask(env, task, again)))
+      throw new Error("The next look was not queued");
+    message.ack();
+  } catch (error) {
+    logStageError("mail_task", "deferred", error, {
+      task: task?.task ?? "unknown",
+      ...(task && "stage" in task && { stage: task.stage }),
+    });
+    message.retry({ delaySeconds: retryDelay(message) });
+  }
+}
+
+/** A batch starts no further stage after this long, and queues the rest again: a consumer is
+ * stopped after 15 minutes. */
+const STAGES_BUDGET_MS = 5 * 60_000;
+
 /** Each message is acknowledged or tried again alone: one that fails holds no other. */
 export async function handleMailTasks(batch: MessageBatch, env: Env): Promise<void> {
-  await Promise.all(
-    batch.messages.map(async (message) => {
-      const task = parseMailTask(message.body);
-      try {
-        // A Worker older than the message may not know it. After its tries it is in the
-        // dead letter queue.
-        if (!task) throw new Error("Unknown mail task");
-        const again = await runMailTask(env, task);
-        // A new message: a wait is not a failed try.
-        if (again !== null && !(await queueMailTask(env, task, again)))
-          throw new Error("The next look was not queued");
-        message.ack();
-      } catch (error) {
-        logStageError("mail_task", "deferred", error, { task: task?.task ?? "unknown" });
-        message.retry({ delaySeconds: retryDelay(message) });
-      }
-    }),
-  );
+  const tasks = batch.messages.map((message) => ({ message, task: parseMailTask(message.body) }));
+  const stages = tasks.filter(({ task }) => task && "stage" in task);
+  await Promise.all([
+    ...tasks
+      .filter((one) => !stages.includes(one))
+      .map(({ message, task }) => handleMailTask(message, task, env)),
+    // One after the other: each may hold a whole mail or attachment in memory.
+    (async () => {
+      const start = Date.now();
+      for (const { message, task } of stages)
+        // oxlint-disable-next-line no-await-in-loop -- See above.
+        if (Date.now() - start < STAGES_BUDGET_MS) await handleMailTask(message, task, env);
+        // oxlint-disable-next-line no-await-in-loop -- See above.
+        else if (task && (await queueMailTask(env, task))) message.ack();
+        else message.retry();
+    })(),
+  ]);
 }

@@ -78,24 +78,24 @@ Each successful MIME Workflow attempts a separate, retryable lexical index step
 for its own source after MIME completion and immediate routing. It uses the same
 bounded reads, digests and projection transaction, additionally fenced to the
 current processing instance and present original. Replays reuse a ready
-projection. Index failures retain MIME success and a projection retry for
-scheduled repair; they do not emit another lifecycle event or invoke paid
-conversion calls. The step skips its Workflow retries when R2 answers
-for a selected object but the object is missing, over its read bound, not its
-recorded SHA-256 or not UTF-8 text (the body text or a converted attachment
-text; a `text/plain` attachment that is not UTF-8 is only omitted), because
-reading the same object again gives the same answer. D1 and R2 request failures
-still use the step retries.
+projection. Index failures retain MIME success and a projection retry, and a
+[task](mail-tasks.md#a-stage-of-a-mail) tries again; they do not emit another
+lifecycle event or invoke paid conversion calls. The step skips its Workflow
+retries when R2 answers for a selected object but the object is missing, over
+its read bound, not its recorded SHA-256 or not UTF-8 text (the body text or a
+converted attachment text; a `text/plain` attachment that is not UTF-8 is only
+omitted), because reading the same object again gives the same answer. D1 and R2
+request failures still use the step retries.
 
-The scheduled repair indexes at most three extracted messages per invocation.
-Between full passes at the
-[scan cadence](processing-workflows.md#scheduled-scan-cadence) it reads only
+The repair in the hourly sweep indexes at most three extracted messages per
+invocation, and goes on in tasks while there are more. Between full passes at
+the [scan cadence](processing-workflows.md#scheduled-scan-cadence) it reads only
 projection retries that are due and messages whose projection a trigger removed
 (`mail_search_pending`). It selects present Email Routing sources before
 historical Gmail sources, then uses remaining capacity for backfill. Retry
 delays still apply within both groups. Each invocation reports `indexed`, the
 messages whose projection it published, and `deferred`, the messages it left for
-a later pass, in the `content_search_repair` log and the archive repair
+a later pass, in the `content_search` log and the archive repair
 `content_search` stage. A failed read waits for its retry delay. An extraction
 or conversion change during the invocation publishes nothing, and the next
 invocation selects the message again, without a delay, while its extraction

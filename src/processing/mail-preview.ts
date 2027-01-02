@@ -48,7 +48,7 @@ export const PREVIEW_FILL_FROM = "2026-11-11T00:00:00.000Z";
 /** Rows whose patterns are out of date are rebuilt only for mail of the last 7 days. */
 const REBUILD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Rows a scheduled pass builds. */
-const FILL_LIMIT = 50;
+export const FILL_LIMIT = 50;
 
 interface PreviewSource {
   raw_key: string;

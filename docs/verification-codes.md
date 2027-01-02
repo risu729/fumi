@@ -185,17 +185,20 @@ the preview hold it anyway, and readers apply the time themselves.
 - **Head start.** For most live mail the
   [head start](processing-workflows.md#head-start) (ADR 0029) has built the row
   before the Workflow starts, and its step answers `current`.
-- **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
+- **A failed step** is tried again by a
+  [task](mail-tasks.md#a-stage-of-a-mail).
+- **Scheduled fill.** `repairMailPreviews` runs in the hourly sweep, and in
+  tasks every 15 seconds while it leaves rows, on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are
-  missing for mail received since 2026-11-11 00:00 UTC (the approved backfill;
-  about 2,400 rows, so the backfill takes about four hours), rows built from
-  another extraction, and, for mail of the last 7 days, rows built by an older
-  `VERIFICATION_CODE_VERSION`. A new version changes the scan fingerprint, so
-  the next pass is full. A full pass walks the `email_routing` sources through
-  the `archive_sources_search_kind_order` index (named with `INDEXED BY`), a
-  cheap pass only the new rowid window; neither reads imported mail. A transient
-  error keeps the scan open. It reads only stored derivatives and sends nothing.
+  missing for mail received since 2026-11-11 00:00 UTC (the approved backfill),
+  rows built from another extraction, and, for mail of the last 7 days, rows
+  built by an older `VERIFICATION_CODE_VERSION`. A new version changes the scan
+  fingerprint, so the next pass is full. A full pass walks the `email_routing`
+  sources through the `archive_sources_search_kind_order` index (named with
+  `INDEXED BY`), a cheap pass only the new rowid window; neither reads imported
+  mail. A transient error keeps the scan open. It reads only stored derivatives
+  and sends nothing.
 - **SMS.** An SMS has a row too, with `manifest_key` `sms-v1`
   ([#788](https://github.com/risu729/fumi/issues/788)): its
   [ingest](sms.md#storage) writes it in the same batch as the `sms_messages`

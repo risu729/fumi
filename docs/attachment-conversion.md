@@ -30,8 +30,9 @@ private. The service does not require converting each original into a custom
 Since ADR 0022 (owner decision 2026-12-12), every new live mail's attachments
 are converted at receipt, since 2027-01-01 by the
 [enrichment Workflow](processing-workflows.md#enrichment), with no paid-call
-cap; imported mail is not converted. The scheduled pass remains only as the
-repair.
+cap; imported mail is not converted. What that run leaves is done by
+[tasks](mail-tasks.md#a-stage-of-a-mail), and the hourly sweep is only their
+safety net.
 
 Files downloaded from a live mail's links ([link downloads](link-downloads.md),
 ADR 0023) are converted the same way, in the same step and under the same
@@ -113,18 +114,19 @@ Workflow (`src/processing/mail-enrichment.ts`) runs
 2. When it converted something or a link download was fetched,
    `index-content-search-v1-converted-0` indexes the mail again, because a
    conversion's change or a native-text link download drops its search document.
-3. While OCR items are still processing, up to ten rounds of a one-minute
-   `wait-attachment-ocr-v1-<n>` sleep and a `collect-attachments-v1-<n>` step
-   collect them, each followed by a re-index when it collected something.
+3. `queue-stages-v1` queues a [task](mail-tasks.md#a-stage-of-a-mail) while an
+   OCR item is still processing or a part is to be tried again. The task takes
+   up to four parts of the mail, collects what is finished and indexes the mail
+   again. It comes after a minute and then less and less often, for a day.
 
-A failure only logs `attachment_conversion` `deferred`. The scheduled handler
-still calls `repairAttachmentConversions(env)` before
-`repairContentSearch(env)`; it processes at most two parts per run and converts
-what a receipt run left, including OCR items still processing after the ten
-collections. Both are disabled without private opt-in. Provisioning an AI
-binding or OCR instance is an operator action, not a side effect of mail
-receipt. The application never creates/updates an AI Search instance, changes
-its OCR settings, or enables a public endpoint.
+A failure logs `attachment_conversion` `deferred` and queues the same task. The
+hourly sweep calls `repairAttachmentConversions(env)` before
+`repairContentSearch(env)`; it processes at most two parts per run, goes on in
+tasks while there are more, and converts what the tasks left. Both are disabled
+without private opt-in. Provisioning an AI binding or OCR instance is an
+operator action, not a side effect of mail receipt. The application never
+creates/updates an AI Search instance, changes its OCR settings, or enables a
+public endpoint.
 
 The optional private `ATTACHMENT_CONVERSION_CONFIG` must match this strict
 schema:
@@ -216,9 +218,9 @@ timeout does not cancel an already accepted provider request. Unknown submission
 outcomes are retained as `unknown` and are not automatically submitted again.
 
 OCR submission persists the item ID before a later invocation polls.
-Queued/running items defer for five minutes for the scheduled repair, while the
-mail's own receipt run collects them every minute for ten minutes; polling never
-uploads again. Complete ingestion must fit one page of at most 32 indexed
+Queued/running items defer for five minutes for the hourly sweep's runs, while
+the mail's own task collects them from a minute after the receipt run; polling
+never uploads again. Complete ingestion must fit one page of at most 32 indexed
 chunks, all returned with matching item identity and complete pagination.
 Partial/oversized output is blocked. A missing OCR binding, a missing PDF
 loader, a lost password or a malformed `ATTACHMENT_PASSWORDS` defers the item
