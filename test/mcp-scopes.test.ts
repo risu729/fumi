@@ -1,22 +1,13 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { dispatchMailTool } from "../src/mcp/mcp.ts";
+import { dispatchMailTool, tools } from "../src/mcp/mcp.ts";
 import type { McpEnvironment, Tool, ToolName } from "../src/mcp/mcp-tool.ts";
-import { mailTools } from "../src/mcp/tools-mail.ts";
-import { outboundTools } from "../src/mcp/tools-outbound.ts";
-import { routingTools } from "../src/mcp/tools-routing.ts";
-import { smsTools } from "../src/mcp/tools-sms.ts";
 import { MAIL_SCOPES, meetsPolicy, type ScopePolicy } from "../src/shared/principal.ts";
 
 // Every MCP tool says in its own entry which scopes it needs (#789), and the MCP boundary
 // refuses a caller without them before the tool runs.
-const tools = Object.entries({
-  ...mailTools,
-  ...outboundTools,
-  ...routingTools,
-  ...smsTools,
-}) as [ToolName, Pick<Tool, "scopes">][];
-const gated = tools.filter(
+const entries = Object.entries(tools) as [ToolName, Pick<Tool, "scopes">][];
+const gated = entries.filter(
   (tool): tool is [ToolName, { scopes: ScopePolicy }] => tool[1].scopes !== "any-grant",
 );
 const principal = (scopes: readonly string[]) => ({
@@ -71,9 +62,9 @@ describe("scope policies", () => {
 
 describe("the scopes of the MCP tools", () => {
   it("are declared by every tool but get_profile", () => {
-    expect(tools.filter(([, { scopes }]) => scopes === "any-grant").map(([name]) => name)).toEqual([
-      "get_profile",
-    ]);
+    expect(
+      entries.filter(([, { scopes }]) => scopes === "any-grant").map(([name]) => name),
+    ).toEqual(["get_profile"]);
   });
 
   it("are checked before the arguments, each scope on its own", async () => {

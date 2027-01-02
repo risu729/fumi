@@ -30,7 +30,7 @@ import { smsTools } from "./tools-sms.ts";
 export const MAX_MCP_REQUEST_BYTES = INLINE_ATTACHMENT_BASE64_CHARACTERS + 512 * 1024;
 
 /** Every tool. The type makes a tool without an entry an error. */
-const tools: { [Name in ToolName]: Tool<Name> } = {
+export const tools: { [Name in ToolName]: Tool<Name> } = {
   ...mailTools,
   ...outboundTools,
   ...routingTools,

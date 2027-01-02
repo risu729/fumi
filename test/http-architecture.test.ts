@@ -81,10 +81,19 @@ function unguarded(
  * (test/mcp-scopes.test.ts), and the web client those of each read. */
 const SCOPED = ["/api/admin/", "/api/mail/"];
 
+/** Whether a route can match a path of SCOPED, by what stands before its first parameter. The
+ * web client's "/*" cannot: what no route of the API matches is a 404 before it. */
+function reachesScoped(path: string): boolean {
+  const fixed = path.slice(0, path.search(/[:*]|$/));
+  return (
+    path !== "/*" && SCOPED.some((prefix) => fixed.startsWith(prefix) || prefix.startsWith(fixed))
+  );
+}
+
 /** The routes of SCOPED that something answers, or looks at, before `requireScope`. */
 const unscoped = (routes: Hono["routes"]) =>
   unguarded(
-    routes.filter(({ path }) => SCOPED.some((prefix) => path.startsWith(prefix))),
+    routes.filter(({ path }) => reachesScoped(path)),
     (handler) => typeof handler === "function" && "policy" in handler,
   );
 
@@ -168,6 +177,9 @@ describe("HTTP routes (#766)", () => {
       (added) => added.all("/api/mail/:id", accessJwt, allowMethods("GET"), scope, answer),
       (added) => added.use(`/api/mail/x/${REST}`, scope).all("/api/mail/:id", answer),
       (added) => added.all("/api/admin/x", accessJwt, answer),
+      (added) => added.all("/api/:area/x", accessJwt, answer),
+      (added) => added.all("/api/*", accessJwt, answer),
+      (added) => added.all("/api/mail", accessJwt, answer),
     ] satisfies ((added: Hono) => unknown)[])
       expect(routes(add), String(add)).not.toEqual([]);
   });
