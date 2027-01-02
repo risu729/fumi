@@ -9,8 +9,8 @@ const DROPPED_LATER = ["0043_bimi.sql: png BLOB"];
 it("stores no binary data in D1", () => {
   const columns = env.TEST_MIGRATIONS.flatMap(({ name, queries }) =>
     queries
-      .map((query) => query.replaceAll(/--.*$/gm, ""))
-      .flatMap((query) => [...query.matchAll(/\w+\s+BLOB\b/gi)])
+      .map((query) => query.replaceAll(/--.*$|\/\*[\s\S]*?\*\//gm, " "))
+      .flatMap((query) => [...query.matchAll(/(?!AS\b)\b\w+["`\]]?\s+BLOB\b/gi)])
       .map(([column]) => `${name}: ${column}`),
   );
   expect(columns).toEqual(DROPPED_LATER);

@@ -221,4 +221,6 @@ They are content-addressed and never change, so there is no reading from both
 places. The stored ones are copied before the version that reads R2 goes live,
 and once more after it for those drawn in between. A later migration then drops
 `bimi_logos`. A logo that is missing in between shows as no picture, and nothing
-else depends on it.
+else depends on it. A version from before this reads D1 alone, so after going
+back to one, the logos drawn since then show no picture until they are copied
+back.

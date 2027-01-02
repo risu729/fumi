@@ -26,6 +26,7 @@ import { type ResolveTxt, createDohResolver, singleFromDomain } from "./dkim.ts"
 import { type LinkFetchResult, fetchLinkFile } from "../extraction/link-fetch.ts";
 import { checkBimiUrl } from "../extraction/link-policy.ts";
 import { MAIL_AUTH_HEADER_BYTES, cloudflareAuth } from "./mail-auth.ts";
+import { logStageError } from "../shared/error-summary.ts";
 
 export interface BimiEnvironment {
   MAIL_CATALOG: D1Database;
@@ -491,9 +492,11 @@ export async function checkMailBimi(
     if (!aligned) return await done({ result: "not_aligned", fromDomain, dmarc });
     const domain = await domainResult(env, runtime, fromDomain, dmarc);
     return await done({ ...domain, dmarc, fromDomain });
-  } catch {
-    // DNS or a fetch failed for now: kept for the scheduled pass (the domain is asked
-    // again after ten minutes, see domainResult).
+  } catch (error) {
+    // DNS, a fetch or the store failed for now: kept for the scheduled pass (the domain is
+    // asked again after ten minutes, see domainResult). A sender's host that does not answer
+    // is no fault of fumi's.
+    if (!(error instanceof Temporary)) logStageError("mail_bimi", "deferred", error);
     return done({ result: "check_failed", fromDomain });
   }
 }
