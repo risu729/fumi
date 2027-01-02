@@ -1778,7 +1778,8 @@ HTML is never part of the page's own HTML.
   and the image route then fetches each image through fumi. Without `?shown` it
   answers 502 for an image whose row says `stored` and whose object is gone, so
   nothing asks the sender by itself. A sender that answers 403 then is recorded
-  in place of `stored`, and after the next "Load from sender" the frame names
+  in place of `stored` (the row keeps its size and time, so the mail still asks
+  nobody by itself), and after the next "Load from sender" the frame names
   that address itself, as above. Images loaded this way are not stored again.
 
 - **Held images (spam).** A mail treated as spam loads no remote image until the

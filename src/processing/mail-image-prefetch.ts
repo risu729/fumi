@@ -243,7 +243,8 @@ export async function refusedImages(
  * Record that a sender refused fumi an image at opening (a mail not fetched at receipt),
  * so the next opening lets the frame load it. Only for an image the frame may load: any
  * other failure may pass, so a later opening asks again. `expired`: the row still says that
- * the image is stored, but R2 has deleted it, so the refusal replaces it.
+ * the image is stored, but R2 has deleted it, so the refusal replaces that outcome. Its
+ * size and time stay: by them the mail is still one that asks no sender by itself.
  */
 export async function recordRefusal(
   env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
@@ -257,8 +258,8 @@ export async function recordRefusal(
   try {
     await env.MAIL_CATALOG.prepare(
       `INSERT INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)
-        ON CONFLICT DO UPDATE SET outcome=excluded.outcome,type=NULL,size=NULL,
-          fetched_at=excluded.fetched_at WHERE ? AND mail_remote_images.outcome='stored'`,
+        ON CONFLICT DO UPDATE SET outcome=excluded.outcome
+          WHERE ? AND mail_remote_images.outcome='stored'`,
     )
       .bind(rawKey, imageKey, outcome, Date.now(), expired ? 1 : 0)
       .run();

@@ -168,7 +168,10 @@ agents.
   the frame agree. R2 deletes an object within about a day of its end, and until
   then the button shows the stored one.
 - **Ignored mail** asks its senders when it is opened, as imported mail does,
-  without a button: only the fetch at receipt is left out. `mayLoadRemoteImages`
-  is unchanged.
+  without a button: only the fetch at receipt is left out, also when an `ignore`
+  rule pushes the mail. `mayLoadRemoteImages` is unchanged.
 - An image loaded again is not stored again, and the row of a deleted one is
   kept, as it says that the image was fetched once.
+- **Rollback.** A version from before this asks the sender by itself for an
+  image that R2 has deleted. From 2027-06-10 on, going back to one brings that
+  back.

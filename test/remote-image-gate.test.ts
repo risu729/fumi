@@ -108,22 +108,25 @@ describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
     const fetchedAt = Date.parse("2026-12-12T15:44:00.000Z");
     const expires = fetchedAt + STORED_IMAGE_DAYS * 24 * 60 * 60_000;
     await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
-    for (const [id, outcome] of [
-      ["stored", "stored"],
-      ["refused", "http_403"],
+    for (const [id, outcome, size] of [
+      ["stored", "stored", 12],
+      ["refused", "http_403", null],
+      // Stored once, and refused when the owner asked for it after R2 had deleted it.
+      ["refused-later", "http_403", 12],
     ] as const) {
       // oxlint-disable-next-line no-await-in-loop -- One synthetic mail at a time.
       await mail(id);
       // oxlint-disable-next-line no-await-in-loop -- After its mail.
       await env.MAIL_CATALOG.prepare(
-        "INSERT INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)",
+        "INSERT INTO mail_remote_images(raw_key,image_key,outcome,size,fetched_at) VALUES(?,?,?,?,?)",
       )
-        .bind(`synthetic/${id}/raw.eml`, "a".repeat(32), outcome, fetchedAt)
+        .bind(`synthetic/${id}/raw.eml`, "a".repeat(32), outcome, size, fetchedAt)
         .run();
     }
     await mail("never-fetched", { kind: "gmail", notify: 0 });
     expect(await storedImagesExpired(env, "mail_stored", expires - 1)).toBe(false);
     expect(await storedImagesExpired(env, "mail_stored", expires)).toBe(true);
+    expect(await storedImagesExpired(env, "mail_refused-later", expires)).toBe(true);
     // Nothing was stored for these, so nothing expires.
     expect(await storedImagesExpired(env, "mail_refused", expires)).toBe(false);
     expect(await storedImagesExpired(env, "mail_never-fetched", expires)).toBe(false);

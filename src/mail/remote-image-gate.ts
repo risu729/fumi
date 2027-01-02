@@ -60,7 +60,9 @@ export async function mayLoadRemoteImages(
 /**
  * True when images of the mail were stored at receipt so long ago that R2 deletes them.
  * It goes by the time alone, so the page, the frame and its policy agree without a look at
- * each object; the image route answers for the object itself (`receiptImage`).
+ * each object; the image route answers for the object itself (`receiptImage`). Only a
+ * stored image has a size, and it keeps it when a refusal replaces its outcome later, so
+ * the mail stays expired (`recordRefusal`).
  */
 export async function storedImagesExpired(
   env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
@@ -70,7 +72,7 @@ export async function storedImagesExpired(
   if (!/^mail_[a-zA-Z0-9-]{1,128}$/.test(mailId)) return false;
   const row = await env.MAIL_CATALOG.prepare(
     `SELECT 1 AS found FROM archive_sources s JOIN mail_remote_images i ON i.raw_key=s.raw_key
-      WHERE s.external_id=? AND i.outcome='stored' AND i.fetched_at<=? LIMIT 1`,
+      WHERE s.external_id=? AND i.size IS NOT NULL AND i.fetched_at<=? LIMIT 1`,
   )
     .bind(mailId.slice(5), now - STORED_IMAGE_DAYS * 24 * 60 * 60_000)
     .first<{ found: number }>();
@@ -83,7 +85,7 @@ export async function storedImagesExpired(
  * than opening: only a live mail that routing decided without the spam flag, since fetching
  * spam's images would tell its sender the address is live (owner, 2026-12-12 04:51 UTC: "DO
  * NOT open images for them"), and not one that routing chose to ignore, which is rarely
- * opened (#783). The step runs after routing; a mail routing has not decided by then is not
+ * opened (#783), also when an `ignore` rule pushes it. The step runs after routing; a mail routing has not decided by then is not
  * fetched at receipt.
  */
 export async function mayFetchAtReceipt(

@@ -136,7 +136,7 @@ function Mail({
   // A mail treated as spam, or whose stored images are deleted, shows remote images only once
   // the owner asks, for this viewing (ADR 0019): the mail they were shown for, so another mail starts held.
   const [imagesShownFor, setImagesShownFor] = useState<string | null>(null);
-  const imagesHeld = mail.remoteImagesHeld !== null && imagesShownFor !== mail.id;
+  const imagesHeld = Boolean(mail.remoteImagesHeld) && imagesShownFor !== mail.id;
   // Each "Try again" of the mail's HTML is a frame of its own.
   const [tries, setTries] = useState(0);
   // How fumi handled it and how it arrived stand behind one tap (owner, 2026-12-11 17:13
@@ -247,7 +247,7 @@ function Mail({
         {mail.html && !asText ? (
           <MailFrame
             id={mail.id}
-            showImages={mail.remoteImagesHeld !== null && !imagesHeld}
+            showImages={Boolean(mail.remoteImagesHeld) && !imagesHeld}
             // Then the page as a whole: a sign-in that ended is renewed by nothing less.
             onRetry={() =>
               tries > 0 && navigator.onLine ? window.location.reload() : setTries(tries + 1)
