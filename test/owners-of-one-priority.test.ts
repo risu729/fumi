@@ -263,6 +263,8 @@ describe.each(Object.entries(WAYS))("owners of one priority, asked %s (#809)", (
 
   it("keeps what one answered when the offer to another cannot be made", async () => {
     const { attemptOffer } = delivery;
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => void lines.push(line));
     vi.spyOn(delivery, "attemptOffer").mockImplementation((turn, offer) =>
       offer.lane === "owner:bank"
         ? Promise.reject(new Error("Synthetic outage"))
@@ -274,10 +276,9 @@ describe.each(Object.entries(WAYS))("owners of one priority, asked %s (#809)", (
     });
     await route(env, await sms(), runtime);
     expect(await states()).toEqual({ shop: "handled" });
-    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[0]![0]))).toMatchObject({
-      event: "owner_offer",
-      pluginId: "bank",
-    });
+    expect(lines.map((line) => JSON.parse(line) as unknown)).toContainEqual(
+      expect.objectContaining({ event: "owner_offer", pluginId: "bank" }),
+    );
     expect(await job()).toMatchObject({ state: "complete" });
   });
 });
