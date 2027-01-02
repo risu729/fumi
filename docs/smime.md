@@ -6,10 +6,12 @@ Decision: [ADR 0024](adr/0024-verify-smime-signatures.md) (owner, 2026-12-12
 ## Status
 
 - Implemented: the check of each mail with a PKCS #7 signature part on arrival
-  (`src/security/smime.ts`, `src/security/smime-check.ts`, the Workflow step
-  `check-smime-v1`), the per-mail record in D1, the scheduled pass that retries
-  temporary failures and checks live and imported mail received before the check
-  started, the roots file and its monthly check.
+  (`src/security/smime.ts`, `src/security/smime-check.ts`, the step
+  `check-smime-v1` of the
+  [enrichment Workflow](processing-workflows.md#enrichment)), the per-mail
+  record in D1, the scheduled pass that retries temporary failures and checks
+  live and imported mail received before the check started, the roots file and
+  its monthly check.
 - Implemented: what shows it (below): the S/MIME row under "How it arrived",
   `smime` in `read_email`, and the signature part left out of the attachments.
 

@@ -2325,6 +2325,52 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(1);
     expect(destination.requests).toHaveLength(0);
   });
+  it.each(["retryable_error", "uncertain"] as const)(
+    "sends an offer answered %s again as it was once the owner's manifest asks for more",
+    async (first) => {
+      await configure(await withOwner(artifact()));
+      await source(1, atClock());
+      const owner = service(first),
+        destination = service();
+      owner.setStatus("not_found");
+      const run = runtime({ owner: owner.binding, "active-a": destination.binding });
+      // As the scheduled pass stores a new manifest: while the offer is being sent.
+      const { offer } = owner.binding;
+      owner.binding.offer = async (...args) => {
+        owner.binding.offer = offer;
+        const answer = await offer(...args);
+        owner.setOffer("handled");
+        await storeRuleSet({
+          ...(await withOwner(artifact(), ["subject", "text"], "2.0.0")),
+          revision: 2,
+        });
+        return answer;
+      };
+      await repairRoutingDispatch(env, run);
+      for (let pass = 0; pass < 2; pass++) {
+        // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+        await advance();
+        // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+        await repairRoutingDispatch(env, run);
+      }
+      expect(owner.requests).toHaveLength(2);
+      const bodies = owner.requests.map(({ attempt: _attempt, ...body }) => body);
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(await rows()).toMatchObject([{ state: "handled", attempts: 2, revision: 2 }]);
+      expect(destination.requests).toHaveLength(0);
+    },
+  );
+  it("never sends a frozen body with a field that the owner's manifest no longer asks for", async () => {
+    await configure(await withOwner(artifact(), ["subject", "text"]));
+    await source(1, atClock());
+    const owner = service("retryable_error");
+    const run = runtime({ owner: owner.binding, "active-a": service().binding });
+    await repairRoutingDispatch(env, run);
+    await configure({ ...(await withOwner(artifact(), ["subject"], "2.0.0")), revision: 2 });
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(1);
+  });
   it.each([
     ["handled", 1],
     ["retryable_error", 2],

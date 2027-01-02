@@ -17,6 +17,8 @@ Replaces the adoption record of
 and owner entry grant them"). Amended 2026-12-12: a new revision no longer
 routes decided mail again (see
 [Amendment 2026-12-12](#amendment-2026-12-12-past-mail-is-not-routed-again)).
+Amended 2027-01-02: a new manifest is pinned on the first read (see
+[Amendment 2027-01-02](#amendment-2027-01-02-a-manifest-is-pinned-on-the-first-read)).
 Since [ADR 0031](0031-give-observers-a-copy-of-mail.md) (2026-12-25) a plugin
 with `mode: "observer"` can be adopted in the same shape; decision 3 now refuses
 a manifest whose mode differs from the pinned one. Since 2027-01-01
@@ -152,7 +154,33 @@ keeps the generation and the destination, so its revision becomes active in one
 D1 batch and never closes acceptance
 ([ADR 0020](0020-live-routing-configuration-in-d1.md#amendment-2027-01-01-rule-changes-never-close-dispatch)).
 This replaces "A new revision drains" in Context and, in guard 5, the reason "a
-drain waits for every unknown result". The guard itself stays: the scheduled
-pass still writes only while no outbox row is `sending` or `uncertain`.
-[#814](https://github.com/risu729/fumi/issues/814) decides how updates are found
-from then on.
+drain waits for every unknown result". The guard itself stayed until the
+next amendment.
+
+## Amendment 2027-01-02: a manifest is pinned on the first read
+
+Approved by the owner on 2027-01-01 at 17:53 UTC
+([#814](https://github.com/risu729/fumi/issues/814)). The owners are Workers of
+the same account, so waiting for a second identical read protects nothing, and
+it makes the time longer in which Kogane must accept offers made under its
+previous manifest.
+
+- fumi pins an owner's new manifest the first time it reads it. This replaces
+  the third item of guard 5 (two consecutive reads, never a lower `version`) and
+  the reads at most 15 minutes apart. `version` is not compared: an owner that
+  is rolled back gets its older manifest pinned again, and a gradual deployment
+  can have two manifests pinned in turn until it ends.
+- Kept: the refusal of another `pluginId` or `mode`, the loader's check of the
+  whole rule set, the fence on the newest rule set, no write while dispatch is
+  paused, and the pinned copy of an owner that cannot be read.
+- Added by the agent: an update no longer waits for outbox rows that are
+  `sending` or `uncertain`, because one owner that never answered held every
+  owner's update. This replaces that part of guard 5, of Consequences and of the
+  amendment of 2026-12-12.
+- Added by the agent: an offer that had no effect is sent again with its frozen
+  body while the new manifest still matches the source and asks for every field
+  in that body. Until now any change of the fields held it until it ended as an
+  owner failure; now only a field taken away does.
+- The D1 table `routing_owner_manifest_sightings` (migration 0036) has no reader
+  left. [#902](https://github.com/risu729/fumi/issues/902) drops it once the
+  Worker before this change is gone.

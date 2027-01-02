@@ -84,7 +84,7 @@ folders above it in this list:
 - `push/`: Web Push subscriptions and sending.
 - `plugins/`: what acts on a message without deciding about it: the plugin
   registry, its deliveries and the built-in plugins.
-- `processing/`: the steps that run on a stored mail, and their Workflow.
+- `processing/`: the steps that run on a stored mail, and their two Workflows.
 - `ingress/`: receiving a mail, up to the first steps after it is stored.
 - `web/`: the Worker's side of the web client, whose own code is in the
   top-level `web/`.
@@ -255,12 +255,25 @@ agents
   so merging is a production change. Code changes alone do not authorize
   changing email routes, backfilling real mail, or sending mail. Honor explicit
   authorization already given in the active task.
+- CI cannot create a Workflow. Before you merge a new one, create it once with
+  another credential
+  ([ADR 0002](docs/adr/0002-continuous-deployment.md#amendment-2027-01-02-a-new-workflow-is-created-by-hand)):
+  otherwise the new version goes live without it, and this and every later
+  deploy fails.
 - A migration must work with the Worker version that is already running,
   because the deploy job applies it before the new version goes live. Never
   edit or revert an applied migration; add a new one. When retiring a table,
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
+- `MailProcessing` and the head start at receipt do only what a mail needs to be
+  read, found, decided on and notified. External-network fetches other than
+  sending notifications and pushes, AI or OCR other than routing's classifier,
+  and optional enrichments never run inside them: add those to `MailEnrichment`,
+  which `MailProcessing` starts and does not wait for
+  ([enrichment](docs/processing-workflows.md#enrichment),
+  [#773](https://github.com/risu729/fumi/issues/773)). A stage that finds its
+  work done answers `changed: false`, and no open list is told of it.
 - D1's `meta.changes` also counts the rows that triggers write, so one updated
   row can read as 2. Ask whether a statement changed a row with `> 0` or
   `!result.meta.changes`, never with a comparison to another number
@@ -307,6 +320,11 @@ agents
   non-Cloudflare hosts via Standard Webhooks or a thin Bridge Worker rather than
   adding custom HTTP offer adapters to fumi
   ([#799](https://github.com/risu729/fumi/issues/799)).
+- Workers of the same account are trusted through their Service Binding. Keep
+  schema validation and the `operationId`, and do not delay an owner's new
+  manifest until it was read twice or compare its `version`
+  ([ADR 0015](docs/adr/0015-name-owners-once-and-trust-their-manifests.md#amendment-2027-01-02-a-manifest-is-pinned-on-the-first-read),
+  [#814](https://github.com/risu729/fumi/issues/814)).
 - A new notification, push or integration is a plugin: built in, in
   `src/plugins/`, or external over RPC. Never add destination columns to rule
   sets, a lane to `routing_dispatch_outbox`, or a delivery table of its own; it

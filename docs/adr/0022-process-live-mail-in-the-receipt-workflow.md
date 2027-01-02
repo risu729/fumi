@@ -1,7 +1,8 @@
 # ADR 0022: Process live mail in the receipt workflow, not the five-minute pass
 
-Status: accepted by the owner on 2026-12-12 (amended 2026-12-31; see
-[Amendment (2026-12-31)](#amendment-2026-12-31)). At 04:27 UTC the owner asked
+Status: accepted by the owner on 2026-12-12 (amended 2026-12-31 and
+2027-01-01; see [Amendment (2026-12-31)](#amendment-2026-12-31) and
+[Amendment (2027-01-01)](#amendment-2027-01-01)). At 04:27 UTC the owner asked
 why link downloads were proposed as a scheduled job ("why scheduled job?").
 Shown that four kinds of main work run only in the five-minute scheduled pass,
 the owner decided at 04:34 UTC "stop using a scheduled job for attachment
@@ -87,3 +88,30 @@ retrieval backend (AI Search vs Vectorize vs DecisionRAG) remains undecided
 [managed retrieval](../managed-mail-search.md)). Items A-1 (including
 `ATTACHMENT_OCR`) and A-2 remain in the receipt workflow, and A-4 remains on the
 send path.
+
+## Amendment (2027-01-01)
+
+Accepted by the owner at 2027-01-01 17:53 UTC
+([#773](https://github.com/risu729/fumi/issues/773)): notifications and routing
+finish first, and OCR and image fetches become a separate process after them.
+The stages' order, the instance per attempt and the limits were chosen by
+agents.
+
+- **Two Workflows at receipt.** What decision 1 put in "the receipt workflow"
+  now runs in one of two. `MailProcessing` keeps what a mail needs to be read,
+  found, decided on and notified, A-2 included. The new `MailEnrichment` takes
+  remote images (ADR 0019), linked files (ADR 0023), the BIMI check (ADR 0018),
+  the S/MIME check (ADR 0024) and A-1, conversion with OCR. Decision 3 stays:
+  new main work goes into one of these two, never into the five-minute pass.
+- **The boundary.** Fetches from external networks, AI or OCR other than
+  routing's classifier, and optional enrichments never run inside
+  `MailProcessing`. A test keeps their code out of it.
+- **Order.** `MailProcessing` starts the enrichment after routing and the
+  lexical index. Images and links need routing's decision, and the conversion
+  indexes the mail again. So nothing of an enrichment starts earlier than
+  before. What changes is that a running fetch, model call or conversion takes
+  no slot of `MailProcessing`, which has 25 (an instance that only sleeps never
+  took one), and that its failure cannot be one of the processing.
+- **When the start fails** after its retries, the scheduled passes check BIMI
+  and S/MIME and convert the attachments as before. Images are then fetched when
+  the mail is opened, and linked files are not downloaded.

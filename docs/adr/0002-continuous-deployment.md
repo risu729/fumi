@@ -10,7 +10,9 @@ Date: 2026-11-17. Amended on 2026-11-23 to synchronize triggers; see
 [the amendment](#amendment-2026-11-23-trigger-synchronization). Amended on
 2026-12-25: the hostname is
 [managed in infra](#amendment-2026-12-25-hostname-managed-in-infra), and the
-token [lost two grants](#amendment-2026-12-25-narrower-deploy-token).
+token [lost two grants](#amendment-2026-12-25-narrower-deploy-token). Amended on
+2027-01-02: CI
+[cannot create a Workflow](#amendment-2027-01-02-a-new-workflow-is-created-by-hand).
 
 ## Context
 
@@ -239,3 +241,22 @@ Status: accepted. The change was made in
 - A configuration that declares `domains` or a route again cannot be deployed
   with this token. That includes a revert to a commit from before
   [#707](https://github.com/risu729/fumi/pull/707).
+
+## Amendment 2027-01-02: a new Workflow is created by hand
+
+Status: accepted by the owner on 2027-01-02 04:56 UTC, over giving the token
+Workers Scripts Write again, with which it could change every Worker.
+
+- The production token updates the Workflows that exist but cannot create one.
+  [Run 53221432040](https://github.com/risu729/fumi/actions/runs/53221432040/attempts/1)
+  put a version live that declared the new `fumi-mail-enrichment`, updated the
+  three others, and was refused for the new one with code 10105, although
+  Cloudflare's API reference lists Individual Workers Editor for that `PUT`. The
+  change was reverted in [#895](https://github.com/risu729/fumi/pull/895).
+- So whoever adds a Workflow creates it once, before the merge, with a
+  credential that holds Workers Scripts Write:
+  `PUT /accounts/{account_id}/workflows/{workflow_name}` with `script_name`,
+  `class_name`, `concurrency` and `default_retention` as in
+  [`cloudflare.config.ts`](../../cloudflare.config.ts). Cloudflare accepted this
+  for `fumi-mail-enrichment` at 04:56 UTC, while the live version did not export
+  its class. CI then updates it like the others.
