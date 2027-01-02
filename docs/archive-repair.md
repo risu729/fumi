@@ -5,7 +5,7 @@ that it lacks, start a [full audit](archive-catalog.md#audits) with
 `POST /api/admin/archive/audit`.
 
 `POST /api/admin/archive/repair` runs one normal repair pass without waiting for
-the crons, which run these helpers every five minutes or once an hour
+the cron, which runs these helpers once an hour
 ([mail tasks](mail-tasks.md#the-hourly-sweep)). `src/http/http.ts` mounts
 `archiveRepairRoutes` (`src/http/archive-repair-http.ts`) behind the same-origin
 and Access JWT checks. The route also requires the separate `mail:import` grant;

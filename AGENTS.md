@@ -289,7 +289,8 @@ agents
   triggers out.
 - What the owner or an agent set for a time, such as a scheduled send, runs from
   a Durable Object alarm (or a Workflow's `sleepUntil`), never from a new stage
-  that the five-minute cron polls. The cron may only repair a wake that was lost
+  that a cron polls. The five-minute cron only repairs a wake of a scheduled
+  send that was lost
   ([ADR 0025](docs/adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm),
   [#772](https://github.com/risu729/fumi/issues/772)).
 - Work that is done later or tried again is a delayed message of the Queue

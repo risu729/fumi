@@ -261,11 +261,11 @@ its rows apart from the executor above.
   as an owner's, but `receipt()` is never called.
 - **Codes and links.** An observer offered `signIn` gets a code or a link only
   after every owner that matches has declined it, and only in the first 15
-  minutes. The body leaves D1 at the first pass 15 minutes after the copy was
-  made (`sign_in_expired`), or after the answer to a try under way then. A
-  message without one ends as `not_applicable` with `no_sign_in`, unless the
-  observer's match names `hasCode` or a field like it
-  ([sign-in offers](#sign-in-offers)).
+  minutes. The body leaves D1 15 minutes after the copy was made, at
+  [a look at the mail](mail-tasks.md#a-look-at-one-message) (`sign_in_expired`),
+  or after the answer to a try under way then. A message without one ends as
+  `not_applicable` with `no_sign_in`, unless the observer's match names
+  `hasCode` or a field like it ([sign-in offers](#sign-in-offers)).
 - **Answers.** `handled`, `not_applicable` and `rejected` end the copy. After
   `retryable_error`, a timeout, a lost connection or an unreadable answer, the
   same body is sent again with the same operation ID as the manifest's
@@ -721,10 +721,10 @@ The details are the agent's, not confirmed by the owner one by one.
 
 fumi pins an owner's new manifest by itself
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), amendment
-2027-01-02). The five-minute cron calls `manifest()`
-on the binding of every enabled adoption (the `ROUTING_OWNER_RPC_<i>` its `ref`
-names) under the five-second deadline, with the same checks as the
-`owner-manifest` control below. For each owner it records one outcome:
+2027-01-02). The hourly cron calls `manifest()` on the binding of every enabled
+adoption (the `ROUTING_OWNER_RPC_<i>` its `ref` names) under the five-second
+deadline, with the same checks as the `owner-manifest` control below. For each
+owner it records one outcome:
 
 | Outcome | Meaning |
 | --- | --- |
@@ -1409,11 +1409,13 @@ that a notification never carries. An [observer](#observers) that asks for
   becomes `dead` with failure code `sign_in_expired`, an
   [owner failure](#owner-failures), and an `uncertain` row loses the same fields
   while its receipt is still looked up by its operation ID. A reconciled
-  `not_found` then ends the row `dead` the same way. The five-minute cron
-  (`sign_in_offers`) does this, also while dispatch is disabled or its
-  configuration is refused; an attempt ends such a row itself before sending,
-  and the sending claim refuses it. A row still being sent is scrubbed by the
-  first run after its attempt ends or its lease expires.
+  `not_found` then ends the row `dead` the same way.
+  [A look at the message](mail-tasks.md#a-look-at-one-message) that is queued
+  for that time does this, also while dispatch is disabled or its configuration
+  is refused, and the hourly sweep does it when a look was lost
+  (`sign_in_offers`); an attempt ends such a row itself before sending, and the
+  sending claim refuses it. A row still being sent is scrubbed by the first look
+  after its attempt ends or its lease expires.
 - An owner offer at ingress carries these fields only when its caller passes the
   decoded parts and the original; without them an owner granted
   either field is left to the Workflow.
@@ -1619,8 +1621,7 @@ before returning the unchanged JSON, digest and fixed binding attestation.
 Missing capability is 503; invalid, unavailable or timed-out publication is a
 redacted 502. This read invokes neither offer nor receipt and grants no
 adoption. The binding attestation identifies a private RPC capability, not an
-authenticated public website origin. The five-minute cron pins new bytes itself
-(see
+authenticated public website origin. The hourly cron pins new bytes itself (see
 [owner manifest updates](#owner-manifest-updates)).
 
 Each native RPC binding also emits its Worker/export identity as deploy

@@ -59,21 +59,21 @@ requests the Workflow. Neither D1 nor Workflows changes the forwarding result.
 This best-effort start is not the durable recovery mechanism. R2 tells of each
 stored receipt, and the
 [consumer of these events](archive-catalog.md#archive-events) starts what was
-not started a minute later. The hourly
-[audit](archive-catalog.md#audits) brings in raw-only and receipt-only sources
-if invocation time runs out.
-Every scheduled invocation also discovers up to 10 catalog sources without jobs
-(among sources added since the last clean pass, and across the whole catalog at
-the [scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A
-failed scan does not suppress repair of known jobs. More generally, every stage
-of the scheduled handler is isolated: a failed stage logs only its event name
-and a fixed status, later stages still run, and the run is reported failed.
-Failed dispatches move behind other due jobs before remote calls, with a
+not started a minute later. The hourly [audit](archive-catalog.md#audits) brings
+in raw-only and receipt-only sources if invocation time runs out. The hourly
+sweep also discovers up to 100 catalog sources without jobs (among sources added
+since the last clean pass, and across the whole catalog at the
+[scan cadence](#scheduled-scan-cadence)) and checks up to 100 due jobs, for at
+most two minutes (`processing_repair`). A failed scan does not suppress repair
+of known jobs. More generally, every stage of the scheduled handler is isolated:
+a failed stage logs only its event name, a fixed status, how long it took and
+the name and code of the error, later stages still run, and the run is reported
+failed. Failed dispatches move behind other due jobs before remote calls, with a
 five-minute check interval. These bounds are for the small live archive, not
 bulk import: the [Takeout import](gmail-import.md#google-takeout-transport)
 starts its own jobs in batches of up to 100 (`dispatchProcessingJobs`), and each
 of its steps first starts up to 100 due jobs that were never started
-(`dispatchDueProcessingJobs`), so leftovers do not wait for these ten per run.
+(`dispatchDueProcessingJobs`), so leftovers do not wait for these 100 an hour.
 That query reads only the partial index `processing_jobs_undispatched`
 (migration 0025), not the started jobs that wait for a Workflow slot.
 
@@ -274,15 +274,15 @@ the hourly sweep, which goes on with a backlog
 The live paths do not wait for these passes: ingress, the Gmail imports and the
 Takeout import create the processing job, and the MIME Workflow indexes content
 for each message, and dispatches routing for each live one, itself. What only a
-full pass finds now waits up to an hour instead of five minutes, or two when the
-last full pass ended late: a source whose
-job creation failed at ingress after it was catalogued below the mark,
-an older catalog row that changed after its pass, a message the MIME Workflow
-never indexed without recording a retry, a live source whose Workflow dispatch
-never ran, and a live message whose preview step was deferred after a cheap pass
-had already moved past it while its extraction was still running. The operator
-repair route (`POST /api/admin/archive/repair`) always runs the full processing
-and content-search queries, and the Workflow hooks read only their own source.
+full pass finds waits up to an hour (five minutes before 2027-01-02), or two
+when the last full pass ended late: a source whose job creation failed at
+ingress after it was catalogued below the mark, an older catalog row that
+changed after its pass, a message the MIME Workflow never indexed without
+recording a retry, a live source whose Workflow dispatch never ran, and a live
+message whose preview step was deferred after a cheap pass had already moved
+past it while its extraction was still running. The operator repair route
+(`POST /api/admin/archive/repair`) always runs the full processing and
+content-search queries, and the Workflow hooks read only their own source.
 
 Production evidence (D1 analytics for `fumi-catalog`, rows read per hour,
 2026-11-23): 675,372 to 739,780 per hour from 08:00 to 13:00 UTC, before this

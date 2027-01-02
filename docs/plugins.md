@@ -213,9 +213,9 @@ the reference of its deploy-time Service Binding, priority and enabled state.
 The binding authenticates the owner, and the pinned manifest is trusted for
 everything else: its version, input fields and the fields it is offered.
 Credentials and private configuration are not part of the public repository. A
-new manifest is pinned by fumi's five-minute cron, never fetched per message:
-the first read of other bytes with the same `pluginId` and the same `mode`
-becomes a new rule set, once the loader accepts it
+new manifest is pinned by fumi's hourly cron, never fetched per message: the
+first read of other bytes with the same `pluginId` and the same `mode` becomes a
+new rule set, once the loader accepts it
 ([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
 The manifest can contain declarative CEL expressions for cheap static matching,

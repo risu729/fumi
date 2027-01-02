@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   PIPELINE_VERSION,
   PROCESSING_CHECK_INTERVAL_MS,
+  PROCESSING_REPAIR_LIMIT,
   DISPATCH_WINDOW_MS,
   processingInstanceId,
   readProcessingJob,
@@ -29,7 +30,7 @@ import worker from "../src/index.ts";
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
 import { readMail } from "../src/mail/mail-read.ts";
 import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
-import { REPAIR_CRON } from "../worker-runtime.ts";
+import { HOURLY_CRON } from "../worker-runtime.ts";
 
 const receivedAt = "2026-11-10T00:00:00.000Z";
 const bytes = new TextEncoder().encode("Subject: Synthetic workflow\r\n\r\nBody\r\n");
@@ -178,7 +179,7 @@ describe("mail processing Workflows in workerd", () => {
   it("bounds repair and moves unavailable jobs behind other due work", async () => {
     const now = Date.now();
     const keys = Array.from(
-      { length: 11 },
+      { length: PROCESSING_REPAIR_LIMIT + 1 },
       () => `ingest/2026-11-10/${crypto.randomUUID()}/raw.eml`,
     );
     await env.MAIL_CATALOG.batch(
@@ -190,13 +191,39 @@ describe("mail processing Workflows in workerd", () => {
       ),
     );
     const binding = { createBatch: vi.fn().mockRejectedValue(new Error("offline")), get: vi.fn() };
-    expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({ deferred: 10 });
+    expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({
+      deferred: PROCESSING_REPAIR_LIMIT,
+    });
     expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({ deferred: 1 });
     // Each source: one call with the location hint, one without after the first threw.
-    expect(binding.createBatch).toHaveBeenCalledTimes(22);
+    expect(binding.createBatch).toHaveBeenCalledTimes(2 * keys.length);
     expect(
       new Set(binding.createBatch.mock.calls.map(([options]) => options.instances[0].id)).size,
-    ).toBe(11);
+    ).toBe(keys.length);
+  });
+
+  it("starts on no further job once the platform has been slow for two minutes", async () => {
+    const now = Date.now();
+    await env.MAIL_CATALOG.batch(
+      Array.from({ length: 4 }, () => `ingest/2026-11-10/${crypto.randomUUID()}/raw.eml`).map(
+        (key) =>
+          env.MAIL_CATALOG.prepare(
+            `INSERT INTO processing_jobs (raw_key, pipeline_version, instance_id, state, created_at, updated_at, next_check_at)
+       VALUES (?, ?, ?, 'pending', ?, ?, 0)`,
+          ).bind(key, PIPELINE_VERSION, processingInstanceId(key), now, now),
+      ),
+    );
+    let passed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now + passed);
+    const binding = {
+      createBatch: vi.fn(async ({ instances }) => {
+        passed += 60_000;
+        return { created: instances, errors: [] };
+      }),
+      get: vi.fn(),
+    };
+    await repairProcessing(env.MAIL_CATALOG, binding as never, now);
+    expect(binding.createBatch).toHaveBeenCalledTimes(2);
   });
 
   it("asks each processing instance to run in APAC", async () => {
@@ -337,11 +364,11 @@ describe("mail processing Workflows in workerd", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       await expect(
-        worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), {
+        worker.scheduled(createScheduledController({ cron: HOURLY_CRON }), {
           ...env,
           MAIL_PROCESSING: binding,
         } as unknown as Env),
-      ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
+      ).rejects.toThrow(`The cron ${HOURLY_CRON} did not complete`);
     } finally {
       await env.MAIL_CATALOG.exec("ALTER TABLE mail_list_items_away RENAME TO mail_list_items");
     }

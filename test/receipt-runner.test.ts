@@ -190,7 +190,7 @@ beforeAll(async () => {
     protocol: "fumi-offer-v1",
     mode: "exclusive",
     inputFields: ["subject"],
-    offerInputFields: ["subject"],
+    offerInputFields: ["subject", "signIn"],
     capabilities: ["offer"],
     match: `subject == ${JSON.stringify(OWNER_SUBJECT)}`,
   };
@@ -388,7 +388,10 @@ describe("head start at receipt (ADR 0029)", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const handled = owner(async () => "handled");
     const first = await stored(OWNER_SUBJECT);
-    await headStart(bindings(handled).whole, first);
+    const send = vi.fn().mockResolvedValue({});
+    const MAIL_TASKS = { send } as unknown as Env["MAIL_TASKS"];
+    await headStart(bindings({ ...handled, MAIL_TASKS }).whole, first);
+    expect(send).not.toHaveBeenCalled();
     expect(handled.offers).toHaveLength(1);
     expect(line(log)).toMatchObject({ status: "owner_handled" });
     log.mockClear();
@@ -396,7 +399,14 @@ describe("head start at receipt (ADR 0029)", () => {
       throw new Error("private owner diagnostic");
     });
     const second = await stored(OWNER_SUBJECT);
-    await headStart(bindings(failing).whole, second);
+    await headStart(bindings({ ...failing, MAIL_TASKS }).whole, second);
+    // The code it was offered leaves D1 after 15 minutes, also when no Workflow ends.
+    expect(send.mock.calls).toEqual([
+      [
+        { task: "look_at_message", rawKey: second.rawKey, since: expect.any(Number) },
+        { delaySeconds: expect.closeTo(900, -2) },
+      ],
+    ]);
     expect(failing.offers).toHaveLength(1);
     // Left to the Workflow's rounds, which wait for the owner.
     expect(line(log)).toMatchObject({ status: "owner_pending" });

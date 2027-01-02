@@ -892,9 +892,9 @@ For example, after reviewing revision 3, a `send_draft` call could use
 }
 ```
 
-- The response has `state: "scheduled"`, the UTC `send_at` and a
-  `send_` operation ID. An alarm submits it at the requested time, never
-  before, and a retry or the five-minute repair can still submit it through 15
+- The response has `state: "scheduled"`, the UTC `send_at` and a `send_`
+  operation ID. An alarm submits it at the requested time, never before, and a
+  retry or the cron that repairs a lost alarm can still submit it through 15
   minutes late, inclusive
   ([how](adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm)).
   The queue has no fixed count limit. Work runs in due order, reading small

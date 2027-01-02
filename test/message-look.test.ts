@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import type { WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { lookStep, MESSAGE_LOOK, nextLook } from "../src/processing/message-look.ts";
+import { lookAtMessage, lookStep, MESSAGE_LOOK, nextLook } from "../src/processing/message-look.ts";
 import { parseMailTask } from "../src/shared/mail-tasks.ts";
 
 // Synthetic rows only. What a look does is tested in plugin-observers.test.ts.
@@ -39,6 +39,44 @@ const offer = (state: string, due: number, values: Record<string, number> = {}) 
       NOW + (values["lease"] ?? 0),
     )
     .run();
+/** A row granted a code, made `age` ago; its next try is far off. */
+const code = (state: string, age: number, lease = 0, input = '{"signIn":{},"text":""}') =>
+  env.MAIL_CATALOG.prepare(
+    `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+      extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,
+      grant_fields_json,state,attempts,attempt_expires_at,reconciliation_attempts,next_attempt_at,
+      lease_until,created_at,updated_at)
+    VALUES(?,?,?,1,1,'synthetic',0,'synthetic','synthetic','{}',json_object('input',json(?)),
+      'synthetic','["signIn"]',?,5,0,5,?,?,?,0)`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      KEY,
+      `owner:${crypto.randomUUID()}`,
+      input,
+      state,
+      NOW + 600 * MINUTE,
+      lease && NOW + lease,
+      NOW - age,
+    )
+    .run();
+/** The same for an observer's copy, whose last try began `tried` ago and has no answer yet when
+ * `failure` is null. */
+const copy = (age: number, tried = age, failure: string | null = "synthetic") =>
+  env.MAIL_CATALOG.prepare(
+    `INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,state,attempts,
+      failure_code,next_attempt_at,grant_fields_json,payload_json,request_sha256,created_at,updated_at)
+    VALUES(?,?,'synthetic','synthetic-observer',1,'pending',1,?,?,'["signIn"]','{}','synthetic',?,?)`,
+  )
+    .bind(crypto.randomUUID(), KEY, failure, NOW + 600 * MINUTE, NOW - age, NOW - tried)
+    .run();
+const payloads = async () =>
+  (
+    await env.MAIL_CATALOG.prepare(
+      `SELECT state,payload_json FROM routing_dispatch_outbox
+      UNION ALL SELECT state,payload_json FROM plugin_deliveries`,
+    ).all()
+  ).results;
 const delivery = (plugin: string, due: number, state = "pending") =>
   env.MAIL_CATALOG.prepare(
     `INSERT INTO plugin_deliveries(operation_id,raw_key,plugin_id,state,next_attempt_at,result_json,created_at,updated_at)
@@ -114,6 +152,28 @@ describe("when a message is looked at again", () => {
     expect(await next(60 * MINUTE, "stale")).toBeNull();
   });
 
+  it("is when a code or a link has to leave D1, whatever dispatch does", async () => {
+    await code("handled", 0);
+    await code("uncertain", 0, 0, "{}");
+    expect(await next()).toBeNull();
+    await code("uncertain", MINUTE);
+    expect(await next()).toBe(14 * MINUTE);
+    await copy(2 * MINUTE);
+    for (const status of ["disabled", "paused", "stale", "complete"] as const)
+      // oxlint-disable-next-line no-await-in-loop -- One answer of dispatch at a time.
+      expect(await next(0, status)).toBe(status === "stale" ? MINUTE : 13 * MINUTE);
+    // One that is being sent is left to its try.
+    await code("sending", 14 * MINUTE, 3 * MINUTE);
+    expect(await next(0, "disabled")).toBe(3 * MINUTE);
+    await code("retry", 20 * MINUTE);
+    expect(await next(MESSAGE_LOOK.endMs, "disabled")).toBe(MESSAGE_LOOK.gapMs);
+  });
+
+  it("leaves the code of a try under way to its answer, for a minute", async () => {
+    await copy(15 * MINUTE, MINUTE / 4, null);
+    expect(await next(0, "disabled")).toBe(0.75 * MINUTE);
+  });
+
   it("only asks about offers that left while dispatch is paused", async () => {
     await job("waiting", MINUTE);
     await offer("retry", MINUTE);
@@ -121,6 +181,28 @@ describe("when a message is looked at again", () => {
     expect(await next(0, "paused")).toBeNull();
     await offer("uncertain", 2 * MINUTE);
     expect(await next(0, "paused")).toBe(2 * MINUTE);
+  });
+});
+
+describe("a look", () => {
+  it("removes codes and links after 15 minutes, also when the rules cannot be read", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await code("retry", 15 * MINUTE);
+    await code("uncertain", 15 * MINUTE);
+    await copy(15 * MINUTE);
+    const session = env.MAIL_CATALOG.withSession("first-primary");
+    vi.spyOn(env.MAIL_CATALOG, "withSession")
+      .mockImplementation(() => {
+        throw new Error("synthetic outage");
+      })
+      .mockReturnValueOnce(session);
+    await expect(lookAtMessage(env, KEY, NOW, { now: () => NOW })).rejects.toThrow();
+    expect(await payloads()).toEqual([
+      { state: "dead", payload_json: '{"input":{}}' },
+      { state: "uncertain", payload_json: '{"input":{}}' },
+      { state: "dead", payload_json: null },
+    ]);
   });
 });
 

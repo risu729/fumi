@@ -283,7 +283,7 @@ describe("out-of-band attachment upload", () => {
     try {
       await worker.scheduled(createScheduledController({ cron: DAILY_CRON }), env);
       expect(log.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
-        { event: "attachment_upload_cleanup", expired: 1 },
+        { event: "attachment_upload_cleanup", expired: 1, durationMs: expect.any(Number) },
       ]);
     } finally {
       log.mockRestore();

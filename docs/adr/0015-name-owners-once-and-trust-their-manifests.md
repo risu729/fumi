@@ -18,7 +18,9 @@ and owner entry grant them"). Amended 2026-12-12: a new revision no longer
 routes decided mail again (see
 [Amendment 2026-12-12](#amendment-2026-12-12-past-mail-is-not-routed-again)).
 Amended 2027-01-02: a new manifest is pinned on the first read (see
-[Amendment 2027-01-02](#amendment-2027-01-02-a-manifest-is-pinned-on-the-first-read)).
+[Amendment 2027-01-02](#amendment-2027-01-02-a-manifest-is-pinned-on-the-first-read)),
+and the manifests are read
+[every hour](#amendment-2027-01-02-manifests-are-read-every-hour).
 Since [ADR 0031](0031-give-observers-a-copy-of-mail.md) (2026-12-25) a plugin
 with `mode: "observer"` can be adopted in the same shape; decision 3 now refuses
 a manifest whose mode differs from the pinned one. Since 2027-01-01
@@ -267,3 +269,11 @@ is unknown nobody else is asked, as for owners in turn
 ([ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), amendment of
 2026-12-31); and the priorities in use, which all differed on this day, stay as
 they are.
+
+## Amendment 2027-01-02: manifests are read every hour
+
+With [#778](https://github.com/risu729/fumi/issues/778) the five-minute cron
+only repairs the alarm of a scheduled send. The hourly cron, at minute 41, now
+reads the manifests, so a new one is pinned up to an hour after the owner's
+deployment instead of five minutes (agent). Until then an owner has to accept
+offers made under its previous manifest.

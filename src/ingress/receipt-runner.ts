@@ -10,6 +10,7 @@ import { indexMailIdentity } from "../catalog/mail-identity.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
 import { buildMailPreview } from "../processing/mail-preview.ts";
 import { pushMail } from "../plugins/web-push.ts";
+import { queueNextLook } from "../processing/message-look.ts";
 import { buildMailSignInLink } from "../processing/mail-sign-in-link.ts";
 import { extractArchiveMail, parseOnce } from "../extraction/mime-extraction.ts";
 import type { ParsedOnce } from "../extraction/mime-extraction.ts";
@@ -82,9 +83,8 @@ export class ReceiptRunner extends DurableObject<Env> {
 
   /**
    * Answers once the mail has its job row, and goes on in the object's own lifetime: the
-   * scheduled repair requests the Workflow of a job whose object stopped. Without the row
-   * only the event of its receipt would find the mail, so it rejects then and the email handler
-   * requests the Workflow itself.
+   * event of its receipt starts the Workflow of a job whose object stopped. Without the row
+   * it rejects and the email handler requests the Workflow itself.
    */
   async accept(mail: StoredMail): Promise<void> {
     const started = startProcessingAtReceipt(this.env.MAIL_CATALOG, mail.rawKey);
@@ -245,6 +245,14 @@ export async function runReceipt(
     );
   });
 
+  // The Workflow looks at the mail again until nothing of it is open. A code or a link that an
+  // owner was offered here leaves D1 after 15 minutes even when that Workflow does not end.
+  const kept = (async () => {
+    await offered;
+    const prepared = await early.offer.catch(() => null);
+    if (prepared?.status === "ready") await queueNextLook(env, rawKey, "disabled");
+  })();
+
   const headStart = async (): Promise<HeadStart> => {
     const instanceId = await started;
     if (instanceId === null) return "not_started";
@@ -287,7 +295,7 @@ export async function runReceipt(
     headStartError = safeErrorSummary(error);
     return "deferred";
   });
-  await Promise.all([requested, offered, signals, identified]);
+  await Promise.all([requested, offered, signals, identified, kept]);
   await Promise.all(notices);
   const line = JSON.stringify({
     event: "receipt_runner",

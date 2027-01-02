@@ -9,7 +9,7 @@ import worker from "../src/index.ts";
 import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES } from "../src/catalog/limits.ts";
 import { parseReceipt } from "../src/catalog/receipt-schema.ts";
 import type { Receipt } from "../src/ingress/email.ts";
-import { REPAIR_CRON } from "../worker-runtime.ts";
+import { HOURLY_CRON, REPAIR_CRON } from "../worker-runtime.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
 
 const mime = new TextEncoder().encode(
@@ -138,32 +138,27 @@ describe("archive and forward ingress in workerd", () => {
     expect(database).toHaveBeenCalledTimes(7);
 
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await expect(
-      worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), env),
-    ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
-    expect(error).toHaveBeenCalledTimes(6);
-    const parsed = error.mock.calls.map(
+    for (const cron of [REPAIR_CRON, HOURLY_CRON])
+      // oxlint-disable-next-line no-await-in-loop -- One run at a time.
+      await expect(worker.scheduled(createScheduledController({ cron }), env)).rejects.toThrow(
+        `The cron ${cron} did not complete`,
+      );
+    const failed = error.mock.calls.map(
       (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
-    const expected = [
-      { event: "scheduled_sends", status: "deferred" },
-      { event: "processing_repair", status: "deferred" },
-      { event: "mail_sign_in_links", status: "deferred" },
-      { event: "sign_in_offers", status: "deferred" },
+    const deferred = { status: "deferred", durationMs: expect.any(Number) };
+    for (const entry of [
+      { event: "scheduled_sends", ...deferred },
+      { event: "processing_repair", ...deferred },
+      { event: "sign_in_offers", ...deferred },
       // The configuration is read from the catalog too (ADR 0020), so the manifest pass
       // finds it unreadable.
       { event: "owner_manifest_repin", status: "invalid_config", owners: [] },
-      { event: "mail_list_items", status: "deferred" },
-    ];
-    for (const [index, entry] of expected.entries()) {
-      expect(parsed[index]).toMatchObject(entry);
-      if (entry.status === "deferred") {
-        expect(parsed[index]).toMatchObject({
-          errorName: expect.any(String),
-        });
-        expect(Array.isArray(parsed[index]?.["stack"])).toBe(true);
-      }
-    }
+      { event: "mail_list_items", ...deferred },
+    ])
+      expect(failed).toContainEqual(expect.objectContaining(entry));
+    for (const entry of failed.filter(({ status }) => status === "deferred"))
+      expect(entry).toMatchObject({ errorName: expect.any(String), stack: expect.any(Array) });
     expect(JSON.stringify(error.mock.calls)).not.toContain("private database diagnostic");
     expect(JSON.stringify(error.mock.calls)).not.toContain("recipient and key");
   });

@@ -61,6 +61,10 @@ key:
   for
 - a routing job that waits, when no offer of it is open
 - a held routing job, for example while the classifier fails
+- a code or a link offered to a plugin that still has it in D1 15 minutes later
+  ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) decision 9).
+  Each look first removes the ones that are that old, also while dispatch is off
+  or the rules cannot be read
 
 Limits keep a message from being looked at for nothing:
 
@@ -69,7 +73,7 @@ Limits keep a message from being looked at for nothing:
 - After 60 minutes looks no longer wait for routing, and after 24 hours, when
   every delivery has been given up, there are none.
 - While dispatch is paused, a look only asks about offers that left. While it is
-  off, there are no looks.
+  off, the only look is the one that removes codes and links.
 
 An observer that cannot be given the mail, for example because its original
 cannot be read, does not hold the rest: the next look comes after a minute, and
@@ -93,11 +97,8 @@ One run routes up to three messages, repeats up to five deliveries of each kind
 and gives up to five mails to the plugins that lack them. While a run is that
 full, the next one comes after 15 seconds, for 50 minutes at most; after 5
 minutes when none of its messages could be decided. The hourly sweep starts the
-same run.
-
-The five-minute cron still removes the codes and links of sign-in offers after
-15 minutes (`sign_in_offers`, ADR 0014 decision 9) and reads the owners'
-manifests.
+same run. What a run offered to a plugin and has no answer yet gets a
+[look](#a-look-at-one-message) of its own.
 
 ## A stage of a mail
 
@@ -149,14 +150,30 @@ of a stage reaches the whole archive that way.
 
 ## The hourly sweep
 
-The cron `41 * * * *` first compares the last days of the archive with the
-catalog (`archive_audit`, [audits](archive-catalog.md#audits)). Then it does
-what a lost or given up message left undone: `message_sweep`
+The cron `41 * * * *` first removes offered codes and links that are older than
+15 minutes (`sign_in_offers`), compares the last days of the archive with the
+catalog (`archive_audit`, [audits](archive-catalog.md#audits)) and checks the
+processing jobs that did not end (`processing_repair`,
+[processing Workflows](processing-workflows.md)). Then it does what a lost or
+given up message left undone: `message_sweep`
 ([the sweep of messages](#the-sweep-of-messages)), `outbound_reconcile`,
-`send_failure_push` and the [stages of a mail](#a-stage-of-a-mail). While a
+`send_failure_push` and the [stages of a mail](#a-stage-of-a-mail). Three stages
+have no event to start them: `owner_manifest_repin` reads the owners' manifests
+([updates](routing-dispatch.md#owner-manifest-updates)), `mail_sign_in_links`
+clears [expired links](sign-in-links.md#in-the-web-client) and `mail_list_items`
+computes the list items that no reader has
+([the list table](archive-catalog.md#the-list-table)). While a
 [bulk import](bulk-imports.md) is configured, it also starts that import. A
 stage that fails holds no other, and the run is then reported failed. The sweep
 is only this safety net: work that waits for it every time is missing its task.
+
+Two more crons exist. `*/5 * * * *` only asks again for the alarm of a scheduled
+send that was lost (`scheduled_sends`), because such a send has 15 minutes
+([ADR 0025](adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm)).
+`17 3 * * *` removes uploads that no draft took (`attachment_upload_cleanup`).
+`test/cron-stages.test.ts` holds the list of every stage. Each logs one line
+with its event, its counts and `durationMs`, or `status: "deferred"` with the
+name and code of the error.
 
 ## Adding a task
 

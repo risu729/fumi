@@ -209,7 +209,7 @@ export function logStageError(
   event: string,
   status: "deferred" | "failed" | "not_accepted",
   error: unknown,
-  extra?: Record<string, string>,
+  extra?: Record<string, string | number>,
 ): void {
   console.error(
     JSON.stringify({

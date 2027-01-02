@@ -13,7 +13,7 @@ const { encryptedPdf, password: syntheticPdfPassword } = JSON.parse(
 const config = await readBuiltWorker();
 assert.equal(config.env.INGRESS_MODE, undefined);
 assert.equal(config.env.FORWARD_TO.type, "secret");
-// The five-minute pass, the hourly sweep and the daily one; the Worker tells them apart by the schedule.
+// The five-minute check, the hourly sweep and the daily one; the Worker tells them apart by the schedule.
 assert.deepEqual(
   config.triggers.filter(({ type }) => type === "scheduled").map(({ schedule }) => schedule),
   ["*/5 * * * *", "41 * * * *", "17 3 * * *"],
@@ -353,8 +353,15 @@ try {
     (await catalog.prepare("SELECT COUNT(*) AS count FROM archive_sources").first()).count,
     2,
   );
-  const searchScan = await runtime.dispatchFetch(
+  // The five-minute cron only asks for the alarm of a scheduled send.
+  const alarmScan = await runtime.dispatchFetch(
     "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
+  );
+  const alarmScanResult = await alarmScan.json();
+  assert.equal(alarmScan.status, 200, JSON.stringify(alarmScanResult));
+  assert.equal(alarmScanResult.outcome, "ok");
+  const searchScan = await runtime.dispatchFetch(
+    "http://localhost/cdn-cgi/local/scheduled?cron=41%20*%20*%20*%20*&format=json",
   );
   assert.equal(searchScan.status, 200);
   assert.equal((await searchScan.json()).outcome, "ok");
@@ -410,12 +417,6 @@ try {
     (await catalog.prepare("SELECT COUNT(*) count FROM routing_dispatch_outbox").first()).count,
     0,
   );
-  const pdfScan = await runtime.dispatchFetch(
-    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
-  );
-  const pdfScanResult = await pdfScan.json();
-  assert.equal(pdfScan.status, 200, JSON.stringify(pdfScanResult));
-  assert.equal(pdfScanResult.outcome, "ok");
   const converted = await catalog
     .prepare("SELECT * FROM attachment_conversions WHERE raw_key=?")
     .bind(pdfSource.key)

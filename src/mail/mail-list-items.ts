@@ -25,8 +25,9 @@ export const LIST_PROJECTION_VERSION = 3;
 const REFRESH_ITEMS = 50;
 /** UTF-8 bytes of computed items written by one statement: D1 binds at most 2 MB. */
 const WRITE_BYTES = 1_000_000;
-/** Reads of one scheduled pass: a rebuild of the whole table takes a few passes. */
-const REPAIR_ROUNDS = 20;
+/** Reads of one scheduled pass: more than a rebuild of the whole table takes (4,449 items on
+ * 2027-01-02), because the next pass is an hour later. */
+const REPAIR_ROUNDS = 200;
 /** Reads before a reader of the table continues with what it has. */
 const FRESH_ROUNDS = 4;
 
