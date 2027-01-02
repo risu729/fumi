@@ -1,6 +1,7 @@
 /** Does the tasks of the Queue `fumi-mail-tasks` (src/shared/mail-tasks.ts). */
 import { settleSend } from "../outbound/outbound-settle.ts";
 import { pushFailedSends } from "../push/send-push.ts";
+import { auditWholeArchive } from "./archive-recovery.ts";
 import { fillAgain, retryStage } from "./mail-stages.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { lookAtMessage } from "./message-look.ts";
@@ -46,6 +47,9 @@ async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
       return retryStage(env, task);
     case "fill_stage":
       return fillAgain(env, task);
+    case "audit_archive":
+      await auditWholeArchive(env);
+      return null;
   }
 }
 
@@ -83,7 +87,8 @@ const STAGES_BUDGET_MS = 5 * 60_000;
 export async function handleMailTasks(batch: MessageBatch, env: Env): Promise<void> {
   const tasks = batch.messages.map((message) => ({ message, task: parseMailTask(message.body) }));
   const stages = tasks.filter(
-    ({ task }) => task && ("stage" in task || task.task === "sweep_messages"),
+    ({ task }) =>
+      task && ("stage" in task || task.task === "sweep_messages" || task.task === "audit_archive"),
   );
   await Promise.all([
     ...tasks

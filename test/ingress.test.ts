@@ -141,13 +141,12 @@ describe("archive and forward ingress in workerd", () => {
     await expect(
       worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), env),
     ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
-    expect(error).toHaveBeenCalledTimes(7);
+    expect(error).toHaveBeenCalledTimes(6);
     const parsed = error.mock.calls.map(
       (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
     const expected = [
       { event: "scheduled_sends", status: "deferred" },
-      { event: "archive_reconcile", status: "deferred" },
       { event: "processing_repair", status: "deferred" },
       { event: "mail_sign_in_links", status: "deferred" },
       { event: "sign_in_offers", status: "deferred" },

@@ -122,7 +122,8 @@ Date: 2026-12-10
     the row. A signed body with an unexpected shape is still kept as an original
     and answered 2xx, so the phone stops retrying. Bodies are never logged.
   - R2 objects without a D1 row are found by a reconcile or health check over
-    `sms/`; the existing reconciler lists only `ingest/`.
+    `sms/`. Since 2027-01-02 it is the audit that covers mail too
+    ([audits](../archive-catalog.md#audits)).
 - **Reading (replaced on 2026-12-31).** `mail:read` reads SMS as it reads mail,
   and `mail:routing` explains the routing of both. A separate scope protected
   little: `mail:read` already shows the codes and sign-in links of mail, one

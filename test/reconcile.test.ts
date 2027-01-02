@@ -1,12 +1,9 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { commitPage, readCheckpoint } from "../src/catalog/catalog.ts";
-import {
-  indexArchiveSource,
-  MAX_RECEIPT_BYTES,
-  reconcileArchive,
-} from "../src/catalog/reconcile.ts";
+import { commitSource, readCheckpoint } from "../src/catalog/catalog.ts";
+import { indexArchiveSource, MAX_RECEIPT_BYTES } from "../src/catalog/reconcile.ts";
+import { observeArchive } from "./observe-archive.ts";
 import type { SourceObservation } from "../src/catalog/catalog.ts";
 import {
   canonicalReceipt,
@@ -118,7 +115,7 @@ describe("receipt schema versions and event release", () => {
       forward: { status: "skipped", reason: "archive_only" },
     };
     await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, JSON.stringify(retired));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     const rows = await sources();
     expect(rows[0]).toMatchObject({
       raw_state: "present",
@@ -138,11 +135,11 @@ describe("receipt schema versions and event release", () => {
   it("keeps forwarding-mode release when a later scan sees the raw object without its receipt", async () => {
     const snapshot = receipt(1, "a".repeat(64));
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]).toMatchObject({ raw_state: "missing", notify_events: 0 });
     await putRaw(1, { eventNotifications: "1" });
     await env.MAIL_ARCHIVE.delete(`${prefix(1)}/receipt.json`);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]).toMatchObject({
       raw_state: "present",
       receipt_state: "missing",
@@ -166,7 +163,7 @@ describe("forward failure reasons", () => {
     };
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(legacy));
     await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, JSON.stringify(classified));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     const rows = await sources();
     expect(rows).toMatchObject([
       { forward_status: "failed", receipt_state: "valid", notify_events: 1 },
@@ -179,7 +176,7 @@ describe("forward failure reasons", () => {
     });
     expect(await issueCodes()).toEqual([]);
     // A rescan of the unchanged receipts keeps the snapshots and raises no conflict.
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources()).map((row) => row.receipt_snapshot)).toEqual(
       rows.map((row) => row.receipt_snapshot),
     );
@@ -193,7 +190,7 @@ describe("forward failure reasons", () => {
       forward: { status: "skipped", reason: "not_awaited" },
     };
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]).toMatchObject({
       receipt_state: "valid",
       forward_status: "skipped",
@@ -212,7 +209,7 @@ describe("forward failure reasons", () => {
       `${prefix(1)}/receipt.json`,
       JSON.stringify({ ...receipt(1, "a".repeat(64)), schemaVersion: 6 }),
     );
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect(await issueCodes()).toEqual(["unsupported_receipt"]);
   });
 });
@@ -222,14 +219,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("bounded R2 catalog reconciliation in workerd", () => {
+describe("observations of R2 in workerd", () => {
   it("keeps equal-byte attempts distinct and never downloads raw MIME or writes R2", async () => {
     await putPair(1);
     await putPair(2);
     const get = vi.spyOn(env.MAIL_ARCHIVE, "get");
     const put = vi.spyOn(env.MAIL_ARCHIVE, "put");
-    const outcome = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect(outcome).toMatchObject({ status: "complete", listed: 4, indexed: 2, issues: 0 });
+    const outcome = await observeArchive(env);
+    expect(outcome).toEqual({ indexed: 2, issues: 0 });
     const rows = await sources();
     expect(rows).toHaveLength(2);
     expect(rows[0]?.external_id).not.toBe(rows[1]?.external_id);
@@ -237,7 +234,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     expect(rows.every((row) => row.forward_status === "forwarded")).toBe(true);
     expect(get.mock.calls.every(([key]) => key.endsWith("/receipt.json"))).toBe(true);
     expect(put).not.toHaveBeenCalled();
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect(await sources()).toHaveLength(2);
   });
 
@@ -252,7 +249,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     expect(head).toHaveBeenCalledWith(rawKey);
 
     head.mockClear();
-    const reconciled = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    const reconciled = await observeArchive(env);
     expect(reconciled).toMatchObject({ indexed: 1, issues: 0 });
     expect(head).toHaveBeenCalledTimes(1);
     expect(head).toHaveBeenCalledWith(rawKey);
@@ -270,21 +267,21 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
 
   it("repairs raw-only discovery, preserves the first receipt and retains current observations", async () => {
     const sha256 = await putRaw(1);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]).toMatchObject({ receipt_state: "missing", forward_status: null });
     const first = receipt(1, sha256);
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(first));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     const firstSnapshot = (await sources())[0]?.receipt_snapshot;
     expect((await sources())[0]?.forward_status).toBe("forwarded");
     first.forward = { status: "failed", code: "forward_failed" };
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(first));
-    const conflict = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    const conflict = await observeArchive(env);
     expect(conflict).toMatchObject({ indexed: 1, issues: 1 });
     expect(await issueCodes()).toContain("receipt_conflict");
     expect((await sources())[0]?.receipt_snapshot).toBe(firstSnapshot);
     await env.MAIL_ARCHIVE.delete(`${prefix(1)}/receipt.json`);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]).toMatchObject({
       receipt_state: "missing",
       forward_status: "forwarded",
@@ -295,7 +292,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     await putRaw(1);
     const pair = await putPair(2);
     await env.MAIL_ARCHIVE.delete(pair.archive.status === "stored" ? pair.archive.key : "unused");
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]).toMatchObject({ raw_state: "present", forward_status: null });
     expect((await sources())[1]).toMatchObject({
       raw_state: "missing",
@@ -311,14 +308,13 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
       snapshot.reportedRawSize = size;
       snapshot.archive = { status: "failed", code: size < 0 ? "invalid_size" : "oversize" };
       await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
-      await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+      await observeArchive(env);
       expect((await sources())[0]).toMatchObject({ receipt_state: "valid", raw_state: "missing" });
       expect(await issueCodes()).toEqual([]);
     },
   );
 
   it("records malformed, oversized, unknown-version and cross-key receipts without following pointers", async () => {
-    await env.MAIL_ARCHIVE.put("ingest/not-an-ingest/private", "unexpected");
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, "not json");
     await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, "x".repeat(MAX_RECEIPT_BYTES + 1));
     await env.MAIL_ARCHIVE.put(`${prefix(3)}/receipt.json`, JSON.stringify({ schemaVersion: 6 }));
@@ -331,10 +327,8 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     };
     await env.MAIL_ARCHIVE.put(`${prefix(4)}/receipt.json`, JSON.stringify(crossKey));
     const head = vi.spyOn(env.MAIL_ARCHIVE, "head");
-    const result = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect(result.status).toBe("complete");
+    await observeArchive(env);
     expect(await issueCodes()).toEqual([
-      "invalid_key",
       "invalid_receipt",
       "invalid_receipt",
       "receipt_too_large",
@@ -350,7 +344,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     if (snapshot.archive.status !== "stored") throw new Error("Expected synthetic archive");
     snapshot.archive.sha256 = "0".repeat(64);
     await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, JSON.stringify(snapshot));
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect((await sources())[0]?.raw_state).toBe("invalid");
     expect(await issueCodes()).toEqual([
       "evidence_mismatch",
@@ -359,47 +353,12 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     ]);
   });
 
-  it("resumes pages and starts a fresh pass to discover late receipts", async () => {
-    for (let number = 1; number <= 12; number += 1) {
-      // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic object setup.
-      await putPair(number);
-    }
-    await env.MAIL_ARCHIVE.delete(`${prefix(1)}/receipt.json`);
-    const first = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect(first).toMatchObject({ status: "advanced", listed: 20, pass: 0 });
-    const late = receipt(1, (await sources())[0]!.raw_sha256!);
-    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(late));
-    const second = await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect(second.status).toBe("complete");
-    expect((await sources())[0]?.forward_status).toBeNull();
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
-    expect((await sources())[0]?.forward_status).toBe("forwarded");
-  });
-
-  it("uses truncated rather than page length to decide completion", async () => {
-    await putRaw(1);
-    const realList = await env.MAIL_ARCHIVE.list();
-    vi.spyOn(env.MAIL_ARCHIVE, "list").mockResolvedValueOnce({
-      objects: realList.objects,
-      truncated: true,
-      cursor: "synthetic-short-page",
-      delimitedPrefixes: [],
-    });
-    expect(await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).toMatchObject({
-      status: "advanced",
-      listed: 1,
-    });
-    expect(await readCheckpoint(env.MAIL_CATALOG.withSession("first-primary"))).toMatchObject({
-      cursor: "synthetic-short-page",
-    });
-  });
-
-  it("aborts on storage service errors without committing rows or a checkpoint", async () => {
+  it("aborts on storage service errors without committing a row", async () => {
     await putPair(1);
     vi.spyOn(env.MAIL_ARCHIVE, "head").mockRejectedValueOnce(
       new Error("private service diagnostic"),
     );
-    await expect(reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).rejects.toThrow();
+    await expect(observeArchive(env)).rejects.toThrow();
     expect(await sources()).toEqual([]);
     expect(await readCheckpoint(env.MAIL_CATALOG.withSession("first-primary"))).toEqual({
       cursor: null,
@@ -408,33 +367,11 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     });
   });
 
-  it("rolls back earlier page mutations on a later D1 constraint failure", async () => {
-    const session = env.MAIL_CATALOG.withSession("first-primary");
-    const checkpoint = await readCheckpoint(session);
-    const observation: SourceObservation = {
-      ingestId: id(1),
-      rawKey: `${prefix(1)}/raw.eml`,
-      receiptKey: `${prefix(1)}/receipt.json`,
-      receivedAt,
-      snapshot: null,
-      forward: null,
-      rawState: "present",
-      receiptState: "missing",
-      rawSize: 1,
-      rawSha256: "0".repeat(64),
-    };
-    await expect(
-      commitPage(session, checkpoint, [observation, { ...observation, ingestId: id(2) }], [], null),
-    ).rejects.toThrow();
-    expect(await sources()).toEqual([]);
-    expect(await readCheckpoint(session)).toEqual(checkpoint);
-  });
-
-  it("gates every mutation when a competing page wins the revision", async () => {
+  it("gates every mutation when a competing observation wins the revision", async () => {
     const session = env.MAIL_CATALOG.withSession("first-primary");
     const stale = await readCheckpoint(session);
     await putPair(1);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     const firstSnapshot = (await sources())[0]?.receipt_snapshot;
     const observation: SourceObservation = {
       ingestId: id(1),
@@ -449,13 +386,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
       rawSha256: null,
     };
     expect(
-      await commitPage(
-        session,
-        stale,
-        [observation],
-        [{ key: "stale", code: "invalid_key" }],
-        "stale-cursor",
-      ),
+      await commitSource(session, stale, observation, [{ key: "stale", code: "missing_raw" }]),
     ).toEqual({ committed: false, indexed: 0, issues: 0 });
     expect((await sources())[0]).toMatchObject({
       receipt_snapshot: firstSnapshot,
@@ -463,12 +394,12 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
       forward_status: "forwarded",
     });
     expect(await issueCodes()).toEqual([]);
-    expect(await readCheckpoint(session)).toEqual({ cursor: null, revision: 1, pass: 1 });
+    expect(await readCheckpoint(session)).toEqual({ cursor: null, revision: 1, pass: 0 });
   });
 
   it("counts identity collisions as issues without claiming a source mutation", async () => {
     await putPair(1);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     const session = env.MAIL_CATALOG.withSession("first-primary");
     const checkpoint = await readCheckpoint(session);
     const observation: SourceObservation = {
@@ -483,7 +414,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
       rawSize: null,
       rawSha256: null,
     };
-    expect(await commitPage(session, checkpoint, [observation], [], null)).toEqual({
+    expect(await commitSource(session, checkpoint, observation, [])).toEqual({
       committed: true,
       indexed: 0,
       issues: 1,
@@ -504,7 +435,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
       },
     });
     vi.spyOn(env.MAIL_ARCHIVE, "get").mockResolvedValueOnce({ size: 1, body } as R2ObjectBody);
-    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    await observeArchive(env);
     expect(await issueCodes()).toEqual(["receipt_too_large"]);
     expect((await sources())[0]).toMatchObject({ receipt_state: "invalid", forward_status: null });
   });
@@ -524,9 +455,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
           },
         }),
       } as R2ObjectBody);
-      const outcome = expect(reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).rejects.toThrow(
-        "Receipt read did not complete",
-      );
+      const outcome = expect(observeArchive(env)).rejects.toThrow("Receipt read did not complete");
       // Let the native list/SQL calls reach the synthetic stalled reader first.
       await vi.waitFor(() => expect(env.MAIL_ARCHIVE.get).toHaveBeenCalled());
       await vi.advanceTimersByTimeAsync(5_001);

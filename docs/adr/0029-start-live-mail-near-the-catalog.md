@@ -76,10 +76,10 @@ Conditions that keep the two from disturbing each other:
    given up after 5 seconds. The Workflow's own commit is tried again at once
    when another came between, not after a step's 10 seconds.
 6. The RPC answers when the object has written the job row, and the work goes on
-   in the object's lifetime. Before that row, only the R2 sweep would find the
-   mail of an object that stops. When the answer is an error or takes over 3
-   seconds, the handler requests only the Workflow: the object may be running
-   after all.
+   in the object's lifetime. Before that row, only an
+   [audit](../archive-catalog.md#audits) would find the mail of an object that
+   stops. When the answer is an error or takes over 3 seconds, the handler
+   requests only the Workflow: the object may be running after all.
 7. Errors are logged as fixed states, never with their text.
 
 ## Consequences

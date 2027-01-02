@@ -7,7 +7,7 @@ from _fumi_ (a letter or written message).
 implemented.** The Email Worker preserves Gmail forwarding, archives original
 MIME bytes and private receipts in R2, and records archive and forwarding
 outcomes independently. Runtime tests use synthetic mail. A D1 catalog and
-bounded scheduled reconciler index existing R2 evidence separately from
+bounded hourly audit index existing R2 evidence separately from
 delivery. Cloudflare Workflows now adds immediate catalog registration, durable
 processing state and missing-start repair. Production activation and synthetic
 forwarding/archive/Workflow acceptance were verified on 2026-11-10. Bounded MIME

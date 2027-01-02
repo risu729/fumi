@@ -416,7 +416,7 @@ export async function requestProcessing(
 }
 
 /**
- * The R2 sweep supplies sources absent from the ledger, including orphan pairs. A
+ * Sources can be in the catalog without a job, when its creation failed. A
  * scheduled run looks for them among new sources only, and across the whole catalog at
  * the cadence in scan-schedule.ts; an operator repair always looks everywhere.
  */

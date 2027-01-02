@@ -45,7 +45,7 @@ Historical sources always have `notify_events=0`; this is enforced by the
 catalog schema as well as `storeGmailSource`. Import and later MIME completion
 emit no routing notifications and do not forward mail.
 
-The reconciler understands both `gmail-import-v1` and `gmail-takeout-v1`
+The catalog understands both `gmail-import-v1` and `gmail-takeout-v1`
 receipts, reconstructs catalog and `gmail_messages` provenance, and records
 incomplete raw/receipt pairs without fabricating forwarding. Archive health
 (`get_mail_health`) reports `gmail_sources` counts in `sections.catalog`; the
@@ -230,9 +230,9 @@ The `gmail-takeout-v1` receipt has the `gmail-import-v1` fields plus
 because Takeout holds label names, not API label IDs. The names (localized,
 possibly RFC 2047 encoded, at most 8 KiB in UTF-8) are kept as stored in
 `gmail_takeout_labels`, keyed by raw key with the run ID and entry offset. For
-an imported entry the row comes from its receipt, so the reconciler rebuilds it.
-For a `verified` entry the message was stored by another transport, so the row
-comes from the run instead and the first run to see the message keeps it. A
+an imported entry the row comes from its receipt, so recording it again rebuilds
+it. For a `verified` entry the message was stored by another transport, so the
+row comes from the run instead and the first run to see the message keeps it. A
 `conflict` entry adds no row, because its labels describe the differing Takeout
 copy, not the stored original. The `label_ids` search filter still matches API
 IDs only. The ADR's per-entry SHA-256 is not recorded separately: the raw

@@ -14,9 +14,14 @@ export type IssueCode =
   | "receipt_conflict"
   | "identity_conflict";
 
+/** The one row of `archive_scan`. */
 export interface ScanCheckpoint {
+  /** The last key that a full audit has passed, or null while none runs
+   * (src/catalog/archive-audit.ts). */
   cursor: string | null;
+  /** Rises with every commit, and orders the observations of one source. */
   revision: number;
+  /** Full audits that have ended. */
   pass: number;
 }
 
@@ -44,7 +49,7 @@ export interface CatalogIssue {
   code: IssueCode;
 }
 
-export interface PageCommit {
+export interface SourceCommit {
   committed: boolean;
   indexed: number;
   issues: number;
@@ -58,49 +63,20 @@ export async function readCheckpoint(db: D1DatabaseSession): Promise<ScanCheckpo
   return checkpoint;
 }
 
-// Every page mutation checks the same revision before the final CAS. A stale
-// worker cannot commit observations just because its checkpoint update is a no-op.
-export async function commitPage(
-  db: D1DatabaseSession,
-  checkpoint: ScanCheckpoint,
-  observations: SourceObservation[],
-  issues: CatalogIssue[],
-  nextCursor: string | null,
-): Promise<PageCommit> {
-  return commitObservations(db, checkpoint, observations, issues, nextCursor, nextCursor === null);
-}
-
+/**
+ * Commits what R2 holds of one source, with its issues and its importer's row, or nothing: a
+ * newer observation of the same source since `checkpoint` was read refuses them all, and so
+ * does an attempt (`instanceId`) that is no longer the running one. Other sources commit
+ * meanwhile. It never moves the place of the full audit.
+ */
 export async function commitSource(
   db: D1DatabaseSession,
   checkpoint: ScanCheckpoint,
   observation: SourceObservation,
   issues: CatalogIssue[],
   instanceId?: string,
-): Promise<PageCommit> {
-  return commitObservations(
-    db,
-    checkpoint,
-    [observation],
-    issues,
-    checkpoint.cursor,
-    false,
-    instanceId,
-    observation.rawKey,
-  );
-}
-
-// Single-source commits also advance the observation revision, fencing out scans
-// that read older R2 evidence. Only traversal commits may move the cursor/pass.
-async function commitObservations(
-  db: D1DatabaseSession,
-  checkpoint: ScanCheckpoint,
-  observations: SourceObservation[],
-  issues: CatalogIssue[],
-  nextCursor: string | null,
-  completedPass: boolean,
-  instanceId?: string,
-  sourceRawKey?: string,
-): Promise<PageCommit> {
+): Promise<SourceCommit> {
+  const { ingestId, rawKey, receiptKey, snapshot, gmail, pst } = observation;
   const attemptFence =
     instanceId === undefined
       ? ""
@@ -110,81 +86,65 @@ async function commitObservations(
   // current scan revision. A source at the current revision is our own upsert
   // inside this batch, not a competing commit; it must keep later Gmail/event
   // statements eligible. Same-key observations since our read are rejected.
-  const observationFence =
-    sourceRawKey === undefined
-      ? "EXISTS (SELECT 1 FROM archive_scan WHERE id = 1 AND revision = ?)"
-      : `EXISTS (SELECT 1 FROM archive_scan c WHERE c.id = 1 AND c.revision >= ?
+  const fence = `EXISTS (SELECT 1 FROM archive_scan c WHERE c.id = 1 AND c.revision >= ?
         AND NOT EXISTS (SELECT 1 FROM archive_sources s WHERE s.raw_key = ?
-          AND s.observed_revision >= ? AND s.observed_revision != c.revision))`;
-  const fence = `${observationFence}${attemptFence}`;
-  const fenceArgs: (string | number)[] =
-    sourceRawKey === undefined
-      ? [checkpoint.revision]
-      : [checkpoint.revision, sourceRawKey, checkpoint.revision];
+          AND s.observed_revision >= ? AND s.observed_revision != c.revision))${attemptFence}`;
+  const fenceArgs: (string | number)[] = [checkpoint.revision, rawKey, checkpoint.revision];
   if (instanceId !== undefined) fenceArgs.push(instanceId);
   const statements: D1PreparedStatement[] = [];
-  const sourceStatements: number[] = [];
-  const issueStatements: number[] = [];
-  for (const observation of observations) {
-    const { ingestId, rawKey, receiptKey, snapshot, gmail, pst } = observation;
-    const kind = gmail
-      ? "gmail"
-      : pst
-        ? "mailbox_export"
-        : (observation.sourceKind ?? "email_routing");
-    const namespace =
-      gmail?.accountNamespace ??
-      pst?.accountNamespace ??
-      observation.sourceNamespace ??
-      "ingress-v1";
-    issueStatements.push(statements.length, statements.length + 1);
-    sourceStatements.push(statements.length + 2);
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO archive_issues (object_key, code, first_pass, last_pass)
+  const kind = gmail
+    ? "gmail"
+    : pst
+      ? "mailbox_export"
+      : (observation.sourceKind ?? "email_routing");
+  const namespace =
+    gmail?.accountNamespace ?? pst?.accountNamespace ?? observation.sourceNamespace ?? "ingress-v1";
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO archive_issues (object_key, code, first_pass, last_pass)
            SELECT ?, 'identity_conflict', ?, ? WHERE ${fence}
              AND EXISTS (SELECT 1 FROM archive_sources WHERE source_kind = ?
                AND source_namespace = ? AND external_id = ? AND raw_key != ?)
            ON CONFLICT (object_key, code) DO UPDATE SET last_pass = excluded.last_pass`,
-        )
-        .bind(
-          rawKey,
-          checkpoint.pass,
-          checkpoint.pass,
-          ...fenceArgs,
-          kind,
-          namespace,
-          ingestId,
-          rawKey,
-        ),
-      db
-        .prepare(
-          `INSERT INTO archive_issues (object_key, code, first_pass, last_pass)
+      )
+      .bind(
+        rawKey,
+        checkpoint.pass,
+        checkpoint.pass,
+        ...fenceArgs,
+        kind,
+        namespace,
+        ingestId,
+        rawKey,
+      ),
+    db
+      .prepare(
+        `INSERT INTO archive_issues (object_key, code, first_pass, last_pass)
            SELECT ?, 'receipt_conflict', ?, ? WHERE ${fence} AND ? IS NOT NULL
              AND EXISTS (SELECT 1 FROM archive_sources WHERE source_kind = ?
                AND source_namespace = ? AND external_id = ?
                AND receipt_snapshot IS NOT NULL AND receipt_snapshot != ?)
            ON CONFLICT (object_key, code) DO UPDATE SET last_pass = excluded.last_pass`,
-        )
-        .bind(
-          receiptKey,
-          checkpoint.pass,
-          checkpoint.pass,
-          ...fenceArgs,
-          snapshot,
-          kind,
-          namespace,
-          ingestId,
-          snapshot,
-        ),
-      db
-        .prepare(
-          `INSERT INTO archive_sources (
+      )
+      .bind(
+        receiptKey,
+        checkpoint.pass,
+        checkpoint.pass,
+        ...fenceArgs,
+        snapshot,
+        kind,
+        namespace,
+        ingestId,
+        snapshot,
+      ),
+    db
+      .prepare(
+        `INSERT INTO archive_sources (
              source_kind, source_namespace, external_id, raw_key, receipt_key,
              received_at, receipt_snapshot, forward_status, raw_state,
              receipt_state, raw_size, raw_sha256, observed_pass, observed_revision, notify_events
-           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${sourceRawKey === undefined ? "?" : "(SELECT revision FROM archive_scan WHERE id = 1)"}, ?
+           ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT revision FROM archive_scan WHERE id = 1), ?
              WHERE ${fence}
            ON CONFLICT (source_kind, source_namespace, external_id) DO UPDATE SET
              received_at = CASE WHEN archive_sources.receipt_snapshot IS NULL
@@ -204,101 +164,99 @@ async function commitObservations(
              observed_pass = excluded.observed_pass,
              observed_revision = excluded.observed_revision
            WHERE archive_sources.raw_key = excluded.raw_key`,
-        )
-        .bind(
-          kind,
-          namespace,
-          ingestId,
-          rawKey,
-          receiptKey,
-          observation.receivedAt,
-          snapshot,
-          observation.forward,
-          observation.rawState,
-          observation.receiptState,
-          observation.rawSize,
-          observation.rawSha256,
-          checkpoint.pass,
-          ...(sourceRawKey === undefined ? [checkpoint.revision] : []),
-          observation.notifyEvents ? 1 : 0,
-          ...fenceArgs,
-        ),
-    );
-    if (gmail) {
-      statements.push(
-        db
-          .prepare(`INSERT INTO gmail_messages
+      )
+      .bind(
+        kind,
+        namespace,
+        ingestId,
+        rawKey,
+        receiptKey,
+        observation.receivedAt,
+        snapshot,
+        observation.forward,
+        observation.rawState,
+        observation.receiptState,
+        observation.rawSize,
+        observation.rawSha256,
+        checkpoint.pass,
+        observation.notifyEvents ? 1 : 0,
+        ...fenceArgs,
+      ),
+  );
+  if (gmail) {
+    statements.push(
+      db
+        .prepare(`INSERT INTO gmail_messages
         (raw_key,account_namespace,message_id,thread_id,internal_date,label_ids_json,imported_at)
         SELECT ?,?,?,?,?,?,? WHERE ${fence}
         AND EXISTS (SELECT 1 FROM archive_sources WHERE raw_key=? AND source_kind='gmail'
           AND source_namespace=? AND external_id=?)
         ON CONFLICT(raw_key) DO NOTHING`)
+        .bind(
+          rawKey,
+          namespace,
+          gmail.messageId,
+          gmail.threadId,
+          gmail.internalDate,
+          JSON.stringify(gmail.labelIds),
+          gmail.importedAt,
+          ...fenceArgs,
+          rawKey,
+          namespace,
+          ingestId,
+        ),
+    );
+    if (gmail.takeout)
+      statements.push(
+        db
+          .prepare(`INSERT INTO gmail_takeout_labels(raw_key,account_namespace,message_id,labels,run_id,entry_offset)
+        SELECT ?,?,?,?,?,? WHERE ${fence}
+        AND EXISTS (SELECT 1 FROM gmail_messages WHERE raw_key=? AND account_namespace=? AND message_id=?)
+        ON CONFLICT(raw_key) DO NOTHING`)
           .bind(
             rawKey,
             namespace,
             gmail.messageId,
-            gmail.threadId,
-            gmail.internalDate,
-            JSON.stringify(gmail.labelIds),
-            gmail.importedAt,
+            gmail.takeout.labels,
+            gmail.takeout.runId,
+            gmail.takeout.entryOffset,
             ...fenceArgs,
             rawKey,
             namespace,
-            ingestId,
+            gmail.messageId,
           ),
       );
-      if (gmail.takeout)
-        statements.push(
-          db
-            .prepare(`INSERT INTO gmail_takeout_labels(raw_key,account_namespace,message_id,labels,run_id,entry_offset)
-        SELECT ?,?,?,?,?,? WHERE ${fence}
-        AND EXISTS (SELECT 1 FROM gmail_messages WHERE raw_key=? AND account_namespace=? AND message_id=?)
-        ON CONFLICT(raw_key) DO NOTHING`)
-            .bind(
-              rawKey,
-              namespace,
-              gmail.messageId,
-              gmail.takeout.labels,
-              gmail.takeout.runId,
-              gmail.takeout.entryOffset,
-              ...fenceArgs,
-              rawKey,
-              namespace,
-              gmail.messageId,
-            ),
-        );
-    }
-    if (pst)
-      // Another raw key for the same mailbox and node ID never replaces the first.
-      statements.push(
-        db
-          .prepare(`INSERT INTO pst_messages(raw_key,account_namespace,pst_node_id,folder_json,item_kind,
+  }
+  if (pst)
+    // Another raw key for the same mailbox and node ID never replaces the first.
+    statements.push(
+      db
+        .prepare(`INSERT INTO pst_messages(raw_key,account_namespace,pst_node_id,folder_json,item_kind,
         headers,delivered_at,export_sha256,run_id,manifest_line,imported_at)
         SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ${fence}
         AND EXISTS (SELECT 1 FROM archive_sources WHERE raw_key=? AND source_kind='mailbox_export'
           AND source_namespace=? AND external_id=?)
         ON CONFLICT DO NOTHING`)
-          .bind(
-            rawKey,
-            namespace,
-            pst.pstNodeId,
-            JSON.stringify(pst.folder),
-            pst.itemKind,
-            pst.headers,
-            pst.deliveredAt,
-            pst.exportSha256,
-            pst.runId,
-            pst.manifestLine,
-            pst.importedAt,
-            ...fenceArgs,
-            rawKey,
-            namespace,
-            ingestId,
-          ),
-      );
-  }
+        .bind(
+          rawKey,
+          namespace,
+          pst.pstNodeId,
+          JSON.stringify(pst.folder),
+          pst.itemKind,
+          pst.headers,
+          pst.deliveredAt,
+          pst.exportSha256,
+          pst.runId,
+          pst.manifestLine,
+          pst.importedAt,
+          ...fenceArgs,
+          rawKey,
+          namespace,
+          ingestId,
+        ),
+    );
+  const firstIssue = statements.length;
   for (const issue of issues) {
-    issueStatements.push(statements.length);
     statements.push(
       db
         .prepare(
@@ -310,28 +268,17 @@ async function commitObservations(
     );
   }
   statements.push(
-    sourceRawKey === undefined
-      ? db
-          .prepare(
-            `UPDATE archive_scan SET cursor = ?, revision = revision + 1,
-         pass = pass + ? WHERE id = 1 AND revision = ?${attemptFence}`,
-          )
-          .bind(nextCursor, completedPass ? 1 : 0, ...fenceArgs)
-      : // Never restore a captured cursor/pass after an unrelated page advances it.
-        // Incrementing the current revision still invalidates every older page read.
-        db
-          .prepare(`UPDATE archive_scan SET revision = revision + 1 WHERE id = 1 AND ${fence}`)
-          .bind(...fenceArgs),
+    db
+      .prepare(`UPDATE archive_scan SET revision = revision + 1 WHERE id = 1 AND ${fence}`)
+      .bind(...fenceArgs),
   );
   const results = await db.batch(statements);
   const committed = (results.at(-1)?.meta.changes ?? 0) > 0;
+  // The first two statements record the conflicts, and the third writes the source.
+  const recorded = [...results.slice(0, 2), ...results.slice(firstIssue, -1)];
   return {
     committed,
-    indexed: committed
-      ? sourceStatements.filter((index) => results[index]?.meta.changes).length
-      : 0,
-    issues: committed
-      ? issueStatements.reduce((total, index) => total + (results[index]?.meta.changes ?? 0), 0)
-      : 0,
+    indexed: committed && results[2]?.meta.changes ? 1 : 0,
+    issues: committed ? recorded.reduce((total, result) => total + result.meta.changes, 0) : 0,
   };
 }

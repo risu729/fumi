@@ -3,9 +3,9 @@ import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http/http.ts";
 import {
+  finishSms,
   handleSmsIngest,
   parseSmsWebhook,
-  reconcileSms,
   SMS_INGEST_PATH,
   SMS_LIMITS,
   type SmsIngestEnvironment,
@@ -758,11 +758,8 @@ describe("SMS ingest", () => {
   });
 });
 
-describe("SMS reconcile", () => {
-  // Objects carry the wall-clock upload time, so these cases use today's prefix and run
-  // the reconcile at the wall clock past the grace period.
+describe("finishing an SMS whose request stopped", () => {
   const today = () => new Date().toISOString().slice(0, 10);
-  const afterGrace = () => Date.now() + SMS_LIMITS.reconcileGraceMs + 1000;
 
   async function putRaw(body: string, metadata?: Record<string, string>) {
     const prefix = `sms/${today()}/${crypto.randomUUID()}`;
@@ -783,21 +780,12 @@ describe("SMS reconcile", () => {
     const body = webhook();
     const envelopeId = JSON.parse(body).id as string;
     const prefix = await putRaw(body);
-
-    // A fresh object is left for the request that may still be running.
-    const early = await reconcileSms(smsEnv(), Date.now());
-    expect(early.pending).toBeGreaterThanOrEqual(1);
-    expect(await rowsFor(envelopeId)).toEqual([]);
-
     // The repaired row gets the line number of the configuration in force now.
     const lines = {
       ...config,
       lines: [{ deviceId: device, simNumber: 2, number: "+817000000001" }],
     };
-    const stored = vi.fn(async () => {});
-    const result = await reconcileSms(smsEnv(lines), afterGrace(), stored);
-    expect(result.repaired).toBe(1);
-    expect(stored).toHaveBeenCalledExactlyOnceWith(`${prefix}/raw.json`);
+    expect(await finishSms(smsEnv(lines), `${prefix}/raw.json`)).toBe("stored");
     expect(await rowsFor(envelopeId)).toEqual([
       expect.objectContaining({
         sms_id: `sms_${prefix.split("/")[2]}`,
@@ -809,7 +797,9 @@ describe("SMS reconcile", () => {
       await (await env.MAIL_ARCHIVE.get(`${prefix}/receipt.json`))!.text(),
     );
     expect(receipt.status).toBe("stored");
-    expect((await reconcileSms(smsEnv(), afterGrace())).repaired).toBe(0);
+    // Again changes nothing.
+    expect(await finishSms(smsEnv(), `${prefix}/raw.json`)).toBe("stored");
+    expect(await rowsFor(envelopeId)).toHaveLength(1);
   });
 
   it("records a duplicate when a retry already stored the row", async () => {
@@ -820,7 +810,7 @@ describe("SMS reconcile", () => {
     expect(await json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now))).toEqual(
       { status: "stored" },
     );
-    await reconcileSms(smsEnv(), afterGrace());
+    expect(await finishSms(smsEnv(), `${orphan}/raw.json`)).toBe("duplicate");
     const receipt = JSON.parse(
       await (await env.MAIL_ARCHIVE.get(`${orphan}/receipt.json`))!.text(),
     );
@@ -839,6 +829,33 @@ describe("SMS reconcile", () => {
     const searched = (await searchedOf(orphan.split("/")[1]!)).map((entry) => entry["raw_key"]);
     expect(searched).toContain(row!["raw_key"]);
     expect(searched).not.toContain(`${orphan}/raw.json`);
+    // Its receipt says what it is from now on, also when the other row is gone.
+    await env.MAIL_CATALOG.prepare("DELETE FROM sms_messages WHERE envelope_id=?")
+      .bind(envelopeId)
+      .run();
+    expect(await finishSms(smsEnv(), `${orphan}/raw.json`)).toBe("duplicate");
+    expect(await rowsFor(envelopeId)).toEqual([]);
+  });
+
+  it("gives a body that is no SMS a receipt and nothing else", async () => {
+    const orphan = `${await putRaw('{"event":"sms:received"}')}/raw.json`;
+    // The second time its receipt says so.
+    expect(await finishSms(smsEnv(), orphan)).toBe("malformed");
+    expect(await finishSms(smsEnv(), orphan)).toBe("malformed");
+    const received = orphan.split("/")[1]!;
+    expect((await sourcesOf(received)).map((row) => row["raw_key"])).not.toContain(orphan);
+    expect((await previewsOf(received)).map((row) => row["raw_key"])).not.toContain(orphan);
+    expect((await searchedOf(received)).map((row) => row["raw_key"])).not.toContain(orphan);
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM sms_messages WHERE raw_key=?")
+        .bind(orphan)
+        .first("n"),
+    ).toBe(0);
+  });
+
+  it("finds nothing to finish without the original", async () => {
+    const key = `sms/${today()}/${crypto.randomUUID()}/raw.json`;
+    expect(await finishSms(smsEnv(), key)).toBe("missing");
   });
 
   it("keeps a request's own row as stored when only its receipt is missing", async () => {
@@ -851,24 +868,12 @@ describe("SMS reconcile", () => {
     const [row] = await rowsFor(envelopeId);
     const prefix = (row!["raw_key"] as string).replace(/\/raw\.json$/, "");
     await env.MAIL_ARCHIVE.delete(`${prefix}/receipt.json`);
-    const result = await reconcileSms(smsEnv(), afterGrace());
-    expect(result.repaired).toBe(1);
+    expect(await finishSms(smsEnv(), `${prefix}/raw.json`)).toBe("stored");
     const receipt = JSON.parse(
       await (await env.MAIL_ARCHIVE.get(`${prefix}/receipt.json`))!.text(),
     );
     expect(receipt).toMatchObject({ status: "stored", id: row!["sms_id"] });
     expect(receipt.duplicateOf).toBeUndefined();
-  });
-
-  it("looks back over the last three UTC days and nothing older", async () => {
-    const list = vi.spyOn(env.MAIL_ARCHIVE, "list");
-    const result = await reconcileSms(smsEnv(), Date.parse("2026-03-01T00:30:00.000Z"));
-    expect(result).toEqual({ listed: 0, repaired: 0, malformed: 0, pending: 0, invalid: 0 });
-    expect(list.mock.calls.map(([options]) => options?.prefix)).toEqual([
-      "sms/2026-03-01/",
-      "sms/2026-02-28/",
-      "sms/2026-02-27/",
-    ]);
   });
 
   it("does not trust a raw object without verified metadata or with other bytes", async () => {
@@ -882,12 +887,11 @@ describe("SMS reconcile", () => {
       sha256: "0".repeat(64),
       signature: "verified",
     });
-    const result = await reconcileSms(smsEnv(), afterGrace());
-    expect(result.invalid).toBe(2);
     for (const prefix of [unverified, altered]) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential checks.
+      expect(await finishSms(smsEnv(), `${prefix}/raw.json`)).toBe("invalid");
+      // oxlint-disable-next-line no-await-in-loop -- As above.
       expect(await env.MAIL_ARCHIVE.head(`${prefix}/receipt.json`)).toBeNull();
     }
-    await env.MAIL_ARCHIVE.delete([`${unverified}/raw.json`, `${altered}/raw.json`]);
   });
 });

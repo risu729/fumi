@@ -217,8 +217,9 @@ try {
     // oxlint-disable-next-line no-await-in-loop -- Migrations must run in order.
     await catalog.batch(migration.queries.map((query) => catalog.prepare(query)));
   }
+  // The hourly audit finds it in R2, once its own request can no longer be running.
   const scan = await runtime.dispatchFetch(
-    "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
+    `http://localhost/cdn-cgi/local/scheduled?cron=41%20*%20*%20*%20*&time=${Date.now() + 11 * 60_000}&format=json`,
   );
   const scanResult = await scan.json();
   assert.equal(scan.status, 200, JSON.stringify(scanResult));
@@ -345,7 +346,6 @@ try {
     (await catalog.prepare("SELECT COUNT(*) AS count FROM archive_sources").first()).count,
     2,
   );
-  assert.equal((await catalog.prepare("SELECT pass FROM archive_scan").first()).pass, 1);
   const searchScan = await runtime.dispatchFetch(
     "http://localhost/cdn-cgi/local/scheduled?cron=*/5%20*%20*%20*%20*&format=json",
   );

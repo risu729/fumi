@@ -1,5 +1,9 @@
 # Bounded operator archive repair
 
+This pass works on messages that the catalog has. To look for messages in R2
+that it lacks, start a [full audit](archive-catalog.md#audits) with
+`POST /api/admin/archive/audit`.
+
 `POST /api/admin/archive/repair` runs one normal repair pass without waiting for
 the crons, which run these helpers every five minutes or once an hour
 ([mail tasks](mail-tasks.md#the-hourly-sweep)). `src/http/http.ts` mounts

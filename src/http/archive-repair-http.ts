@@ -6,6 +6,8 @@ import {
   noQueryParams,
   requireScope,
 } from "../shared/http.ts";
+import { HttpError } from "../shared/auth.ts";
+import { startArchiveAudit } from "../processing/archive-recovery.ts";
 import { repairProcessing } from "../processing/processing-jobs.ts";
 import type { AttachmentConversionEnvironment } from "../extraction/attachment-conversion.ts";
 import { type MailTaskEnvironment, queueMessageLook } from "../shared/mail-tasks.ts";
@@ -77,6 +79,23 @@ async function repairArchive(env: ArchiveRepairEnvironment) {
     stages,
   };
 }
+
+/** `POST /api/admin/archive/audit`: compares the whole archive with the catalog, in tasks
+ * (docs/archive-catalog.md#audits). */
+export const archiveAuditRoutes = new Hono<Authenticated>();
+
+archiveAuditRoutes.all(
+  "/",
+  requireScope({ all: ["mail:import"] }),
+  allowMethods("POST"),
+  noQueryParams,
+  emptyBody,
+  async (c) => {
+    const queued = await startArchiveAudit(c.env).catch(() => false);
+    if (!queued) throw new HttpError(503, "archive_audit_unavailable");
+    return Response.json({ status: "queued" }, { status: 202 });
+  },
+);
 
 /** `POST /api/admin/archive/repair` (docs/archive-repair.md). */
 export const archiveRepairRoutes = new Hono<Authenticated>();

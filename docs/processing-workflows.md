@@ -56,8 +56,9 @@ Gmail forward first
 ([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). For
 most live mail that start is the [head start](#head-start) below, which also
 requests the Workflow. Neither D1 nor Workflows changes the forwarding result.
-This best-effort start is not the durable recovery mechanism: the existing R2
-sweep discovers raw-only and receipt-only sources if invocation time runs out.
+This best-effort start is not the durable recovery mechanism: the hourly
+[audit](archive-catalog.md#audits) brings in raw-only and receipt-only sources
+if invocation time runs out.
 Every scheduled invocation also discovers up to 10 catalog sources without jobs
 (among sources added since the last clean pass, and across the whole catalog at
 the [scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A
@@ -272,7 +273,7 @@ Takeout import create the processing job, and the MIME Workflow indexes content
 for each message, and dispatches routing for each live one, itself. What only a
 full pass finds now waits up to an hour instead of five minutes, or two when the
 last full pass ended late: a source whose
-job creation failed at ingress and that the R2 sweep catalogued below the mark,
+job creation failed at ingress after it was catalogued below the mark,
 an older catalog row that changed after its pass, a message the MIME Workflow
 never indexed without recording a retry, a live source whose Workflow dispatch
 never ran, and a live message whose preview step was deferred after a cheap pass
@@ -307,10 +308,9 @@ and is pending or running, so a newer attempt's row and a terminal state stay as
 they are. D1 and R2 request failures inside a stage, including the ledger read
 itself, keep the five retries. Catalog writes and checkpoint changes use one D1
 batch guarded by both observation revision and the currently running instance.
-Single-source observations advance the revision without advancing the sweep
-cursor or pass. They fence stale scans; superseded attempts cannot write stale
-observations. Retries are idempotent, including completion writes repeated after
-a lost response.
+Observations advance the revision, never the place of a full audit; superseded
+attempts cannot write stale observations. Retries are idempotent, including
+completion writes repeated after a lost response.
 
 The repository declares a per-Workflow concurrency limit of 25, for each of the
 two Workflows. That of `MailProcessing` was increased from
@@ -389,7 +389,7 @@ POST /api/sms/ingest - answer - offer the exclusive owners - dispatch-routing-v1
   [a look at it](mail-tasks.md#a-look-at-one-message), which `queue-look-v1`
   queues, finishes it.
   Its ID is `sms-v1-<day>-<uuid>`, so a second start does nothing. An SMS that
-  the scheduled reconcile stored starts one as well.
+  an [audit](archive-catalog.md#audits) stored starts one as well.
 - An SMS has no row in `processing_jobs`: it is complete when it is stored. When
   its instance could not be created (`sms_processing_dispatch` in the log), the
   [look at the SMS](mail-tasks.md#a-look-at-one-message) a minute later takes
@@ -434,8 +434,8 @@ deployment is the evidence that 25 was sent.
 States are `pending`, `running`, `complete`, and `failed`. A catalog operation
 may complete while recording missing or invalid R2 evidence: inspect catalog
 issues and source states separately. This stage does not recreate missing
-originals. Late receipts are picked up by the regular sweep without rerunning
-terminal jobs.
+originals. An [audit](archive-catalog.md#audits) picks up late receipts without
+rerunning terminal jobs.
 
 `createBatch` retries use the same instance ID; already-existing responses count
 as acknowledgment. Workflow execution can acknowledge itself before the start

@@ -235,19 +235,19 @@ configure a run:
    `received_at` is `deliveredAt`. The catalog row and its `pst_messages` row
    (raw key, mailbox, node ID, folder JSON, kind, headers, delivery time,
    export, run and line) commit together, and the
-   [reconciler](archive-catalog.md) restores both from the receipt.
+   [full audit](archive-catalog.md#audits) restores both from the receipt.
 
 5. Writes are conditional, so an earlier run's objects are never replaced. If
-   the raw object and receipt already exist but their catalog rows do not (not
-   yet reconciled), the existing receipt is committed and decides the line as in
-   step 3. Existing objects that do not match the item (other raw bytes from a
-   reconversion, another identity or a receipt for another item) stop the run
-   with `pst_source_conflict`, `pst_identity_conflict` or
-   `pst_receipt_conflict`. When a valid earlier receipt exists, the reconciler
-   restores the catalog rows and a new `attempt` compares them as in step 3;
-   otherwise the line needs `skip`. A `pst_source_conflict` from step 3 leaves a
-   `conflict` row in `pst_import_items` for the line, one from this step does
-   not.
+   the raw object and receipt already exist but their catalog rows do not, the
+   existing receipt is committed and decides the line as in step 3. Existing
+   objects that do not match the item (other raw bytes from a reconversion,
+   another identity or a receipt for another item) stop the run with
+   `pst_source_conflict`, `pst_identity_conflict` or `pst_receipt_conflict`.
+   When a valid earlier receipt exists, a
+   [full audit](archive-catalog.md#audits) restores the catalog rows and a new
+   `attempt` compares them as in step 3; otherwise the line needs `skip`. A
+   `pst_source_conflict` from step 3 leaves a `conflict` row in
+   `pst_import_items` for the line, one from this step does not.
 
 ### Tables
 
