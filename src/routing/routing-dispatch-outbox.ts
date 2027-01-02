@@ -20,7 +20,6 @@ export interface Outbox {
   adapter_json: string;
   credential_sha256: string | null;
   payload_json: string;
-  request_sha256: string;
   grant_fields_json: string;
   state:
     | "ready"
@@ -88,8 +87,8 @@ export const SIGN_IN_KEEP_MS = 15 * 60_000;
 /** The outbox row was built for an owner granted `signIn`. Its grant never changes. */
 export const SIGN_IN_ROW_SQL = `EXISTS(SELECT 1 FROM json_each(grant_fields_json) WHERE value='signIn')`;
 
-/** The frozen payload without its codes, links and text. The request hash stays, so a
- * receipt lookup still works; the body is never sent again. */
+/** The frozen payload without its codes, links and text. A receipt lookup still works, by the
+ * operation ID; the body is never sent again. */
 export const SCRUBBED_PAYLOAD_SQL = `json_remove(payload_json,'$.input.signIn','$.input.text')`;
 
 export function grantsSignIn(row: Pick<Outbox, "grant_fields_json">) {
@@ -109,8 +108,7 @@ export async function saveReceipt(
   now: number,
   token?: string,
 ) {
-  if (receipt.operationId !== row.operation_id || receipt.requestSha256 !== row.request_sha256)
-    throw new Error("Receipt identity mismatch");
+  if (receipt.operationId !== row.operation_id) throw new Error("Receipt identity mismatch");
   let state: Outbox["state"] =
     receipt.result === "not_found" || receipt.result === "retryable_error"
       ? "retry"
@@ -139,7 +137,7 @@ export async function saveReceipt(
     .prepare(`UPDATE routing_dispatch_outbox SET state=?,receipt_json=?,failure_code=?,
     next_attempt_at=?,lease_token=NULL,lease_until=0,updated_at=?,
     payload_json=CASE WHEN ?=1 THEN ${SCRUBBED_PAYLOAD_SQL} ELSE payload_json END
-    WHERE operation_id=? AND request_sha256=? ${token ? "AND lease_token=?" : "AND state='uncertain'"}`)
+    WHERE operation_id=? ${token ? "AND lease_token=?" : "AND state='uncertain'"}`)
     .bind(
       state,
       JSON.stringify(receipt),
@@ -152,7 +150,6 @@ export async function saveReceipt(
       now,
       scrub ? 1 : 0,
       row.operation_id,
-      row.request_sha256,
       ...(token ? [token] : []),
     )
     .run();
@@ -176,7 +173,7 @@ export async function saveReceipt(
  * Ends the rows granted `signIn` that are 15 minutes old (ADR 0014 decision 9): one that
  * may still be sent ends `dead`, with its codes, links and text removed from the frozen
  * payload, and an `uncertain` one loses them too while its receipt is still looked up by
- * its request hash. A row being sent is left to its attempt, which scrubs it with the
+ * its operation ID. A row being sent is left to its attempt, which scrubs it with the
  * receipt. Only `operationId`'s row when given. These are the statements; the caller
  * runs them, alone or in a larger batch.
  */
@@ -238,16 +235,13 @@ export async function ingressOwnerCandidates(
     .all<{ payload_json: string }>();
   return rows.results.flatMap((row) => {
     const payload = JSON.parse(row.payload_json) as Partial<
-      Record<"pluginId" | "manifestVersion" | "manifestSha256", unknown>
+      Record<"pluginId" | "manifestVersion", unknown>
     >;
-    return typeof payload.pluginId === "string" &&
-      typeof payload.manifestVersion === "string" &&
-      typeof payload.manifestSha256 === "string"
+    return typeof payload.pluginId === "string" && typeof payload.manifestVersion === "string"
       ? [
           {
             pluginId: payload.pluginId,
             manifestVersion: payload.manifestVersion,
-            manifestSha256: payload.manifestSha256,
             mode: "exclusive" as const,
           },
         ]

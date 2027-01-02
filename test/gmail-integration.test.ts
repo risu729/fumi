@@ -146,7 +146,7 @@ describe("historical Gmail retrieval integration", () => {
     const match = found.matches[0]!;
     expect(match.message_id).toBe(imported.id);
     const response = await readMailResource(
-      new Request(match.citation.file_uri),
+      new Request(match.citation.file_uri!),
       env,
       reader,
       imported.id,

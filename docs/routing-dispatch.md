@@ -119,17 +119,17 @@ handler itself.
   `owner_uncertain` or `ingress_held`) and extraction time 0.
 - **Afterwards.** The extraction's time never matches 0, so the Workflow hook
   (and a full Cron pass) routes the source again. It returns an owner's recorded
-  outcome, and resends a retryable ingress offer with its frozen body and
-  request hash against the same original bytes. An ingress row that was never
-  claimed is rebuilt from the extraction. Rules, the classifier and
-  notifications run only there. When the message's MIME processing fails
-  instead, a sent ingress offer that may still be retried (`retry` or `revoked`)
-  is retried from its frozen body before the failure notification, whatever the
-  current rules and adoptions say: the operation already reached the owner. A
-  durable decline or [owner failure](#owner-failures) lets the MIME failure
-  notification go; a `handled` owner, or one still open within 15 minutes of
-  receipt, stops it as in the extracted path. A message with no such ingress row
-  is notified as before.
+  outcome, and resends a retryable ingress offer with its frozen body against
+  the same original bytes. An ingress row that was never claimed is rebuilt from
+  the extraction. Rules, the classifier and notifications run only there. When
+  the message's MIME processing fails instead, a sent ingress offer that may
+  still be retried (`retry` or `revoked`) is retried from its frozen body before
+  the failure notification, whatever the current rules and adoptions say: the
+  operation already reached the owner. A durable decline or
+  [owner failure](#owner-failures) lets the MIME failure notification go; a
+  `handled` owner, or one still open within 15 minutes of receipt, stops it as
+  in the extracted path. A message with no such ingress row is notified as
+  before.
 - **Logs.** One `owner_ingress` line for each message an owner rule matched: a
   fixed status (`offered`, `busy`, `inactive`, `not_live`, `no_owner`,
   `input_unavailable`, `late`, or `deferred` when the preparation timed out or
@@ -770,19 +770,17 @@ pin/adopt an owner manifest, activate private policy or perform a real
 OTP/provider operation; each remains a separate operator step.
 
 An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`.
-The receiver of notifications is always a Standard Webhook (below). Other
-adapters for it (`rpc`, `https`, `service`) and their `offerFields` were retired
-in [#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
-receives notifications as a webhook, and one that should be an owner sits behind
-a small bridge Worker with the RPC entrypoint. Webhook signing secrets are
-resolved from the private optional `ROUTING_DISPATCH_AUTH` secret map. Bound RPC
-services use trusted capability mappings, never mail-selected bindings. A
-reference resolves only to an entry that the secret map or capability mapping
-defines itself. Any other name, including an inherited object member such as
-`constructor`, is unmapped, like a missing reference: an owner's offer is held
-before an outbox row exists, and a notification waits unsent
-([notifications](#notifications)). No optional secret/service is declared
-required by deployment.
+The receiver of notifications is always the relay tayori, over its own Service
+Binding ([notifications](#notifications)). Other adapters for it (`rpc`,
+`https`, `service`) and their `offerFields` were retired in
+[#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
+receives notifications through tayori, and one that should be an owner sits
+behind a small bridge Worker with the RPC entrypoint. Bound RPC services use
+trusted capability mappings, never mail-selected bindings. A reference resolves
+only to an entry that the capability mapping defines itself. Any other name,
+including an inherited object member such as `constructor`, is unmapped, like a
+missing reference: an owner's offer is held before an outbox row exists. No
+optional service is declared required by deployment.
 
 RPC owners are named in the repository variable `FUMI_ROUTING_RPC_OWNERS`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), a JSON list
@@ -832,8 +830,7 @@ changed RPC identity under the same reference cannot query an old operation's
 status or reoffer it (`credentials_changed`). Keep separate immutable references
 for old/new endpoints until all old uncertainty is resolved; do not repurpose an
 active reference. Replacing one requires an explicit new revision and
-generation. A webhook signing secret is read at each try and is in no
-fingerprint, so its rotation needs neither.
+generation.
 Private RPC binding targets are opaque capabilities and must retain their
 operator-verified identity per reference; replacing their endpoint/owner
 identity requires the same deliberate generation handoff.
@@ -865,28 +862,33 @@ receiver changes the outcome or the mail's state.
   code: `owner_handled`, `received_before_cutoff`, `copy_handled` or
   `copy_notified`, after which its source is decided again, or `source_changed`,
   which leaves nothing to decide.
-- **Retry.** A non-2xx response, a timeout, a transport failure or an
-  interrupted try resends the same body with the same `webhook-id`, after 1, 4,
+- **Retry.** Any answer but `true`, a timeout, a failed call or an interrupted
+  try repeats the same call with the same ID and body, after 1, 4,
   16 and then 60 minutes (the scheduled pass runs every five minutes, up to five
   notifications each time, whatever routing has to do). After five tries the
   delivery ends `dead` with `retry_exhausted`. It does not grow too old: one
-  that waits while dispatch is paused is sent afterwards. Receivers must
-  deduplicate by `webhook-id` for at least 24 hours.
-- **Acceptance.** HTTP 2xx records `handled`, meaning HTTP acceptance only; it
-  does not establish delivery, reading or durable downstream processing.
+  that waits while dispatch is paused is sent afterwards. The receiver must
+  deduplicate by the ID for at least 24 hours.
+- **Acceptance.** `true` records `handled`: tayori forwarded the notification
+  to its active target, now or at an earlier call with the same ID. It does not
+  establish reading or durable downstream processing.
 - **Logs.** One `plugin_delivery` line for each try ([plugins:
   deliveries](plugins.md#deliveries)).
-- **Receiver.** tayori, `https://tayori.takuk.me/in/fumi` with the auth ref
-  `tayori-fumi` and 5 seconds for an answer: `NOTIFICATION_RECEIVER` in
-  `src/routing/builtin-plugins.ts`. It is part of the code, so another receiver
-  is a pull request.
-- **Signing.** `authRef` resolves to a `whsec_` secret (24 to 64 random bytes).
-  Each POST carries Standard Webhooks headers: `webhook-id` (the stable
-  `operationId`), `webhook-timestamp` and `webhook-signature` over the exact
-  frozen body. There is no bearer header. Under a reference whose value is not a
-  valid `whsec_` secret nothing is sent, and the delivery waits. It waits in the
-  same way while notifications are off, and is sent once they are on again,
-  unless the cutoff then excludes it.
+- **Receiver.** The method `notify(webhookId, body)` of the entrypoint
+  `FumiNotification` of the Worker tayori, which `cloudflare.config.ts` binds as
+  `TAYORI`, with 5 seconds for an answer. `webhookId` is the stable
+  `operationId`, and `body` the exact frozen body. It is part of the code, so
+  another receiver is a pull request. tayori's contract is in its
+  [design](https://github.com/risu729/tayori/blob/main/docs/design.md),
+  "Notifications over a Service Binding".
+- **No signature.** Only a Worker of the same Cloudflare account can bind the
+  entrypoint, and it answers with no secret, so the call carries neither a
+  signature nor a token
+  ([ADR 0003](adr/0003-signed-notification-webhooks.md), amendment of
+  2027-01-02).
+- **Waiting.** Without the binding nothing is sent and no try is used up: the
+  delivery waits. It waits in the same way while notifications are off, and is
+  sent once they are on again, unless the cutoff then excludes it.
 - **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
   `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
   the classification, with `input: {}`. The receiver reads mail through fumi's
@@ -909,8 +911,8 @@ choice: Techo is a notes repository without a runtime. An A/B switch inside the
 proxy does not touch fumi configuration.
 
 Amended (owner, 2026-11-20 17:13 UTC): the proxy is a Worker built by this
-project's agents, because the Grok Bot side has no runtime. The signed, retrying
-`webhook` adapter above implements
+project's agents, because the Grok Bot side has no runtime. The retrying
+notification above implements
 [ADR 0003](adr/0003-signed-notification-webhooks.md).
 
 Decision (owner, 2026-11-21 17:18 UTC to 2026-11-22 14:23 UTC): the receiver is
@@ -918,11 +920,11 @@ a generic webhook relay. It is a Worker in its own repository,
 [risu729/tayori](https://github.com/risu729/tayori), built by this project's
 agents.
 
-- **Sources and routes.** A source, such as fumi, POSTs to `/in/<source>` with
-  Standard Webhooks signing. Its route lists targets, for example
-  `fumi → [grok-a, grok-b]`, and sends to one active target. The route shape
-  allows a "send to all" mode later, but that is not built until a second real
-  destination exists.
+- **Sources and routes.** A source POSTs to `/in/<source>` with Standard
+  Webhooks signing; fumi did so until 2027-01-02. Its route lists targets, for
+  example `fumi → [grok-a, grok-b]`, and sends to one active target. The route
+  shape allows a "send to all" mode later, but that is not built until a second
+  real destination exists.
 - **Active target.** The relay never reads git. While a Grok account holds the
   lease, its scheduled runs call the relay's MCP tool `set_active` with that
   account's lease time. The relay refuses an older lease time. A daily agent
@@ -934,9 +936,8 @@ agents.
   its URL or key, so the owner copies them from the routine panel into the
   relay's Worker secrets. Neither value is kept in a repository.
 - **Routine input.** The routine reads only `kind` and `messageId` from the body
-  and reads the mail through `fumi_read_email`. A forged body therefore carries
-  only an id.
-- **Deduplication.** The relay deduplicates on (`source`, `webhook-id`) for 7
+  and reads the mail through `fumi_read_email`.
+- **Deduplication.** The relay deduplicates on (`source`, webhook ID) for 7
   days. When Grok does not answer in time, fumi's next attempt resends, which
   may cause a duplicate run. The routine checks existing drafts and replies for
   the `messageId` before acting.
@@ -951,9 +952,11 @@ The relay sends Muse a fixed sentence with the `messageId`, not the body; see
 tayori's
 [Muse document](https://github.com/risu729/tayori/blob/main/docs/muse.md#fumi-notifications).
 
-Transport, since 2026-12-25: `cloudflare.config.ts` binds the relay's Worker as
-`TAYORI`, and the webhook goes through that service binding with the same URL,
-headers and body. Without the binding it is fetched.
+Transport: from 2026-12-25 the signed webhook went through the Service Binding
+`TAYORI`. Since 2027-01-02
+([#814](https://github.com/risu729/fumi/issues/814)) fumi calls a method over
+that binding and signs nothing; the body, the ID and tayori's deduplication are
+the same.
 
 ## Decided mail under a new revision
 
@@ -1130,7 +1133,7 @@ MIME outcome, success or failure, and a failure is always notified.
   failed job and no complete extraction has appeared, so a retry that completes
   first wins.
 - **A later success.** A failure notification that was sent at least once is the
-  source's notification: it keeps retrying its frozen body and `webhook-id`
+  source's notification: it keeps retrying its frozen body and ID
   before any owner or rule runs, also when an ingress owner's answer never came;
   an owner found handled still ends it. One never sent goes, and the completed
   extraction is routed as usual. While an operator retry runs, the source is not
@@ -1263,7 +1266,7 @@ ordinary rules, and the failure is also logged as an error.
   these changes on a later pass of the same extraction.
 - **What happens.** The owner is not offered the source, and nothing is sent.
   Its lane is written once as `dead` with failure code `input_unavailable`,
-  payload `{}`, empty request hash and no attempts, under the pass's source
+  payload `{}` and no attempts, under the pass's source
   lease, configuration and source fence like any claim. The source then goes on
   as after any [owner failure](#owner-failures) without effect: to the next
   matching owner, then to the ordinary rules and the classifier. The row is
@@ -1377,7 +1380,7 @@ only `authenticatedDomain`:
   never sent again: a row that could still be sent (`ready`, `retry`, `revoked`)
   becomes `dead` with failure code `sign_in_expired`, an
   [owner failure](#owner-failures), and an `uncertain` row loses the same
-  fields while its receipt is still looked up by its unchanged request hash. A
+  fields while its receipt is still looked up by its operation ID. A
   reconciled `not_found` then ends the row `dead` the same way. Every scheduled
   pass sweeps such rows, also while dispatch is disabled or its configuration is
   refused; an attempt ends such a row itself before sending, and the sending
@@ -1387,7 +1390,7 @@ only `authenticatedDomain`:
   decoded parts and the original; without them an owner granted
   either field is left to the Workflow.
 
-## Idempotency, receipts and attempt expiry
+## Idempotency and receipts
 
 Migration `0010_routing_dispatch.sql` adds private control, source job and
 outbox tables. Logical IDs are SHA-256 of JSON arrays:
@@ -1395,39 +1398,47 @@ outbox tables. Logical IDs are SHA-256 of JSON arrays:
 and specialist lanes are `owner:<pluginId>`. They do not contain manifest
 version, config hash, generation or retry number. An accepted operation
 therefore cannot replay when a plugin or endpoint is upgraded. The first bounded
-payload and its request hash are frozen before any network call. Retries reuse
-them. A changed source revision, or a grant that no longer has every field of
-the payload, is held when it conflicts with an attempted payload; it cannot
-silently send stale content or mutate the meaning of an idempotency key. A
-changed decision never conflicts with an attempted notification, which keeps
+payload is frozen before any network call, and every retry sends it again. A
+changed source revision, or a grant that no longer has every field of the
+payload, is held when it conflicts with an attempted payload; it cannot silently
+send stale content or mutate the meaning of an idempotency key. A changed
+decision never conflicts with an attempted notification, which keeps
 [its own](#owner-failures). A frozen payload that no attempt has claimed has
 never left fumi; it is rebuilt from the current revision, source, grant,
 decision and credentials instead of being held. The sending claim compares the
-stored request hash, source identity and grant with the row the worker read, so
-a row another worker rebuilt meanwhile is held, not sent under a hash or source
-D1 does not keep, and the next pass rebuilds or sends it. Likewise, a worker
-holds instead of sending a row it did not check: one another worker inserted
-first with a different request hash, or one that reappeared after this worker
-deleted it for a rebuild. The next pass sends that row if the decision is
-unchanged and rebuilds it if the decision or credentials changed and no attempt
-has claimed it. Current source revisions are retained in the source job even
-when such a conflict is held.
+stored payload, source identity and grant with the row the worker read, so a row
+another worker rebuilt meanwhile is held, not sent with a body or source D1 does
+not keep, and the next pass rebuilds or sends it. Likewise, a worker holds
+instead of sending a row it did not check: one another worker inserted first
+with a different payload, or one that reappeared after this worker deleted it
+for a rebuild. The next pass sends that row if the decision is unchanged and
+rebuilds it if the decision or credentials changed and no attempt has claimed
+it. Current source revisions are retained in the source job even when such a
+conflict is held.
 
-An immutable owner request contains `schemaVersion: 1`, `kind: "owner"`,
-`operationId`, `source: {eventId, rawSha256, receivedAt}`, `pluginId`, manifest
-version and digest, and the granted `input` object. Notification requests use
+RPC exposes `offer(request)` and `receipt(statusRequest)` on an explicitly bound
+WorkerEntrypoint. An offer is the frozen payload and nothing more:
+
+| Field | Value |
+| --- | --- |
+| `schemaVersion` | `1` |
+| `kind` | `"owner"` |
+| `operationId` | The idempotency key: 64 lower-case hexadecimal characters |
+| `source` | `{eventId, rawSha256, receivedAt}` |
+| `pluginId` | The plugin that the offer is for |
+| `manifestVersion` | The manifest under which fumi matched the source, for information only |
+| `input` | The granted fields |
+
+A status request is `{schemaVersion: 1, operationId}`. Before
+[#814](https://github.com/risu729/fumi/issues/814) both also had a digest of the
+request, and an offer had the manifest's digest and an expiry
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), amendment
+"an offer has no digests and no expiry"). A body frozen before that keeps its
+`manifestSha256` when it is sent again. Notification requests use
 `kind: "notification"` and
 `classification: {outcome: "review", category, urgent, evidenceCode}` instead of
 plugin identity. Review does not imply the user has an action to take: valuable
-notices can carry informational classification evidence. Canonical JSON
-recursively sorts object keys, preserves array order and uses normal JSON
-primitive encoding; protocol values have no floating-point numbers. The
-lower-case SHA-256 of its UTF-8 bytes is `requestSha256`.
-
-RPC exposes `offer(request)` and `receipt(statusRequest)` on an explicitly bound
-WorkerEntrypoint. RPC offer parameters additionally contain `requestSha256` and
-`attempt: {generation, expiresAt}`; these two fields are excluded from the
-immutable request hash.
+notices can carry informational classification evidence.
 
 Through a native binding, both methods get a second argument: a new OIDC token
 for each call, as a string. `manifest()` gets none. Asking for the token counts
@@ -1438,33 +1449,49 @@ is retried within its budget like a `retryable_error`, a status lookup stays
 waiting does not help), `internal_error`, `deadline` or `unknown`. Tokens and
 the error's text are never logged or stored.
 
-Every strict-protocol receiver must enforce attempt expiry immediately before
-its atomic durable claim, rejecting an expired new attempt without an effect.
-The host stamps expiry before the D1 sending claim and delays unknown-result
-reconciliation until expiry has passed. This prevents a paused old Worker from
-later committing an old request. An existing
-durable receipt may be returned regardless of attempt expiry. A generic webhook
-does not claim this stronger receipt contract
+fumi waits for an answer as long as the adapter's `timeoutMs`, and does not ask
+for the receipt of an unknown result before that time has passed
+(`attempt_expires_at`). An offer can still arrive, or its claim be committed,
+after that. The owner's atomic claim by `operationId` keeps this safe: when fumi
+was told `not_found` and sends the body again, the owner answers with the result
+it stored. A notification does not claim this stronger receipt contract
 ([notifications](#notifications)).
 
-Receipts have exactly `schemaVersion: 1`, `operationId`, `requestSha256`, and
-`result`:
+A receipt has `schemaVersion: 1`, `operationId` and `result`; fumi ignores any
+other key:
 
 | Result | Required meaning | Host behavior |
 | --- | --- | --- |
 | `handled` | Owner durably accepted responsibility | Terminal; no ordinary fallback or other-endpoint replay |
 | `not_applicable` | No claim/effect; owner durably declines this operation | Advance exclusive lane |
-| `retryable_error` | Guaranteed no claim/effect or pending action | Retry the same key/body within budget |
+| `retryable_error` | Guaranteed no claim/effect or pending action | Retry the same body within budget |
 | `rejected` | Permanent failure | Dead-letter; an owner's advances the exclusive lane as an [owner failure](#owner-failures) |
 | `uncertain` | Outcome unknown | Status reconciliation; no offer/fallback until it is exhausted or 15 minutes have passed, then ordinary routing without a later owner ([owner failures](#owner-failures)) |
-| `not_found` | Status only: no durable claim/effect or pending action for the key/hash | Reoffer the same frozen body after expiry, within budget |
+| `not_found` | Status only: no durable claim/effect or pending action for the operation ID | Reoffer the same frozen body within budget |
 
-Any timeout, RPC/transport error, malformed reply, or mismatched identity/hash
+Any timeout, RPC/transport error, malformed reply, or mismatched operation ID
 is uncertain. A receiver must atomically check current domain state and
 operation identity, claim and act; an OTP check-then-act RPC sequence is
-insufficient. Changed body under an existing operation ID must be rejected. The
-specialist's legacy email path must share its claim gate to avoid competing
-consumption.
+insufficient. An operation ID always comes with the same body, so a receiver
+need not compare bodies. The specialist's legacy email path must share its claim
+gate to avoid competing consumption.
+
+The column `request_sha256` of `routing_dispatch_outbox` is written empty, and
+that of `plugin_deliveries` is not written
+([#902](https://github.com/risu729/fumi/issues/902) drops both).
+
+The Worker before this change cannot read an answer about what was frozen
+without the digest, not even `handled`. So after a rollback to it:
+
+- An offer that this Worker stored and did not settle ends like an `uncertain`
+  one whose status lookups are exhausted: no later owner, then ordinary routing.
+  The user may be notified of mail that the owner handled.
+- When MIME processing of such a source fails, its failure notification goes out
+  without another try at the owner.
+- An observer's copy that waits for a retry is sent until it is given up after a
+  day, also when the observer took it.
+- New offers work, as long as the owners still accept the digests and the expiry
+  and repeat `requestSha256` in their answers.
 
 ## Handoff, revocation and recovery
 
@@ -1484,7 +1511,7 @@ the final claim. Where a notification goes never comes from a payload or
 classifier result.
 
 Already transmitted actions cannot be recalled. Revocation stops new offers,
-while minimal identity/hash status queries may reconcile a previous uncertain
+while minimal status queries may reconcile a previous uncertain
 action using its previously adopted endpoint. Removing its credential or all
 configuration also stops those calls and leaves uncertainty held, rather than
 guessing that a timeout means nothing happened.
@@ -1508,7 +1535,7 @@ must drain before changing an endpoint or revoking an adoption: rule set writes
 are observed asynchronously and cannot recall an already authorized in-flight
 attempt. Status returns bounded counts and held operations/jobs, not payloads.
 Manual receipt recording requires independently verified receipt evidence
-matching the stored operation/hash, of an owner's offer only; it cannot invent a
+matching the stored operation ID, of an owner's offer only; it cannot invent a
 missing result or blindly reset an uncertain operation.
 
 The application mounts these controls after same-origin and Access JWT
@@ -1534,7 +1561,7 @@ real provider notification delivery or production Kogane acceptance.
 `test/routing-dispatch-exploration.test.ts` checks that a notification is
 neither sent twice nor lost, by running the real dispatch code against the local
 D1 with one disturbance at every step it takes. A step is one D1 round trip, one
-webhook request, one owner call or one classifier call. At each step of a pass
+notification, one owner call or one classifier call. At each step of a pass
 the test in turn:
 
 - stops the Worker for good, or makes the step fail before or after it took
@@ -1545,11 +1572,11 @@ the test in turn:
 
 Undisturbed scheduled passes then run until the source is decided and its
 notification ended, and the test
-checks what the receiver got: one `webhook-id`, one body and one accepted
+checks what the receiver got: one ID, one body and one accepted
 delivery. A source
 may end without one only when the rules in force before its first attempt do not
 notify it. A resend with the same ID and body
-is allowed, since the receiver deduplicates by `webhook-id`.
+is allowed, since the receiver deduplicates by ID.
 
 It covers one disturbance per run, not combinations, and not what is lost by
 design: a receiver that refuses every attempt (`retry_exhausted`), and Web Push,

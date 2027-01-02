@@ -30,21 +30,20 @@ earlier OAuth and [connected Gmail](docs/gmail-connector-import.md) API
 transports were retired on 2026-12-31 in
 [#792](https://github.com/risu729/fumi/issues/792)).
 [Durable dispatch](docs/routing-dispatch.md) implements owner offers followed by
-one configurable generic webhook, with
+a notification to the relay [tayori](https://github.com/risu729/tayori), with
 [optional classification and trusted context](docs/routing-policy.md). Fumi does
-not select Techo bots or accounts. A real webhook receiver and classifier key
-remain deferred. Bounded attachment conversion/OCR, original/derived citations,
-local ZIP decryption and isolated password-protected PDF processing have
-controlled production [attachment acceptance](docs/attachment-conversion.md)
-(the optional [managed semantic retrieval](docs/managed-mail-search.md) adapter
-was retired on 2026-12-31 in
-[#800](https://github.com/risu729/fumi/issues/800)). This establishes bounded
-fixture coverage; whole-archive conversion and retrieval coverage remain
-separate. Private owner-only RPC adoption has a verified first durable decline
-of a no-code test message; repeat receipt and handled OTP acceptance remain
-unverified. See the [ingress runbook](docs/ingress.md) for deployment,
-acceptance and recovery; a deployed Worker alone does not establish production
-delivery.
+not select Techo bots or accounts. Bounded attachment conversion/OCR,
+original/derived citations, local ZIP decryption and isolated password-protected
+PDF processing have controlled production
+[attachment acceptance](docs/attachment-conversion.md) (the optional
+[managed semantic retrieval](docs/managed-mail-search.md) adapter was retired on
+2026-12-31 in [#800](https://github.com/risu729/fumi/issues/800)). This
+establishes bounded fixture coverage; whole-archive conversion and retrieval
+coverage remain separate. Private owner-only RPC adoption has a verified first
+durable decline of a no-code test message; repeat receipt and handled OTP
+acceptance remain unverified. See the [ingress runbook](docs/ingress.md) for
+deployment, acceptance and recovery; a deployed Worker alone does not establish
+production delivery.
 
 The protected API hostname is `fumi.takuk.me`, managed in
 [risu729/infra](https://github.com/risu729/infra). Its Worker domain, Access

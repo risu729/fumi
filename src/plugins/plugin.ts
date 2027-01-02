@@ -6,6 +6,7 @@
  */
 import type { OfferResult } from "../routing/plugin-offer.ts";
 import type { ShadowCandidate } from "../routing/routing.ts";
+import type { SafeErrorSummary } from "../shared/error-summary.ts";
 
 /** When a try without a final answer is made again: the wait after each. The scheduled pass
  * makes each retry, so up to five minutes later. */
@@ -42,6 +43,8 @@ export interface PluginAnswer {
   result: OfferResult;
   /** Facts for the delivery's row. Never mail content, an address or a token. */
   facts?: Record<string, string | number | boolean | null>;
+  /** Why the try failed, for its log line. */
+  diagnostic?: SafeErrorSummary;
 }
 
 export interface RoutingPlugin<Context = never> {

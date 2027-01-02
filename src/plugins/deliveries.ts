@@ -21,11 +21,10 @@ export interface PluginDelivery {
   plugin_id: string;
   grant_fields_json: string | null;
   payload_json: string | null;
-  request_sha256: string | null;
   attempts: number;
 }
 export const DELIVERY_COLUMNS =
-  "operation_id,raw_key,plugin_id,grant_fields_json,payload_json,request_sha256,attempts";
+  "operation_id,raw_key,plugin_id,grant_fields_json,payload_json,attempts";
 
 interface NewDelivery {
   operationId: string;
@@ -34,7 +33,6 @@ interface NewDelivery {
   ruleSetId: number | null;
   grantFields?: readonly string[];
   payload?: string | null;
-  requestSha256?: string | null;
   dedupeKey?: string | null;
   facts?: PluginAnswer["facts"];
   /** Why there is nothing to deliver; the row then only records that. */
@@ -54,8 +52,8 @@ export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDeliver
   const once = plugin.retry === "none";
   return db
     .prepare(`INSERT INTO plugin_deliveries(operation_id,raw_key,raw_sha256,plugin_id,rule_set_id,
-      grant_fields_json,payload_json,request_sha256,dedupe_key,state,failure_code,attempts,
-      next_attempt_at,result_json,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+      grant_fields_json,payload_json,dedupe_key,state,failure_code,attempts,
+      next_attempt_at,result_json,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
       WHERE ${delivery.condition?.sql ?? "TRUE"}
       ON CONFLICT DO NOTHING`)
     .bind(
@@ -66,7 +64,6 @@ export function insertDelivery(db: Session, plugin: Plugin, delivery: NewDeliver
       delivery.ruleSetId,
       delivery.grantFields ? JSON.stringify(delivery.grantFields) : null,
       delivery.payload ?? null,
-      delivery.requestSha256 ?? null,
       delivery.dedupeKey ?? null,
       delivery.deadCode ? "dead" : "pending",
       delivery.deadCode ?? null,

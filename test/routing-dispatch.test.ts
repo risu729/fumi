@@ -3,13 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import type { OfferField } from "../src/routing/routing-dispatch-config.ts";
-import {
-  canonicalOfferJson,
-  dispatchDigest,
-  exchangeOffer,
-  exchangeWebhook,
-  readDispatchBytes,
-} from "../src/routing/plugin-offer.ts";
+import { dispatchDigest, exchangeOffer, readDispatchBytes } from "../src/routing/plugin-offer.ts";
 import type {
   OfferResult,
   PluginAdapter,
@@ -50,10 +44,6 @@ import {
 import { smsSources } from "./synthetic-live-mail.ts";
 
 type Artifact = Parameters<typeof fixtureRuleSet>[0];
-type Request = PluginOfferRequest & {
-  requestSha256: string;
-  attempt: { generation: number; expiresAt: number };
-};
 let clock = 0;
 const rawSha = "a".repeat(64);
 const rpcAdapter = (ref: string): PluginAdapter => ({
@@ -253,26 +243,18 @@ async function source(
   return { rawKey, textKey, htmlKey, manifestKey, text, sha };
 }
 function service(result: OfferResult = "handled") {
-  const requests: Request[] = [];
-  const lookups: { operationId: string; requestSha256: string }[] = [];
+  const requests: PluginOfferRequest[] = [];
+  const lookups: { schemaVersion: 1; operationId: string }[] = [];
   const replies = new Map<string, OfferResult>();
   let offerResult = result;
   let statusResult: OfferResult = "uncertain";
   const binding: RoutingOfferService = {
     async offer(request) {
       requests.push(request);
-      expect(
-        await dispatchDigest(
-          canonicalOfferJson(
-            (({ requestSha256: _hash, attempt: _attempt, ...body }) => body)(request),
-          ),
-        ),
-      ).toBe(request.requestSha256);
       replies.set(request.operationId, offerResult);
       return {
         schemaVersion: 1,
         operationId: request.operationId,
-        requestSha256: request.requestSha256,
         result: offerResult,
       };
     },
@@ -298,21 +280,16 @@ function runtime(bindings: Record<string, RoutingOfferService>): RoutingDispatch
   return {
     now: () => clock,
     transport: {
-      // The receiver of notifications is the service `active-a`: it gets the signed body, and
-      // the answer `handled` is its 2xx.
-      auth: { "tayori-fumi": signingSecret },
+      // The receiver of notifications is the service `active-a`: it gets the body, and only
+      // its answer `handled` counts as forwarded.
       rpcServices: bindings,
-      fetch: async (input, init) => {
-        const request = new globalThis.Request(input as RequestInfo, init as RequestInit);
-        const body = await request.text();
-        const receiver = bindings["active-a"];
-        if (!receiver) return new Response(null, { status: 503 });
-        const answer = (await receiver.offer({
-          ...(JSON.parse(body) as PluginOfferRequest),
-          requestSha256: await dispatchDigest(body),
-          attempt: { generation: 0, expiresAt: 0 },
-        })) as { result: OfferResult };
-        return new Response(null, { status: answer.result === "handled" ? 202 : 503 });
+      notifications: {
+        notify: async (_id, body) => {
+          const answer = (await bindings["active-a"]?.offer(
+            JSON.parse(body) as PluginOfferRequest,
+          )) as { result: OfferResult } | undefined;
+          return answer?.result === "handled";
+        },
       },
     },
     notification: tayoriNotifications,
@@ -378,16 +355,15 @@ function sleeping(run: RoutingDispatchRuntime) {
  * the offer of each owner. */
 async function rows() {
   return (
-    await env.MAIL_CATALOG.prepare(`SELECT operation_id,raw_key,'notification' AS lane,state,payload_json,request_sha256,
+    await env.MAIL_CATALOG.prepare(`SELECT operation_id,raw_key,'notification' AS lane,state,payload_json,
         plugin_id AS target_id,0 AS generation,attempts,rule_set_id AS revision,failure_code FROM plugin_deliveries
-      UNION ALL SELECT operation_id,raw_key,lane,state,payload_json,request_sha256,target_id,generation,attempts,
+      UNION ALL SELECT operation_id,raw_key,lane,state,payload_json,target_id,generation,attempts,
         revision,failure_code FROM routing_dispatch_outbox ORDER BY lane`).all<{
       operation_id: string;
       raw_key: string;
       lane: string;
       state: string;
       payload_json: string;
-      request_sha256: string;
       target_id: string;
       generation: number;
       attempts: number;
@@ -405,46 +381,17 @@ async function repairRoutingDispatch(...args: Parameters<typeof routePass>) {
 async function advance() {
   clock += 100_000;
 }
-const signingSecret = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
-const otherSigningSecret = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(9)))}`;
-function webhookRuntime(
-  auth: Record<string, string>,
-  handle: (request: globalThis.Request) => Promise<Response>,
-): RoutingDispatchRuntime {
+/** One notification as tayori gets it. */
+interface Notified {
+  id: string;
+  body: string;
+}
+/** A runtime whose notifications `forward` answers, and which has no owner. */
+function notifyRuntime(forward: (call: Notified) => Promise<boolean>): RoutingDispatchRuntime {
   return {
     ...runtime({}),
-    transport: {
-      auth,
-      fetch: async (input, init) =>
-        handle(input instanceof globalThis.Request ? input : new globalThis.Request(input, init)),
-    },
+    transport: { notifications: { notify: (id, body) => forward({ id, body }) } },
   };
-}
-/** Independent Standard Webhooks verification of one captured request. */
-async function verifiedWebhook(request: globalThis.Request, secret: string, id: string) {
-  expect(request.headers.get("webhook-id")).toBe(id);
-  const timestamp = request.headers.get("webhook-timestamp")!;
-  const body = await request.clone().text();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    Uint8Array.from(atob(secret.slice(6)), (character) => character.charCodeAt(0)),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const expected = btoa(
-    String.fromCharCode(
-      ...new Uint8Array(
-        await crypto.subtle.sign(
-          "HMAC",
-          key,
-          new TextEncoder().encode(`${id}.${timestamp}.${body}`),
-        ),
-      ),
-    ),
-  );
-  expect(request.headers.get("webhook-signature")).toBe(`v1,${expected}`);
-  return body;
 }
 
 /** Runs `inject` once, right before (or with `after`, right after) the first statement
@@ -696,7 +643,6 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests[0]).toMatchObject({
       pluginId: "synthetic-owner",
       manifestVersion: "1.0.0",
-      manifestSha256: await dispatchDigest(config.routing.manifests[0]!.json),
     });
     expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
       ["owner:synthetic-owner", "handled"],
@@ -762,10 +708,10 @@ describe("durable routing dispatch in workerd", () => {
     await source(1, atClock());
     const calls: unknown[][] = [];
     const answer = (result: OfferResult) =>
-      async function (...sent: [{ operationId: string; requestSha256: string }, unknown]) {
+      async function (...sent: [{ operationId: string }, unknown]) {
         calls.push([result, sent[1]]);
-        const { operationId, requestSha256 } = sent[0];
-        return { schemaVersion: 1, operationId, requestSha256, result };
+        const { operationId } = sent[0];
+        return { schemaVersion: 1, operationId, result };
       };
     const issuer = (name: string) => {
       let issued = 0;
@@ -869,8 +815,7 @@ describe("durable routing dispatch in workerd", () => {
     const run = runtime({ owner: owner.binding });
     run.resolveFallback = vi.fn();
     run.notification = noNotification();
-    const fetch = vi.fn();
-    run.transport!.fetch = fetch;
+    const notify = vi.spyOn(run.transport!.notifications!, "notify");
     expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).mode).toBe("owner_only");
     await dispatchRoutingSource(env, item.rawKey, run);
@@ -882,7 +827,7 @@ describe("durable routing dispatch in workerd", () => {
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
     expect(run.resolveFallback).not.toHaveBeenCalled();
     expect(run.notification?.insert).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
   });
   it.each(["declined", "unmatched"] as const)(
     "holds %s owner-only mail before classification or webhook work",
@@ -902,7 +847,7 @@ describe("durable routing dispatch in workerd", () => {
       const run = runtime({ owner: owner.binding, "active-a": unused.binding });
       run.resolveFallback = vi.fn();
       run.notification = noNotification();
-      run.transport!.fetch = vi.fn();
+      const notify = vi.spyOn(run.transport!.notifications!, "notify");
       await dispatchRoutingSource(env, item.rawKey, run);
       await advance();
       await repairRoutingDispatch(env, run);
@@ -910,7 +855,7 @@ describe("durable routing dispatch in workerd", () => {
       expect(unused.requests).toHaveLength(0);
       expect(run.resolveFallback).not.toHaveBeenCalled();
       expect(run.notification?.insert).not.toHaveBeenCalled();
-      expect(run.transport!.fetch).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
       expect((await rows()).every((row) => row.state === "not_applicable")).toBe(true);
       expect(
         await env.MAIL_CATALOG.prepare(
@@ -1543,10 +1488,7 @@ describe("durable routing dispatch in workerd", () => {
       .run();
     const dropped = await sms("Synthetic notice");
     const other = await sms("Synthetic other", undefined, "+81000000008");
-    const base = webhookRuntime(
-      { "tayori-fumi": signingSecret },
-      async () => new Response(null, { status: 202 }),
-    );
+    const base = notifyRuntime(async () => true);
     await repairRoutingDispatch(env, base, undefined, true);
     await advance();
     await repairRoutingDispatch(env, base, undefined, true);
@@ -1809,10 +1751,10 @@ describe("durable routing dispatch in workerd", () => {
     const config = artifact();
     await configure(config);
     const item = await source();
-    const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 503 });
+    const sent: Notified[] = [];
+    const run = notifyRuntime(async (call) => {
+      sent.push(call);
+      return false;
     });
     await repairRoutingDispatch(env, run);
     expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 1 });
@@ -1918,10 +1860,10 @@ describe("durable routing dispatch in workerd", () => {
     const config = artifact();
     await configure(config);
     const item = await source();
-    const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 503 });
+    const sent: Notified[] = [];
+    const run = notifyRuntime(async (call) => {
+      sent.push(call);
+      return false;
     });
     await repairRoutingDispatch(env, run);
     expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 1 });
@@ -2209,10 +2151,7 @@ describe("durable routing dispatch in workerd", () => {
     });
     await configure(config);
     let status = 503;
-    const run = webhookRuntime(
-      { "tayori-fumi": signingSecret },
-      async () => new Response(null, { status }),
-    );
+    const run = notifyRuntime(async () => status < 300);
     run.resolveFallback = async () => ({
       outcome: "unknown",
       category: null,
@@ -2354,8 +2293,7 @@ describe("durable routing dispatch in workerd", () => {
         await repairRoutingDispatch(env, run);
       }
       expect(owner.requests).toHaveLength(2);
-      const bodies = owner.requests.map(({ attempt: _attempt, ...body }) => body);
-      expect(bodies[1]).toEqual(bodies[0]);
+      expect(owner.requests[1]).toEqual(owner.requests[0]);
       expect(await rows()).toMatchObject([{ state: "handled", attempts: 2, revision: 2 }]);
       expect(destination.requests).toHaveLength(0);
     },
@@ -2447,41 +2385,25 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     expect((await loadDispatchConfiguration(env))?.owners).toHaveLength(2);
   });
-  it("sends the notification webhook through the binding of tayori", async () => {
-    const config = artifact();
-    await configure(config);
+  it("calls the entrypoint of tayori with the operation ID and the body", async () => {
+    await configure(artifact());
     await source();
-    const sent: { through: string; request: globalThis.Request }[] = [];
-    const accept =
-      (name: string): typeof fetch =>
-      async (input, init) => {
-        sent.push({ through: name, request: new globalThis.Request(input, init) });
-        return new Response(null, { status: 202 });
-      };
-    const network = vi.spyOn(globalThis, "fetch").mockImplementation(accept("network"));
-    try {
-      await repairRoutingDispatch(
-        {
-          MAIL_ARCHIVE: env.MAIL_ARCHIVE,
-          MAIL_CATALOG: env.MAIL_CATALOG,
-          ROUTING_DISPATCH_AUTH: JSON.stringify({ "tayori-fumi": signingSecret }),
-          TAYORI: { fetch: accept("binding") },
-        },
-        {
-          now: () => clock,
-          notification: tayoriNotifications,
-        },
-      );
-    } finally {
-      network.mockRestore();
-    }
-    expect(sent.map((call) => [call.through, call.request.method, call.request.url])).toEqual([
-      ["binding", "POST", "https://tayori.takuk.me/in/fumi"],
-    ]);
+    const calls: unknown[][] = [];
+    const TAYORI = {
+      async notify(...sent: unknown[]) {
+        calls.push(sent);
+        return true;
+      },
+    };
+    const { MAIL_ARCHIVE, MAIL_CATALOG } = env;
+    await repairRoutingDispatch(
+      { MAIL_ARCHIVE, MAIL_CATALOG, TAYORI },
+      { now: () => clock, notification: tayoriNotifications },
+    );
     const row = (await rows())[0]!;
     expect(row.state).toBe("handled");
-    const body = await verifiedWebhook(sent[0]!.request, signingSecret, row.operation_id);
-    expect(await dispatchDigest(body)).toBe(row.request_sha256);
+    expect(calls).toEqual([[row.operation_id, expect.any(String)]]);
+    expect(JSON.parse(String(calls[0]![1]))).toMatchObject({ operationId: row.operation_id });
   });
   it("routes a notification in a bounded number of D1 round trips", async () => {
     const config = artifact();
@@ -2494,10 +2416,7 @@ describe("durable routing dispatch in workerd", () => {
     )
       .bind(mail.rawKey, mail.sha)
       .run();
-    const run = webhookRuntime(
-      { "tayori-fumi": signingSecret },
-      async () => new Response(null, { status: 202 }),
-    );
+    const run = notifyRuntime(async () => true);
     // Each call below is one round trip to D1; on a Workflow far from the database each
     // costs a quarter of a second (2026-12-11). Was 26 before reads and writes that
     // belong together were batched.
@@ -2560,14 +2479,14 @@ describe("durable routing dispatch in workerd", () => {
     // read from D1 rows. One more finds copies of the same message.
     expect(trips).toBeLessThanOrEqual(19);
   });
-  it("signs one accepted webhook with identifiers and classification only", async () => {
+  it("sends one notification with identifiers and classification only", async () => {
     const config = artifact();
     await configure(config);
     await source();
-    const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 202 });
+    const sent: Notified[] = [];
+    const run = notifyRuntime(async (call) => {
+      sent.push(call);
+      return true;
     });
     await repairRoutingDispatch(env, run);
     await advance();
@@ -2575,8 +2494,8 @@ describe("durable routing dispatch in workerd", () => {
     expect(sent).toHaveLength(1);
     const row = (await rows())[0]!;
     expect(row).toMatchObject({ state: "handled", failure_code: null, payload_json: null });
-    const body = await verifiedWebhook(sent[0]!, signingSecret, row.operation_id);
-    expect(await dispatchDigest(body)).toBe(row.request_sha256);
+    const { id, body } = sent[0]!;
+    expect(id).toBe(row.operation_id);
     const payload = JSON.parse(body) as Record<string, unknown>;
     expect(payload).toMatchObject({
       kind: "notification",
@@ -2584,45 +2503,44 @@ describe("durable routing dispatch in workerd", () => {
       input: {},
     });
     expect(body).not.toContain("合成");
-    expect(sent[0]!.headers.get("Authorization")).toBeNull();
   });
-  it("never follows redirects on a webhook delivery and retries 302 responses", async () => {
-    const seen: { url: string; redirect: string | undefined }[] = [];
-    const result = await exchangeWebhook(
-      { url: "https://notification.example.com/notify", authRef: "synthetic", timeoutMs: 1000 },
-      {
-        auth: { synthetic: signingSecret },
-        fetch: async (input, init) => {
-          seen.push({
-            url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-            redirect: init?.redirect,
-          });
-          return new Response(null, {
-            status: 302,
-            headers: { location: "https://other.example.com/notify" },
-          });
-        },
-      },
-      "op_synthetic_redirect",
-      "{}",
-    );
-    expect(result).toBe("retry");
-    expect(seen).toEqual([{ url: "https://notification.example.com/notify", redirect: "manual" }]);
-  });
-  it("sends nothing under a signing secret that the secret map does not itself define", async () => {
-    const config = artifact();
-    await configure(config);
+  it.each<[string, unknown, number, string | undefined]>([
+    ["no answer in time", { notify: () => new Promise(() => undefined) }, 1, "TimeoutError"],
+    ["an answer that is not true", { notify: async () => "forwarded" }, 1, undefined],
+    ["a missing method", {}, 1, "TypeError"],
+    ["no receiver", undefined, 0, undefined],
+  ])("keeps the notification after %s", async (_case, TAYORI, attempts, errorName) => {
+    await configure(artifact());
     await source();
-    const sent: globalThis.Request[] = [];
-    const inheritedAuth = Object.create({ "tayori-fumi": signingSecret }) as Record<string, string>;
-    inheritedAuth["synthetic"] = signingSecret;
-    const run = webhookRuntime(inheritedAuth, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 202 });
-    });
-    expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "complete" });
-    expect(sent).toHaveLength(0);
-    expect(await rows()).toMatchObject([{ state: "pending", attempts: 0 }]);
+    const { MAIL_ARCHIVE, MAIL_CATALOG } = env;
+    const wait = vi.spyOn(globalThis, "setTimeout");
+    wait.mockImplementation(((callback: () => void, ms: number) => {
+      // Only tayori's time limit passes at once.
+      if (ms === 5000 && errorName === "TimeoutError") queueMicrotask(callback);
+      return 0;
+    }) as never);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await repairRoutingDispatch(
+        { MAIL_ARCHIVE, MAIL_CATALOG, ...(TAYORI ? { TAYORI } : {}) },
+        { now: () => clock, notification: tayoriNotifications },
+      );
+      const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)));
+      expect(lines.filter((line) => line.event === "plugin_delivery")).toEqual(
+        attempts
+          ? [
+              expect.objectContaining({
+                result: "retryable_error",
+                ...(errorName ? { errorName } : {}),
+              }),
+            ]
+          : [],
+      );
+    } finally {
+      log.mockRestore();
+      wait.mockRestore();
+    }
+    expect(await rows()).toMatchObject([{ state: "pending", attempts }]);
   });
   it("notifies an SMS through the same rules, classifier, gate and webhook, never offering it to an owner that does not read channel", async () => {
     // An owner whose manifest matches everything still never sees an SMS.
@@ -2645,16 +2563,16 @@ describe("durable routing dispatch in workerd", () => {
     const matched = await sms("Synthetic code 000000");
     const other = await sms("Synthetic notice", undefined, "+81000000008");
     const before = await sms("Synthetic old code", new Date(clock - 120_000).toISOString());
-    const sent: globalThis.Request[] = [];
+    const sent: Notified[] = [];
     const fallback = vi.fn<NonNullable<RoutingDispatchRuntime["resolveFallback"]>>(async () => ({
       outcome: "leave",
       category: null,
       urgent: false,
       evidenceCode: "model_policy_exclusion",
     }));
-    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 202 });
+    const base = notifyRuntime(async (call) => {
+      sent.push(call);
+      return true;
     });
     const run: RoutingDispatchRuntime = {
       ...base,
@@ -2669,7 +2587,8 @@ describe("durable routing dispatch in workerd", () => {
     expect(sent).toHaveLength(1);
     const row = (await rows())[0]!;
     expect(row).toMatchObject({ state: "handled" });
-    const body = await verifiedWebhook(sent[0]!, signingSecret, row.operation_id);
+    const { id, body } = sent[0]!;
+    expect(id).toBe(row.operation_id);
     expect(JSON.parse(body)).toMatchObject({
       kind: "notification",
       messageId: matched.id,
@@ -2708,9 +2627,9 @@ describe("durable routing dispatch in workerd", () => {
     config.notifyReceivedAfter = new Date(clock - 3 * 24 * 60 * 60 * 1000).toISOString();
     await configure(config);
     const sent: string[] = [];
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(JSON.parse(await request.text()).messageId);
-      return new Response(null, { status: 202 });
+    const run = notifyRuntime(async (call) => {
+      sent.push(JSON.parse(call.body).messageId);
+      return true;
     });
     const scheduled = () => repairRoutingDispatch(env, run, undefined, true);
     // The first pass is full and finds nothing, so it closes the scan.
@@ -2731,10 +2650,10 @@ describe("durable routing dispatch in workerd", () => {
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
     await configure(config);
     const stored = await sms("Synthetic code 000000");
-    const sent: globalThis.Request[] = [];
-    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 202 });
+    const sent: Notified[] = [];
+    const base = notifyRuntime(async (call) => {
+      sent.push(call);
+      return true;
     });
     beforeNotification(base, () =>
       env.MAIL_CATALOG.prepare("UPDATE sms_messages SET raw_sha256=? WHERE raw_key=?")
@@ -2749,12 +2668,12 @@ describe("durable routing dispatch in workerd", () => {
     const config = artifact();
     await configure(config);
     await source();
-    const sent: globalThis.Request[] = [];
+    const sent: Notified[] = [];
     let status = 503;
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
+    const run = notifyRuntime(async (call) => {
+      sent.push(call);
       if (status === 0) throw new Error("Synthetic lost response");
-      return new Response(null, { status });
+      return status < 300;
     });
     await repairRoutingDispatch(env, run);
     expect((await rows())[0]).toMatchObject({
@@ -2772,20 +2691,17 @@ describe("durable routing dispatch in workerd", () => {
     const row = (await rows())[0]!;
     expect(row).toMatchObject({ state: "handled", attempts: 3 });
     expect(sent).toHaveLength(3);
-    const bodies = await Promise.all(
-      sent.map((request) => verifiedWebhook(request, signingSecret, row.operation_id)),
-    );
-    expect(new Set(bodies).size).toBe(1);
-    expect(await dispatchDigest(bodies[0]!)).toBe(row.request_sha256);
+    expect(sent[0]!.id).toBe(row.operation_id);
+    expect(sent.slice(1)).toEqual([sent[0], sent[0]]);
   });
   it("ends an unaccepted webhook dead after the attempt budget", async () => {
     const config = artifact();
     await configure(config);
     await source();
     let calls = 0;
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async () => {
+    const run = notifyRuntime(async () => {
       calls++;
-      return new Response(null, { status: 500 });
+      return false;
     });
     for (let index = 0; index < 7; index++) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential repairs model successive cron runs.
@@ -2805,9 +2721,9 @@ describe("durable routing dispatch in workerd", () => {
     await source();
     let accept = false;
     let calls = 0;
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async () => {
+    const run = notifyRuntime(async () => {
       calls++;
-      return new Response(null, { status: accept ? 204 : 500 });
+      return accept;
     });
     await repairRoutingDispatch(env, run);
     await env.MAIL_CATALOG.prepare(
@@ -2823,11 +2739,11 @@ describe("durable routing dispatch in workerd", () => {
     const config = artifact();
     await configure(config);
     await source();
-    const hosts: string[] = [];
+    const ids: string[] = [];
     let status = 500;
-    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      hosts.push(new URL(request.url).host);
-      return new Response(null, { status });
+    const run = notifyRuntime(async (call) => {
+      ids.push(call.id);
+      return status < 300;
     });
     await repairRoutingDispatch(env, run);
     config.revision = 2;
@@ -2835,21 +2751,9 @@ describe("durable routing dispatch in workerd", () => {
     status = 200;
     clock += 600_000;
     await repairRoutingDispatch(env, run);
-    expect(hosts).toEqual(["tayori.takuk.me", "tayori.takuk.me"]);
-    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
-  });
-  it("holds a webhook whose secret is not a whsec signing secret", async () => {
-    const config = artifact();
-    await configure(config);
-    await source();
-    let calls = 0;
-    const run = webhookRuntime({ "tayori-fumi": "synthetic-webhook-auth-0000000" }, async () => {
-      calls++;
-      return new Response(null, { status: 202 });
-    });
-    await repairRoutingDispatch(env, run);
-    expect(calls).toBe(0);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["pending", 0]]);
+    const row = (await rows())[0]!;
+    expect(row).toMatchObject({ state: "handled", attempts: 2 });
+    expect(ids).toEqual([row.operation_id, row.operation_id]);
   });
   // A reference names only an entry the trusted map defines itself. `constructor`
   // passes the reference syntax but is an inherited Object.prototype member.
@@ -2874,23 +2778,6 @@ describe("durable routing dispatch in workerd", () => {
       ).toEqual({ state: "waiting", failure_code: "owner_pending" });
     },
   );
-  it("keeps an immutable per-invocation credential snapshot across the decision", async () => {
-    const config = artifact();
-    await configure(config);
-    await source();
-    const auth: Record<string, string> = { "tayori-fumi": signingSecret };
-    let sent: globalThis.Request | undefined;
-    const run = webhookRuntime(auth, async (request) => {
-      sent = request;
-      return new Response(null, { status: 202 });
-    });
-    beforeNotification(run, async () => {
-      auth["tayori-fumi"] = otherSigningSecret;
-    });
-    await repairRoutingDispatch(env, run);
-    const row = (await rows())[0]!;
-    await verifiedWebhook(sent!, signingSecret, row.operation_id);
-  });
   it("revoked adoption prevents any later owner offer while preserving safe fallback", async () => {
     const config = await withOwner(artifact());
     await configure(config);
@@ -3025,28 +2912,108 @@ describe("durable routing dispatch in workerd", () => {
       ["owner:synthetic-owner", "handled"],
     ]);
   });
-  it("stamps an owner offer with its generation and an expiry within the owner's timeout", async () => {
-    const config = await withOwner(artifact());
-    config.generation = 2;
-    await configure(config);
-    await source(1, atClock());
-    const remaining: number[] = [];
-    const owner = service();
-    const run = runtime({
-      owner: {
-        ...owner.binding,
-        // What the receiver checks before its claim: a paused old Worker's offer expires.
-        offer: async (request) => {
-          remaining.push(request.attempt.expiresAt - Date.now());
-          return owner.binding.offer(request);
-        },
-      },
-    });
+  it("sends an owner the body of its offer and nothing more, and takes an answer with other keys", async () => {
+    await configure(await withOwner(artifact()));
+    const mail = await source(1, atClock());
+    const owner = service("uncertain");
+    // An owner may still echo what an offer carried before fumi#814.
+    const echoed = { requestSha256: "b".repeat(64) };
+    const answering = {
+      offer: async (request: PluginOfferRequest) => ({
+        ...((await owner.binding.offer(request)) as object),
+        ...echoed,
+      }),
+      receipt: async (request: { schemaVersion: 1; operationId: string }) => ({
+        ...((await owner.binding.receipt(request)) as object),
+        ...echoed,
+      }),
+    };
+    owner.setStatus("handled");
+    const run = runtime({ owner: answering });
     await repairRoutingDispatch(env, run);
-    expect(owner.requests.map((request) => request.attempt.generation)).toEqual([2]);
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0]).toBeGreaterThan(0);
-    expect(remaining[0]).toBeLessThanOrEqual(5000);
+    const operationId = await routingOperationId(mail.rawKey, "owner:synthetic-owner");
+    expect(owner.requests).toEqual([
+      {
+        schemaVersion: 1,
+        kind: "owner",
+        operationId,
+        source: {
+          eventId: await dispatchDigest(JSON.stringify(["fumi-event-v1", mail.rawKey])),
+          rawSha256: mail.sha,
+          receivedAt: atClock().receivedAt,
+        },
+        pluginId: "synthetic-owner",
+        manifestVersion: "1.0.0",
+        input: expect.any(Object),
+      },
+    ]);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.lookups).toEqual([{ schemaVersion: 1, operationId }]);
+    expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+  });
+  it("does not send its own body when another worker stored a different one first", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    const owner = service();
+    const run = runtime({ owner: owner.binding });
+    const raced = (inject: () => Promise<unknown>) =>
+      raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", inject);
+    const pass = (race: ReturnType<typeof raceOnce>) =>
+      repairRoutingDispatch({ MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: race.catalog }, run);
+    // A pass that is paused before its claim leaves the row of this source, unsent.
+    const pause = (paused: number) =>
+      env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_control SET paused=?").bind(paused).run();
+    await pass(raced(() => pause(1)));
+    await pause(0);
+    const unsent = (await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox").first<
+      Record<string, string | number | null>
+    >())!;
+    await env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox").run();
+    // The Worker before fumi#814 builds another body for the same decision.
+    const stored = {
+      ...(JSON.parse(String(unsent["payload_json"])) as Record<string, unknown>),
+      manifestSha256: "c".repeat(64),
+    };
+    const other = { ...unsent, payload_json: JSON.stringify(stored) };
+    const race = raced(() =>
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_dispatch_outbox(${Object.keys(other).join(",")}) VALUES(${Object.keys(
+          other,
+        )
+          .map(() => "?")
+          .join(",")})`,
+      )
+        .bind(...Object.values(other))
+        .run(),
+    );
+    await advance();
+    await pass(race);
+    expect(race.raced()).toBe(true);
+    expect(owner.requests).toHaveLength(0);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["ready", 0]]);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toEqual([stored]);
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 1]]);
+  });
+  it("sends a body frozen before fumi#814 again as it was", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    const owner = service("retryable_error");
+    const run = runtime({ owner: owner.binding });
+    await repairRoutingDispatch(env, run);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_outbox SET payload_json=json_set(payload_json,'$.manifestSha256',?),request_sha256=?",
+    )
+      .bind("c".repeat(64), "b".repeat(64))
+      .run();
+    owner.setOffer("handled");
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(2);
+    expect(owner.requests[1]).toEqual({ ...owner.requests[0], manifestSha256: "c".repeat(64) });
+    expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
   it("rejects a stale revision", async () => {
     const config = artifact();
@@ -3197,7 +3164,7 @@ describe("durable routing dispatch in workerd", () => {
     }
     expect(owner.requests).toHaveLength(5);
     expect(new Set(owner.requests.map((request) => request.operationId)).size).toBe(1);
-    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(new Set(owner.requests.map((request) => JSON.stringify(request))).size).toBe(1);
     expect((await rows())[0]?.state).toBe("dead");
     // Its owner failure notification (ADR 0014) waits until notifications are on.
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).held).toHaveLength(1);
@@ -3221,7 +3188,6 @@ describe("durable routing dispatch in workerd", () => {
     await recordRoutingDispatchReceipt(env.MAIL_CATALOG, {
       schemaVersion: 1,
       operationId: row.operation_id,
-      requestSha256: row.request_sha256,
       result: "handled",
     });
     expect((await rows())[0]?.state).toBe("handled");
@@ -3269,7 +3235,6 @@ describe("durable routing dispatch in workerd", () => {
     const identity = {
       schemaVersion: 1 as const,
       operationId: row.operation_id,
-      requestSha256: row.request_sha256,
     };
     const results = await Promise.allSettled([
       recordRoutingDispatchReceipt(env.MAIL_CATALOG, { ...identity, result: "handled" }),
@@ -3480,7 +3445,7 @@ describe("durable routing dispatch in workerd", () => {
     await advance();
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(2);
-    expect(destination.requests[1]?.requestSha256).toBe(destination.requests[0]?.requestSha256);
+    expect(destination.requests[1]).toEqual(destination.requests[0]);
     expect(destination.requests[1]?.classification?.category).toBe("billing");
     expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 2]]);
   });
@@ -3568,7 +3533,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     await expect(readDispatchBytes(body, 0, 1000)).rejects.toThrow("Bounded stream stalled");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
-  const identity = { operationId: "a".repeat(64), requestSha256: "b".repeat(64) };
+  const identity = { operationId: "a".repeat(64) };
   it.each(["malformed", "wrong_identity", "status_not_found"])(
     "holds %s RPC responses without fallback",
     async (kind) => {
@@ -3584,7 +3549,6 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       const receipt = await exchangeOffer(
         { kind: "rpc", serviceRef: "owner", timeoutMs: 100 },
         {
-          auth: {},
           rpcServices: {
             owner: {
               offer: async () => response,
@@ -3593,9 +3557,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
           },
         },
         identity.operationId,
-        identity.requestSha256,
         "{}",
-        false,
       );
       expect(receipt.result).toBe("uncertain");
     },
@@ -3607,11 +3569,9 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     };
     const receipt = await exchangeOffer(
       { kind: "rpc", serviceRef: "owner", timeoutMs: 5 },
-      { auth: {}, rpcServices: { owner: stalled } },
+      { rpcServices: { owner: stalled } },
       identity.operationId,
-      identity.requestSha256,
       "{}",
-      false,
     );
     expect(receipt.result).toBe("uncertain");
   });
@@ -3633,11 +3593,9 @@ describe("authenticated fixed adapter protocol in workerd", () => {
         const exchange = (statusOnly: boolean) =>
           exchangeOffer(
             { kind: "rpc", serviceRef: "owner", timeoutMs: 5 },
-            { auth: {}, rpcServices: { owner } },
+            { rpcServices: { owner } },
             identity.operationId,
-            identity.requestSha256,
-            "{}",
-            statusOnly,
+            statusOnly ? null : "{}",
           );
         expect(await exchange(false)).toEqual({
           schemaVersion: 1,
@@ -3698,9 +3656,9 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       let reply = status;
       const classify = vi.fn();
       const run: RoutingDispatchRuntime = {
-        ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-          sent.push({ id: request.headers.get("webhook-id"), body: await request.clone().text() });
-          return new Response(null, { status: reply });
+        ...notifyRuntime(async (call) => {
+          sent.push(call);
+          return reply < 300;
         }),
         resolveFallback: classify,
       };
@@ -4062,7 +4020,6 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
       text: ingressText,
     });
     expect(request.source.rawSha256).toBe(rawSha);
-    expect(request.attempt.expiresAt).toBeGreaterThan(Date.now());
     expect(await jobRow(item.rawKey)).toEqual({
       state: "complete",
       failure_code: null,
@@ -4118,7 +4075,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     clock += 4000;
     await dispatchRoutingSource(env, item.rawKey, run);
     expect(owner.requests).toHaveLength(4);
-    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(new Set(owner.requests.map((request) => JSON.stringify(request))).size).toBe(1);
     // The extraction's text differs; the frozen ingress body is the one resent.
     expect(owner.requests[3]!.input).toMatchObject({ text: ingressText });
     expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 4 });
@@ -4421,7 +4378,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     clock += 60_000;
     await repairRoutingDispatch(env, run);
     expect(owner.requests).toHaveLength(5);
-    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(new Set(owner.requests.map((request) => JSON.stringify(request))).size).toBe(1);
     expect(destination.requests).toHaveLength(1);
   });
 
@@ -4432,9 +4389,9 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const owner = service("retryable_error");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-        sent.push(await request.text());
-        return new Response(null, { status: 200 });
+      ...notifyRuntime(async (call) => {
+        sent.push(call.body);
+        return true;
       }),
     };
     run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
@@ -4448,7 +4405,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     clock += 1000;
     await dispatchRoutingSource(env, item.rawKey, run);
     expect(owner.requests).toHaveLength(2);
-    expect(owner.requests[1]!.requestSha256).toBe(owner.requests[0]!.requestSha256);
+    expect(owner.requests[1]).toEqual(owner.requests[0]);
     expect(sent).toHaveLength(0);
     expect(await jobRow(item.rawKey)).toMatchObject({ state: "complete" });
   });
@@ -4460,9 +4417,9 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const owner = service("retryable_error");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-        sent.push(await request.text());
-        return new Response(null, { status: 200 });
+      ...notifyRuntime(async (call) => {
+        sent.push(call.body);
+        return true;
       }),
     };
     run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
@@ -4486,9 +4443,9 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const owner = service("rejected");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-        sent.push(await request.text());
-        return new Response(null, { status: 200 });
+      ...notifyRuntime(async (call) => {
+        sent.push(call.body);
+        return true;
       }),
     };
     run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
@@ -4511,9 +4468,9 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const owner = service("uncertain");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-        sent.push(await request.text());
-        return new Response(null, { status: sent.length === 1 ? 503 : 200 });
+      ...notifyRuntime(async (call) => {
+        sent.push(call.body);
+        return sent.length !== 1;
       }),
     };
     run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
@@ -4758,10 +4715,10 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     await configure(config);
     const message = await sms("Synthetic notice");
     const owner = service("not_applicable");
-    const sent: globalThis.Request[] = [];
-    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 202 });
+    const sent: Notified[] = [];
+    const base = notifyRuntime(async (call) => {
+      sent.push(call);
+      return true;
     });
     const run: RoutingDispatchRuntime = {
       ...base,
@@ -4798,9 +4755,9 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     const other = await sms("Synthetic other");
     const owner = service("not_applicable");
     const sent: string[] = [];
-    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(JSON.parse(await request.text()).messageId);
-      return new Response(null, { status: 202 });
+    const base = notifyRuntime(async (call) => {
+      sent.push(JSON.parse(call.body).messageId);
+      return true;
     });
     const run: RoutingDispatchRuntime = {
       ...base,
@@ -4832,9 +4789,9 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     const message = await sms("Synthetic notice");
     const owner = service("uncertain");
     let sent = 0;
-    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async () => {
+    const base = notifyRuntime(async () => {
       sent++;
-      return new Response(null, { status: 202 });
+      return true;
     });
     const run: RoutingDispatchRuntime = {
       ...base,
@@ -4897,10 +4854,10 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     await configure(config);
     const message = await sms("Synthetic code 000000");
     const owner = service("rejected");
-    const sent: globalThis.Request[] = [];
-    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
-      sent.push(request);
-      return new Response(null, { status: 202 });
+    const sent: Notified[] = [];
+    const base = notifyRuntime(async (call) => {
+      sent.push(call);
+      return true;
     });
     const run: RoutingDispatchRuntime = {
       ...base,
@@ -4927,18 +4884,21 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       expect(run.resolveFallback).not.toHaveBeenCalled();
       expect(sent).toHaveLength(1);
       const row = (await rows()).find((entry) => entry.lane === "notification")!;
-      expect(
-        JSON.parse(await verifiedWebhook(sent[0]!, signingSecret, row.operation_id)),
-      ).toMatchObject({
-        messageId: message.id,
-        classification: {
-          outcome: "review",
-          category: null,
-          urgent: false,
-          evidenceCode: "static_rule",
-        },
-        input: {},
-      });
+      expect(sent.map(({ id, body }) => [id, JSON.parse(body)])).toMatchObject([
+        [
+          row.operation_id,
+          {
+            messageId: message.id,
+            classification: {
+              outcome: "review",
+              category: null,
+              urgent: false,
+              evidenceCode: "static_rule",
+            },
+            input: {},
+          },
+        ],
+      ]);
       const logged = errors.mock.calls.map(
         (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
       );
@@ -5680,7 +5640,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
       destination.setOffer("handled");
       await passes(run, 3);
       expect(destination.requests).toHaveLength(2);
-      expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
+      expect(destination.requests[1]).toEqual(destination.requests[0]);
       expect(run.resolveFallback).not.toHaveBeenCalled();
       expect((await rows()).find((row) => row.lane === "notification")?.state).toBe("handled");
     },
@@ -5704,7 +5664,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
     await passes(run, 2);
     expect(owner.requests).toHaveLength(0);
     expect(destination.requests).toHaveLength(2);
-    expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
+    expect(destination.requests[1]).toEqual(destination.requests[0]);
     expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
       ["notification", "handled"],
     ]);
@@ -5782,12 +5742,11 @@ Joe.
   const signInRuntime = runtime;
   async function ownerRow() {
     return env.MAIL_CATALOG.prepare(
-      "SELECT state,failure_code,payload_json,request_sha256 FROM routing_dispatch_outbox WHERE lane!='action'",
+      "SELECT state,failure_code,payload_json FROM routing_dispatch_outbox WHERE lane!='action'",
     ).first<{
       state: string;
       failure_code: string | null;
       payload_json: string;
-      request_sha256: string;
     }>();
   }
 
@@ -5970,10 +5929,7 @@ Joe.
     );
     expect(owner.requests[0]!.input).toMatchObject({ text: item.text });
     const row = await ownerRow();
-    expect(row).toMatchObject({
-      state: "not_applicable",
-      request_sha256: owner.requests[0]!.requestSha256,
-    });
+    expect(row).toMatchObject({ state: "not_applicable" });
     expect((JSON.parse(row!.payload_json) as { input: unknown }).input).toEqual({
       subject: "合成の確認",
     });
@@ -6041,10 +5997,7 @@ Joe.
     expect(owner.requests).toHaveLength(1);
     expect(owner.lookups).toHaveLength(1);
     const row = await ownerRow();
-    expect(row).toMatchObject({
-      state: "handled",
-      request_sha256: owner.requests[0]!.requestSha256,
-    });
+    expect(row).toMatchObject({ state: "handled" });
     expect(row!.payload_json).not.toContain("123456");
   });
 

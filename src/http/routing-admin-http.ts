@@ -25,11 +25,9 @@ import { readRoutingOwnerManifest } from "../routing/routing-owner-manifest.ts";
 import { routingRpcOwnerBindings } from "../routing/routing-rpc-owners.ts";
 import { repinOwnerManifests } from "../routing/routing-owner-repin.ts";
 
-const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const receiptSchema = v.strictObject({
   schemaVersion: v.literal(1),
-  operationId: digest,
-  requestSha256: digest,
+  operationId: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
   result: v.picklist(["handled", "not_applicable", "rejected", "not_found", "retryable_error"]),
 });
 

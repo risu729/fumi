@@ -119,6 +119,18 @@ async function previewsOf(date: string) {
   return results;
 }
 
+/** The SMS of a UTC day in the content index, with the number of their chunks. */
+async function searchedOf(date: string) {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT COALESCE(d.raw_key,c.raw_key) AS raw_key,COUNT(c.id) AS chunks
+    FROM mail_search_documents d FULL JOIN mail_search_chunks c ON c.raw_key=d.raw_key
+    WHERE COALESCE(d.raw_key,c.raw_key) LIKE ? GROUP BY 1 ORDER BY 1`,
+  )
+    .bind(`sms/${date}/%`)
+    .all();
+  return results;
+}
+
 /** The catalog's SMS sources under a UTC day. */
 async function sourcesOf(date: string) {
   const { results } = await env.MAIL_CATALOG.prepare(
@@ -277,6 +289,9 @@ describe("SMS ingest", () => {
       },
     ];
     expect(await previewsOf("2026-01-01")).toEqual(previews);
+    // And its text, for the content search.
+    const searched = [{ raw_key: keys[0], chunks: 1 }];
+    expect(await searchedOf("2026-01-01")).toEqual(searched);
 
     // The app regenerates X-Timestamp and the signature on every attempt.
     // The stored SMS, and only it, is handed on to the owner offer (ADR 0014).
@@ -292,6 +307,7 @@ describe("SMS ingest", () => {
     expect(await rowsFor(envelopeId)).toHaveLength(1);
     expect(await sourcesOf("2026-01-01")).toEqual(sources);
     expect(await previewsOf("2026-01-01")).toEqual(previews);
+    expect(await searchedOf("2026-01-01")).toEqual(searched);
     expect(await objects("2026-01-01")).toHaveLength(2);
   });
 
@@ -497,6 +513,7 @@ describe("SMS ingest", () => {
     expect(row?.n).toBe(0);
     expect(await sourcesOf("2026-01-05")).toEqual([]);
     expect(await previewsOf("2026-01-05")).toEqual([]);
+    expect(await searchedOf("2026-01-05")).toEqual([]);
   });
 
   it("refuses bodies above 16 KiB, other methods and an unconfigured or invalid configuration", async () => {
@@ -808,6 +825,9 @@ describe("SMS reconcile", () => {
       (preview) => preview["raw_key"],
     );
     expect(previewed).not.toContain(`${orphan}/raw.json`);
+    const searched = (await searchedOf(orphan.split("/")[1]!)).map((entry) => entry["raw_key"]);
+    expect(searched).toContain(row!["raw_key"]);
+    expect(searched).not.toContain(`${orphan}/raw.json`);
   });
 
   it("keeps a request's own row as stored when only its receipt is missing", async () => {

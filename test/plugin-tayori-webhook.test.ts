@@ -13,28 +13,24 @@ import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertSms } from "./synthetic-live-mail.ts";
 
 // What routing does with a notification is in routing-dispatch.test.ts; this is what the
-// plugin does with its delivery. Synthetic SMS, secrets and answers only.
+// plugin does with its delivery. Synthetic SMS and answers only.
 const START = Date.parse("2027-01-02T00:00:00.000Z");
 const MINUTE = 60_000;
 let clock = START;
-let status = 503;
-let sent: { at: number; id: string | null; body: string }[] = [];
+let forwarded = false;
+let sent: { at: number; id: string; body: string }[] = [];
 let lines: Record<string, unknown>[] = [];
 
 const run: RoutingDispatchRuntime = {
   now: () => clock,
   notification: tayoriNotifications,
   transport: {
-    auth: { "tayori-fumi": `whsec_${btoa("s".repeat(32))}` },
     rpcServices: {},
-    fetch: async (input, init) => {
-      const request = new Request(input, init);
-      sent.push({
-        at: (clock - START) / MINUTE,
-        id: request.headers.get("webhook-id"),
-        body: await request.text(),
-      });
-      return new Response(null, { status });
+    notifications: {
+      async notify(id, body) {
+        sent.push({ at: (clock - START) / MINUTE, id, body });
+        return forwarded;
+      },
     },
   },
 };
@@ -88,7 +84,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   clock = START;
-  status = 503;
+  forwarded = false;
   sent = [];
   lines = [];
   const read = (line: unknown) => void lines.push(JSON.parse(String(line)));
@@ -146,7 +142,7 @@ it("keeps a notification while notifications are off", async () => {
   expect(sent).toHaveLength(1);
   expect(await delivery()).toMatchObject({ state: "pending", attempts: 1 });
   await configure(3, CUTOFF);
-  status = 202;
+  forwarded = true;
   clock += MINUTE;
   await repair();
   expect(sent).toHaveLength(2);
@@ -156,7 +152,7 @@ it("keeps a notification while notifications are off", async () => {
 it("logs each try, and nothing of the message or the receiver", async () => {
   await refused();
   clock += MINUTE;
-  status = 204;
+  forwarded = true;
   await repair();
   const logged = lines.filter((line) => line["event"] === "plugin_delivery");
   const common = {
@@ -181,7 +177,7 @@ it("logs each try, and nothing of the message or the receiver", async () => {
 it("keeps a notification while dispatch is paused, however long, and then sends it", async () => {
   await refused();
   await drainRoutingDispatch(env.MAIL_CATALOG);
-  status = 202;
+  forwarded = true;
   for (const hours of [1, 24, 48]) {
     clock = START + hours * 60 * MINUTE;
     // oxlint-disable-next-line no-await-in-loop -- One pass after another.

@@ -138,6 +138,13 @@ Date: 2026-12-10
   `sms:read`. Since 2026-12-11 the web client reads SMS too, for a sign-in
   granted `sms:read`, after the owner asked to narrow its list to SMS (16:25
   UTC); see [web client](../web-client.md#sms).
+- **Content search (amendment, 2027-01-02).** `search_mail_content` searches the
+  text of SMS beside mail, under the same `mail:read`
+  ([#788](https://github.com/risu729/fumi/issues/788),
+  [content search](../content-search.md#sms)). `search_sms` keeps its contract:
+  case-sensitive, from one character, read from `sms_messages`. The issue
+  proposed the shared index for its phrases of three or more characters;
+  measured in production, that read 85,902 rows for a common word instead of 50.
 - **Notifications (amendment, 13:55 UTC).** Every stored SMS goes through the
   mail routing rules, classifier, gate, cutoff and destination. The router sees
   `from` = sender, `to` = the owner's line number, an empty subject and no

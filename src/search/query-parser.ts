@@ -190,7 +190,8 @@ function outcomeSql(filter: Extract<SearchFilter, { kind: "outcome" }>) {
 
 /**
  * The same over archive_sources `s`, for the search. Imported mail has no item, so it has
- * no state, no outcome and is never spam. The item is looked up for each original the
+ * no state, no outcome and is never spam. SMS match only in the content search: the metadata
+ * search reads mail alone. The item is looked up for each original the
  * search walks, which stops at a full page; only the kept ones, a few among many, are
  * found first, through their index.
  */
@@ -202,9 +203,9 @@ function archiveItemSql(filter: ItemFilter) {
         ? SPAM_SQL
         : outcomeSql(filter);
   const kept = filter.kind === "state" && filter.values.every((value) => value === "kept");
-  const match = `(+s.source_kind='email_routing' AND ${
+  const match = `(+s.source_kind IN ('email_routing','sms') AND ${
     kept
-      ? `s.raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE li.source_kind='email_routing' AND ${clause})`
+      ? `s.raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE li.source_kind IN ('email_routing','sms') AND ${clause})`
       : `EXISTS(SELECT 1 FROM mail_list_items li WHERE li.raw_key=s.raw_key AND ${clause})`
   })`;
   return filter.kind === "spam" && !filter.value ? `NOT ${match}` : match;

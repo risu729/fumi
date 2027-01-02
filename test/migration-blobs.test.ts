@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 
-/** Columns from before the rule, each until a later migration drops it. */
+/** Columns from before the rule, which a later migration dropped. */
 const DROPPED_LATER = ["0043_bimi.sql: png BLOB"];
 
 // Binary data goes in the private bucket and D1 keeps its hash or key

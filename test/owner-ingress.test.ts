@@ -3,7 +3,6 @@ import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } fro
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { INGRESS_OWNER_LIMITS } from "../src/routing/owner-ingress.ts";
-import { canonicalOfferJson, dispatchDigest } from "../src/routing/plugin-offer.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/routing/plugin-offer.ts";
 import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { htmlToText } from "../src/extraction/html-text.ts";
@@ -11,10 +10,6 @@ import { withReceiptRunner } from "./receipt-runner-binding.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 const SUBJECT = "合成の確認コードのお知らせ";
-type Request = PluginOfferRequest & {
-  requestSha256: string;
-  attempt: { generation: number; expiresAt: number };
-};
 
 function mime(
   subject = SUBJECT,
@@ -91,21 +86,13 @@ async function configure() {
 }
 
 function owner(answer: () => Promise<"handled" | "not_applicable">) {
-  const requests: Request[] = [];
+  const requests: PluginOfferRequest[] = [];
   const service: RoutingOfferService = {
     async offer(request) {
       requests.push(request);
-      expect(
-        await dispatchDigest(
-          canonicalOfferJson(
-            (({ requestSha256: _hash, attempt: _attempt, ...body }) => body)(request),
-          ),
-        ),
-      ).toBe(request.requestSha256);
       return {
         schemaVersion: 1,
         operationId: request.operationId,
-        requestSha256: request.requestSha256,
         result: await answer(),
       };
     },

@@ -117,7 +117,8 @@ else changes a row.
 
 A logo's PNG is in R2 (`MAIL_ARCHIVE`), under its own SHA-256 and written before
 any row names it, so a `logo_sha256` always has its object. Until 2027-01-02 it
-was a `BLOB` in the table `bimi_logos`, which nothing reads or writes any more
+was a `BLOB` in the table `bimi_logos`, which migration
+`0089_drop_bimi_logos.sql` dropped
 ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md#amendment-2027-01-02-logos-in-r2)).
 
 ## Scheduled pass

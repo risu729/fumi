@@ -167,7 +167,7 @@ export async function routingDispatchStatus(database: D1Database) {
     .prepare("SELECT state,COUNT(*) AS count FROM routing_dispatch_outbox GROUP BY state")
     .all<{ state: string; count: number }>();
   const held = await db
-    .prepare(`SELECT operation_id,request_sha256,lane,generation,state,failure_code FROM routing_dispatch_outbox
+    .prepare(`SELECT operation_id,lane,generation,state,failure_code FROM routing_dispatch_outbox
     WHERE state IN ('dead','rejected','uncertain') ORDER BY updated_at,operation_id LIMIT 20`)
     .all();
   const deliveries = await db
@@ -245,7 +245,7 @@ export async function reconcileRoutingDispatch(
     // never a new token repurposed under the same reference.
     // oxlint-disable-next-line no-await-in-loop -- At most three local credential fingerprints per reconciliation.
     if ((await credentialIdentity(adapter, transport)) !== row.credential_sha256) {
-      // oxlint-disable-next-line no-await-in-loop -- Fail closed without sending even an identity/hash status request.
+      // oxlint-disable-next-line no-await-in-loop -- Fail closed without sending even a status request.
       await db
         .prepare(
           `UPDATE routing_dispatch_outbox
@@ -266,16 +266,9 @@ export async function reconcileRoutingDispatch(
       .run();
     if (lease.meta.changes === 0) continue;
     checked++;
-    // Status carries only stable operation identity and request hash, never new mail fields.
+    // Status carries only the stable operation ID, never new mail fields.
     // oxlint-disable-next-line no-await-in-loop -- One authenticated, bounded status call per lease.
-    const receipt = await exchangeOffer(
-      adapter,
-      transport,
-      row.operation_id,
-      row.request_sha256,
-      "",
-      true,
-    );
+    const receipt = await exchangeOffer(adapter, transport, row.operation_id, null);
     // oxlint-disable-next-line no-await-in-loop -- Persist each result before advancing the bounded batch.
     await saveReceipt(db, row, receipt, now, token);
     if (receipt.result === "uncertain") {

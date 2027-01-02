@@ -1,6 +1,5 @@
 import * as v from "valibot";
-import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
-import { standardWebhookHeaders, validSigningSecret } from "./webhook-signature.ts";
+import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
 
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 export const adapterSchema = v.strictObject({
@@ -9,13 +8,6 @@ export const adapterSchema = v.strictObject({
   timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
 });
 export type PluginAdapter = v.InferOutput<typeof adapterSchema>;
-/** A receiver of signed webhooks. */
-export interface WebhookAdapter {
-  url: string;
-  /** The name of its signing secret. */
-  authRef: string;
-  timeoutMs: number;
-}
 export type OfferResult =
   | "handled"
   | "not_applicable"
@@ -23,10 +15,10 @@ export type OfferResult =
   | "rejected"
   | "uncertain"
   | "not_found";
-const receiptSchema = v.strictObject({
+/** An owner's answer; its other keys are ignored. */
+const receiptSchema = v.object({
   schemaVersion: v.literal(1),
   operationId: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-  requestSha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
   result: v.picklist([
     "handled",
     "not_applicable",
@@ -37,14 +29,18 @@ const receiptSchema = v.strictObject({
   ]),
 });
 export type OfferReceipt = v.InferOutput<typeof receiptSchema>;
+/** tayori's entrypoint for fumi's notifications (its docs/design.md, "Notifications over a
+ * Service Binding"). */
+export interface NotificationReceiver {
+  /** True once the notification is forwarded, by this call or an earlier one with the same
+   * `webhookId`; otherwise the same call is repeated later. */
+  notify(webhookId: string, body: string): Promise<boolean>;
+}
 export interface OfferTransport {
-  auth: Readonly<Record<string, string>>;
   rpcServices?: Readonly<Record<string, RoutingOfferService>>;
   rpcIdentities?: Readonly<Record<string, string>>;
-  /** Workers bound to this one, by the origin they serve: a webhook to one of these
-   * origins goes through the binding, one to any other origin through `fetch`. */
-  webhookServices?: Readonly<Record<string, Pick<Fetcher, "fetch">>>;
-  fetch?: typeof fetch;
+  /** Without it, notifications wait. */
+  notifications?: NotificationReceiver;
 }
 /** Resolve a configured reference to an entry the trusted map defines itself. A
  * reference such as `constructor` matches the ID syntax but names an inherited
@@ -64,7 +60,6 @@ export interface PluginOfferRequest {
   source: { eventId: string; rawSha256: string; receivedAt: string | null };
   pluginId?: string;
   manifestVersion?: string;
-  manifestSha256?: string;
   classification?: {
     /** The wire word for the outcome `notify` (ADR 0017), kept so that a payload built
      * earlier keeps its bytes and receivers need no change. */
@@ -79,41 +74,9 @@ export interface RoutingOfferService {
   /** A new OpenID Connect token that names the fumi Worker to this receiver, the second
    * argument of the one call it is asked for. Never log or store it. */
   token?(): Promise<string>;
-  offer(
-    request: PluginOfferRequest & {
-      requestSha256: string;
-      attempt: { generation: number; expiresAt: number };
-    },
-    token?: string,
-  ): Promise<unknown>;
-  receipt(
-    request: {
-      schemaVersion: 1;
-      operationId: string;
-      requestSha256: string;
-    },
-    token?: string,
-  ): Promise<unknown>;
+  offer(request: PluginOfferRequest, token?: string): Promise<unknown>;
+  receipt(request: { schemaVersion: 1; operationId: string }, token?: string): Promise<unknown>;
 }
-/** Canonical protocol JSON: sorted object keys, preserved arrays, JSON primitive
- * encoding. Protocol values contain no floating-point numbers or undefined. */
-export function canonicalOfferJson(value: unknown): string {
-  function canonical(input: unknown, depth: number): unknown {
-    if (depth > 16) throw new Error("Invalid protocol value");
-    if (input === null || typeof input === "string" || typeof input === "boolean" || input === 1)
-      return input;
-    if (Array.isArray(input) && input.length <= 32)
-      return input.map((item) => canonical(item, depth + 1));
-    if (input && typeof input === "object") {
-      const entries = Object.entries(input).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      if (entries.length > 32) throw new Error("Invalid protocol value");
-      return Object.fromEntries(entries.map(([key, item]) => [key, canonical(item, depth + 1)]));
-    }
-    throw new Error("Invalid protocol value");
-  }
-  return JSON.stringify(canonical(value, 0));
-}
-
 /** Exact-size/byte bounded reads; the caller supplies the shared operation deadline. */
 /** {@link readDispatchBytes} read the whole body, but it is not UTF-8: reading it again
  * gives the same bytes. */
@@ -155,49 +118,6 @@ export async function dispatchDigest(value: string): Promise<string> {
   ).join("");
 }
 
-/** Generic webhooks are signed with Standard Webhooks and acknowledge only HTTP
- * acceptance. `webhook-id` is the stable operation ID and the body is the frozen
- * payload, so a resend is byte-identical and receivers deduplicate on the ID
- * (ADR 0003). Anything but a 2xx, including a timeout, is a retry. */
-export async function exchangeWebhook(
-  adapter: WebhookAdapter,
-  transport: OfferTransport,
-  operationId: string,
-  payload: string,
-): Promise<"accepted" | "retry"> {
-  const secret = mappedEntry(transport.auth, adapter.authRef);
-  if (!validSigningSecret(secret)) return "retry";
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error("Webhook deadline"));
-    }, adapter.timeoutMs);
-  });
-  try {
-    const headers = await standardWebhookHeaders(secret, operationId, payload, Date.now());
-    const init = {
-      method: "POST",
-      redirect: "manual",
-      signal: controller.signal,
-      headers,
-      body: payload,
-    } as const;
-    const service = mappedEntry(transport.webhookServices, new URL(adapter.url).origin);
-    const response = await Promise.race([
-      service ? service.fetch(adapter.url, init) : (transport.fetch ?? fetch)(adapter.url, init),
-      deadline,
-    ]);
-    await cancelStream(response.body);
-    return response.status >= 200 && response.status < 300 ? "accepted" : "retry";
-  } catch {
-    return "retry";
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 const DEADLINE = "Adapter deadline";
 /** Why no token was issued, from a fixed list; the error's own text is not kept. Cloudflare
  * documents two errors:
@@ -209,23 +129,17 @@ function tokenFailure(error: unknown) {
   return message.startsWith("Internal error") ? "internal_error" : "unknown";
 }
 
-/** The endpoint must atomically deduplicate operationId + requestSha256. */
+/** Offers a body to an owner, which must atomically deduplicate its `operationId`, or asks for
+ * the operation's stored result. */
 export async function exchangeOffer(
   adapter: PluginAdapter,
   transport: OfferTransport,
   operationId: string,
-  requestSha256: string,
-  /** As it was frozen in the outbox or the observer's copy (`payload_json`). */
-  payloadJson: string,
-  statusOnly: boolean,
-  attempt: { generation: number; expiresAt: number } = { generation: 1, expiresAt: 0 },
+  /** As it was frozen in the outbox or the observer's copy (`payload_json`); null asks for the
+   * result alone. */
+  payloadJson: string | null,
 ): Promise<OfferReceipt> {
-  const uncertain: OfferReceipt = {
-    schemaVersion: 1,
-    operationId,
-    requestSha256,
-    result: "uncertain",
-  };
+  const uncertain: OfferReceipt = { schemaVersion: 1, operationId, result: "uncertain" };
   const rpc = mappedEntry(transport.rpcServices, adapter.serviceRef);
   if (!rpc) return uncertain;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -247,21 +161,17 @@ export async function exchangeOffer(
           cause: tokenFailure(error),
         }),
       );
-      return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
+      return payloadJson === null ? uncertain : { ...uncertain, result: "retryable_error" };
     }
     const value = await Promise.race([
-      statusOnly
-        ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
-        : rpc.offer(
-            { ...(JSON.parse(payloadJson) as PluginOfferRequest), requestSha256, attempt },
-            token,
-          ),
+      payloadJson === null
+        ? rpc.receipt({ schemaVersion: 1, operationId }, token)
+        : rpc.offer(JSON.parse(payloadJson) as PluginOfferRequest, token),
       deadline,
     ]);
     const receipt = v.parse(receiptSchema, value);
     return receipt.operationId === operationId &&
-      receipt.requestSha256 === requestSha256 &&
-      (statusOnly || receipt.result !== "not_found")
+      (payloadJson === null || receipt.result !== "not_found")
       ? receipt
       : uncertain;
   } catch {
