@@ -5,7 +5,7 @@
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
     "@bufbuild/cel": "0.6.2",
-    "@fontsource-variable/ibm-plex-sans": "6.0.2",
+    "@fontsource-variable/ibm-plex-sans": "6.0.3",
     "@fontsource/ibm-plex-mono": "6.0.2",
     "@libpdf/core": "0.5.4",
     "@modelcontextprotocol/server": "2.6.0",
