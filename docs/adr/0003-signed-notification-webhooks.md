@@ -235,3 +235,5 @@ targets.
 to for as long as both exist; the next deploys no longer set the secret, but
 leave its value in place. Once tayori has removed `/in/fumi`, go forward
 instead.
+Then the secret can be deleted
+([#902](https://github.com/risu729/fumi/issues/902)).

@@ -136,7 +136,12 @@ export async function boundedCallback<T>(pending: Promise<T>, deadlineMs = 10_00
     return await Promise.race([
       pending,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Routing callback deadline")), deadlineMs);
+        timer = setTimeout(
+          // The name is what a log keeps (src/shared/error-summary.ts).
+          () =>
+            reject(Object.assign(new Error("Routing callback deadline"), { name: "TimeoutError" })),
+          deadlineMs,
+        );
       }),
     ]);
   } finally {

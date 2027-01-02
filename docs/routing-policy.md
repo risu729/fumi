@@ -47,11 +47,10 @@ No account, endpoint, password or private policy belongs in the repository.
 Operators choose the model and budget before activation; the implementation does
 not select a paid model or provision credentials implicitly.
 
-Fumi forwards review decisions to one administrator-configured generic webhook
-or adapter. Descriptive categories do not choose a bot, account or endpoint.
-Downstream routing, including Grok Bot account selection, belongs to the
-receiver: a webhook proxy Worker that this project's agents build (see
-[routing dispatch](routing-dispatch.md)).
+Fumi sends review decisions to one receiver, the relay tayori. Descriptive
+categories do not choose a bot, account or endpoint. Downstream routing,
+including Grok Bot account selection, belongs to the receiver (see
+[routing dispatch](routing-dispatch.md#notifications)).
 
 The API origin is fixed to Anthropic. Requests have no tools, no URL fetches and
 no ability to select credentials or notification endpoints. Administrator policy

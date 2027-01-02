@@ -2505,7 +2505,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(body).not.toContain("合成");
   });
   it.each<[string, unknown, number, string | undefined]>([
-    ["no answer in time", { notify: () => new Promise(() => undefined) }, 1, "Error"],
+    ["no answer in time", { notify: () => new Promise(() => undefined) }, 1, "TimeoutError"],
     ["an answer that is not true", { notify: async () => "forwarded" }, 1, undefined],
     ["a missing method", {}, 1, "TypeError"],
     ["no receiver", undefined, 0, undefined],
@@ -2516,7 +2516,7 @@ describe("durable routing dispatch in workerd", () => {
     const wait = vi.spyOn(globalThis, "setTimeout");
     wait.mockImplementation(((callback: () => void, ms: number) => {
       // Only tayori's time limit passes at once.
-      if (ms === 5000 && errorName === "Error") queueMicrotask(callback);
+      if (ms === 5000 && errorName === "TimeoutError") queueMicrotask(callback);
       return 0;
     }) as never);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
