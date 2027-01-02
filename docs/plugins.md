@@ -52,7 +52,8 @@ Every observer, built in or external, has one row per message in D1
   result but `handled` and `not_applicable` is an error with a `failureCode`.
 - **The old tables.** `mail_observer_copies` and `mail_pushes` are written by
   triggers alone, so that the Worker before this one can be rolled back to. A
-  later migration drops them.
+  later migration drops them
+  ([#902](https://github.com/risu729/fumi/issues/902)).
 
 ## Ownership and adoption
 

@@ -475,6 +475,18 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(failedAllowed)).status).toBe("pushed");
   });
 
+  it("pushes when an owner's answer was lost for good, as routing goes on to its rules", async () => {
+    pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("lost", { code, subject: "確認コード" });
+    await ownerLane(rawKey, "uncertain");
+    expect(await push(rawKey)).toEqual({ status: "owner_pending" });
+    await env.MAIL_CATALOG.exec(
+      "UPDATE routing_dispatch_outbox SET failure_code='reconciliation_exhausted'",
+    );
+    expect((await push(rawKey)).status).toBe("pushed");
+  });
+
   it("does not wait for an owner that routing decided the mail without", async () => {
     pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };

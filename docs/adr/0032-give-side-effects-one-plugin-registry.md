@@ -52,7 +52,8 @@ Added by an agent and not confirmed by the owner:
 6. **One reading of the owners.** `src/routing/owner-standing.ts` says whether
    an exclusive owner has a mail, may still take it, or has passed. Web Push and
    the observers both ask it. Web Push therefore no longer waits for an owner
-   once routing has decided the mail without it.
+   once routing has decided the mail without it,
+   nor for an answer that was given up as lost.
 7. **Exclusive plugins stay with routing.** Routing calls them and waits for
    their answer, so they are not in `src/plugins/`, and their offers stay in
    `routing_dispatch_outbox`. None is built in today.
@@ -73,8 +74,9 @@ Added by an agent and not confirmed by the owner:
 - A failure of any observer has the same log line, `plugin_delivery`, and the
   same row.
 - Migration 0085 copies the two old tables and, until a later migration drops
-  them, writes each side's rows to the other. A Worker from before this change
-  therefore neither repeats nor loses a delivery, and can be rolled back to.
+  them ([#902](https://github.com/risu729/fumi/issues/902)), writes each side's
+  rows to the other. A Worker from before this change therefore neither repeats
+  nor loses a delivery, and can be rolled back to.
 
 ## Alternatives
 

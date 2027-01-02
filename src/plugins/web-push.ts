@@ -240,7 +240,7 @@ async function routingGate(
           ? "ignore_rule"
           : "push",
     rulePush: webPushPlugin.wants({ candidates, push: fallback.push === true }),
-    ruleSetId: used,
+    ruleSetId: config.stored.id,
     ...(config.router.readsSignals ? { authDomain: live.metadata.authDomain } : {}),
   };
 }
@@ -466,14 +466,16 @@ async function deliver(
     pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,
     Math.max(MAIL_PUSH.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
   );
+  const started = Date.now();
   const { result, facts } = await webPushPlugin.deliver({ env, recipients, notification, ttl });
-  logDelivery(rawKey, webPushPlugin.id, result, 1, now - Date.parse(row.received_at!));
+  const ended = now + Date.now() - started;
+  logDelivery(rawKey, webPushPlugin.id, result, 1, ended - Date.parse(row.received_at!));
   await recordAnswer(
     db,
     webPushPlugin,
     { operation_id: operationId },
     { result, facts: { reason, ...facts } },
-    now,
+    ended,
   );
   return { status: "pushed", ...facts };
 }

@@ -129,7 +129,7 @@ export async function givePostRouting(
   if (!due.length) return { status: "none" };
 
   const standing = ownerStanding(config, candidates, [lanes!, jobs!]);
-  if (standing === "handled") return { status: "owner_handled" };
+  if (standing === "handled" || standing === "lost") return { status: "owner_handled" };
   const isActive = active!.results[0]?.["active"] === 1;
   if (!isActive || standing === "pending") {
     await requestFullScan(db, "mail_observers");

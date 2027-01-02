@@ -7,15 +7,17 @@ import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { ShadowCandidate } from "./routing.ts";
 
 export type OwnerStanding =
-  /** An owner handled the mail, or may have: its answer was lost and asking for it again
-   * was given up. */
+  /** An owner handled the mail. */
   | "handled"
+  /** An owner may have handled it: its answer was lost and asking for it again was given
+   * up. Routing goes on with its rules, and asks no other owner. */
+  | "lost"
   /** An owner was asked and has not answered, or is asked next. */
   | "pending"
   /** No owner takes the mail. */
   | "passed";
 
-/** An owner lane `o` whose owner has the mail for good. */
+/** An owner lane `o` that makes the mail `handled` or `lost`. */
 export const TAKEN_SQL = `(o.state IN ('handled','accepted')
   OR (o.state='uncertain' AND o.failure_code='reconciliation_exhausted'))`;
 
@@ -35,7 +37,7 @@ const DECIDED = new Set(["ignored", "complete", "dead"]);
 export const ownerStandingStatements = (db: D1DatabaseSession, rawKey: string) => [
   db
     .prepare(
-      `SELECT o.lane,o.state,${TAKEN_SQL} AS taken FROM routing_dispatch_outbox o
+      `SELECT o.lane,o.state,o.failure_code FROM routing_dispatch_outbox o
         WHERE o.raw_key=? AND o.lane LIKE 'owner:%'`,
     )
     .bind(rawKey),
@@ -48,10 +50,18 @@ export function ownerStanding(
   candidates: readonly ShadowCandidate[],
   [laneRows, jobRows]: readonly { results: unknown[] }[],
 ): OwnerStanding {
-  const lanes = laneRows!.results as { lane: string; state: string; taken: number }[];
-  if (lanes.some((lane) => lane.taken === 1)) return "handled";
+  const lanes = laneRows!.results as {
+    lane: string;
+    state: string;
+    failure_code: string | null;
+  }[];
+  if (lanes.some(({ state }) => state === "handled" || state === "accepted")) return "handled";
+  const givenUp = lanes.filter(
+    (lane) => lane.state === "uncertain" && lane.failure_code === "reconciliation_exhausted",
+  );
   // Also one the configuration no longer names: routing holds the mail for its answer.
-  if (lanes.some((lane) => IN_FLIGHT.has(lane.state))) return "pending";
+  if (lanes.some((lane) => IN_FLIGHT.has(lane.state) && !givenUp.includes(lane))) return "pending";
+  if (givenUp.length) return "lost";
   const job = (jobRows!.results as { state: string }[])[0];
   if (job && DECIDED.has(job.state)) return "passed";
   // Routing asks each of these before its rules, one that was `revoked` or is to be
