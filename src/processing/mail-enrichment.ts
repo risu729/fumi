@@ -6,7 +6,7 @@
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { convertMailAttachments } from "../extraction/attachment-conversion.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
-import { checkMailBimi } from "../security/bimi.ts";
+import { bimiHasLogo, checkMailBimi } from "../security/bimi.ts";
 import { checkMailSmime } from "../security/smime-check.ts";
 import type { MailStage } from "../shared/mail-tasks.ts";
 import { indexContent } from "./archive-indexing.ts";
@@ -115,7 +115,7 @@ async function bimiStep(
   try {
     await step.do("check-bimi-v1", bimiRetry, () =>
       shown(env, "check-bimi-v1", rawKey, async () => ({
-        changed: (await checkMailBimi(env, rawKey)) !== null,
+        changed: bimiHasLogo(await checkMailBimi(env, rawKey)),
       })),
     );
   } catch (error) {

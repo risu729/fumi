@@ -150,7 +150,10 @@ const STAGES: Record<MailStage, Stage> = {
     },
   },
   mail_bimi: {
-    one: async (env, rawKey) => (await (await bimi()).checkMailBimi(env, rawKey)) !== null,
+    one: async (env, rawKey) => {
+      const { bimiHasLogo, checkMailBimi } = await bimi();
+      return bimiHasLogo(await checkMailBimi(env, rawKey));
+    },
     retryAt: async (env, rawKey) => (await bimi()).bimiRetryAt(env.MAIL_CATALOG, rawKey),
     fill: async (env) => {
       const { BIMI_REPAIR_LIMIT, repairMailBimi } = await bimi();
