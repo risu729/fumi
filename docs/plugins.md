@@ -344,8 +344,8 @@ address of that sign-in, for a mail received after the sign-in began and with
 Slack's authenticated domain, and `not_applicable` otherwise. It has priority 6,
 the last, so a code that Pateat waits for stays Pateat's.
 
-It uses a code's `display`, such as `ABC-123`. The `value` of that code is `123`,
-because Slack's codes contain letters.
+It uses a code's `display`, such as `ABC-123`. The `value` of that code is
+`123`, because Slack's codes contain letters.
 
 Known limits, told to the owner before the approval:
 
