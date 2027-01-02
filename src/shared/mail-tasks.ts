@@ -44,6 +44,13 @@ const mailTaskSchema = v.variant("task", [
     /** When the first of these looks was queued: they come further apart as it ages. */
     since: time,
   }),
+  /** Looks for messages that have something due but no look of their own, and goes on while it
+   * finds some (src/processing/message-sweep.ts). */
+  v.strictObject({
+    task: v.literal("sweep_messages"),
+    /** When the next hourly sweep takes over. */
+    until: time,
+  }),
   /** Does one stage of one mail again (src/processing/mail-stages.ts). */
   v.strictObject({
     task: v.literal("retry_stage"),
@@ -100,3 +107,19 @@ export async function queueMailTask(
     return false;
   }
 }
+
+/** How long the tasks that go on with a sweep do so: they end before the next hourly one. */
+export const SWEEP_MS = 50 * 60_000;
+
+/** Looks for messages to route or to give to plugins now, after a change that may affect many:
+ * a new rule set, or dispatch that is active again. */
+export const queueMessageSweep = (env: MailTaskEnvironment): Promise<boolean> =>
+  queueMailTask(env, { task: "sweep_messages", until: Date.now() + SWEEP_MS });
+
+/** Looks at one live message now (src/processing/message-look.ts). */
+export const queueMessageLook = (
+  env: MailTaskEnvironment,
+  rawKey: string,
+  delayMs = 0,
+): Promise<boolean> =>
+  queueMailTask(env, { task: "look_at_message", rawKey, since: Date.now() }, delayMs);

@@ -19,7 +19,7 @@ import {
   routingDispatchStatus,
 } from "../src/routing/routing-dispatch-control.ts";
 import { offerOwnerAtIngress, offerSmsOwners } from "../src/routing/routing-dispatch-ingress.ts";
-import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
+import { expireSignInRows, routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import {
   dispatchRoutingSource,
   repairRoutingDispatch as routePass,
@@ -5918,6 +5918,30 @@ Joe.
     const row = await ownerRow();
     expect(row).toMatchObject({ state: "handled" });
     expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("scrubs an offer 15 minutes old whose attempt never ended", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(50, atClock());
+    const run = signInRuntime({ owner: service("uncertain").binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    const sending = (until: number) =>
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_outbox SET state='sending',lease_until=? WHERE raw_key=?",
+      )
+        .bind(until, item.rawKey)
+        .run();
+    const db = env.MAIL_CATALOG.withSession("first-primary");
+    clock += 15 * 60_000;
+    await sending(clock + 1000);
+    await expireSignInRows(db, clock);
+    expect((await ownerRow())?.payload_json).toContain("123456");
+    await sending(clock);
+    await expireSignInRows(db, clock);
+    const row = await ownerRow();
+    expect(row!.payload_json).not.toContain("123456");
+    // The next look asks the owner about it.
+    expect(row).toMatchObject({ state: "sending" });
   });
 
   it("offers an SMS code, never a link or a domain, and no SMS without a code", async () => {

@@ -331,7 +331,11 @@ describe("the hourly sweep", () => {
     const id = await interrupted("lost");
     await hourly();
     expect(await read(id, "state")).toBe("accepted");
-    expect(events(logged).slice(0, 2)).toEqual(["outbound_reconcile", "send_failure_push"]);
+    expect(events(logged).slice(0, 3)).toEqual([
+      "message_sweep",
+      "outbound_reconcile",
+      "send_failure_push",
+    ]);
     expect(events(logged)).toContain("content_search");
   });
 

@@ -42,7 +42,7 @@ import { PLUGIN_TRIES, type RoutingPlugin } from "./plugin.ts";
 
 /** How long tayori may take to answer. */
 const TIMEOUT_MS = 5000;
-/** Notifications one scheduled pass tries again. */
+/** Notifications one sweep of messages tries again. */
 const RETRY_BATCH = 5;
 
 type Runtime = Pick<RoutingDispatchRuntime, "transport" | "now">;
@@ -119,7 +119,7 @@ export const tayoriNotifications: NotificationSink = {
         .first<PluginDelivery>();
       if (delivery) await tryNotification(env, db, config, delivery, runtime);
     } catch (error) {
-      // The delivery is there: the scheduled pass tries it.
+      // The delivery is there: a look or the next sweep tries it.
       logDelivery(rawKey, TAYORI_WEBHOOK_PLUGIN, "deferred", 0, undefined, safeErrorSummary(error));
     }
   },

@@ -10,6 +10,7 @@ import { logStageError } from "../shared/error-summary.ts";
 import { logDeferred, retry, shown } from "./mail-steps.ts";
 import { lookStep } from "./message-look.ts";
 import { createInstances } from "./processing-jobs.ts";
+import { type MailTaskEnvironment, queueMessageLook } from "../shared/mail-tasks.ts";
 
 const SMS_PIPELINE_VERSION = "sms-v1";
 const SMS_KEY =
@@ -33,12 +34,12 @@ export function parseSmsParams(value: unknown): SmsProcessingParams | null {
   return params.success ? params.output : null;
 }
 
-interface SmsProcessingEnvironment {
+interface SmsProcessingEnvironment extends MailTaskEnvironment {
   MAIL_PROCESSING: Pick<Workflow<SmsProcessingParams>, "createBatch">;
 }
 
-/** Starts the Workflow of a stored SMS. Never rejects: the scheduled pass routes an SMS
- * whose start failed. */
+/** Starts the Workflow of a stored SMS. Never rejects: a look routes an SMS whose start
+ * failed. */
 export async function startSmsProcessing(
   env: SmsProcessingEnvironment,
   rawKey: string,
@@ -54,6 +55,7 @@ export async function startSmsProcessing(
       });
   } catch (error) {
     logStageError("sms_processing_dispatch", "deferred", error);
+    await queueMessageLook(env, rawKey, 60_000);
   }
 }
 

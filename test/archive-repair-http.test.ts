@@ -82,7 +82,13 @@ describe("bounded authenticated archive repair", () => {
       },
     });
     for (const run of stages()) expect(run).toHaveBeenCalledTimes(1);
-    expect(repair.processing).toHaveBeenCalledWith(env.MAIL_CATALOG, env.MAIL_PROCESSING);
+    expect(repair.processing).toHaveBeenCalledWith(
+      env.MAIL_CATALOG,
+      env.MAIL_PROCESSING,
+      expect.any(Number),
+      false,
+      expect.any(Function),
+    );
   });
   it("awaits each stage in order and supplies only the canonical authorized password resolver", async () => {
     const order: string[] = [];

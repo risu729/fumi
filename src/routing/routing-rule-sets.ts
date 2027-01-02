@@ -16,6 +16,7 @@ import {
 import { observeRoutingDispatch } from "./routing-dispatch-control.ts";
 import type { RoutingDispatchEnvironment } from "./routing-dispatch-transport.ts";
 import { checkRule, normalized, RuleChangeError } from "./routing-rule-changes.ts";
+import { queueMessageSweep } from "../shared/mail-tasks.ts";
 
 /**
  * Changes to the live routing rule set over MCP (ADR 0020 decision 2). Each change reads
@@ -264,9 +265,10 @@ export async function changeRuleSet(
   try {
     dispatch = await observeRoutingDispatch(env);
   } catch {
-    // The set is stored; the next dispatch pass moves to it.
+    // The set is stored; the sweep moves to it.
     dispatch = "unknown";
   }
+  await queueMessageSweep(env);
   // Who changed which rule set and when; never the rules, their IDs or expressions.
   console.log(
     JSON.stringify({

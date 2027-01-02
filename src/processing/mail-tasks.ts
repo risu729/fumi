@@ -4,6 +4,7 @@ import { pushFailedSends } from "../push/send-push.ts";
 import { fillAgain, retryStage } from "./mail-stages.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { lookAtMessage } from "./message-look.ts";
+import { sweepMessages } from "./message-sweep.ts";
 import { parseMailTask, queueMailTask, type MailTask } from "../shared/mail-tasks.ts";
 
 /** Pushes about what failed. When that fails, it becomes a task of its own with its own tries,
@@ -33,6 +34,14 @@ async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
       return null;
     case "look_at_message":
       return lookAtMessage(env, task.rawKey, task.since);
+    case "sweep_messages": {
+      const swept = await sweepMessages(env, task.until);
+      console.log(JSON.stringify({ event: "message_sweep", ...swept }));
+      // Nothing was read or done, so the message of the Queue is tried again.
+      if (swept.routing === "invalid_config" || swept.plugins === "invalid_config")
+        throw new Error("The routing configuration could not be read");
+      return null;
+    }
     case "retry_stage":
       return retryStage(env, task);
     case "fill_stage":
@@ -73,7 +82,9 @@ const STAGES_BUDGET_MS = 5 * 60_000;
 /** Each message is acknowledged or tried again alone: one that fails holds no other. */
 export async function handleMailTasks(batch: MessageBatch, env: Env): Promise<void> {
   const tasks = batch.messages.map((message) => ({ message, task: parseMailTask(message.body) }));
-  const stages = tasks.filter(({ task }) => task && "stage" in task);
+  const stages = tasks.filter(
+    ({ task }) => task && ("stage" in task || task.task === "sweep_messages"),
+  );
   await Promise.all([
     ...tasks
       .filter((one) => !stages.includes(one))

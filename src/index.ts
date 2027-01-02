@@ -9,15 +9,15 @@ import { repairMailListItems } from "./mail/mail-list-items.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
 import { startSmsProcessing } from "./processing/sms-processing.ts";
-import { repairPluginDeliveries } from "./plugins/post-routing.ts";
 import { fillStage } from "./processing/mail-stages.ts";
 import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
+import { sweepMessages } from "./processing/message-sweep.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
-import { repairRoutingDispatch } from "./routing/routing-dispatch.ts";
+import { expireSignInRows } from "./routing/routing-dispatch-outbox.ts";
 import { repinOwnerManifests } from "./routing/routing-owner-repin.ts";
-import { routingRuntime } from "./plugins/routing-runtime.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
+import { queueMessageLook } from "./shared/mail-tasks.ts";
 import {
   DAILY_CRON,
   DELIVERY_EVENTS_QUEUE,
@@ -71,6 +71,11 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
   ],
   // What a lost or given up task left undone (docs/mail-tasks.md#the-hourly-sweep).
   [HOURLY_CRON]: [
+    stage(
+      "message_sweep",
+      (env) => sweepMessages(env),
+      ({ routing }) => routing === "invalid_config" || routing === "stale",
+    ),
     stage("outbound_reconcile", reconcileProviderEvents),
     stage("send_failure_push", pushFailedSends),
     // Only while an import is configured (docs/bulk-imports.md).
@@ -96,16 +101,17 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
     ),
     stage("archive_reconcile", (env) => reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)),
     stage("processing_repair", (env) =>
-      repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true),
+      repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true, (rawKey) =>
+        queueMessageLook(env, rawKey),
+      ),
     ),
     stage("mail_sign_in_links", (env) => scrubMailSignInLinks(env)),
-    // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
+    // Codes and links leave D1 after 15 minutes, whatever dispatch does (ADR 0014 decision 9).
+    stage("sign_in_offers", async (env) => {
+      await expireSignInRows(env.MAIL_CATALOG.withSession("first-primary"), Date.now());
+      return {};
+    }),
     repinOwners,
-    stage(
-      "routing_dispatch",
-      (env) => repairRoutingDispatch(env, routingRuntime(env), undefined, true),
-      ({ status }) => status === "invalid_config" || status === "stale",
-    ),
     // After the repairs above, whose writes mark items. A reader refreshes them too.
     stage(
       "mail_list_items",
@@ -119,9 +125,6 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
       (env) => reconcileSms(env, Date.now(), (key) => startSmsProcessing(env, key)),
       ({ invalid }) => Boolean(invalid),
     ),
-    // After the dispatch repair and everything else but the senders' checks: a plugin that
-    // does not answer holds nothing up (ADR 0031).
-    stage("plugin_deliveries", (env) => repairPluginDeliveries(env)),
   ],
 };
 
@@ -137,7 +140,7 @@ async function resumeBulkImports(env: Env): Promise<boolean> {
 }
 
 /** A refused publication stays refused until the owner fixes it: an error log, but not a
- * failed run every five minutes. The dispatch repair reports a bad rule set. */
+ * failed run every five minutes. The hourly sweep reports a bad rule set. */
 async function repinOwners(env: Env): Promise<boolean> {
   try {
     const repin = await repinOwnerManifests(env);

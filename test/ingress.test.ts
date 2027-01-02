@@ -141,7 +141,7 @@ describe("archive and forward ingress in workerd", () => {
     await expect(
       worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), env),
     ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
-    expect(error).toHaveBeenCalledTimes(8);
+    expect(error).toHaveBeenCalledTimes(7);
     const parsed = error.mock.calls.map(
       (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
@@ -150,12 +150,11 @@ describe("archive and forward ingress in workerd", () => {
       { event: "archive_reconcile", status: "deferred" },
       { event: "processing_repair", status: "deferred" },
       { event: "mail_sign_in_links", status: "deferred" },
+      { event: "sign_in_offers", status: "deferred" },
       // The configuration is read from the catalog too (ADR 0020), so the manifest pass
       // finds it unreadable.
       { event: "owner_manifest_repin", status: "invalid_config", owners: [] },
-      { event: "routing_dispatch", status: "invalid_config" },
       { event: "mail_list_items", status: "deferred" },
-      { event: "plugin_deliveries", status: "deferred" },
     ];
     for (const [index, entry] of expected.entries()) {
       expect(parsed[index]).toMatchObject(entry);

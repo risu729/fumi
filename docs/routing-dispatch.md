@@ -41,40 +41,40 @@ The code is in [`src/routing/`](../src/routing), by what each file does
 
 `dispatchRoutingSource(env, rawKey, runtime)` is the immediate post-MIME hook.
 The application Workflow calls it after successful extraction; specialist OTP
-messages must not wait for the five-minute scheduled sweep. This targeted path
+messages must not wait for the hourly
+[sweep of messages](mail-tasks.md#the-sweep-of-messages). This targeted path
 evaluates the bounded CEL router against the current source directly. It reads
 that one source by its key, so a hook call costs a few D1 rows whatever the
 catalog size; a filter of the form `? IS NULL OR e.raw_key=?` could not use the
 key and read every extraction for each call. It uses the same durable leases and
-outbox as `repairRoutingDispatch(env, runtime)`, the bounded Cron repair path.
+outbox as `repairRoutingDispatch(env, runtime)`, the bounded path of that sweep.
 Between full passes at the
 [scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
-configuration revision also starts, Cron reads only the `waiting` and `held`
-jobs that are due, oldest first. A notification's retry is no turn of its job:
-the plugin that notifies makes it ([notifications](#notifications)), so no
-source that stays undecided can delay it. On a full pass
-one of its three slots stays with the first due retry, so a backlog of past
-sources cannot hold a live mail's retry: on 2026-12-12 a backlog of about 1,000
-past sources took every slot for 29 hours, and a mail held as `model_uncertain`
-on 12-11 was notified only after it. A guaranteed-no-effect owner answer
-(`retryable_error`, or `not_found` from a status query) is retried after 1, 2
-and 4 seconds, inside an OTP owner's sixty-second window. The fifth and last
-offer of the budget is due 60 seconds later, past the window, and goes out from
-the next look at the mail. An owner whose code request has expired by then
-declines durably and ordinary routing goes ahead, instead of the budget running
-out inside the window. An owner that still answers `retryable_error` to the
-fifth offer exhausts the budget, its lane ends `dead`, and the source goes on as
-after any [owner failure](#owner-failures).
-Retries of a live mail that are due later than the hook waits are made by
+configuration revision also starts, the sweep reads only the `waiting` and
+`held` jobs that are due, oldest first. A notification's retry is no turn of its
+job: the plugin that notifies makes it ([notifications](#notifications)), so no
+source that stays undecided can delay it. On a full pass one of its three slots
+stays with the first due retry, so a backlog of past sources cannot hold a live
+mail's retry: on 2026-12-12 a backlog of about 1,000 past sources took every
+slot for 29 hours, and a mail held as `model_uncertain` on 12-11 was notified
+only after it. A guaranteed-no-effect owner answer (`retryable_error`, or
+`not_found` from a status query) is retried after 1, 2 and 4 seconds, inside an
+OTP owner's sixty-second window. The fifth and last offer of the budget is due
+60 seconds later, past the window, and goes out from the next look at the mail.
+An owner whose code request has expired by then declines durably and ordinary
+routing goes ahead, instead of the budget running out inside the window. An
+owner that still answers `retryable_error` to the fifth offer exhausts the
+budget, its lane ends `dead`, and the source goes on as after any
+[owner failure](#owner-failures). Retries of a live mail that are due later than
+the hook waits are made by
 [a look at that mail](mail-tasks.md#a-look-at-one-message), which calls the same
-hook when one is due. The Cron pass finds what no look was queued for.
-The hook waits in place for a retry that is due within four seconds, and for up
-to four seconds when another pass holds the source's lease, at most four times.
-Neither helper starts a promise of its own; the only background work is the
-offer at ingress, below, which runs in the lifetime of the `ReceiptRunner`
-object. There, a catalog commit that outlives its 5-second bound is no longer
-awaited but can still run until its next deadline check, and none starts after
-it.
+hook when one is due. The Cron pass finds what no look was queued for. The hook
+waits in place for a retry that is due within four seconds, and for up to four
+seconds when another pass holds the source's lease, at most four times. Neither
+helper starts a promise of its own; the only background work is the offer at
+ingress, below, which runs in the lifetime of the `ReceiptRunner` object. There,
+a catalog commit that outlives its 5-second bound is no longer awaited but can
+still run until its next deadline check, and none starts after it.
 
 ### Owner offers at ingress
 
@@ -235,7 +235,7 @@ its rows apart from the executor above.
   complete (`copy-observers-v1-<n>`). While an exclusive owner may still take
   the mail, the step asks again after the waits of the
   [push](verification-codes.md#push) (3, 5, 10, 15 and 30 seconds), then leaves
-  the mail to the scheduled pass.
+  the mail to [a look](mail-tasks.md#a-look-at-one-message).
 - **Which mail.** Live mail (`email_routing`, `notify_events=1`) with a complete
   extraction, received less than 24 hours ago and after the observer was
   adopted: the time of the oldest rule set since which it has been enabled
@@ -266,7 +266,8 @@ its rows apart from the executor above.
   copy never tried is made again under a new rule set. Copies of an observer
   that is no longer adopted end as `observer_removed`, and one whose body has a
   field the manifest no longer asks for as `grant_changed`.
-- **The scheduled pass** (`repairPluginDeliveries` without a raw key) gives up
+- **The sweep** (`repairPluginDeliveries` without a raw key, in the
+  [sweep of messages](mail-tasks.md#the-sweep-of-messages)) gives up
   old copies, retries up to five due ones, and at each full
   [scan](processing-workflows.md#scheduled-scan-cadence) copies up to five
   matching mails that have no copy, looking at 20 in full. A mail that cannot be
@@ -701,7 +702,7 @@ The details are the agent's, not confirmed by the owner one by one.
 
 fumi pins an owner's new manifest by itself
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), amendment
-2027-01-02). Each scheduled pass, before the dispatch repair, calls `manifest()`
+2027-01-02). The five-minute cron calls `manifest()`
 on the binding of every enabled adoption (the `ROUTING_OWNER_RPC_<i>` its `ref`
 names) under the five-second deadline, with the same checks as the
 `owner-manifest` control below. For each owner it records one outcome:
@@ -732,9 +733,9 @@ revision, and a later pass makes them. The write takes the stored rule set,
 raises its `id` by one, replaces only these owners' manifests, checks the result
 as any rule set, and inserts it in D1 (operation `manifest`, by `fumi`); a lost
 race reports `held` with `conflict` and the next pass reads again. The pass
-never activates: the dispatch repair right after it takes up the new revision as
-for any revision, and a revision taken up during an operator's drain stays
-paused and sends nothing.
+never activates: the [sweep of messages](mail-tasks.md#the-sweep-of-messages)
+that it queues takes up the new revision as for any revision, and a revision
+taken up during an operator's drain stays paused and sends nothing.
 
 The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 `invalid_config`, `checked`, `held`, `pinned`), `hold` and each owner's
@@ -744,9 +745,9 @@ pass at once and returns the same object.
 
 An administrator who changes the configuration by hand inserts the next rule set
 with SQL, as a copy of the newest with the change, behind the same condition on
-the newest `id`; the next pass takes it up. Never change the rows of a
-stored set: an isolate that compiled it keeps the old rules, and another one
-runs the new ones.
+the newest `id`; the next mail or the hourly sweep takes it up. Never change the
+rows of a stored set: an isolate that compiled it keeps the old rules, and
+another one runs the new ones.
 
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID
 of the static rule that decided the ordinary routing (a `notify`, `leave` or
@@ -1119,7 +1120,8 @@ MIME outcome, success or failure, and a failure is always notified.
   and so do notifications that are off.
 - **Triggers.** The MIME Workflow dispatches the source right after it records
   the failure (step `dispatch-routing-failure-v1`; a superseded or completed
-  attempt does not). Every scheduled pass also selects failed sources without a
+  attempt does not). When the cron finds that a Workflow ended without that, it
+  queues a look at the mail. Every sweep also selects failed sources without a
   current job through the `processing_jobs` state index, ahead of the full-pass
   sources. Their due retries share the leftover slots with due extractions, in
   the same order, so held failures cannot keep a full pass from finishing.
@@ -1183,12 +1185,12 @@ notification as live mail.
 - **Owners at once.** After the ingest endpoint answers `stored`, the same
   request's `waitUntil` offers the SMS to its matching owners
   (`offerSmsOwners`), with the same outbox rows, operation IDs and retries as
-  the scheduled pass, under the 45-second lease of an offer at ingress, and
-  starts no round later than 20 seconds after receipt. It runs only the owner
-  lanes: a declined or failed SMS keeps its job `waiting` and due
-  (`owner_declined`, `owner_failed`), and its Workflow, which starts next,
-  routes it to rules, the classifier and the notification. The scheduled pass
-  also offers owners an SMS the request did not finish. It logs
+  routing, under the 45-second lease of an offer at ingress, and starts no round
+  later than 20 seconds after receipt. It runs only the owner lanes: a declined
+  or failed SMS keeps its job `waiting` and due (`owner_declined`,
+  `owner_failed`), and its Workflow, which starts next, routes it to rules, the
+  classifier and the notification, and offers owners an SMS the request did not
+  finish. It logs
   `{"event":"sms_owner","smsId":...,"status":...,"result":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
   with no SMS content, unless no owner matched or dispatch is inactive.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
@@ -1208,13 +1210,13 @@ notification as live mail.
   classifications.
 - **Triggers.** When its offer to owners ends, the SMS starts a Workflow
   instance that routes it at once ([processing](processing-workflows.md#sms),
-  [#788](https://github.com/risu729/fumi/issues/788)). Until 2027-01-02 only the
-  scheduled pass did. That pass (every 5 minutes) still selects the last day's
-  SMS without a current job through the `received_at` index, ahead of mail, and
-  due SMS retries share the leftover slots: it takes an SMS whose Workflow did
-  not run, or whose owner had given no final answer yet. The hourly full pass,
-  and a new configuration revision, look at all SMS; a full pass whose SMS fill
-  the limit stays open.
+  [#788](https://github.com/risu729/fumi/issues/788)). A look a minute after the
+  receipt routes it when that start fails or never comes. The hourly sweep still
+  selects the last day's SMS without a current job through the `received_at`
+  index, ahead of mail, and due SMS retries share the leftover slots: it takes
+  an SMS whose Workflow did not run, or whose owner had given no final answer
+  yet. The hourly full pass, and a new configuration revision, look at all SMS;
+  a full pass whose SMS fill the limit stays open.
 - **Cutoff.** `notifyReceivedAfter` applies to an SMS's `received_at` (fumi's
   receive time), as for mail.
 
@@ -1376,13 +1378,13 @@ only `authenticatedDomain`:
   the row is 15 minutes old. Fifteen minutes after the row was created it is
   never sent again: a row that could still be sent (`ready`, `retry`, `revoked`)
   becomes `dead` with failure code `sign_in_expired`, an
-  [owner failure](#owner-failures), and an `uncertain` row loses the same
-  fields while its receipt is still looked up by its operation ID. A
-  reconciled `not_found` then ends the row `dead` the same way. Every scheduled
-  pass sweeps such rows, also while dispatch is disabled or its configuration is
-  refused; an attempt ends such a row itself before sending, and the sending
-  claim refuses it. A row still being sent is scrubbed by the first sweep after
-  its attempt ends.
+  [owner failure](#owner-failures), and an `uncertain` row loses the same fields
+  while its receipt is still looked up by its operation ID. A reconciled
+  `not_found` then ends the row `dead` the same way. The five-minute cron
+  (`sign_in_offers`) does this, also while dispatch is disabled or its
+  configuration is refused; an attempt ends such a row itself before sending,
+  and the sending claim refuses it. A row still being sent is scrubbed by the
+  first run after its attempt ends or its lease expires.
 - An owner offer at ingress carries these fields only when its caller passes the
   decoded parts and the original; without them an owner granted
   either field is left to the Workflow.
@@ -1559,7 +1561,7 @@ the test in turn:
   expired, a rule set that ignores, leaves or notifies with another category, or
   the extraction written again.
 
-Undisturbed scheduled passes then run until the source is decided and its
+Undisturbed sweeps then run until the source is decided and its
 notification ended, and the test
 checks what the receiver got: one ID, one body and one accepted
 delivery. A source
@@ -1588,7 +1590,7 @@ before returning the unchanged JSON, digest and fixed binding attestation.
 Missing capability is 503; invalid, unavailable or timed-out publication is a
 redacted 502. This read invokes neither offer nor receipt and grants no
 adoption. The binding attestation identifies a private RPC capability, not an
-authenticated public website origin. The scheduled pass pins new bytes itself
+authenticated public website origin. The five-minute cron pins new bytes itself
 (see
 [owner manifest updates](#owner-manifest-updates)).
 

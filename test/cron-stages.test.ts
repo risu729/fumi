@@ -9,6 +9,7 @@ import entry from "../src/index.ts?raw";
 const ALLOWED = {
   DAILY_CRON: ["attachment_upload_cleanup"],
   HOURLY_CRON: [
+    "message_sweep",
     "outbound_reconcile",
     "send_failure_push",
     "resumeBulkImports",
@@ -26,11 +27,10 @@ const ALLOWED = {
     "archive_reconcile",
     "processing_repair",
     "mail_sign_in_links",
+    "sign_in_offers",
     "repinOwners",
-    "routing_dispatch",
     "mail_list_items",
     "sms_reconcile",
-    "plugin_deliveries",
   ],
 };
 

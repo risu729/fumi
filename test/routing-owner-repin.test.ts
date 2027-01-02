@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
 import { readRuleSet } from "../src/routing/routing-config-store.ts";
 import { loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
@@ -149,11 +149,16 @@ describe("owner manifest re-pin", () => {
   it("stores the pinned bytes as a new rule set written by fumi", async () => {
     await configure();
     const before = await stored();
-    const run = environment(owner(NEXT));
+    const send = vi.fn(async () => ({}) as never);
+    const run = { ...environment(owner(NEXT)), MAIL_TASKS: { send } };
     expect(await repinOwnerManifests(run)).toEqual({
       status: "pinned",
       owners: [{ pluginId: PLUGIN, outcome: "pinned" }],
     });
+    // The sweep that moves dispatch to it, and routes what waits for it.
+    expect(send.mock.calls).toEqual([
+      [{ task: "sweep_messages", until: expect.any(Number) }, { delaySeconds: 0 }],
+    ]);
     const set = (await readRuleSet(env.MAIL_CATALOG))!;
     expect(set).toMatchObject({ id: 5, operation: "manifest", createdBy: "fumi", generation: 2 });
     expect(set.owners).toEqual([

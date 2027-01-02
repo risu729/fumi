@@ -697,10 +697,12 @@ describe("SMS ingest", () => {
       created: instances,
       errors: [],
     }));
+    const send = vi.fn(async () => ({}) as never);
     const httpEnv = {
       ...env,
       ...signingKeys,
       SMS_INGEST_CONFIG: JSON.stringify(config),
+      MAIL_TASKS: { send } as unknown as Env["MAIL_TASKS"],
       MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
       MAIL_PROCESSING: { createBatch } as unknown as Env["MAIL_PROCESSING"],
     } as Env;
@@ -718,7 +720,16 @@ describe("SMS ingest", () => {
       passThroughOnException: () => undefined,
     } as unknown as Parameters<typeof handleHttp>[2]);
     expect(await json(stored)).toEqual({ status: "stored" });
-    expect(waits).toHaveLength(2);
+    expect(waits).toHaveLength(3);
+    // For when the request ends before it has started the Workflow.
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      {
+        task: "look_at_message",
+        rawKey: expect.stringMatching(/^sms\//),
+        since: expect.any(Number),
+      },
+      { delaySeconds: 60 },
+    );
     await Promise.all(waits);
     expect(changed).toHaveBeenCalledTimes(2);
     expect(createBatch).toHaveBeenCalledTimes(1);

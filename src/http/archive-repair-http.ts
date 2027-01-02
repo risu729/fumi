@@ -8,9 +8,11 @@ import {
 } from "../shared/http.ts";
 import { repairProcessing } from "../processing/processing-jobs.ts";
 import type { AttachmentConversionEnvironment } from "../extraction/attachment-conversion.ts";
+import { type MailTaskEnvironment, queueMessageLook } from "../shared/mail-tasks.ts";
 import { repairContentSearch } from "../search/content-search.ts";
 
-export interface ArchiveRepairEnvironment extends AttachmentConversionEnvironment {
+export interface ArchiveRepairEnvironment
+  extends AttachmentConversionEnvironment, MailTaskEnvironment {
   MAIL_PROCESSING: Parameters<typeof repairProcessing>[1];
 }
 type StageName = "processing" | "attachments" | "content_search";
@@ -33,7 +35,13 @@ async function stage(name: StageName, run: () => Promise<StageResult>): Promise<
 }
 async function repairArchive(env: ArchiveRepairEnvironment) {
   const processing = await stage("processing", async () => {
-    const result = await repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING);
+    const result = await repairProcessing(
+      env.MAIL_CATALOG,
+      env.MAIL_PROCESSING,
+      Date.now(),
+      false,
+      (rawKey) => queueMessageLook(env, rawKey),
+    );
     return {
       status: "complete",
       counts: { discovered: result.discovered, checked: result.checked, deferred: result.deferred },
