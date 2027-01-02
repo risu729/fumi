@@ -3,8 +3,13 @@
 import { HttpError } from "../shared/auth.ts";
 import { truncateBytes } from "../shared/plain-text.ts";
 
-/** At most this many UTF-8 bytes, which file systems take (most allow 255). */
-const MAX_NAME_BYTES = 200;
+const FILE_NAME_LIMITS = {
+  /** UTF-8 bytes of a file name.
+   * Platform: most file systems take 255; a browser adds " (1)" and its own ending. */
+  bytes: 200,
+  /** Bytes of an ending that is kept when the name is cut. Choice: no file type has a longer. */
+  extensionBytes: 16,
+} as const;
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
 /**
@@ -26,11 +31,14 @@ export function cleanFileName(filename: string | null): string | null {
     .replace(/\s+/gu, " ")
     .trim()
     .replace(/^[.\s]+/u, "");
-  if (bytes(name) > MAX_NAME_BYTES) {
+  if (bytes(name) > FILE_NAME_LIMITS.bytes) {
     const dot = name.lastIndexOf(".");
-    const extension = dot > 0 && bytes(name.slice(dot)) <= 16 ? name.slice(dot) : "";
+    const extension =
+      dot > 0 && bytes(name.slice(dot)) <= FILE_NAME_LIMITS.extensionBytes ? name.slice(dot) : "";
     const stem = name.slice(0, name.length - extension.length);
-    name = (truncateBytes(stem, MAX_NAME_BYTES - bytes(extension)).trimEnd() + extension).trim();
+    name = (
+      truncateBytes(stem, FILE_NAME_LIMITS.bytes - bytes(extension)).trimEnd() + extension
+    ).trim();
   }
   return name === "" ? null : name;
 }

@@ -1,5 +1,6 @@
 // Builds the message that is archived and sent from its author's input: the quote of a reply,
 // or the forwarded mail.
+import { OUTBOUND_LIMITS } from "./outbound-limits.ts";
 import { archivedAttachmentName } from "./outbound-attachments.ts";
 import {
   ComposeError,
@@ -20,7 +21,6 @@ import {
   fail,
   normalize,
   type NormalizedMail,
-  OUTBOUND_LIMITS,
   type OutboundContext,
   publicMail,
   record,

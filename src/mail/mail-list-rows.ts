@@ -75,8 +75,13 @@ function filesOf(row: WebRow) {
   );
 }
 
-/** Names of a mail's files a search row carries; the row shows one line of them. */
-const ROW_FILE_NAMES = 5;
+const LIST_ROW_LIMITS = {
+  /** IDs of one read, each bound to one statement.
+   * Platform: D1 binds at most 100 values to one. From: a page (`PAGE_LIMITS.rows`). */
+  ids: 50,
+  /** Names of a mail's files a search row carries. Choice: the row shows one line of them. */
+  fileNames: 5,
+} as const;
 
 // Extraction metadata is JSON built from the mail's headers: every field is checked
 // before it reaches a screen.
@@ -248,7 +253,7 @@ export function webFields(row: WebRow) {
 const webRow = (row: WebRow) => ({
   ...mailSummary(row),
   file_names: filesOf(row)
-    .slice(0, ROW_FILE_NAMES)
+    .slice(0, LIST_ROW_LIMITS.fileNames)
     .map((entry) => entry.filename),
   ...listedMail({ ...row, ...listedValues(row) }),
 });
@@ -316,8 +321,7 @@ export async function readMailRows(
   ids: string[],
 ) {
   requireRead(principal);
-  // D1 binds at most 100 values to one statement.
-  if (ids.length > 50) throw new MailReadError("invalid_limit");
+  if (ids.length > LIST_ROW_LIMITS.ids) throw new MailReadError("invalid_limit");
   if (ids.length === 0) return new Map<string, ReturnType<typeof webRow>>();
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}

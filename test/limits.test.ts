@@ -4,11 +4,14 @@ import { expect, it } from "vitest";
 // it rests on (AGENTS.md, "Limits"). docs/limits.md explains why this is a test of its own.
 
 const sources = Object.entries(
-  import.meta.glob<string>(["../src/**/*.ts", "!../src/**/*.d.ts", "../cloudflare.config.ts"], {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  }),
+  import.meta.glob<string>(
+    ["../src/**/*.ts", "!../src/**/*.d.ts", "../cloudflare.config.ts", "../web/live.ts"],
+    {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    },
+  ),
 ).map(([path, text]) => [path.slice("../".length), text] as const);
 
 /** What a limit may rest on. */
@@ -45,29 +48,6 @@ const NOT_LIMITS = new Set([
 /** Files that still hold numbers from before the rule. Convert one and remove it here; none is
  * ever added. */
 const NOT_CONVERTED = new Set([
-  "src/mail/attachment-download.ts",
-  "src/mail/mail-conversation.ts",
-  "src/mail/mail-correspondents.ts",
-  "src/mail/mail-health.ts",
-  "src/mail/mail-image-map.ts",
-  "src/mail/mail-image.ts",
-  "src/mail/mail-list-items.ts",
-  "src/mail/mail-list-rows.ts",
-  "src/mail/mail-live.ts",
-  "src/mail/mail-read.ts",
-  "src/mail/mail-reply-links.ts",
-  "src/mail/mail-resources.ts",
-  "src/mail/mail-state.ts",
-  "src/mcp/mcp.ts",
-  "src/outbound/attachment-upload.ts",
-  "src/outbound/outbound-settle.ts",
-  "src/outbound/outbound-events.ts",
-  "src/outbound/outbound-input.ts",
-  "src/outbound/outbound-schedule.ts",
-  "src/outbound/outbound-scheduler.ts",
-  "src/outbound/outbound-sent.ts",
-  "src/outbound/outbound-submission.ts",
-  "src/outbound/schedule-alarm.ts",
   "src/routing/builtin-plugins.ts",
   "src/routing/plugin-offer.ts",
   "src/routing/routing-copies.ts",
@@ -87,20 +67,6 @@ const NOT_CONVERTED = new Set([
   "src/routing/routing-rules.ts",
   "src/routing/routing.ts",
   "src/routing/sign-in-offer.ts",
-  "src/search/content-search.ts",
-  "src/search/mail-search.ts",
-  "src/search/query-parser.ts",
-  "src/search/search-text.ts",
-  "src/search/sent-body-search.ts",
-  "src/shared/auth.ts",
-  "src/shared/model-request.ts",
-  "src/sms/sms-ingest.ts",
-  "src/sms/sms-preview.ts",
-  "src/sms/sms-read.ts",
-  "src/web/mail-download.ts",
-  "src/web/mail-queries.ts",
-  "src/web/web-mail.ts",
-  "src/web/web-write.ts",
 ]);
 
 const LIMITS = /^(?:export )?const (\w+_LIMITS)\b[^=\n]*= \{\n([\s\S]*?)^\}[^\n]*;$/gm;

@@ -1,3 +1,4 @@
+import { WEB_WRITE_LIMITS } from "../src/web/web-write-limits.ts";
 import type {
   DraftRevision,
   SaveDraftResult,
@@ -7,8 +8,6 @@ import type {
 
 /** How long after the last change a draft is saved. */
 const SETTLE_MS = 1500;
-/** How many saves without an answer are remembered. */
-const LOST = 3;
 /** How long until a save that did not reach fumi is tried again. */
 const AGAIN_MS = 10_000;
 
@@ -59,7 +58,11 @@ export function draftKeeper(options: {
         failure = answer.status;
         // The oldest stays: a connection is mostly lost after a save and before its answer.
         if (failure === "unavailable" && !lost.includes(written))
-          lost = [...lost.slice(0, 1), ...lost.slice(1).slice(2 - LOST), written];
+          lost = [
+            ...lost.slice(0, 1),
+            ...lost.slice(1).slice(2 - WEB_WRITE_LIMITS.lostSaves),
+            written,
+          ];
         tell({ status: "failed", why: answer });
         if (answer.status === "unavailable" && !stopped) later(AGAIN_MS);
         return;

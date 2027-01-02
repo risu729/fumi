@@ -17,6 +17,25 @@ export class HttpError extends Error {
     this.code = code;
   }
 }
+/** MAIL_GRANTS, and the keys of Cloudflare Access. */
+const GRANT_LIMITS = {
+  /** Characters of the secret.
+   * Platform: a secret of a Worker has at most 5 KB, so this only refuses a broken binding. */
+  characters: 32_768,
+  /** Principals. Choice: one owner, and a few services. */
+  principals: 64,
+  /** Addresses one principal may send from. Choice: the owner's own, and some for one purpose. */
+  addresses: 20,
+  /** Domains of which it may use any address. Choice: the owner's own. */
+  domains: 10,
+} as const;
+const ACCESS_LIMITS = {
+  /** How long the keys of Access may take to arrive.
+   * Choice: every sign-in waits for them, and a later request asks again. */
+  keysMs: 5_000,
+  /** Key sets kept in the isolate. From: one for each team, of which a deployment has one. */
+  keySets: 4,
+} as const;
 const address = v.pipe(
   v.string(),
   v.maxLength(254),
@@ -27,7 +46,7 @@ const grantsSchema = v.record(
   v.pipe(v.string(), v.regex(/^(user|service):[^\s\x00-\x1f]{1,256}$/)),
   v.strictObject({
     scopes: v.pipe(v.array(v.picklist(MAIL_SCOPES)), v.maxLength(MAIL_SCOPES.length)),
-    fromAddresses: v.pipe(v.array(address), v.maxLength(20)),
+    fromAddresses: v.pipe(v.array(address), v.maxLength(GRANT_LIMITS.addresses)),
     fromDomains: v.optional(
       v.pipe(
         v.array(
@@ -37,7 +56,7 @@ const grantsSchema = v.record(
             v.regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/),
           ),
         ),
-        v.maxLength(10),
+        v.maxLength(GRANT_LIMITS.domains),
       ),
     ),
   }),
@@ -49,14 +68,14 @@ const grantsSchema = v.record(
 let cachedGrants: { raw: string; grants: ReadonlyMap<string, MailPrincipal> } | null = null;
 
 function parseGrants(serialized: string): ReadonlyMap<string, MailPrincipal> | null {
-  if (typeof serialized !== "string" || serialized.length > 32_768) {
+  if (typeof serialized !== "string" || serialized.length > GRANT_LIMITS.characters) {
     cachedGrants = null;
     return null;
   }
   if (cachedGrants && cachedGrants.raw === serialized) return cachedGrants.grants;
   try {
     const parsed = v.safeParse(grantsSchema, JSON.parse(serialized));
-    if (!parsed.success || Object.keys(parsed.output).length > 64) {
+    if (!parsed.success || Object.keys(parsed.output).length > GRANT_LIMITS.principals) {
       cachedGrants = null;
       return null;
     }
@@ -112,9 +131,9 @@ export async function authenticate(
   let keys = testKeys ?? keySets.get(env.ACCESS_ISSUER);
   if (!keys) {
     const remote = createRemoteJWKSet(new URL(`${env.ACCESS_ISSUER}/cdn-cgi/access/certs`), {
-      timeoutDuration: 5000,
+      timeoutDuration: ACCESS_LIMITS.keysMs,
     });
-    if (keySets.size >= 4) keySets.clear();
+    if (keySets.size >= ACCESS_LIMITS.keySets) keySets.clear();
     keySets.set(env.ACCESS_ISSUER, remote);
     keys = remote;
   }

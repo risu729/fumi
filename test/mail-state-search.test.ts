@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getMailHealth } from "../src/mail/mail-health.ts";
-import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
+import { SEARCH_QUERY_LIMITS } from "../src/search/query-parser.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
@@ -133,7 +133,7 @@ describe("searching by mail state", () => {
 
   it("keeps multi-select filters within the D1 query limits", async () => {
     const all = "is:new,kept,done,unmarked";
-    const query = Array.from({ length: MAX_SEARCH_FILTERS }, () => all).join(" ");
+    const query = Array.from({ length: SEARCH_QUERY_LIMITS.filters }, () => all).join(" ");
     expect(await search(query)).toEqual([UNDECIDED, DONE, KEPT, OLD]);
     await expect(search(`${query} ${all}`)).rejects.toMatchObject({ code: "query_too_long" });
   });

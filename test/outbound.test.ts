@@ -1,11 +1,11 @@
+import { OUTBOUND_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
 import { createDraft, getDraft, listDrafts, updateDraft } from "../src/outbound/outbound-drafts.ts";
 import {
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
+  INLINE_ATTACHMENT_LIMITS,
   encodedMessageEstimate,
 } from "../src/outbound/outbound-input.ts";
 import { previewMail } from "../src/outbound/outbound-message.ts";
@@ -836,11 +836,11 @@ describe("durable outbound submission in workerd", () => {
     await expect(upload(`${full}AAAA`)).rejects.toMatchObject({ code: "attachment_limit" });
     // `base64` output: CRLF (or LF) every 76 characters and a final newline.
     const wrapped = `${full}AA==`.replace(/.{76}/g, "$&\r\n");
-    expect(wrapped.length).toBeLessThanOrEqual(INLINE_ATTACHMENT_BASE64_CHARACTERS);
+    expect(wrapped.length).toBeLessThanOrEqual(INLINE_ATTACHMENT_LIMITS.base64Characters);
     await expect(upload(`${wrapped}\n`)).resolves.toMatchObject({ sha256: atLimit.sha256 });
-    await expect(upload("A".repeat(INLINE_ATTACHMENT_BASE64_CHARACTERS + 1))).rejects.toMatchObject(
-      { code: "attachment_limit" },
-    );
+    await expect(
+      upload("A".repeat(INLINE_ATTACHMENT_LIMITS.base64Characters + 1)),
+    ).rejects.toMatchObject({ code: "attachment_limit" });
     await expect(upload("AA")).resolves.toMatchObject({ size: 1 });
     await expect(upload("not base64!")).rejects.toMatchObject({ code: "invalid_attachment" });
     await expect(upload("A")).rejects.toMatchObject({ code: "invalid_attachment" });

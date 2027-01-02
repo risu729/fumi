@@ -8,8 +8,11 @@
 // cleaner or the tracking rules applies at once, and nothing outside the Worker can write
 // to it (the zone's Cache API is shared by every Worker in the zone).
 
-/** How many mails' maps are kept; the least recently used goes first. */
-export const IMAGE_MAPS_KEPT = 16;
+export const IMAGE_MAP_LIMITS = {
+  /** How many mails' maps are kept; the least recently used goes first.
+   * Choice: one person opens a few mails at a time, and a map is at most 100 addresses. */
+  mails: 16,
+} as const;
 
 export type ImageMap = ReadonlyMap<string, string>;
 
@@ -28,7 +31,7 @@ function keep(key: string, map: Promise<ImageMap>): void {
   maps.delete(key);
   maps.set(key, map);
   for (const oldest of maps.keys()) {
-    if (maps.size <= IMAGE_MAPS_KEPT) break;
+    if (maps.size <= IMAGE_MAP_LIMITS.mails) break;
     maps.delete(oldest);
   }
 }

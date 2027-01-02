@@ -1,9 +1,8 @@
+import { PAGE_LIMITS } from "../shared/page-token.ts";
+import { OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
-import {
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
-} from "../outbound/outbound-input.ts";
+import { INLINE_ATTACHMENT_LIMITS } from "../outbound/outbound-input.ts";
 import {
   routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,
@@ -34,11 +33,14 @@ const senderNoteInput = v.strictObject({ ...senderNoteEntries, expires_at: sende
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
 const address = v.pipe(v.string(), v.minLength(3), v.maxLength(254));
-const addresses = v.pipe(v.array(address), v.maxLength(50));
+const addresses = v.pipe(v.array(address), v.maxLength(OUTBOUND_LIMITS.recipients));
 const boundedBody = v.pipe(v.string(), v.maxLength(100_000));
 const page = {
-  max_results: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50)), 20),
-  next_page_token: v.optional(v.pipe(v.string(), v.maxLength(8192))),
+  max_results: v.optional(
+    v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(PAGE_LIMITS.rows)),
+    PAGE_LIMITS.defaultRows,
+  ),
+  next_page_token: v.optional(v.pipe(v.string(), v.maxLength(PAGE_LIMITS.tokenCharacters))),
 };
 const sendAt = v.optional(
   v.pipe(
@@ -160,7 +162,7 @@ export const toolSchemas = {
     // app offer file references (docs/mcp-file-transfer.md), but it is accurate.
     content_base64: v.pipe(
       v.string(),
-      v.maxLength(INLINE_ATTACHMENT_BASE64_CHARACTERS),
+      v.maxLength(INLINE_ATTACHMENT_LIMITS.base64Characters),
       v.metadata({ format: "byte" }),
       v.description("The base64-encoded content of the attachment."),
     ),

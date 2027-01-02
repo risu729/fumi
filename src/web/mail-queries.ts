@@ -46,13 +46,16 @@ import { objectPrefix } from "../shared/object-prefix.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 import type { MailListKind } from "./web-context.ts";
 
-/** Maximum newest live rows checked when counting mail currently awaiting MIME extraction. */
-const PROCESSING_SCAN_LIMIT = 20;
+const PROCESSING_COUNT_LIMITS = {
+  /** Maximum newest live rows checked when counting mail currently awaiting MIME extraction.
+   * Measured 2027-01-02: 15 mails came in the busiest minute, and one takes 5 s. */
+  rows: 20,
+} as const;
 
 /**
  * Bounded count of recent live mail currently awaiting MIME extraction (no extraction row,
  * no header identity row, and no terminal failed `mime-v1` job). Walks at most
- * `PROCESSING_SCAN_LIMIT` newest live items so catalog reads stay O(1)
+ * `PROCESSING_COUNT_LIMITS.rows` newest live items so catalog reads stay O(1)
  * (https://github.com/risu729/fumi/issues/803). An item whose values were never computed
  * (`extracting` null) arrived this moment and counts as one.
  */
@@ -68,7 +71,7 @@ export async function countProcessingLiveMail(
        ORDER BY ${itemOrder("DESC")} LIMIT ?
      ) WHERE extracting IS NOT 0`,
   )
-    .bind(PROCESSING_SCAN_LIMIT)
+    .bind(PROCESSING_COUNT_LIMITS.rows)
     .first<{ count: number }>();
   return row?.count ?? 0;
 }

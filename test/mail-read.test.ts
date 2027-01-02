@@ -8,7 +8,7 @@ import { readMailAttachment, readMailResource } from "../src/mail/mail-resources
 import { resolveMailRawKey } from "../src/mail/mail-rows.ts";
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { searchMail } from "../src/search/mail-search.ts";
-import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
+import { SEARCH_QUERY_LIMITS } from "../src/search/query-parser.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 
 const principal: MailPrincipal = {
@@ -384,7 +384,7 @@ describe("bounded private mail reads", () => {
     await insert("latin", "2026-11-10T00:00:00.000Z", { subject: "Änderung" });
     // Each subject:Ä binds two values, the most a filter can bind.
     const filters = (count: number) => Array.from({ length: count }, () => "subject:Ä");
-    const most = filters(MAX_SEARCH_FILTERS).join(" ");
+    const most = filters(SEARCH_QUERY_LIMITS.filters).join(" ");
     expect((await searchMail(env, principal, { query: most })).emails.map((m) => m.id)).toEqual([
       "mail_latin",
     ]);
@@ -414,12 +414,14 @@ describe("bounded private mail reads", () => {
     });
     expect(worst.emails).toEqual([]);
     await expect(
-      searchMail(env, principal, { query: filters(MAX_SEARCH_FILTERS + 1).join(" ") }),
+      searchMail(env, principal, { query: filters(SEARCH_QUERY_LIMITS.filters + 1).join(" ") }),
     ).rejects.toMatchObject({ code: "query_too_long" });
     // The cap counts filters, not bound values: has:attachment binds none.
     await expect(
       searchMail(env, principal, {
-        query: Array.from({ length: MAX_SEARCH_FILTERS + 1 }, () => "has:attachment").join(" "),
+        query: Array.from({ length: SEARCH_QUERY_LIMITS.filters + 1 }, () => "has:attachment").join(
+          " ",
+        ),
       }),
     ).rejects.toMatchObject({ code: "query_too_long" });
   });

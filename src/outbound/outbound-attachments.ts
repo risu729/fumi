@@ -1,5 +1,6 @@
 // Outgoing attachments: uploaded, or copied from archived mail. `principal_id` records who
 // stored one; any draft or send of the mailbox can name it (ADR 0008).
+import { OUTBOUND_LIMITS } from "./outbound-limits.ts";
 import { DOWNLOAD_PART_BASE } from "../extraction/conversion-part.ts";
 import { withOutboundErrors } from "./outbound-error.ts";
 import {
@@ -8,8 +9,7 @@ import {
   db,
   digestPattern,
   fail,
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
+  INLINE_ATTACHMENT_LIMITS,
   type OutboundContext,
   scope,
   text,
@@ -100,7 +100,7 @@ async function uploadAttachmentImpl(
   const { filename, contentType } = attachmentName(input.filename, input.content_type);
   if (
     typeof input.content_base64 !== "string" ||
-    input.content_base64.length > INLINE_ATTACHMENT_BASE64_CHARACTERS
+    input.content_base64.length > INLINE_ATTACHMENT_LIMITS.base64Characters
   )
     fail("attachment_limit");
   const bytes = decodeBase64(input.content_base64);

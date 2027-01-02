@@ -7,16 +7,23 @@ import { dispatchScheduledSends, nextScheduledSend } from "./outbound-schedule.t
 import type { OutboundContext } from "./outbound-input.ts";
 import { armScheduledSends } from "./schedule-alarm.ts";
 
-/** The first pause after a wake that failed as a whole, such as when D1 cannot be read; it
- * doubles with each further one. */
-const AGAIN_MS = 5_000;
-const AGAIN_MOST_MS = 60_000;
-/** The pause before a wake for work that a wake left behind when its time was up. */
-const REST_MS = 1_000;
-/** An alarm that is this long past has failed and waits for the runtime to try it again. */
-const STALE_MS = 5_000;
-/** How late a send must be before the scheduled handler submits it itself. */
-const LATE_MS = 2 * 60_000;
+const WAKE_LIMITS = {
+  /** The first pause after a wake that failed as a whole, such as when D1 cannot be read; it
+   * doubles with each further one. Choice: D1 may be away for a moment only. */
+  againMs: 5_000,
+  /** The longest such pause. From: a send may be late by 15 minutes (`SCHEDULE_LIMITS.graceMs`),
+   * so this leaves many tries. */
+  againMostMs: 60_000,
+  /** The pause before a wake for work that a wake left behind when its time was up.
+   * Choice: none is needed; this keeps a fault from spinning. */
+  restMs: 1_000,
+  /** An alarm that is this long past has failed and waits for the runtime to try it again.
+   * Choice: an alarm starts within a second. */
+  staleMs: 5_000,
+  /** How late a send must be before the scheduled handler submits it itself.
+   * From: two pauses of `againMostMs`, so that the alarm had its tries. */
+  lateMs: 2 * 60_000,
+} as const;
 
 export class OutboundScheduler extends DurableObject<Env> {
   /** Wakes that failed in a row. Lost with the object, which only shortens the next pause. */
@@ -29,7 +36,7 @@ export class OutboundScheduler extends DurableObject<Env> {
     const now = Date.now();
     if (alarm === null || alarm > at) await this.ctx.storage.setAlarm(at);
     // Its work is still to be done, so the new one is due at once.
-    else if (alarm < now - STALE_MS) await this.ctx.storage.setAlarm(Math.min(at, now));
+    else if (alarm < now - WAKE_LIMITS.staleMs) await this.ctx.storage.setAlarm(Math.min(at, now));
   }
 
   /**
@@ -45,12 +52,12 @@ export class OutboundScheduler extends DurableObject<Env> {
       if (sends.deferred) console.error(line);
       else console.log(line);
       next = await nextScheduledSend(this.env);
-      if (next !== null && next <= Date.now()) next = Date.now() + REST_MS;
+      if (next !== null && next <= Date.now()) next = Date.now() + WAKE_LIMITS.restMs;
       this.failures = 0;
     } catch (error) {
       logStageError("scheduled_sends", "deferred", error);
       const now = Date.now();
-      next = now + Math.min(AGAIN_MS * 2 ** this.failures, AGAIN_MOST_MS);
+      next = now + Math.min(WAKE_LIMITS.againMs * 2 ** this.failures, WAKE_LIMITS.againMostMs);
       this.failures += 1;
       // What failed may have nothing to do with a send that is due before that.
       const due = await nextScheduledSend(this.env).catch(() => null);
@@ -73,5 +80,5 @@ export async function repairScheduledSends(
 ) {
   const next = await nextScheduledSend(env);
   const armed = next === null ? null : await armScheduledSends(env, next, wait);
-  return { ...(await dispatchScheduledSends(env, clock, LATE_MS)), armed };
+  return { ...(await dispatchScheduledSends(env, clock, WAKE_LIMITS.lateMs)), armed };
 }

@@ -1,5 +1,6 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
+import { MAIL_STATE_LIMITS } from "../mail/mail-state-limits.ts";
 import * as v from "valibot";
 import { searchMailContent } from "../search/content-search.ts";
 import { readCorrespondents } from "../mail/mail-correspondents.ts";
@@ -23,7 +24,7 @@ import {
 } from "./mail-queries.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { type MailReadEnvironment, SENT_ID } from "../shared/mail-record.ts";
-import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
+import { PAGE_LIMITS, decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import { htmlToText } from "../extraction/html-text.ts";
 import {
   readMailConversation,
@@ -41,7 +42,6 @@ import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import type { Reservation } from "../extraction/reservation.ts";
 import { readSms, readSmsCode } from "../sms/sms-read.ts";
 import {
-  MAIL_STATE_LIMITS,
   type MailState,
   safeStateOfMail,
   readsNew,
@@ -79,17 +79,21 @@ import type {
 } from "./web-context.ts";
 
 export const WEB_MAIL_LIMITS = {
-  /** Rows of one page of the list. */
+  /** Rows of one page of the list.
+   * Choice: some five screens of a phone. */
   rows: 50,
-  /** Characters of a page position; the ones the list gives out are far shorter. */
+  /** Characters of a page position; the ones the list gives out are far shorter.
+   * Choice: they hold a time and a key. */
   pageCharacters: 400,
-  /** Matches one page of search results reads; matches in one mail show as one row. */
+  /** Matches one page of search results reads; matches in one mail show as one row.
+   * Choice: each row also reads its snippet, so fewer than `rows`. */
   searchRows: 30,
-  /** Characters of a search, as the address bar carries it. */
+  /** Characters of a search, as the address bar carries it. Choice: one types some words. */
   searchCharacters: 1000,
-  /** Characters of a search's page position; the search tools' tokens are shorter. */
-  searchPageCharacters: 8192,
-  /** Rows of one page of the Sent list. */
+  /** Characters of a search's page position; the search tools' tokens are shorter.
+   * From: as long as those may be. */
+  searchPageCharacters: PAGE_LIMITS.tokenCharacters,
+  /** Rows of one page of the Sent list. From: as for a page of search results. */
   sentRows: 30,
 } as const;
 
@@ -311,12 +315,19 @@ const noSuchMail = (error: unknown) =>
   error instanceof MailReadError &&
   ["message_not_found", "invalid_message_id", "message_conflict"].includes(error.code);
 
-/** The longest envelope sender shown; SMTP allows 256 octets of path. */
-const ENVELOPE_CHARACTERS = 320;
+const MAIL_PAGE_FIELD_LIMITS = {
+  /** The longest envelope sender shown.
+   * Standard: a local part of 64 octets and a domain of 255 (RFC 5321, 4.5.3.1). */
+  envelopeCharacters: 320,
+  /** The most Reply-To addresses shown. Choice: a mail names one or two. */
+  replyTo: 10,
+} as const;
 
 /** An envelope address as the page shows it: its first characters, as Cloudflare gave it. */
 function bounded(value: string | null): string | null {
-  return value === null ? null : [...value].slice(0, ENVELOPE_CHARACTERS).join("");
+  return value === null
+    ? null
+    : [...value].slice(0, MAIL_PAGE_FIELD_LIMITS.envelopeCharacters).join("");
 }
 
 /**
@@ -335,8 +346,6 @@ function deliveredTo(
     .map((entry) => entry.toLowerCase());
   return named.includes(to.toLowerCase()) ? null : bounded(to);
 }
-/** The most Reply-To addresses shown; a mail names one or two. */
-const REPLY_TO_ADDRESSES = 10;
 
 async function mailDetails(
   env: MailReadEnvironment,
@@ -375,7 +384,7 @@ async function mailDetails(
     status: "ready",
     sender: {
       from: fromField(metadata.from),
-      replyTo: addresses(metadata.replyTo).slice(0, REPLY_TO_ADDRESSES),
+      replyTo: addresses(metadata.replyTo).slice(0, MAIL_PAGE_FIELD_LIMITS.replyTo),
       live: sender.live,
       envelopeFrom:
         sender.envelope_from === null
@@ -383,7 +392,9 @@ async function mailDetails(
           : // A null reverse path, however it was written.
             sender.envelope_from === "<>"
             ? ""
-            : [...sender.envelope_from].slice(0, ENVELOPE_CHARACTERS).join(""),
+            : [...sender.envelope_from]
+                .slice(0, MAIL_PAGE_FIELD_LIMITS.envelopeCharacters)
+                .join(""),
       envelopeTo: bounded(sender.envelope_to),
       relayed: sender.relayed,
       auth: auth && { found: auth.found, results: auth.results, server: auth.server },
@@ -429,8 +440,11 @@ async function safeStateStart(env: MailReadEnvironment) {
   }
 }
 
-/** How many of the items asked for at once are set side by side. */
-const STATES_AT_ONCE = 10;
+const STATE_LIMITS = {
+  /** How many of the items asked for at once are set side by side.
+   * Choice: D1 runs the statements of one database one after another, so more gain nothing. */
+  atOnce: 10,
+} as const;
 
 /**
  * Done, Keep or Back to To do from the web client, on one item or on several
@@ -446,11 +460,11 @@ async function setStates(
   if (!canSetState(principal)) return all("not_allowed");
   if (asks.length > MAIL_STATE_LIMITS.ids) return all("invalid");
   const answers: SetMailStateResult[] = [];
-  for (let from = 0; from < asks.length; from += STATES_AT_ONCE)
+  for (let from = 0; from < asks.length; from += STATE_LIMITS.atOnce)
     answers.push(
       // oxlint-disable-next-line no-await-in-loop -- A few at a time.
       ...(await Promise.all(
-        asks.slice(from, from + STATES_AT_ONCE).map((ask) => setOneState(env, principal, ask)),
+        asks.slice(from, from + STATE_LIMITS.atOnce).map((ask) => setOneState(env, principal, ask)),
       )),
     );
   // A write whose answer was lost may have been made.

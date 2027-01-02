@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { searchMail, type SearchArgs } from "../src/search/mail-search.ts";
-import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
+import { SEARCH_QUERY_LIMITS } from "../src/search/query-parser.ts";
 import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
 import { createDraft } from "../src/outbound/outbound-drafts.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
@@ -549,7 +549,7 @@ describe("metadata search over fumi-sent mail", () => {
     // Each subject:Ä binds two values, the most a filter can bind; in:sent counts too.
     const query = [
       "in:sent",
-      ...Array.from({ length: MAX_SEARCH_FILTERS - 1 }, () => "subject:Ä"),
+      ...Array.from({ length: SEARCH_QUERY_LIMITS.filters - 1 }, () => "subject:Ä"),
     ].join(" ");
     const page = await searchMail(env, owner, { query, max_results: 1, label_ids: ["SENT"] });
     expect(page.emails.map((mail) => mail.id)).toEqual([first]);

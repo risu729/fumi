@@ -9,8 +9,10 @@ import { VERIFICATION_CODE_VERSION } from "../extraction/verification-code.ts";
 import { SMS_MANIFEST } from "../shared/mail-record.ts";
 import { previewText } from "../shared/preview-text.ts";
 
-/** Characters of an SMS's text a row shows; it holds two lines. */
-const SMS_PREVIEW_CHARACTERS = 300;
+const SMS_PREVIEW_LIMITS = {
+  /** Characters of an SMS's text a row shows. Choice: a row has two lines, which hold fewer. */
+  characters: 300,
+} as const;
 
 export interface PreviewedSms {
   raw_key: string;
@@ -50,7 +52,7 @@ export function smsPreviewStatement(
     .bind(
       SMS_MANIFEST,
       VERIFICATION_CODE_VERSION,
-      previewText(sms.body, SMS_PREVIEW_CHARACTERS).toWellFormed(),
+      previewText(sms.body, SMS_PREVIEW_LIMITS.characters).toWellFormed(),
       code?.value ?? null,
       code?.display ?? null,
       code && (stated ?? receivedAt + EXPIRY_LIMITS.defaultMinutes * 60_000),

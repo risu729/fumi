@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  IMAGE_MAPS_KEPT,
+  IMAGE_MAP_LIMITS,
   clearImageMaps,
   imageMap,
   imageMapKey,
@@ -54,9 +54,10 @@ describe("image maps of recently opened mails", () => {
     expect([cleans, kept.get("k")]).toEqual([3, "a"]);
   });
 
-  it(`keeps the ${IMAGE_MAPS_KEPT} most recently used maps`, async () => {
+  it(`keeps the ${IMAGE_MAP_LIMITS.mails} most recently used maps`, async () => {
     const key = (index: number) => imageMapKey(`mail_${index}`, "html", "fumi.example.invalid");
-    for (let index = 0; index < IMAGE_MAPS_KEPT; index++) keepImageMap(key(index), new Map());
+    for (let index = 0; index < IMAGE_MAP_LIMITS.mails; index++)
+      keepImageMap(key(index), new Map());
     let cleans = 0;
     const clean = async () => {
       cleans++;
@@ -64,7 +65,7 @@ describe("image maps of recently opened mails", () => {
     };
     // Using the oldest makes the second oldest the one to go.
     await imageMap(key(0), clean);
-    keepImageMap(key(IMAGE_MAPS_KEPT), new Map());
+    keepImageMap(key(IMAGE_MAP_LIMITS.mails), new Map());
     await imageMap(key(0), clean);
     expect(cleans).toBe(0);
     await imageMap(key(1), clean);

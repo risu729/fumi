@@ -1,3 +1,4 @@
+import { SCHEDULE_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,6 @@ import {
   cancelScheduledSend,
   scheduleSend,
   sendWithUndo,
-  UNDO_SECONDS,
 } from "../src/outbound/outbound-schedule.ts";
 import {
   type OutboundScheduler,
@@ -92,7 +92,7 @@ describe("the alarm of scheduled sends", () => {
       revision: 1,
     });
     const goes = "send_at" in waiting ? Date.parse(waiting.send_at) : 0;
-    expect(goes).toBeLessThanOrEqual(Date.now() + UNDO_SECONDS * 1000);
+    expect(goes).toBeLessThanOrEqual(Date.now() + SCHEDULE_LIMITS.undoSeconds * 1000);
     await vi.waitFor(async () => expect(await alarm()).toBe(goes));
   });
 

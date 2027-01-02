@@ -2,6 +2,21 @@
 // from the caller, who can write anything in it, so it is read with the list's schema.
 import * as v from "valibot";
 
+/** Pages of every list and search that a caller pages through. */
+export const PAGE_LIMITS = {
+  /** Rows of one page at most.
+   * Choice: each row is some hundred characters, and a model reads them all. */
+  rows: 50,
+  /** And when the caller names no number. Choice: what one looks for is mostly among them. */
+  defaultRows: 20,
+  /** Characters of a search's position. It repeats the words of the search.
+   * From: a search has at most 1,000 characters, which JSON and base64 make some 8 times as
+   * long at worst. */
+  tokenCharacters: 8192,
+  /** Characters of a position that has row numbers only. Choice: these are far shorter. */
+  rowTokenCharacters: 512,
+} as const;
+
 export function encodePageToken(position: unknown): string {
   return new TextEncoder()
     .encode(JSON.stringify(position))

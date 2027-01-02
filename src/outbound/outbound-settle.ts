@@ -1,14 +1,19 @@
 /** Settles a send after the request that made it: its acceptance receipt, the delivery events
  * that came before its provider ID was stored, and the index of its body. It never sends. */
+import { SUBMISSION_LIMITS } from "./outbound-limits.ts";
 import { indexSentBody } from "../search/sent-body-search.ts";
 import { projectProviderEvents } from "./outbound-events.ts";
 import { db, type OutboundContext } from "./outbound-input.ts";
 import type { Operation } from "./outbound-sent.ts";
-import { reconcileOutboundReceipts, SEND_SETTLE_MS } from "./outbound-submission.ts";
+import { reconcileOutboundReceipts } from "./outbound-submission.ts";
 
-/** The ages, since the send was made, at which one without a known result is looked at. The
- * hourly sweep looks at it after the last one. */
-const LOOKS_MS = [SEND_SETTLE_MS, 5 * 60_000, 30 * 60_000];
+const SETTLE_LIMITS = {
+  /** The ages, since the send was made, at which one without a known result is looked at. The
+   * hourly sweep looks at it after the last one.
+   * Choice: an event of its delivery comes within minutes, or after the server it went to was
+   * away for some time. */
+  looksMs: [SUBMISSION_LIMITS.settleMs, 5 * 60_000, 30 * 60_000],
+} as const;
 
 const readSend = (ctx: OutboundContext, operationId: string) =>
   db(ctx)
@@ -35,6 +40,6 @@ export async function settleSend(
   const state = (await readSend(ctx, operationId))?.state;
   if (state !== "submitting" && state !== "unknown") return null;
   const age = now - send.created_at;
-  const next = LOOKS_MS.find((look) => look > age);
+  const next = SETTLE_LIMITS.looksMs.find((look) => look > age);
   return next === undefined ? null : next - age;
 }

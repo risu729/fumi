@@ -1,3 +1,4 @@
+import { SUBMISSION_LIMITS } from "./outbound-limits.ts";
 import * as v from "valibot";
 import { reconcileOutboundReceipts } from "./outbound-submission.ts";
 import { OutboundError, withOutboundErrors } from "./outbound-error.ts";
@@ -121,7 +122,7 @@ export async function projectProviderEvents(ctx: OutboundContext, providerId?: s
     AND EXISTS (SELECT 1 FROM outbound_operations o JOIN outbound_recipients r ON r.operation_id = o.operation_id
       WHERE o.provider_message_id = e.provider_message_id AND lower(o.from_address) = lower(e.sender)
       AND lower(r.address) = lower(e.recipient))
-    ORDER BY e.event_timestamp,e.event_id LIMIT 100`)
+    ORDER BY e.event_timestamp,e.event_id LIMIT ${SUBMISSION_LIMITS.events}`)
     .bind(...(providerId ? [providerId] : []))
     .all<DeliveryEvent>();
   for (const event of rows.results) {

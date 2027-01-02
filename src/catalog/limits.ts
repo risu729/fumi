@@ -18,6 +18,10 @@ export const ARCHIVE_LIMITS = {
   /** How long reading a receipt may take.
    * Choice: a try that is cut off is made again by its Workflow, its task or the next audit. */
   receiptReadMs: 5_000,
+  /** The input.json of a send, which has its text but not its files.
+   * From: four times the most of a body (`OUTBOUND_LIMITS.bodyBytes`) as JSON escapes it at
+   * worst, 1.5 MiB. */
+  sendBytes: 6 * 1024 * 1024,
   /** Tries of a catalog commit within one call: another writer of the same source, such as the
    * head start beside the Workflow (ADR 0029), may have moved its revision.
    * Choice: two writers at once are the rule, so a second loss in a row is rare. */

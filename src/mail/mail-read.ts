@@ -1,4 +1,5 @@
 // One stored mail, its thread, and what a conversation needs of it.
+import { MIME_LIMITS } from "../extraction/mime-extraction.ts";
 import {
   attachmentConversionCoverage,
   downloadView,
@@ -39,12 +40,16 @@ import { inboundMessageId, type MailReadEnvironment } from "../shared/mail-recor
 import type { MailPrincipal } from "../shared/principal.ts";
 import { truncateCodeUnits } from "../shared/utf16.ts";
 
-const LIMIT = 16_000;
+export const MAIL_READ_LIMITS = {
+  /** Characters of a text or HTML body in an answer of MCP; the resource has all of it.
+   * Choice: some 4,000 tokens of a model's context, for each of up to ten mails. */
+  bodyCharacters: 16_000,
+} as const;
 
 function bodyPreview(value: string | null): string | null {
   if (value === null) return null;
   // Detach the small prefix: V8 slices can retain the entire multi-megabyte source string.
-  return structuredClone(truncateCodeUnits(value, LIMIT));
+  return structuredClone(truncateCodeUnits(value, MAIL_READ_LIMITS.bodyCharacters));
 }
 
 /**
@@ -170,7 +175,7 @@ export async function readMail(
     };
   const object = await env.MAIL_ARCHIVE.get(row.body_json_key);
   if (!object) throw new MailReadError("content_unavailable");
-  if (object.size > 8 * 1024 * 1024) {
+  if (object.size > MIME_LIMITS.bodyJsonBytes) {
     await object.body.cancel();
     throw new MailReadError("content_unavailable");
   }
@@ -180,7 +185,9 @@ export async function readMail(
     text: bodyPreview(body.text),
     html: bodyPreview(body.html),
   };
-  const truncated = (body.text?.length ?? 0) > LIMIT || (body.html?.length ?? 0) > LIMIT;
+  const truncated =
+    (body.text?.length ?? 0) > MAIL_READ_LIMITS.bodyCharacters ||
+    (body.html?.length ?? 0) > MAIL_READ_LIMITS.bodyCharacters;
   return {
     ...data,
     ...(await receipt(row, authentication, bimi, smime)),

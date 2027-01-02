@@ -4,6 +4,7 @@
 // time, and setting `new` deletes the decision (amendment of 2026-12-18). Every caller of
 // set_mail_state reports its own `actor`; the verified principal ID is stored beside it,
 // because every Portal client shares one principal.
+import { MAIL_STATE_LIMITS } from "./mail-state-limits.ts";
 import * as v from "valibot";
 import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
@@ -13,13 +14,6 @@ import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 export interface MailStateEnvironment {
   MAIL_CATALOG: D1Database;
 }
-
-export const MAIL_STATE_LIMITS = {
-  ids: 50,
-  note: 500,
-  history: 10,
-  copies: 10,
-} as const;
 
 export type StoredState = "kept" | "done";
 export type StateValue = "new" | StoredState;

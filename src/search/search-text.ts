@@ -12,11 +12,18 @@ export const INDEX_VERSION = "text-v3";
 export const OUTDATED_SQL = (d: string) =>
   `(${d}.status='ready' AND json_extract(${d}.coverage_json,'$.version') IS NOT '${INDEX_VERSION}')`;
 
-/** Chunk length and overlap, in UTF-16 code units, of every lexical index. */
-const CHUNK = 3500;
-const OVERLAP = 200;
-/** The most UTF-16 code units of one body that an index holds. */
-export const BODY_SEARCH_CHARACTERS = 100_000;
+/** A change of these needs a new `INDEX_VERSION`, which rebuilds the whole index. */
+export const INDEX_TEXT_LIMITS = {
+  /** Chunk length, in UTF-16 code units, of every lexical index.
+   * Choice: an answer cites a chunk, and this is about a page. */
+  chunk: 3500,
+  /** What a chunk shares with the next, in the same units.
+   * From: the longest phrase of a search (200, `mcp-schemas.ts`), so none is cut apart. */
+  overlap: 200,
+  /** The most UTF-16 code units of one body that an index holds.
+   * Measured 2027-01-02: 31 chunks at most, which is this. What is longer is cut. */
+  bodyCharacters: 100_000,
+} as const;
 
 export interface Chunk {
   part: string;
@@ -52,12 +59,19 @@ export async function verifiedText(bucket: R2Bucket, key: string, digest: string
 
 export function chunks(text: string, part: string, sha256: string): Chunk[] {
   const result: Chunk[] = [];
-  for (let start = 0; start < text.length; start += CHUNK - OVERLAP) {
+  for (
+    let start = 0;
+    start < text.length;
+    start += INDEX_TEXT_LIMITS.chunk - INDEX_TEXT_LIMITS.overlap
+  ) {
     // A boundary inside a surrogate pair moves back one unit: the start keeps the whole pair
     // and the end leaves it to the next chunk, so the overlap never drops below 199 units.
-    const chunk = text.slice(pairBoundary(text, start), pairBoundary(text, start + CHUNK));
+    const chunk = text.slice(
+      pairBoundary(text, start),
+      pairBoundary(text, start + INDEX_TEXT_LIMITS.chunk),
+    );
     result.push({ part, ordinal: result.length, text: chunk, sha256 });
-    if (start + CHUNK >= text.length) break;
+    if (start + INDEX_TEXT_LIMITS.chunk >= text.length) break;
   }
   return result;
 }
@@ -81,18 +95,25 @@ export async function bodyChunks(plain: BodyPart | null, html: (() => Promise<Bo
   const part = fromHtml ? await html() : plain;
   if (!part) return { entries: [], omitted: [] };
   const text = fromHtml ? htmlToText(part.text) : part.text;
-  const entries = chunks(truncateCodeUnits(text, BODY_SEARCH_CHARACTERS), "body", part.sha256);
+  const entries = chunks(
+    truncateCodeUnits(text, INDEX_TEXT_LIMITS.bodyCharacters),
+    "body",
+    part.sha256,
+  );
   return {
     entries: fromHtml ? entries.map((entry) => ({ ...entry, representation: HTML_TEXT })) : entries,
     omitted: [
-      ...(text.length > BODY_SEARCH_CHARACTERS ? ["body_truncated"] : []),
+      ...(text.length > INDEX_TEXT_LIMITS.bodyCharacters ? ["body_truncated"] : []),
       ...(fromHtml && text === "" ? ["html_body_without_text"] : []),
     ],
   };
 }
 
-/** The chunks that one second can hold. */
-const SECOND = 1024;
+const CHUNK_ID_LIMITS = {
+  /** The chunks that one second can hold.
+   * Choice: eleven mails of the most chunks, some 90. Changing it needs a new `INDEX_VERSION`. */
+  perSecond: 1024,
+} as const;
 /** IDs of messages without a time, or from before 1970-01-13: below those of every second from
  * then on, and above those of `text-v2`, which counted up from 1. */
 const UNDATED = { from: 2 ** 20, to: 2 ** 30 };
@@ -104,8 +125,9 @@ const UNDATED = { from: 2 ** 20, to: 2 ** 30 };
  */
 function chunkIds(time: number) {
   const second = Math.floor(time / 1000);
-  return second * SECOND >= UNDATED.to && Number.isSafeInteger((second + 1) * SECOND)
-    ? { from: second * SECOND, to: (second + 1) * SECOND }
+  return second * CHUNK_ID_LIMITS.perSecond >= UNDATED.to &&
+    Number.isSafeInteger((second + 1) * CHUNK_ID_LIMITS.perSecond)
+    ? { from: second * CHUNK_ID_LIMITS.perSecond, to: (second + 1) * CHUNK_ID_LIMITS.perSecond }
     : UNDATED;
 }
 

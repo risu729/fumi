@@ -11,26 +11,31 @@ import {
   searchStates,
 } from "../shared/search-values.ts";
 
-/** D1 binds at most 100 parameters per statement. */
-const D1_BOUND_PARAMETERS = 100;
+const PARAMETER_LIMITS = {
+  /** Platform: D1 binds at most 100 parameters per statement. */
+  statement: 100,
+  /**
+   * The most parameters a caller binds besides the parsed filters.
+   * From: search_messages binds at most 32 in its archive collapse (two snapshots, archive
+   * source, 20 for labels, two key lists, three for the cursor, three for the walk's last row,
+   * limit), 28 in its archive walk (snapshot, archive source twice, 20 for labels, four for the
+   * cursor, limit), 6 in its sent statement (snapshot, four for the cursor, limit) and as many
+   * in its SMS statement, and search_mail_content 3 (phrase, cursor, limit). One more keeps
+   * `filters` at 33.
+   */
+  caller: 33,
+} as const;
 
-/**
- * The most parameters a caller binds besides the parsed filters. search_messages binds at
- * most 32 in its archive collapse (two snapshots, archive source, 20 for labels, two key
- * lists, three for the cursor, three for the walk's last row, limit), 28 in its archive
- * walk (snapshot, archive source twice, 20 for labels, four for the cursor, limit), 6 in
- * its sent statement (snapshot, four for the cursor, limit) and as many in its SMS
- * statement, and search_mail_content 3 (phrase, cursor, limit). Kept at 33 so `MAX_SEARCH_FILTERS` stays 33.
- */
-const CALLER_BOUND_PARAMETERS = 33;
-
-/**
- * Each filter binds at most two values: a from:, to: or subject: value with uppercase
- * non-ASCII, in the archive and the sent statement alike, and after: or before: in the
- * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). The
- * others bind none.
- */
-export const MAX_SEARCH_FILTERS = Math.floor((D1_BOUND_PARAMETERS - CALLER_BOUND_PARAMETERS) / 2);
+export const SEARCH_QUERY_LIMITS = {
+  /**
+   * Filters of one search.
+   * From: each binds at most two values: a from:, to: or subject: value with uppercase
+   * non-ASCII, in the archive and the sent statement alike, and after: or before: in the
+   * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). The
+   * others bind none.
+   */
+  filters: Math.floor((PARAMETER_LIMITS.statement - PARAMETER_LIMITS.caller) / 2),
+} as const;
 
 /**
  * Joins filters as a balanced AND tree. A flat `a AND b AND c` chain nests one level per
@@ -88,7 +93,7 @@ export function parseSearchFilters(query: string, mailbox: boolean): SearchFilte
   const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
   if (tokens.join(" ").replaceAll(" ", "") !== query.replace(/\s/g, ""))
     throw new MailReadError("unsupported_query");
-  if (tokens.length > MAX_SEARCH_FILTERS) throw new MailReadError("query_too_long");
+  if (tokens.length > SEARCH_QUERY_LIMITS.filters) throw new MailReadError("query_too_long");
   return tokens.map((token): SearchFilter => {
     // The negated operators: mail whose decision is not marked as spam, and live mail
     // whose routing result is not the one named. Like is:, a value may be quoted and in

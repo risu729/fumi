@@ -16,14 +16,21 @@ interface CorrespondentEnvironment {
 
 /** Read version of the stored rows; a higher one makes the next pass read every mail again. */
 export const CORRESPONDENT_VERSION = 1;
-/** Mails a scheduled pass reads. Only the From and To values of each are read, in SQL. */
-export const CORRESPONDENT_FILL_LIMIT = 1000;
-/** To addresses kept per mail: a mail to a long list adds nothing to suggest. */
-export const CORRESPONDENT_TO_LIMIT = 20;
-/** Suggestions a read returns for one field, most mails first. */
-export const CORRESPONDENT_SUGGESTIONS = 1000;
-/** Characters of a display name kept. */
-const NAME_CHARACTERS = 200;
+export const CORRESPONDENT_LIMITS = {
+  /** Mails a scheduled pass reads. Only the From and To values of each are read, in SQL.
+   * Choice: about two weeks of live mail (docs/limits.md); a full pass is followed by another. */
+  fill: 1000,
+  /** To addresses kept per mail: a mail to a long list adds nothing to suggest.
+   * Measured 2027-01-02: 46 mails have as many. */
+  to: 20,
+  /** Suggestions a read returns for one field, most mails first. The page has them all, and
+   * searches them as one types.
+   * Measured 2027-01-02: 2,785 addresses wrote and 1,389 were written to. Those left out have
+   * the fewest mails. */
+  suggestions: 1000,
+  /** Characters of a display name kept. Choice: a row shows far fewer. */
+  nameCharacters: 200,
+} as const;
 
 /**
  * An address as stored: lower-cased (ASCII, as SQLite's LOWER), at most 254 characters,
@@ -35,7 +42,7 @@ const usable = (value: string) =>
   `(typeof(${value})='text' AND length(TRIM(${value})) BETWEEN 3 AND 254 AND instr(TRIM(${value}),'@')>1
     AND TRIM(${value}) NOT GLOB '*[ "<>'||char(9,10,13)||']*')`;
 const name = (value: string) =>
-  `CASE WHEN typeof(${value})='text' THEN NULLIF(TRIM(substr(${value},1,${NAME_CHARACTERS})),'') END`;
+  `CASE WHEN typeof(${value})='text' THEN NULLIF(TRIM(substr(${value},1,${CORRESPONDENT_LIMITS.nameCharacters})),'') END`;
 
 /** Mails whose rows are missing, were read from another extraction or by an older version. */
 const SOURCE_SQL = `SELECT e.raw_key,e.manifest_key
@@ -90,7 +97,7 @@ async function write(db: D1Database, sources: Source[], now: number) {
         `INSERT OR IGNORE INTO mail_correspondents(raw_key,field,address,name)
         SELECT e.raw_key,'to',${address(to)},${name(toName)}
         FROM ${selected(`CROSS JOIN json_each(COALESCE(${METADATA},'{}'),'$.to') t`)}
-          AND json_type(${METADATA},'$.to')='array' AND t.key<${CORRESPONDENT_TO_LIMIT} AND ${usable(to)}`,
+          AND json_type(${METADATA},'$.to')='array' AND t.key<${CORRESPONDENT_LIMITS.to} AND ${usable(to)}`,
       )
       .bind(keys),
     db
@@ -131,7 +138,7 @@ export async function repairMailCorrespondents(
   env: CorrespondentEnvironment,
   now = Date.now(),
   scheduled = false,
-  limit = CORRESPONDENT_FILL_LIMIT,
+  limit: number = CORRESPONDENT_LIMITS.fill,
 ) {
   const db = env.MAIL_CATALOG;
   const fingerprint = `v${CORRESPONDENT_VERSION}`;
@@ -164,7 +171,7 @@ export interface Correspondent {
 export async function readCorrespondents(
   env: CorrespondentEnvironment,
   field: "from" | "to",
-  limit = CORRESPONDENT_SUGGESTIONS,
+  limit: number = CORRESPONDENT_LIMITS.suggestions,
 ): Promise<Correspondent[]> {
   return (
     await env.MAIL_CATALOG.prepare(

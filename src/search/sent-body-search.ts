@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import * as v from "valibot";
 import { SENT_MANIFEST, SENT_STATES_SQL } from "../shared/mail-record.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
@@ -16,8 +17,6 @@ import {
  * `searchMailContent` finds it with the rest. Apart from content-search.ts, so that a send
  * does without what indexes received mail.
  */
-const INPUT_BYTES = 6 * 1024 * 1024;
-
 interface Catalog {
   MAIL_CATALOG: D1Database;
   MAIL_ARCHIVE: R2Bucket;
@@ -47,7 +46,12 @@ const sentInput = v.pipe(
 async function composedMessage(ctx: Catalog, send: Send) {
   let json: string;
   try {
-    json = await verifiedText(ctx.MAIL_ARCHIVE, send.input_key, send.input_hash, INPUT_BYTES);
+    json = await verifiedText(
+      ctx.MAIL_ARCHIVE,
+      send.input_key,
+      send.input_hash,
+      ARCHIVE_LIMITS.sendBytes,
+    );
   } catch (error) {
     if (error instanceof InvalidSearchSource) return null;
     throw error;

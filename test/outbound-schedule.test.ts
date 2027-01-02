@@ -1,3 +1,4 @@
+import { SCHEDULE_LIMITS } from "../src/outbound/outbound-limits.ts";
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,6 @@ import {
   nextScheduledSend,
   scheduleSend,
   sendWithUndo,
-  UNDO_SECONDS,
 } from "../src/outbound/outbound-schedule.ts";
 import { uploadAttachment } from "../src/outbound/outbound-attachments.ts";
 import {
@@ -737,7 +737,7 @@ describe("scheduled submission in workerd", () => {
   describe("a send that can be taken back (ADR 0030)", () => {
     /** The pass once the seconds of every send so far are over. */
     const now = (ctx: ReturnType<typeof context>["ctx"]) =>
-      dispatchScheduledSends(ctx, () => Date.now() + UNDO_SECONDS * 1000);
+      dispatchScheduledSends(ctx, () => Date.now() + SCHEDULE_LIMITS.undoSeconds * 1000);
 
     it("goes once its seconds have passed, whatever arrived in the conversation", async () => {
       const { ctx, send } = context();
@@ -802,7 +802,7 @@ describe("scheduled submission in workerd", () => {
       };
       const waiting = await sendWithUndo(slow, owner, "undo", { id: draft.draft_id, revision: 1 });
       expect("send_at" in waiting && Date.parse(waiting.send_at)).toBeGreaterThanOrEqual(
-        stored + UNDO_SECONDS * 1000,
+        stored + SCHEDULE_LIMITS.undoSeconds * 1000,
       );
     });
 

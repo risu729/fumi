@@ -23,15 +23,19 @@ import { messageIds, replyLinkIds } from "../shared/message-ids.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 
 export const CONVERSATION_LIMITS = {
-  /** Mails and sends shown, kept nearest the anchor in time. */
+  /** Mails and sends shown, kept nearest the anchor in time.
+   * Measured 2027-01-02: the largest group of replies has 35. */
   members: 50,
-  /** The same when an MCP call reads the messages themselves. */
+  /** The same when an MCP call reads the messages themselves.
+   * Choice: each comes with its body (`MAIL_READ_LIMITS`), into a model's context. */
   read: 20,
-  /** Rounds of replies to replies below the mails first found. */
+  /** Rounds of replies to replies below the mails first found.
+   * Choice: a reply names the mails above it, so one round mostly finds all. */
   levels: 3,
-  /** Rows one lookup reads. */
+  /** Rows one lookup reads. From: twice `members`. */
   lookup: 100,
-  /** Archived mails gathered before copies collapse; past it no more are looked for. */
+  /** Archived mails gathered before copies collapse; past it no more are looked for.
+   * From: `members`, each with four copies. */
   mail: 200,
 } as const;
 

@@ -17,10 +17,14 @@ interface LinkEnvironment {
 
 /** Parse version of the stored links; a higher one makes the next pass parse every mail again. */
 export const REPLY_LINK_VERSION = 1;
-/** Mails a scheduled pass parses. Only three header strings (at most 4 KiB each) of each are read. */
-export const REPLY_LINK_FILL_LIMIT = 500;
-/** Bytes of the JSON bound to one write statement; a larger pass is split. */
-const WRITE_BYTES = 256 * 1024;
+export const REPLY_LINK_LIMITS = {
+  /** Mails a scheduled pass parses. Only three header strings of each are read.
+   * From: these have at most 12 KiB together (`MIME_LIMITS.fieldBytes`), so 6 MB. */
+  fill: 500,
+  /** Bytes of the JSON bound to one write statement; a larger pass is split.
+   * Platform: D1 binds at most 2 MB. Choice: far less, as each row also changes an index. */
+  writeBytes: 256 * 1024,
+} as const;
 
 const encoder = new TextEncoder();
 
@@ -60,7 +64,7 @@ async function write(
       (sum, id) => sum + keys + encoder.encode(JSON.stringify(id)).byteLength,
       keys,
     );
-    if (chunk.length && size + bytes > WRITE_BYTES) {
+    if (chunk.length && size + bytes > REPLY_LINK_LIMITS.writeBytes) {
       chunks.push(chunk);
       chunk = [];
       size = 0;
@@ -144,7 +148,7 @@ export async function repairMailReplyLinks(
   env: LinkEnvironment,
   now = Date.now(),
   scheduled = false,
-  limit = REPLY_LINK_FILL_LIMIT,
+  limit: number = REPLY_LINK_LIMITS.fill,
 ) {
   const db = env.MAIL_CATALOG;
   const fingerprint = `v${REPLY_LINK_VERSION}`;

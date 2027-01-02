@@ -14,9 +14,9 @@ import {
 } from "../shared/transfer-target.ts";
 
 export const DOWNLOAD_LIMITS = {
-  /** Unused, unexpired downloads per principal. */
+  /** Unused, unexpired downloads per principal. Choice: ADR 0028. */
   pending: 16,
-  /** How long a download target stays valid. */
+  /** How long a download target stays valid. Choice: ADR 0028; it is used at once or not at all. */
   ttlMs: 5 * 60 * 1000,
 } as const;
 

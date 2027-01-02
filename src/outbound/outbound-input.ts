@@ -1,7 +1,8 @@
 // What a caller may ask fumi to send: its shape, its limits and the checks that normalize it.
+import { OUTBOUND_LIMITS } from "./outbound-limits.ts";
 import * as v from "valibot";
 import { parseReceipt } from "../catalog/receipt-schema.ts";
-import { messageIds } from "../shared/message-ids.ts";
+import { MESSAGE_ID_LIMITS, messageIds } from "../shared/message-ids.ts";
 import { OutboundError } from "./outbound-error.ts";
 import { mailAddress } from "../shared/mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "../shared/mail-record.ts";
@@ -89,33 +90,16 @@ export function readSentEnvelope(json: string) {
   return parsed.success ? parsed.output : null;
 }
 
-export const OUTBOUND_LIMITS = {
-  recipients: 50,
-  bodyBytes: 256 * 1024,
-  /** Decoded bytes in one upload_attachment call, which carries them as base64 text. */
-  inlineAttachmentBytes: 10 * 1024 * 1024,
-  /** One staged attachment, uploaded or copied from the archive. */
-  attachmentBytes: 10 * 1024 * 1024,
-  /** Raw attachment bytes in one message: 16 MiB is about 21.9 MiB once encoded. */
-  totalAttachmentBytes: 16 * 1024 * 1024,
-  /** Estimated size of the encoded message, below the provider's 25 MiB limit. */
-  encodedMessageBytes: 24 * 1024 * 1024,
-  /**
-   * Not a fumi limit: Cloudflare Email Sending rejects more than 32 attachments
-   * with E_TOO_MANY_ATTACHMENTS, and this reports that before a send.
-   */
-  attachments: 32,
-} as const;
-
 const inlineBase64 = Math.ceil(OUTBOUND_LIMITS.inlineAttachmentBytes / 3) * 4;
 
-/**
- * The cap on upload_attachment's argument: base64 for the inline limit, plus room
- * for CRLF line breaks every 76 characters and a final newline, as `base64` writes
- * them. The decoded size is checked separately.
- */
-export const INLINE_ATTACHMENT_BASE64_CHARACTERS =
-  inlineBase64 + Math.ceil(inlineBase64 / 76) * 2 + 2;
+export const INLINE_ATTACHMENT_LIMITS = {
+  /**
+   * The cap on upload_attachment's argument. The decoded size is checked separately.
+   * From: base64 for the inline limit, plus room for CRLF line breaks every 76 characters and a
+   * final newline, as `base64` writes them.
+   */
+  base64Characters: inlineBase64 + Math.ceil(inlineBase64 / 76) * 2 + 2,
+} as const;
 
 export const encoder = new TextEncoder();
 
@@ -185,17 +169,19 @@ export function replyHeaders(metadata: Record<string, unknown>) {
   const messageId = metadata["messageId"];
   if (
     typeof messageId !== "string" ||
-    encoder.encode(messageId).byteLength > 998 ||
+    encoder.encode(messageId).byteLength > MESSAGE_ID_LIMITS.idBytes ||
     messageIds(messageId)[0] !== messageId
   )
     fail("reply_headers_unavailable");
   const references = messageIds(metadata["references"]);
   const inReplyTo = messageIds(metadata["inReplyTo"]);
   let chain = [...(references.length ? references : inReplyTo.length === 1 ? inReplyTo : [])];
-  if (chain.length > 20) chain = [...chain.slice(0, 1), ...chain.slice(-19)];
+  if (chain.length > OUTBOUND_LIMITS.references)
+    chain = [...chain.slice(0, 1), ...chain.slice(1 - OUTBOUND_LIMITS.references)];
   const size = () => encoder.encode([...chain, messageId].join(" ")).byteLength;
   // Drop the oldest ID after the root, and the root last; the Message-ID always fits.
-  while (chain.length && size() > 2048) chain.splice(chain.length > 1 ? 1 : 0, 1);
+  while (chain.length && size() > OUTBOUND_LIMITS.referencesBytes)
+    chain.splice(chain.length > 1 ? 1 : 0, 1);
   return { "In-Reply-To": messageId, References: [...chain, messageId].join(" ") };
 }
 
@@ -214,8 +200,11 @@ function earlierHeaders(
     typeof metadata["references"] === "string"
       ? (metadata["references"].match(/<[^\s<>]+@[^\s<>]+>/g) ?? [])
       : [];
-  const references = [...previous.slice(-20), current["In-Reply-To"]].join(" ");
-  return references === current.References || encoder.encode(references).byteLength > 2048
+  const references = [...previous.slice(-OUTBOUND_LIMITS.references), current["In-Reply-To"]].join(
+    " ",
+  );
+  return references === current.References ||
+    encoder.encode(references).byteLength > OUTBOUND_LIMITS.referencesBytes
     ? undefined
     : { "In-Reply-To": current["In-Reply-To"], References: references };
 }

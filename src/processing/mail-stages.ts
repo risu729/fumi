@@ -10,18 +10,18 @@ import { NonRetryableError } from "cloudflare:workflows";
 import { indexMailIdentity, repairMailIdentity } from "../catalog/mail-identity.ts";
 import {
   buildMailCorrespondents,
-  CORRESPONDENT_FILL_LIMIT,
+  CORRESPONDENT_LIMITS,
   repairMailCorrespondents,
 } from "../mail/mail-correspondents.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
 import {
   buildMailReplyLinks,
-  REPLY_LINK_FILL_LIMIT,
+  REPLY_LINK_LIMITS,
   repairMailReplyLinks,
 } from "../mail/mail-reply-links.ts";
 import {
   indexContentSearchSource,
-  REPAIR_LIMIT,
+  CONTENT_INDEX_LIMITS,
   repairContentSearch,
 } from "../search/content-search.ts";
 import {
@@ -102,7 +102,7 @@ const STAGES: Record<MailStage, Stage> = {
     },
     fill: async (env) => {
       const result = await repairMailReplyLinks(env, Date.now(), true);
-      return { result, more: result.selected >= REPLY_LINK_FILL_LIMIT };
+      return { result, more: result.selected >= REPLY_LINK_LIMITS.fill };
     },
   },
   mail_correspondents: {
@@ -112,7 +112,7 @@ const STAGES: Record<MailStage, Stage> = {
     },
     fill: async (env) => {
       const result = await repairMailCorrespondents(env, Date.now(), true);
-      return { result, more: result.selected >= CORRESPONDENT_FILL_LIMIT };
+      return { result, more: result.selected >= CORRESPONDENT_LIMITS.fill };
     },
   },
   content_search: {
@@ -123,7 +123,7 @@ const STAGES: Record<MailStage, Stage> = {
     fill: async (env) => {
       const result = await repairContentSearch(env, Date.now(), true);
       const { indexed, deferred } = result;
-      return { result, more: indexed > 0 && indexed + deferred >= REPAIR_LIMIT };
+      return { result, more: indexed > 0 && indexed + deferred >= CONTENT_INDEX_LIMITS.repair };
     },
   },
   attachment_conversion: {

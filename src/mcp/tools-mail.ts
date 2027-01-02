@@ -1,4 +1,6 @@
 // The tools that search and read mail and SMS, and record their state.
+import { MAIL_STATE_LIMITS } from "../mail/mail-state-limits.ts";
+import { OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
 import { createAttachmentDownload, DOWNLOAD_LIMITS } from "../mail/attachment-download.ts";
 import {
@@ -8,25 +10,17 @@ import {
 } from "../mail/mail-conversation.ts";
 import { getMailHealth } from "../mail/mail-health.ts";
 import { notifyMailLiveLater } from "../mail/mail-live.ts";
-import { readMail } from "../mail/mail-read.ts";
+import { MAIL_READ_LIMITS, readMail } from "../mail/mail-read.ts";
 import { readMailAttachment } from "../mail/mail-resources.ts";
 import { ruleLabelReader, type RuleLabels } from "../mail/mail-routing.ts";
-import {
-  MAIL_STATE_LIMITS,
-  safeStateOfMail,
-  safeStateOfSms,
-  setMailStates,
-} from "../mail/mail-state.ts";
+import { safeStateOfMail, safeStateOfSms, setMailStates } from "../mail/mail-state.ts";
 import { UPLOAD_LIMITS } from "../outbound/attachment-upload.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
-import {
-  INLINE_ATTACHMENT_BASE64_CHARACTERS,
-  OUTBOUND_LIMITS,
-} from "../outbound/outbound-input.ts";
+import { INLINE_ATTACHMENT_LIMITS } from "../outbound/outbound-input.ts";
 import { getSentMail, listSentMail } from "../outbound/outbound-sent.ts";
 import { searchMailContent } from "../search/content-search.ts";
 import { searchMessages } from "../search/mail-search.ts";
-import { MAX_SEARCH_FILTERS } from "../search/query-parser.ts";
+import { SEARCH_QUERY_LIMITS } from "../search/query-parser.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
@@ -91,15 +85,19 @@ async function readOne({ env, p, base }: ToolCall, id: string, format: Format, l
   if (format === "minimal") return summary;
   if (format === "metadata") return { ...summary, metadata: { ...input, payload: undefined } };
   const { text, html } = input.payload;
-  const truncated = (text?.length ?? 0) > 16_000 || (html?.length ?? 0) > 16_000;
+  const truncated =
+    (text?.length ?? 0) > MAIL_READ_LIMITS.bodyCharacters ||
+    (html?.length ?? 0) > MAIL_READ_LIMITS.bodyCharacters;
   return {
     ...summary,
     input: {
       ...input,
       payload: {
         ...input.payload,
-        text: text === undefined ? undefined : truncateCodeUnits(text, 16_000),
-        html: html === undefined ? undefined : truncateCodeUnits(html, 16_000),
+        text:
+          text === undefined ? undefined : truncateCodeUnits(text, MAIL_READ_LIMITS.bodyCharacters),
+        html:
+          html === undefined ? undefined : truncateCodeUnits(html, MAIL_READ_LIMITS.bodyCharacters),
       },
     },
     content_truncated: truncated,
@@ -187,7 +185,7 @@ export const mailTools = {
         message_id_namespaces: ["mail_", "sent_", "sms_"],
         limits: {
           search_page: 50,
-          search_filters: MAX_SEARCH_FILTERS,
+          search_filters: SEARCH_QUERY_LIMITS.filters,
           batch_read: 10,
           thread_messages: CONVERSATION_LIMITS.read,
           inline_body_characters: 16000,
@@ -197,7 +195,7 @@ export const mailTools = {
           inline_attachment_bytes: OUTBOUND_LIMITS.inlineAttachmentBytes,
           attachment_bytes: OUTBOUND_LIMITS.attachmentBytes,
           total_attachment_bytes: OUTBOUND_LIMITS.totalAttachmentBytes,
-          inline_attachment_base64_characters: INLINE_ATTACHMENT_BASE64_CHARACTERS,
+          inline_attachment_base64_characters: INLINE_ATTACHMENT_LIMITS.base64Characters,
           encoded_message_bytes: OUTBOUND_LIMITS.encodedMessageBytes,
           pending_uploads: UPLOAD_LIMITS.pending,
           upload_ttl_seconds: UPLOAD_LIMITS.ttlMs / 1000,
@@ -224,7 +222,7 @@ export const mailTools = {
   search_messages: {
     scopes: { all: ["mail:read"] },
     description: `Search received and imported mail (mail_), mail sent through fumi (sent_) and SMS (sms_) by their metadata, newest first. Without query, everything. For words in a body, attachment or SMS use search_mail_content.
-query joins operators with AND; quote a value with spaces; at most 1000 characters and ${MAX_SEARCH_FILTERS} operators:
+query joins operators with AND; quote a value with spaces; at most 1000 characters and ${SEARCH_QUERY_LIMITS.filters} operators:
 - channel:mail or channel:sms; without it both.
 - from:, to:, subject: part of the value, in any case. For an SMS from: is the sender and to: the owner's number of the line. For sent_ to: matches To and Cc.
 - after: (inclusive), before: (exclusive): a UTC day YYYY-MM-DD, or a time with its offset such as 2027-01-02T09:30+09:00.
