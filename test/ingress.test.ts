@@ -6,7 +6,7 @@ import {
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES } from "../src/catalog/limits.ts";
+import { ARCHIVE_LIMITS } from "../src/catalog/limits.ts";
 import { parseReceipt } from "../src/catalog/receipt-schema.ts";
 import type { Receipt } from "../src/ingress/email.ts";
 import { HOURLY_CRON, REPAIR_CRON } from "../worker-runtime.ts";
@@ -506,7 +506,7 @@ describe("archive and forward ingress in workerd", () => {
     expect(await receipts()).toEqual([]);
   });
 
-  it.each([Number.NaN, -1, 1.5, MAX_RAW_BYTES + 1])(
+  it.each([Number.NaN, -1, 1.5, ARCHIVE_LIMITS.rawBytes + 1])(
     "bounds invalid advertised size %s without blocking forwarding",
     async (size) => {
       const incoming = message(mime, size);
@@ -544,19 +544,22 @@ describe("archive and forward ingress in workerd", () => {
     const incoming = message();
     incoming.raw = new ReadableStream();
     const completed = run(incoming);
-    await vi.advanceTimersByTimeAsync(CAPTURE_TIMEOUT_MS + 1);
+    await vi.advanceTimersByTimeAsync(ARCHIVE_LIMITS.captureMs + 1);
     await completed;
     expect((await receipts())[0]?.archive).toEqual({ status: "failed", code: "capture_timeout" });
     expect(incoming.forward).toHaveBeenCalledOnce();
   });
 
   it("stores an exact 25 MiB fixture with bounded chunk reads", async () => {
-    const bytes = new Uint8Array(MAX_RAW_BYTES);
+    const bytes = new Uint8Array(ARCHIVE_LIMITS.rawBytes);
     bytes[0] = 1;
-    bytes[MAX_RAW_BYTES - 1] = 255;
+    bytes[ARCHIVE_LIMITS.rawBytes - 1] = 255;
     const incoming = message(bytes, bytes.byteLength, 64 * 1024);
     await run(incoming);
-    expect((await receipts())[0]?.archive).toMatchObject({ status: "stored", size: MAX_RAW_BYTES });
+    expect((await receipts())[0]?.archive).toMatchObject({
+      status: "stored",
+      size: ARCHIVE_LIMITS.rawBytes,
+    });
   }, 30_000);
 
   it("does not let stalled cancellation extend the capture deadline", async () => {
@@ -568,7 +571,7 @@ describe("archive and forward ingress in workerd", () => {
       },
     });
     const completed = run(incoming);
-    await vi.advanceTimersByTimeAsync(CAPTURE_TIMEOUT_MS + 1);
+    await vi.advanceTimersByTimeAsync(ARCHIVE_LIMITS.captureMs + 1);
     await completed;
     expect((await receipts())[0]?.archive).toEqual({ status: "failed", code: "capture_timeout" });
     expect(incoming.forward).toHaveBeenCalledOnce();

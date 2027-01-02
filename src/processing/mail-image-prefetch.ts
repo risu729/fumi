@@ -21,13 +21,18 @@ import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "../shared/mail
 import { objectPrefix } from "../shared/object-prefix.ts";
 import { mayFetchAtReceipt } from "../mail/remote-image-gate.ts";
 
-export const IMAGE_PREFETCH = {
-  /** Fetched only this soon after receipt; later runs of the Workflow fetch nothing. */
+export const IMAGE_PREFETCH_LIMITS = {
+  /** Fetched only this soon after receipt; later runs of the Workflow fetch nothing.
+   * Choice: ADR 0019. A sender learns from a later fetch when the mail was opened. */
   maxAgeMs: 30 * 60_000,
-  /** Image keys per `fetch` step: at 10 s per image and 4 at a time, 20 s at most. */
+  /** Image keys per `fetch` step.
+   * From: at `MAIL_IMAGE_LIMITS.timeoutMs` (10 s) each and `concurrency` at a time, 20 s at
+   * most of the step's minute. */
   batch: 8,
+  /** Platform: a Worker has at most six connections open at once, and storing needs one too. */
   concurrency: 4,
-  /** Stored bytes per mail; images past this are recorded as `mail_cap`. */
+  /** Stored bytes per mail; images past this are recorded as `mail_cap`.
+   * Measured 2027-01-02: 7.1 MB at most in 725 mails. */
   mailBytes: 16 * 1024 * 1024,
 } as const;
 
@@ -82,7 +87,7 @@ async function receiptRefusal(
   now: number,
 ): Promise<"late" | "held" | null> {
   const received = Date.parse(source.received_at ?? "");
-  if (!Number.isFinite(received) || now - received > IMAGE_PREFETCH.maxAgeMs) return "late";
+  if (!Number.isFinite(received) || now - received > IMAGE_PREFETCH_LIMITS.maxAgeMs) return "late";
   return (await mayFetchAtReceipt(env, `mail_${source.external_id}`)) ? null : "held";
 }
 
@@ -167,7 +172,7 @@ export async function prefetchImages(
         await record(key, image.outcome, null, null);
         continue;
       }
-      if (bytes + image.bytes.byteLength > IMAGE_PREFETCH.mailBytes) {
+      if (bytes + image.bytes.byteLength > IMAGE_PREFETCH_LIMITS.mailBytes) {
         counts.failed++;
         // oxlint-disable-next-line no-await-in-loop -- Recorded before the next fetch.
         await record(key, "mail_cap", null, null);
@@ -183,7 +188,7 @@ export async function prefetchImages(
       counts.stored++;
     }
   };
-  await Promise.all(Array.from({ length: IMAGE_PREFETCH.concurrency }, worker));
+  await Promise.all(Array.from({ length: IMAGE_PREFETCH_LIMITS.concurrency }, worker));
   return counts;
 }
 

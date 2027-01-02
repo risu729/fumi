@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { WEB_PUSH_DEVICES } from "../src/push/push-types.ts";
+import { PUSH_DEVICE_LIMITS } from "../src/push/push-types.ts";
 import { webPush } from "../src/push/web-push.ts";
 import { type PushBrowser, pushSwitch } from "../web/push-switch.ts";
 import { pushDevice, vapidPair } from "./push-device.ts";
@@ -183,7 +183,7 @@ describe("the notifications of a browser", () => {
     const { keep, turnOn } = pushSwitch(one.browser, fumi);
     await turnOn("key");
     await forget();
-    const others = Array.from({ length: WEB_PUSH_DEVICES }, () =>
+    const others = Array.from({ length: PUSH_DEVICE_LIMITS.devices }, () =>
       pushSwitch(aBrowser().browser, fumi),
     );
     // oxlint-disable-next-line no-await-in-loop -- One after another, as devices are.

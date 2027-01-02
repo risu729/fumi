@@ -17,7 +17,7 @@ import {
 } from "../src/processing/processing-jobs.ts";
 import {
   handOffReceipt,
-  RECEIPT_RUNNER,
+  RECEIPT_RUNNER_LIMITS,
   runReceipt,
   type ReceiptRunner,
   type StoredMail,
@@ -651,7 +651,7 @@ describe("preparing for a mail that is still being stored (ADR 0029)", () => {
         runner.prepare(mail.ingestId, mail.bytes);
         const kept = (runner as unknown as { early: Map<string, unknown> }).early;
         expect(kept.size).toBe(1);
-        await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER.keepMs);
+        await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER_LIMITS.keepMs);
         expect(kept.size).toBe(0);
       } finally {
         vi.useRealTimers();
@@ -720,7 +720,7 @@ describe("hand-off from the email handler (ADR 0029)", () => {
         mail,
       );
       const outcome = expect(silent).rejects.toThrow("Receipt deadline");
-      await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER.acceptMs);
+      await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER_LIMITS.acceptMs);
       await outcome;
     } finally {
       vi.useRealTimers();

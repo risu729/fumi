@@ -3,10 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { recoverSource } from "../src/processing/archive-recovery.ts";
-import {
-  PROCESSING_CHECK_INTERVAL_MS,
-  processingInstanceId,
-} from "../src/processing/processing-jobs.ts";
+import { PROCESSING_LIMITS, processingInstanceId } from "../src/processing/processing-jobs.ts";
 import { smsInstanceId } from "../src/processing/sms-processing.ts";
 import { ARCHIVE_EVENTS_QUEUE } from "../worker-runtime.ts";
 import {
@@ -95,7 +92,7 @@ describe("an event of R2", () => {
     await env.MAIL_CATALOG.prepare(
       "UPDATE processing_jobs SET state='running',dispatched_at=NULL,next_check_at=?",
     )
-      .bind(Date.now() - 60_000 + PROCESSING_CHECK_INTERVAL_MS)
+      .bind(Date.now() - 60_000 + PROCESSING_LIMITS.checkMs)
       .run();
     expect((await event(rawKey, 1)).retry).toHaveBeenCalledOnce();
     expect((await event(rawKey, 2)).ack).toHaveBeenCalledOnce();

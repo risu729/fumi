@@ -7,7 +7,7 @@
  */
 import type { WorkflowStep } from "cloudflare:workers";
 import { notifyMailLive } from "../mail/mail-live.ts";
-import { DELIVERIES, expireSignInDeliveries } from "../plugins/deliveries.ts";
+import { DELIVERY_LIMITS, expireSignInDeliveries } from "../plugins/deliveries.ts";
 import { repairPluginDeliveries } from "../plugins/post-routing.ts";
 import { BUILTIN_PLUGINS } from "../plugins/registry.ts";
 import { routingRuntime } from "../plugins/routing-runtime.ts";
@@ -20,21 +20,24 @@ import {
 } from "../routing/routing-dispatch-outbox.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../routing/routing-dispatch-transport.ts";
-import { queueMailTask, type MailTaskEnvironment } from "../shared/mail-tasks.ts";
+import { MAIL_TASK_LIMITS, queueMailTask, type MailTaskEnvironment } from "../shared/mail-tasks.ts";
 import { logDeferred, previewRetry, redacted } from "./mail-steps.ts";
 
 const MINUTE = 60_000;
 
-export const MESSAGE_LOOK = {
-  /** The least time between two looks; it grows to a tenth of the time since the first. */
+export const MESSAGE_LOOK_LIMITS = {
+  /** The least time between two looks; it grows to a tenth of the time since the first.
+   * From: half of the shortest wait of a delivery (`PLUGIN_RETRIES`). */
   gapMs: MINUTE / 2,
   /** The same for a message that routing holds: what it waits for, such as the classifier or a
    * change of the rules, is seldom back at once. It does not grow, because the classifier's
-   * tries, 15 minutes apart, and the notification after the last one wait for a look. */
+   * tries, 15 minutes apart, and the notification after the last one wait for a look.
+   * From: a third of those 15 minutes. */
   heldGapMs: 5 * MINUTE,
-  /** Routing is left to the hourly sweep this long after the first look. */
+  /** Routing is left to the hourly sweep this long after the first look.
+   * From: that sweep comes as often from then on. */
   routingMs: 60 * MINUTE,
-  /** So is everything else: a delivery is given up after a day (`DELIVERIES.keepMs`). */
+  /** So is everything else. From: a delivery is given up then (`DELIVERY_LIMITS.keepMs`). */
   endMs: 24 * 60 * MINUTE,
 } as const;
 
@@ -66,7 +69,7 @@ const DUE_SQL = `SELECT
           json_type(payload_json,'$.input.text')) IS NOT NULL))
     UNION ALL
     SELECT max(created_at+${SIGN_IN_KEEP_MS},
-      iif(attempts>0 AND failure_code IS NULL,updated_at+${DELIVERIES.tryMs},0))
+      iif(attempts>0 AND failure_code IS NULL,updated_at+${DELIVERY_LIMITS.tryMs},0))
     FROM plugin_deliveries WHERE raw_key=?1 AND state='pending' AND ${SIGN_IN_ROW_SQL})) AS sign_in`;
 type Due = Record<"asked" | "offer" | "delivery" | "waiting" | "held" | "sign_in", number | null>;
 
@@ -91,29 +94,30 @@ export async function nextLook(
     .bind(rawKey, ONCE)
     .first<Due>();
   if (!due) return null;
-  const gap = Math.max(MESSAGE_LOOK.gapMs, age / 10);
+  const gap = Math.max(MESSAGE_LOOK_LIMITS.gapMs, age / 10);
   const waits: number[] = [];
   const add = (at: number | null, least: number) => {
     if (at !== null) waits.push(Math.max(at - now, least));
   };
   // Codes and links leave D1 on time, whatever dispatch does (ADR 0014 decision 9).
-  add(due.sign_in, MESSAGE_LOOK.gapMs);
+  add(due.sign_in, MESSAGE_LOOK_LIMITS.gapMs);
   // A rule set that is turned on again brings a full scan (docs/routing-dispatch.md).
-  const ended = age >= MESSAGE_LOOK.endMs || status === "disabled";
+  const ended = age >= MESSAGE_LOOK_LIMITS.endMs || status === "disabled";
   // While dispatch is paused, only offers that left are asked about.
   const active = !ended && status !== "paused";
   if (active) add(due.delivery, gap);
-  if (!ended && age < MESSAGE_LOOK.routingMs) {
+  if (!ended && age < MESSAGE_LOOK_LIMITS.routingMs) {
     add(due.asked, gap);
     if (active) {
       add(due.offer, gap);
       // A job that waits for an owner has nothing to do before that owner's row is due.
       if (due.asked === null && due.offer === null) add(due.waiting, gap);
-      add(due.held, Math.max(MESSAGE_LOOK.heldGapMs, gap));
+      add(due.held, Math.max(MESSAGE_LOOK_LIMITS.heldGapMs, gap));
     }
   }
   // This Worker read an older rule set, so it gave the message no job.
-  if (status === "stale" && age < MESSAGE_LOOK.routingMs) add(now, Math.max(MINUTE, gap));
+  if (status === "stale" && age < MESSAGE_LOOK_LIMITS.routingMs)
+    add(now, Math.max(MAIL_TASK_LIMITS.againMs, gap));
   return waits.length ? Math.min(...waits) : null;
 }
 
@@ -167,8 +171,8 @@ export async function lookAtMessage(
   const next = await nextLook(env.MAIL_CATALOG, rawKey, since, now, status);
   // No row waits for an observer that could not be given the message.
   const age = now - since;
-  if (plugins !== "deferred" || age >= MESSAGE_LOOK.endMs) return next;
-  return Math.min(next ?? Infinity, Math.max(MINUTE, age));
+  if (plugins !== "deferred" || age >= MESSAGE_LOOK_LIMITS.endMs) return next;
+  return Math.min(next ?? Infinity, Math.max(MAIL_TASK_LIMITS.againMs, age));
 }
 
 /** The last step of a new message: queues its first look when something of it is due later, or
@@ -186,7 +190,7 @@ export async function lookStep(
         const now = Date.now();
         const wait =
           routed === null || routed === "invalid_config"
-            ? MINUTE
+            ? MAIL_TASK_LIMITS.againMs
             : await nextLook(env.MAIL_CATALOG, rawKey, now, now, routed);
         if (wait === null) return { queued: false };
         const task = { task: "look_at_message", rawKey, since: now } as const;

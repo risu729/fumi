@@ -3,7 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { imageKey, MAIL_IMAGE_LIMITS } from "../src/mail/mail-image.ts";
 import {
-  IMAGE_PREFETCH,
+  IMAGE_PREFETCH_LIMITS,
   planImagePrefetch,
   prefetchImages,
   receiptImage,
@@ -65,7 +65,7 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
       keys,
     });
     expect(
-      await planImagePrefetch(settings, rawKey, received + IMAGE_PREFETCH.maxAgeMs + 1),
+      await planImagePrefetch(settings, rawKey, received + IMAGE_PREFETCH_LIMITS.maxAgeMs + 1),
     ).toEqual({ status: "late", keys: [] });
     gate.load = false;
     expect(await planImagePrefetch(settings, rawKey, received)).toEqual({
@@ -112,7 +112,7 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     expect(
       await prefetchImages(settings, rawKey, [c!], {
         fetch,
-        now: () => received + IMAGE_PREFETCH.maxAgeMs + 1,
+        now: () => received + IMAGE_PREFETCH_LIMITS.maxAgeMs + 1,
       }),
     ).toEqual({ stored: 0, failed: 0, skipped: 1 });
     gate.load = false;
@@ -152,7 +152,7 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     const keys = await Promise.all(names.map((name) => imageKey(address(name))));
     const { fetch } = sender(() => new Response(png(MAIL_IMAGE_LIMITS.maxBytes - 16)));
     const counts = await prefetchImages(settings, rawKey, keys, { fetch, now: () => received });
-    const fit = Math.floor(IMAGE_PREFETCH.mailBytes / (MAIL_IMAGE_LIMITS.maxBytes - 16));
+    const fit = Math.floor(IMAGE_PREFETCH_LIMITS.mailBytes / (MAIL_IMAGE_LIMITS.maxBytes - 16));
     expect(counts).toEqual({ stored: fit, failed: names.length - fit, skipped: 0 });
     const capped = await env.MAIL_CATALOG.prepare(
       "SELECT COUNT(*) AS n FROM mail_remote_images WHERE outcome='mail_cap'",

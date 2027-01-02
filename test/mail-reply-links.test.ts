@@ -4,9 +4,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildMailReplyLinks, repairMailReplyLinks } from "../src/mail/mail-reply-links.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
-import { REPLY_LINK_IDS, replyLinkIds } from "../src/shared/message-ids.ts";
+import { MESSAGE_ID_LIMITS, replyLinkIds } from "../src/shared/message-ids.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import { SCAN_LIMITS } from "../src/shared/scan-schedule.ts";
 
 // Synthetic mail and Message-IDs only.
 const owner: MailPrincipal = {
@@ -96,7 +96,7 @@ describe("reply link IDs", () => {
       inReplyTo: "<r28@example.invalid>",
       references: references.join(" "),
     });
-    expect(ids).toHaveLength(REPLY_LINK_IDS);
+    expect(ids).toHaveLength(MESSAGE_ID_LIMITS.replyLinks);
     expect(ids.slice(0, 3)).toEqual([
       "<r28@example.invalid>",
       "<r0@example.invalid>",
@@ -172,10 +172,12 @@ describe("reply link fill", () => {
       full: false,
     });
     expect(await links(second)).toEqual(["<q@example.invalid>"]);
-    expect(await repairMailReplyLinks(env, 1_000 + FULL_SCAN_INTERVAL, true)).toMatchObject({
-      selected: 0,
-      full: true,
-    });
+    expect(await repairMailReplyLinks(env, 1_000 + SCAN_LIMITS.fullIntervalMs, true)).toMatchObject(
+      {
+        selected: 0,
+        full: true,
+      },
+    );
   });
 });
 
@@ -208,7 +210,7 @@ describe("reply link writes", () => {
   it("splits a pass whose links exceed one write into several", async () => {
     // 20 mails naming 21 IDs of about 900 bytes: about 400 KB of links JSON.
     const ids = Array.from(
-      { length: REPLY_LINK_IDS },
+      { length: MESSAGE_ID_LIMITS.replyLinks },
       (_, n) => `<${String(n).padStart(900, "x")}@x>`,
     );
     const keys = [];
@@ -219,7 +221,7 @@ describe("reply link writes", () => {
     try {
       expect(await repairMailReplyLinks(env, 1)).toMatchObject({
         selected: 20,
-        links: 20 * REPLY_LINK_IDS,
+        links: 20 * MESSAGE_ID_LIMITS.replyLinks,
       });
       expect(batch).toHaveBeenCalledTimes(2);
     } finally {
@@ -227,7 +229,7 @@ describe("reply link writes", () => {
     }
     for (const key of keys)
       // oxlint-disable-next-line no-await-in-loop -- Sequential reads.
-      expect(await links(key)).toHaveLength(REPLY_LINK_IDS);
+      expect(await links(key)).toHaveLength(MESSAGE_ID_LIMITS.replyLinks);
   });
 
   it("keeps its scan open while a pass reaches its limit", async () => {

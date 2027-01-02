@@ -83,6 +83,10 @@ only when they change.
 
 ## Pages
 
+Every area:
+
+- [Limits: where they stand and what they rest on](limits.md)
+
 Capture and archive:
 
 - [Initial email capture and ingress runbook](ingress.md)

@@ -22,18 +22,27 @@ import {
   REPAIR_LIMIT,
   repairContentSearch,
 } from "../search/content-search.ts";
-import { queueMailTask, SWEEP_MS, type MailStage, type MailTask } from "../shared/mail-tasks.ts";
-import { buildMailPreview, FILL_LIMIT, repairMailPreviews } from "./mail-preview.ts";
+import {
+  queueMailTask,
+  MAIL_TASK_LIMITS,
+  type MailStage,
+  type MailTask,
+} from "../shared/mail-tasks.ts";
+import { buildMailPreview, PREVIEW_LIMITS, repairMailPreviews } from "./mail-preview.ts";
 import { logDeferred, previewRetry, redacted } from "./mail-steps.ts";
 
 const MINUTE = 60_000;
 
-export const STAGE_RETRY = {
-  /** The least time between two tries; it grows to a tenth of the time since the first. */
+export const STAGE_RETRY_LIMITS = {
+  /** The least time between two tries; it grows to a tenth of the time since the first.
+   * Choice: an OCR item is ready within some minutes, and a host that was down seldom sooner. */
   gapMs: MINUTE,
-  /** What still fails then is left to the hourly sweep. */
+  /** What still fails then is left to the hourly sweep.
+   * Choice: at a tenth of the age, later tries are more than two hours apart. */
   endMs: 24 * 60 * MINUTE,
-  /** Between two runs of a fill that is not finished. */
+  /** Between two runs of a fill that is not finished.
+   * Choice: leaves the single-threaded database to others in between. The slowest fill ran
+   * 55 s on 2027-01-02. */
   fillGapMs: MINUTE / 4,
 } as const;
 
@@ -79,7 +88,8 @@ const STAGES: Record<MailStage, Stage> = {
       const { selected, built, missing, sms } = result;
       return {
         result,
-        more: sms >= FILL_LIMIT || (selected >= FILL_LIMIT && built + missing > 0),
+        more:
+          sms >= PREVIEW_LIMITS.fill || (selected >= PREVIEW_LIMITS.fill && built + missing > 0),
       };
     },
   },
@@ -135,7 +145,7 @@ const STAGES: Record<MailStage, Stage> = {
         await queueMailTask(
           env,
           { task: "retry_stage", stage: "content_search", rawKey, since },
-          MINUTE,
+          MAIL_TASK_LIMITS.againMs,
         );
       }
       return false;
@@ -179,7 +189,9 @@ const STAGES: Record<MailStage, Stage> = {
 /** Milliseconds until a try that is due at `due`, or null when that is left to the sweep. */
 function waitUntil(due: number, since: number, now: number): number | null {
   const age = now - since;
-  return age >= STAGE_RETRY.endMs ? null : Math.max(due - now, STAGE_RETRY.gapMs, age / 10);
+  return age >= STAGE_RETRY_LIMITS.endMs
+    ? null
+    : Math.max(due - now, STAGE_RETRY_LIMITS.gapMs, age / 10);
 }
 
 /** Milliseconds until the next try of a stage of a mail, or null. */
@@ -207,7 +219,7 @@ export async function retryStage(
   const changed = await STAGES[stage].one(env, rawKey);
   // Not a failed try. Spread out, so that the tasks of many mails do not meet again.
   if (changed === "busy")
-    return waitUntil(start + STAGE_RETRY.gapMs * (1 + Math.random()), since, start);
+    return waitUntil(start + STAGE_RETRY_LIMITS.gapMs * (1 + Math.random()), since, start);
   if (changed) await notifyMailLive(env);
   const again = await nextTry(env, stage, rawKey, since, Date.now());
   console.log(JSON.stringify({ event: "mail_stage_retry", stage, changed, done: again === null }));
@@ -218,11 +230,11 @@ export async function retryStage(
 export async function fillStage(
   env: Env,
   stage: MailStage,
-  until = Date.now() + SWEEP_MS,
+  until = Date.now() + MAIL_TASK_LIMITS.sweepMs,
 ): Promise<object> {
   const { result, more } = await STAGES[stage].fill(env);
-  if (more && Date.now() + STAGE_RETRY.fillGapMs < until)
-    await queueMailTask(env, { task: "fill_stage", stage, until }, STAGE_RETRY.fillGapMs);
+  if (more && Date.now() + STAGE_RETRY_LIMITS.fillGapMs < until)
+    await queueMailTask(env, { task: "fill_stage", stage, until }, STAGE_RETRY_LIMITS.fillGapMs);
   return result;
 }
 
@@ -254,7 +266,7 @@ export async function stagesStep(
         const queued: MailStage[] = [];
         for (const stage of new Set([...failed, ...recorded])) {
           const wait = failed.has(stage)
-            ? MINUTE
+            ? MAIL_TASK_LIMITS.againMs
             : // oxlint-disable-next-line no-await-in-loop -- Three at most, one row each.
               await nextTry(env, stage, rawKey, since, since).catch((error: unknown) => {
                 // It holds no other stage, and is not worth sending their messages again.

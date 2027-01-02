@@ -8,11 +8,11 @@ import * as bimi from "../src/security/bimi.ts";
 import * as messageLook from "../src/processing/message-look.ts";
 import { MailEnrichment } from "../src/processing/enrichment-workflow.ts";
 import { MailProcessing } from "../src/processing/mail-processing.ts";
-import { MAIL_PUSH } from "../src/plugins/web-push.ts";
+import { MAIL_PUSH_LIMITS } from "../src/plugins/web-push.ts";
 import { IDENTITY_VERSION } from "../src/catalog/mail-identity.ts";
 import { repairMailSmime } from "../src/security/smime-check.ts";
 import { REPAIR_LIMIT } from "../src/search/content-search.ts";
-import { fillStage, retryStage, STAGE_RETRY } from "../src/processing/mail-stages.ts";
+import { fillStage, retryStage, STAGE_RETRY_LIMITS } from "../src/processing/mail-stages.ts";
 import { handleMailTasks } from "../src/processing/mail-tasks.ts";
 import { parseMailTask, type MailStage } from "../src/shared/mail-tasks.ts";
 import {
@@ -254,7 +254,7 @@ describe("enrichment after processing (#773)", () => {
     }
     // An owner that may still take the mail after the last round of copies.
     const open = await putMail();
-    const rounds = Array.from({ length: MAIL_PUSH.ownerWaitsMs.length + 1 }, (_, round) => [
+    const rounds = Array.from({ length: MAIL_PUSH_LIMITS.ownerWaitsMs.length + 1 }, (_, round) => [
       `copy-observers-v1-${round}`,
       { status: "owner_pending" },
     ]);
@@ -580,7 +580,7 @@ describe("a stage that failed (#776)", () => {
     await fails(Date.now());
     expect(await after(0)).toBe(10);
     expect(await after(5 * 60 * MINUTE)).toBe(30);
-    expect(await after(STAGE_RETRY.endMs)).toBeNaN();
+    expect(await after(STAGE_RETRY_LIMITS.endMs)).toBeNaN();
     // None of these messages used up one of the row's tries.
     expect(await stored("mail_bimi", key)).toMatchObject({ attempts: 1 });
     await fails(Date.now() - 11 * MINUTE);

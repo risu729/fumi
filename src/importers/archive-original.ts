@@ -7,7 +7,7 @@ import {
   type ScanCheckpoint,
   type SourceObservation,
 } from "../catalog/catalog.ts";
-import { MAX_RECEIPT_BYTES } from "../catalog/reconcile.ts";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 
 export interface ArchiveEnvironment {
   MAIL_CATALOG: D1Database;
@@ -136,7 +136,7 @@ export function splitRawKey(rawKey: string) {
 
 /** Whether a receipt fits what the catalog reads; a larger one is never stored. */
 export const receiptFits = (provenance: unknown) =>
-  encoder.encode(JSON.stringify(provenance)).byteLength <= MAX_RECEIPT_BYTES;
+  encoder.encode(JSON.stringify(provenance)).byteLength <= ARCHIVE_LIMITS.receiptBytes;
 
 /** Writes the raw object, or finds the same one already there. */
 async function storeRaw<P extends Provenance>(
@@ -185,7 +185,7 @@ async function storeReceipt<P extends Provenance>(
   if (stored) return proposed;
   const conflict = () => new ImportError(`${format.code}_receipt_conflict`);
   const receipt = await bucket.get(receiptKey);
-  if (!receipt || receipt.size > MAX_RECEIPT_BYTES) {
+  if (!receipt || receipt.size > ARCHIVE_LIMITS.receiptBytes) {
     await receipt?.body.cancel();
     throw conflict();
   }

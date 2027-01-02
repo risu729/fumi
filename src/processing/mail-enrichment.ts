@@ -11,38 +11,41 @@ import { checkMailSmime } from "../security/smime-check.ts";
 import type { MailStage } from "../shared/mail-tasks.ts";
 import { indexContent } from "./archive-indexing.ts";
 import type { EnrichmentParams } from "./enrichment-start.ts";
-import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
+import { IMAGE_PREFETCH_LIMITS, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { conversionEnvironment, stagesStep } from "./mail-stages.ts";
 import { logDeferred, previewRetry, redacted, shown } from "./mail-steps.ts";
 import { processingInstanceId } from "./processing-jobs.ts";
 
-// The BIMI check (ADR 0018) records a temporary failure itself and is tried again by a task
+// Choice: the BIMI check (ADR 0018) records a temporary failure itself and is tried again by a task
 // (mail-stages.ts), so the step retries only briefly.
 const bimiRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
-// Conversion of a mail's attachments (ADR 0022): up to 32 parts, each with provider calls
-// of up to 30 s, so a long timeout; a busy lease or a failed call is retried with backoff,
-// and a task converts what this leaves (mail-stages.ts).
+// Conversion of a mail's attachments (ADR 0022): up to 32 parts, each with provider calls of up
+// to 30 s. What a try has converted is kept, so one that is cut off goes on with the next; a busy
+// lease or a failed call is retried with backoff, and a task converts what this leaves
+// (mail-stages.ts).
+// Measured 2027-01-02: at most 16 parts in a mail, and 21 mails took some 3 s on average.
 const conversionRetry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
   timeout: "10 minutes",
 };
-// Link selection (ADR 0023): one model call of at most 20 s; a recorded answer is never
-// asked again, so a retry costs a call only when nothing was recorded.
+// From: one model call of at most 20 s (`LINK_SELECTION_LIMITS.timeoutMs`, ADR 0023). A recorded
+// answer is never asked again, so a retry costs a call only when nothing was recorded.
 const linkSelectRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
-// One link's download: a fetch of up to 60 s and a 25 MiB write. A retry refetches only
-// once the failed attempt's claim is 90 s old; before that it waits and tries again.
+// From: one link's download of up to 60 s and a 25 MiB write (`LINK_DOWNLOAD_LIMITS`). A retry
+// refetches only once the failed attempt's claim is 90 s old; before that it waits and tries
+// again.
 const linkDownloadRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "1 minute", backoff: "constant" },
   timeout: "3 minutes",
 };
-// The S/MIME check (ADR 0024) also records a temporary failure itself, but a path may name
+// From: the S/MIME check (ADR 0024) also records a temporary failure itself, but a path may name
 // several CRLs of up to 15 s each and a large list is written in one batch.
 const smimeRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
@@ -58,9 +61,9 @@ async function imageSteps(env: Env, step: WorkflowStep, rawKey: string): Promise
     const plan = await step.do("plan-remote-images-v1", previewRetry, () =>
       redacted("plan-remote-images-v1", rawKey, () => planImagePrefetch(env, rawKey)),
     );
-    for (let at = 0; at < plan.keys.length; at += IMAGE_PREFETCH.batch) {
-      const keys = plan.keys.slice(at, at + IMAGE_PREFETCH.batch);
-      const batchStep = `fetch-remote-images-v1-${at / IMAGE_PREFETCH.batch}`;
+    for (let at = 0; at < plan.keys.length; at += IMAGE_PREFETCH_LIMITS.batch) {
+      const keys = plan.keys.slice(at, at + IMAGE_PREFETCH_LIMITS.batch);
+      const batchStep = `fetch-remote-images-v1-${at / IMAGE_PREFETCH_LIMITS.batch}`;
       // oxlint-disable-next-line no-await-in-loop -- Steps run in order, one batch each.
       await step.do(batchStep, previewRetry, () =>
         redacted(batchStep, rawKey, () => prefetchImages(env, rawKey, keys)),

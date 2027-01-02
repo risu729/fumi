@@ -2,22 +2,26 @@
 import { queueMailTask, type MailTaskEnvironment } from "../shared/mail-tasks.ts";
 import {
   clip,
-  PUSH_TEXT,
+  PUSH_TEXT_LIMITS,
   readRecipients,
   subjectText,
   type MailPushEnvironment,
 } from "./mail-text.ts";
 import { pushToDevices, type PushNotification } from "./web-push.ts";
 
-export const SEND_PUSH = {
-  /** Sends handled by one pass; the next one, right after it, takes the rest. */
+export const SEND_PUSH_LIMITS = {
+  /** Sends handled by one pass; the next one, right after it, takes the rest.
+   * Measured 2027-01-02: 3 of 468 sends have had a push. */
   page: 20,
-  /** How long the push service keeps it: a failure still matters the next morning. */
+  /** How long the push service keeps it.
+   * Choice: a failure still matters the next morning. */
   ttlSeconds: 24 * 60 * 60,
   /** More failed recipients of the same send push again at most this often: a mail to many
-   * can fail one recipient at a time. */
+   * can fail one recipient at a time.
+   * Choice: for 50 recipients, the most of a send, a few pushes instead of 50. */
   againMs: 5 * 60 * 1000,
-  /** No push starts later than this into a pass, which other work waits for. */
+  /** No push starts later than this into a pass, which other work waits for.
+   * From: `page` pushes of some 0.5 s take 10 s, and one that hangs takes 10 s more. */
   passMs: 60 * 1000,
 } as const;
 
@@ -74,8 +78,11 @@ function notification(failure: Failure): PushNotification {
       tag,
     };
   const others = failure.failed - 1;
-  const to = `${clip(failure.address ?? "", PUSH_TEXT.titleCharacters)}${others ? ` and ${others} more` : ""}`;
-  const subject = clip(subjectText(failure.subject) || "(no subject)", PUSH_TEXT.subjectCharacters);
+  const to = `${clip(failure.address ?? "", PUSH_TEXT_LIMITS.titleCharacters)}${others ? ` and ${others} more` : ""}`;
+  const subject = clip(
+    subjectText(failure.subject) || "(no subject)",
+    PUSH_TEXT_LIMITS.subjectCharacters,
+  );
   return {
     // Refused as it was handed over: it never left.
     title: failure.state === "rejected" ? "Mail not sent" : "Mail not delivered",
@@ -99,12 +106,12 @@ export async function pushFailedSends(
   const start = now();
   const { results } = await db
     .prepare(FAILURES)
-    .bind(start - SEND_PUSH.againMs, SEND_PUSH.page)
+    .bind(start - SEND_PUSH_LIMITS.againMs, SEND_PUSH_LIMITS.page)
     .all<Failure>();
   const totals = { failed: results.length, pushed: 0, accepted: 0 };
-  let left = results.length === SEND_PUSH.page;
+  let left = results.length === SEND_PUSH_LIMITS.page;
   for (const failure of results) {
-    if (now() - start >= SEND_PUSH.passMs) {
+    if (now() - start >= SEND_PUSH_LIMITS.passMs) {
       left = true;
       break;
     }
@@ -129,7 +136,7 @@ async function heldBack(db: D1DatabaseSession): Promise<number | null> {
       GROUP BY operation_id) f
       JOIN send_failure_pushes p ON p.operation_id=f.operation_id WHERE f.failed>p.failed`)
     .first<number>("at");
-  return last === null ? null : last + SEND_PUSH.againMs;
+  return last === null ? null : last + SEND_PUSH_LIMITS.againMs;
 }
 
 /** Null when another pass has pushed it. */
@@ -153,7 +160,7 @@ async function pushFailure(
   if (!claimed.meta.changes) return null;
   const pushes = await Promise.all(
     recipients.map(({ principal, devices }) =>
-      pushToDevices(env, principal, devices, notification(failure), SEND_PUSH.ttlSeconds),
+      pushToDevices(env, principal, devices, notification(failure), SEND_PUSH_LIMITS.ttlSeconds),
     ),
   );
   const sent = {

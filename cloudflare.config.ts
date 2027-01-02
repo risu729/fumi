@@ -43,18 +43,25 @@ export default defineConfig({
       ReceiptRunner: exports.durableObject({ storage: "sqlite" }),
       // Submits scheduled sends at their time (ADR 0025). It stores nothing but its alarm.
       OutboundScheduler: exports.durableObject({ storage: "sqlite" }),
+      // Mail and SMS as they come, and every imported mail.
+      // Measured 2027-01-02: live mail needs about three instances at once.
+      // Choice: the rest is for an import beside it. More would compete for the one catalog.
+      // Retention: a second start of a mail does nothing only while its instance is kept, so it
+      // has to outlast `PROCESSING_LIMITS.dispatchWindowMs`, a day.
       MailProcessing: exports.workflow({
         name: "fumi-mail-processing",
         concurrency: { limit: 25 },
         defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
       }),
       // Images, links, logos, signatures and attachment text, after MailProcessing (#773).
-      // The same limit as there, where these steps ran before.
+      // From: the limits there, as one enrichment follows each mail at most.
       MailEnrichment: exports.workflow({
         name: "fumi-mail-enrichment",
         concurrency: { limit: 25 },
         defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
       }),
+      // Choice: an import is one long run over one file, and two would compete for the catalog.
+      // Platform: 30 days is the longest retention. A run is looked into days after it ended.
       TakeoutImport: exports.workflow({
         name: "fumi-gmail-takeout",
         concurrency: { limit: 1 },
@@ -151,11 +158,15 @@ export default defineConfig({
       triggers.queue({
         name: DELIVERY_EVENTS_QUEUE,
         deadLetterQueue: `${DELIVERY_EVENTS_QUEUE}-dlq`,
+        // Measured 2027-01-02: 468 sends in all, to 4 recipients at most, so a batch is rare.
         maxBatchSize: 10,
         maxRetries: 5,
       }),
       // R2's notifications (docs/archive-catalog.md#archive-events). risu729/infra makes the
       // Queue and the rules. The wait gives a mail's own request the time to finish.
+      // Platform: 100 messages is the largest batch.
+      // Measured 2027-01-02: 20 s is longer than an `email()` event takes (17 s at the 99.9th
+      // percentile).
       triggers.queue({
         name: ARCHIVE_EVENTS_QUEUE,
         deadLetterQueue: `${ARCHIVE_EVENTS_QUEUE}-dlq`,
@@ -165,6 +176,8 @@ export default defineConfig({
         maxRetries: 5,
       }),
       // A small batch, because its tasks run at once and each may hold a mail in memory.
+      // Measured 2027-01-02: 3 of 4,401 live mails are over 10 MiB. Reading one of the largest
+      // size takes some 80 MB of the isolate's 128 (docs/mime-extraction.md).
       triggers.queue({
         name: MAIL_TASKS_QUEUE,
         deadLetterQueue: `${MAIL_TASKS_QUEUE}-dlq`,

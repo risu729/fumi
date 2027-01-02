@@ -7,7 +7,7 @@ import { controlFree, truncateBytes } from "../shared/plain-text.ts";
 import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import {
-  WEB_PUSH_DEVICES,
+  PUSH_DEVICE_LIMITS,
   type PushDevice,
   type PushRemoveResult,
   type PushSaveResult,
@@ -31,12 +31,15 @@ export interface WebPushEnvironment {
 }
 
 export const WEB_PUSH_LIMITS = {
-  devices: WEB_PUSH_DEVICES,
-  /** Bytes of a device's name. */
+  /** From: what the settings screen shows. */
+  devices: PUSH_DEVICE_LIMITS.devices,
+  /** Bytes of a device's name. Choice: one line of the settings screen. */
   nameBytes: 80,
-  /** How long the push service keeps a test notification for a device that is offline. */
+  /** How long the push service keeps a test notification for a device that is offline.
+   * Choice: whoever tests waits for it. */
   testTtlSeconds: 300,
-  /** How long one push request may take. */
+  /** How long one push request may take.
+   * Measured 2027-01-02: 0.5 s at the 99th percentile. */
   requestMs: 10_000,
 } as const;
 

@@ -5,10 +5,14 @@
  */
 import { archivedObject } from "./archive-key.ts";
 
-/** Objects in one page: the most that R2 lists at once. */
-const PAGE_OBJECTS = 1000;
-/** A message whose request may still be running is left alone for this long. */
-export const AUDIT_GRACE_MS = 10 * 60_000;
+export const AUDIT_LIMITS = {
+  /** Objects in one page. Platform: the most that R2 lists at once. */
+  pageObjects: 1000,
+  /** A message whose request may still be running is left alone for this long.
+   * Measured 2027-01-02: the slowest of 548 mails took 21 s to process. Its
+   * event in the Queue looks at it after a minute already. */
+  graceMs: 10 * 60_000,
+} as const;
 
 export interface AuditPage {
   /** The place to go on after, or null at the end of the prefix. */
@@ -47,7 +51,7 @@ export async function auditPage(
   prefix: string,
   after: string | null,
   now: number,
-  limit = PAGE_OBJECTS,
+  limit: number = AUDIT_LIMITS.pageObjects,
 ): Promise<AuditPage> {
   const { objects, truncated } = await env.MAIL_ARCHIVE.list({
     prefix,
@@ -78,7 +82,7 @@ export async function auditPage(
       const newest = Math.max(
         ...[objectsHeld.raw, objectsHeld.receipt].map((object) => object?.uploaded.getTime() ?? 0),
       );
-      if (now - newest < AUDIT_GRACE_MS) waiting += 1;
+      if (now - newest < AUDIT_LIMITS.graceMs) waiting += 1;
       else differing.push(rawKey);
     } else if (!objectsHeld.raw || !objectsHeld.receipt) gaps += 1;
   }

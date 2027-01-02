@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   downloadMailLink,
   downloadObjectKey,
-  LINK_DOWNLOADS,
+  LINK_DOWNLOAD_LIMITS,
   selectMailLinks,
 } from "../src/processing/mail-link-downloads.ts";
 import { indexContentSearchSource, searchMailContent } from "../src/search/content-search.ts";
@@ -167,7 +167,7 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     gate.load = true;
     expect(
       await selectMailLinks(settings(fetch), rawKey, {
-        now: received + LINK_DOWNLOADS.maxAgeMs + 1,
+        now: received + LINK_DOWNLOAD_LIMITS.maxAgeMs + 1,
       }),
     ).toEqual({ status: "late", indexes: [] });
     await storePolicy({ ...policy, linkSelection: { enabled: false } });
@@ -243,7 +243,7 @@ describe("links downloaded at receipt (ADR 0023)", () => {
       downloadMailLink(settings(), rawKey, 0, { now: () => received + 1000, fetch }),
     ).rejects.toThrow("link_claimed");
     expect(calls.files).toEqual([]);
-    const later = received + LINK_DOWNLOADS.timeoutMs + 31_000;
+    const later = received + LINK_DOWNLOAD_LIMITS.timeoutMs + 31_000;
     expect(await downloadMailLink(settings(), rawKey, 0, { now: () => later, fetch })).toEqual({
       state: "fetched",
     });
@@ -262,7 +262,7 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     });
     expect(
       await downloadMailLink(settings(), rawKey, 1, {
-        now: () => received + LINK_DOWNLOADS.maxAgeMs + 1,
+        now: () => received + LINK_DOWNLOAD_LIMITS.maxAgeMs + 1,
         fetch,
       }),
     ).toEqual({ state: "failed" });

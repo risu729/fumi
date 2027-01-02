@@ -1,14 +1,18 @@
-import { IDENTITY_HEADER_BYTES, parseRelayHeaders } from "../catalog/mail-identity.ts";
+import { IDENTITY_LIMITS, parseRelayHeaders } from "../catalog/mail-identity.ts";
 
 /**
  * Mail that reaches the owner's Gmail account directly, forwarded back to fumi by Gmail's
  * own "Forward a copy of incoming mail" setting (issue #161). See docs/gmail-relay.md.
  */
 
-/** How long the duplicate check may take before the copy is archived anyway. */
-export const RELAY_LOOKUP_TIMEOUT_MS = 5_000;
-/** `X-Fumi-Ingest-ID` values checked per delivery; later ones are ignored. */
-export const MAX_RELAY_INGEST_IDS = 4;
+export const RELAY_LIMITS = {
+  /** How long the duplicate check may take before the copy is archived anyway.
+   * Choice: too short only stores a second copy, which copy grouping joins again. */
+  lookupMs: 5_000,
+  /** `X-Fumi-Ingest-ID` values checked per delivery; later ones are ignored.
+   * Choice: fumi writes one. More are another sender's, and each costs a D1 and an R2 read. */
+  ingestIds: 4,
+} as const;
 
 const GMAIL_ADDRESS = /^([a-z0-9.!#$%&'*+/=?^_`{|}~-]+)@(?:gmail\.com|googlemail\.com)$/i;
 // Gmail forwards with `<user>+caf_=<destination with @ replaced by =>@gmail.com`.
@@ -50,7 +54,7 @@ async function storedMessageId(
   ingestId: string,
 ): Promise<string | null | undefined> {
   const object = await bucket.get(rawKey, {
-    range: { offset: 0, length: IDENTITY_HEADER_BYTES },
+    range: { offset: 0, length: IDENTITY_LIMITS.headerBytes },
   });
   if (!object) return undefined;
   const metadata = object.customMetadata;
@@ -118,13 +122,13 @@ export async function relayedCopyOf(
   receivedAt: string,
 ): Promise<string | null> {
   const parsed = parseRelayHeaders(
-    bytes.subarray(0, IDENTITY_HEADER_BYTES),
-    bytes.byteLength <= IDENTITY_HEADER_BYTES,
+    bytes.subarray(0, IDENTITY_LIMITS.headerBytes),
+    bytes.byteLength <= IDENTITY_LIMITS.headerBytes,
   );
   if (typeof parsed === "string" || parsed.messageId === null) return null;
   const ingestIds = [
     ...new Set(parsed.ingestIds.map((id) => id.toLowerCase()).filter((id) => INGEST_ID.test(id))),
-  ].slice(0, MAX_RELAY_INGEST_IDS);
+  ].slice(0, RELAY_LIMITS.ingestIds);
   for (const ingestId of ingestIds) {
     // oxlint-disable-next-line no-await-in-loop -- Stop at the first match; at most four IDs.
     const rawKey = await liveOriginal(env, ingestId, parsed.messageId, receivedAt);

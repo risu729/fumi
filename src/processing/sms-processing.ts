@@ -11,7 +11,11 @@ import { logStageError } from "../shared/error-summary.ts";
 import { logDeferred, redacted, retry, shown } from "./mail-steps.ts";
 import { lookStep } from "./message-look.ts";
 import { createInstances } from "./processing-jobs.ts";
-import { type MailTaskEnvironment, queueMessageLook } from "../shared/mail-tasks.ts";
+import {
+  MAIL_TASK_LIMITS,
+  type MailTaskEnvironment,
+  queueMessageLook,
+} from "../shared/mail-tasks.ts";
 
 const SMS_PIPELINE_VERSION = "sms-v1";
 const SMS_KEY =
@@ -57,7 +61,7 @@ export async function startSmsProcessing(
     return true;
   } catch (error) {
     logStageError("sms_processing_dispatch", "deferred", error);
-    return queueMessageLook(env, rawKey, 60_000);
+    return queueMessageLook(env, rawKey, MAIL_TASK_LIMITS.againMs);
   }
 }
 

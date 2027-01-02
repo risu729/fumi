@@ -1,18 +1,13 @@
 // The email event: archives the original and its receipt in R2, forwards to Gmail as a backup
 // and hands the stored mail on (docs/ingress.md). Mail content cannot choose actions.
 import { INGRESS_OWNER_LIMITS } from "../routing/owner-ingress.ts";
-import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES } from "../catalog/limits.ts";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import type { ArchiveReceipt } from "../catalog/receipt-schema.ts";
 import { requestProcessing } from "../processing/processing-jobs.ts";
 import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
-import {
-  isGmailRelay,
-  recordRelay,
-  relayedCopyOf,
-  RELAY_LOOKUP_TIMEOUT_MS,
-} from "./gmail-relay.ts";
+import { isGmailRelay, recordRelay, relayedCopyOf, RELAY_LIMITS } from "./gmail-relay.ts";
 import { announceReceipt, handOffReceipt, type StoredMail } from "./receipt-runner.ts";
 
 export type Receipt = ArchiveReceipt;
@@ -36,12 +31,12 @@ class CaptureError extends Error {
 async function capture(message: ForwardableEmailMessage): Promise<Uint8Array<ArrayBuffer>> {
   const size = message.rawSize;
   if (!Number.isSafeInteger(size) || size < 0) throw new CaptureError("invalid_size");
-  if (size > MAX_RAW_BYTES) throw new CaptureError("oversize");
+  if (size > ARCHIVE_LIMITS.rawBytes) throw new CaptureError("oversize");
   try {
     return await readStreamBytes(message.raw, {
-      maxBytes: MAX_RAW_BYTES,
+      maxBytes: ARCHIVE_LIMITS.rawBytes,
       exactBytes: size,
-      timeoutMs: CAPTURE_TIMEOUT_MS,
+      timeoutMs: ARCHIVE_LIMITS.captureMs,
     });
   } catch (error) {
     if (error instanceof BoundedReadError) {
@@ -173,7 +168,7 @@ async function relayedCopy(
     return await Promise.race([
       relayedCopyOf(env, bytes, receivedAt),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), RELAY_LOOKUP_TIMEOUT_MS);
+        timer = setTimeout(() => resolve(null), RELAY_LIMITS.lookupMs);
       }),
     ]);
   } catch {

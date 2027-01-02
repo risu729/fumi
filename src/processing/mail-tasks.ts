@@ -6,7 +6,24 @@ import { fillAgain, retryStage } from "./mail-stages.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { lookAtMessage } from "./message-look.ts";
 import { sweepMessages } from "./message-sweep.ts";
-import { parseMailTask, queueMailTask, type MailTask } from "../shared/mail-tasks.ts";
+import {
+  MAIL_TASK_LIMITS,
+  parseMailTask,
+  queueMailTask,
+  type MailTask,
+} from "../shared/mail-tasks.ts";
+
+const TASK_LIMITS = {
+  /** The pause before a Queue message that failed comes again. It doubles with each try, so that
+   * a short D1 or R2 outage does not use up the tries.
+   * From: with the 5 retries of `cloudflare.config.ts`, 15 minutes in all. */
+  retrySeconds: 30,
+  /** The longest of these pauses. From: 30 s doubled five times, rounded down. */
+  retryMostSeconds: 15 * 60,
+  /** A batch starts no further stage after this long, and queues the rest again.
+   * Platform: a consumer is stopped after 15 minutes, and a conversion may take ten. */
+  stagesMs: 5 * 60_000,
+} as const;
 
 /** Pushes about what failed. When that fails, it becomes a task of its own with its own tries,
  * so that the work it follows is not done again for it. */
@@ -15,7 +32,7 @@ export async function pushFailedSendsOrQueue(env: Env) {
     return await pushFailedSends(env);
   } catch (error) {
     logStageError("send_failure_push", "deferred", error);
-    await queueMailTask(env, { task: "push_failed_sends" }, 60_000);
+    await queueMailTask(env, { task: "push_failed_sends" }, MAIL_TASK_LIMITS.againMs);
     return null;
   }
 }
@@ -53,11 +70,10 @@ async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
   }
 }
 
-/** The pause before a Queue message that failed comes again, so that a short D1 or R2 outage
- * does not use up its tries: 30 seconds, doubling, at most 15 minutes. */
+/** The pause before a Queue message that failed comes again. */
 export function retryDelay({ attempts }: Pick<Message, "attempts">): number {
   const attempt = Number.isSafeInteger(attempts) ? Math.max(attempts, 1) : 1;
-  return Math.min(30 * 2 ** Math.min(attempt - 1, 5), 900);
+  return Math.min(TASK_LIMITS.retrySeconds * 2 ** (attempt - 1), TASK_LIMITS.retryMostSeconds);
 }
 
 async function handleMailTask(message: Message, task: MailTask | null, env: Env): Promise<void> {
@@ -79,10 +95,6 @@ async function handleMailTask(message: Message, task: MailTask | null, env: Env)
   }
 }
 
-/** A batch starts no further stage after this long, and queues the rest again: a consumer is
- * stopped after 15 minutes. */
-const STAGES_BUDGET_MS = 5 * 60_000;
-
 /** Each message is acknowledged or tried again alone: one that fails holds no other. */
 export async function handleMailTasks(batch: MessageBatch, env: Env): Promise<void> {
   const tasks = batch.messages.map((message) => ({ message, task: parseMailTask(message.body) }));
@@ -99,7 +111,7 @@ export async function handleMailTasks(batch: MessageBatch, env: Env): Promise<vo
       const start = Date.now();
       for (const { message, task } of stages)
         // oxlint-disable-next-line no-await-in-loop -- See above.
-        if (Date.now() - start < STAGES_BUDGET_MS) await handleMailTask(message, task, env);
+        if (Date.now() - start < TASK_LIMITS.stagesMs) await handleMailTask(message, task, env);
         // oxlint-disable-next-line no-await-in-loop -- See above.
         else if (task && (await queueMailTask(env, task))) message.ack();
         else message.retry();

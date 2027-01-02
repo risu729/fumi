@@ -32,7 +32,7 @@ import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-tra
 import { resolveRoutingPolicy } from "../src/routing/routing-policy.ts";
 import { indexMailIdentity } from "../src/catalog/mail-identity.ts";
 import { routingSignals } from "../src/routing/routing-auth.ts";
-import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import { SCAN_LIMITS } from "../src/shared/scan-schedule.ts";
 import { readRuleSet, ruleSetStatements } from "../src/routing/routing-config-store.ts";
 import { countTrips } from "./count-trips.ts";
 import {
@@ -2129,7 +2129,7 @@ describe("durable routing dispatch in workerd", () => {
       .run();
     expect((await scheduled()).processed).toBe(1);
     expect(destination.requests).toHaveLength(1);
-    clock += FULL_SCAN_INTERVAL;
+    clock += SCAN_LIMITS.fullIntervalMs;
     expect((await scheduled()).processed).toBe(1);
     expect(destination.requests).toHaveLength(2);
     await source(3);
@@ -2741,7 +2741,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(sent).toEqual([recent.id]);
     await advance();
     expect((await scheduled()).processed).toBe(0);
-    clock += FULL_SCAN_INTERVAL;
+    clock += SCAN_LIMITS.fullIntervalMs;
     expect((await scheduled()).processed).toBe(1);
     expect(sent).toEqual([recent.id, old.id]);
   });
@@ -3904,7 +3904,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       clock += 300_000;
       await repairRoutingDispatch(env, run, undefined, true);
       const late = await source(5);
-      clock += FULL_SCAN_INTERVAL;
+      clock += SCAN_LIMITS.fullIntervalMs;
       await repairRoutingDispatch(env, run, undefined, true);
       expect(
         await env.MAIL_CATALOG.prepare(

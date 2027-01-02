@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  IDENTITY_HEADER_BYTES,
+  IDENTITY_LIMITS,
   IDENTITY_VERSION,
   parseHeaderIdentity,
   repairMailIdentity,
@@ -181,8 +181,8 @@ describe("header-only mail identity", () => {
     expect(
       parseHeaderIdentity(
         encoder
-          .encode(`X-Long: ${"a".repeat(IDENTITY_HEADER_BYTES)}`)
-          .subarray(0, IDENTITY_HEADER_BYTES),
+          .encode(`X-Long: ${"a".repeat(IDENTITY_LIMITS.headerBytes)}`)
+          .subarray(0, IDENTITY_LIMITS.headerBytes),
       ),
     ).toBe("header_limit");
   });

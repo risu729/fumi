@@ -1,6 +1,6 @@
 // The receipt Workflow's image steps behind one request, for test/remote-image-timings.mjs.
 import {
-  IMAGE_PREFETCH,
+  IMAGE_PREFETCH_LIMITS,
   type ImagePrefetchEnvironment,
   planImagePrefetch,
   prefetchImages,
@@ -12,8 +12,8 @@ export default {
     const { keys } = await planImagePrefetch(env, rawKey);
     let stored = 0;
     if (fetch)
-      for (let start = 0; start < keys.length; start += IMAGE_PREFETCH.batch) {
-        const batch = keys.slice(start, start + IMAGE_PREFETCH.batch);
+      for (let start = 0; start < keys.length; start += IMAGE_PREFETCH_LIMITS.batch) {
+        const batch = keys.slice(start, start + IMAGE_PREFETCH_LIMITS.batch);
         // oxlint-disable-next-line no-await-in-loop -- Batch after batch, as the Workflow does.
         stored += (await prefetchImages(env, rawKey, batch)).stored;
       }

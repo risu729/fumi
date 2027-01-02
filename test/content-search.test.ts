@@ -12,7 +12,7 @@ import {
 import { dispatchMailTool } from "../src/mcp/mcp.ts";
 import { readMailResource } from "../src/mail/mail-resources.ts";
 import { MAX_SEARCH_FILTERS } from "../src/search/query-parser.ts";
-import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import { SCAN_LIMITS } from "../src/shared/scan-schedule.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 
@@ -408,7 +408,7 @@ describe("bounded content retrieval", () => {
     // What failed waits, holds no full pass open, and is tried again.
     expect(await repairContentSearch(env, 102, true)).toEqual({ indexed: 0, deferred: 0 });
     await object("version needle");
-    expect(await repairContentSearch(env, 102 + FULL_SCAN_INTERVAL, true)).toEqual({
+    expect(await repairContentSearch(env, 102 + SCAN_LIMITS.fullIntervalMs, true)).toEqual({
       indexed: 2,
       deferred: 0,
     });
@@ -489,7 +489,7 @@ describe("bounded content retrieval", () => {
         .bind(missed.raw_key)
         .first(),
     ).toBeNull();
-    expect(await repairContentSearch(env, 100 + FULL_SCAN_INTERVAL, true)).toEqual({
+    expect(await repairContentSearch(env, 100 + SCAN_LIMITS.fullIntervalMs, true)).toEqual({
       indexed: 1,
       deferred: 0,
     });
@@ -501,7 +501,7 @@ describe("bounded content retrieval", () => {
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents WHERE raw_key=?")
       .bind(missed.raw_key)
       .run();
-    expect(await repairContentSearch(env, 200 + FULL_SCAN_INTERVAL, true)).toEqual({
+    expect(await repairContentSearch(env, 200 + SCAN_LIMITS.fullIntervalMs, true)).toEqual({
       indexed: 1,
       deferred: 0,
     });
@@ -531,7 +531,7 @@ describe("bounded content retrieval", () => {
       ).first("next_full_at");
     expect(await state()).toBeNull();
     expect(await repairContentSearch(env, 101, true)).toEqual({ indexed: 0, deferred: 0 });
-    expect(await state()).toBe(101 + FULL_SCAN_INTERVAL);
+    expect(await state()).toBe(101 + SCAN_LIMITS.fullIntervalMs);
     // The cheap pass still retries them when due.
     expect(await repairContentSearch(env, 300100, true)).toEqual({
       indexed: 0,

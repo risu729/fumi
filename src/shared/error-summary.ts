@@ -22,9 +22,14 @@ const LOCATION_LINE_COL = /^(.+):(\d+):(\d+)$/;
 const LOCATION_LINE_ONLY = /^(.+):(\d+)$/;
 const SAFE_PATH = /^[A-Za-z0-9_./<>-]{1,120}$/;
 const SAFE_SEGMENT = /^[A-Za-z0-9_.-]{1,64}$/;
-const MAX_LINE_LENGTH = 512;
-const MAX_STACK_FRAMES = 6;
-const MAX_CAUSE_DEPTH = 3;
+const ERROR_SUMMARY_LIMITS = {
+  /** A longer line of a stack is left out. Choice: a frame is a name and a place in a file. */
+  lineCharacters: 512,
+  /** Choice: the frames next to the error say where it was; the rest is the caller's. */
+  frames: 6,
+  /** Causes looked at for a name or a code. Choice: fumi wraps an error once or twice. */
+  causes: 3,
+} as const;
 
 function safeToken(value: unknown, pattern: RegExp): string | undefined {
   return typeof value === "string" && pattern.test(value) ? value : undefined;
@@ -98,7 +103,7 @@ function sanitizeLocation(raw: string): string | null {
 }
 
 function parseFrameLine(rawLine: string): string | null {
-  if (rawLine.length > MAX_LINE_LENGTH) return null;
+  if (rawLine.length > ERROR_SUMMARY_LIMITS.lineCharacters) return null;
   const line = rawLine.trimEnd();
   const indent = FRAME_INDENT.exec(line);
   if (!indent) return null;
@@ -145,7 +150,7 @@ function sanitizeStack(error: Error): string[] | undefined {
     const frame = parseFrameLine(line);
     if (frame) {
       frames.push(frame);
-      if (frames.length >= MAX_STACK_FRAMES) break;
+      if (frames.length >= ERROR_SUMMARY_LIMITS.frames) break;
     }
   }
   return frames.length > 0 ? frames : undefined;
@@ -160,7 +165,7 @@ export function safeErrorSummary(error: unknown): SafeErrorSummary {
   const summary: SafeErrorSummary = { errorName: safeName(error) };
   const seen = new Set<unknown>();
   let current: unknown = error;
-  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current !== undefined; depth += 1) {
+  for (let depth = 0; depth <= ERROR_SUMMARY_LIMITS.causes && current !== undefined; depth += 1) {
     if (seen.has(current)) break;
     seen.add(current);
     if (summary.errorCode === undefined) {

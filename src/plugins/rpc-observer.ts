@@ -16,8 +16,12 @@ import type { ShadowCandidate } from "../routing/routing.ts";
 import type { PluginDelivery } from "./deliveries.ts";
 import type { RoutingPlugin } from "./plugin.ts";
 
-/** The largest request body, as for an owner's offer. */
-const PAYLOAD_BYTES = 32 * 1024;
+const OBSERVER_LIMITS = {
+  /** The largest request body, as for an owner's offer.
+   * From: twice the text that a body may carry (`GRANTED_TEXT_BYTES`), for its JSON escapes and
+   * the other fields. The largest of an owner had 9 KB (2027-01-02). */
+  payloadBytes: 32 * 1024,
+} as const;
 
 export interface RpcContext {
   env: RoutingDispatchEnvironment;
@@ -76,7 +80,7 @@ export async function observerPayload(
     manifestVersion: candidate.manifestVersion,
     input,
   });
-  return new TextEncoder().encode(json).byteLength <= PAYLOAD_BYTES
+  return new TextEncoder().encode(json).byteLength <= OBSERVER_LIMITS.payloadBytes
     ? { json }
     : { none: "input_unavailable" };
 }

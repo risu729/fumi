@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { commitSource, readCheckpoint } from "../src/catalog/catalog.ts";
-import { indexArchiveSource, MAX_RECEIPT_BYTES } from "../src/catalog/reconcile.ts";
+import { ARCHIVE_LIMITS } from "../src/catalog/limits.ts";
+import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { observeArchive } from "./observe-archive.ts";
 import type { SourceObservation } from "../src/catalog/catalog.ts";
 import {
@@ -316,7 +317,10 @@ describe("observations of R2 in workerd", () => {
 
   it("records malformed, oversized, unknown-version and cross-key receipts without following pointers", async () => {
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, "not json");
-    await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, "x".repeat(MAX_RECEIPT_BYTES + 1));
+    await env.MAIL_ARCHIVE.put(
+      `${prefix(2)}/receipt.json`,
+      "x".repeat(ARCHIVE_LIMITS.receiptBytes + 1),
+    );
     await env.MAIL_ARCHIVE.put(`${prefix(3)}/receipt.json`, JSON.stringify({ schemaVersion: 6 }));
     const crossKey = receipt(4, "0".repeat(64));
     crossKey.archive = {
@@ -430,7 +434,7 @@ describe("observations of R2 in workerd", () => {
     await putRaw(1);
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(new Uint8Array(MAX_RECEIPT_BYTES + 1));
+        controller.enqueue(new Uint8Array(ARCHIVE_LIMITS.receiptBytes + 1));
         controller.close();
       },
     });

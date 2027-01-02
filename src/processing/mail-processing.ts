@@ -8,6 +8,7 @@ import {
   processingInstanceId,
   readProcessingJob,
 } from "./processing-jobs.ts";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import { catalogued, indexArchiveSourceAgain } from "../catalog/reconcile.ts";
 import { extractArchiveMail } from "../extraction/mime-extraction.ts";
 import { dispatchRoutingSource } from "../routing/routing-dispatch.ts";
@@ -16,7 +17,7 @@ import { indexContentSearchSource } from "../search/content-search.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { givePostRouting } from "../plugins/post-routing.ts";
-import { MAIL_PUSH, pushMail } from "../plugins/web-push.ts";
+import { MAIL_PUSH_LIMITS, pushMail } from "../plugins/web-push.ts";
 import { buildMailReplyLinks } from "../mail/mail-reply-links.ts";
 import { buildMailCorrespondents } from "../mail/mail-correspondents.ts";
 import { IDENTITY_VERSION, indexMailIdentity } from "../catalog/mail-identity.ts";
@@ -32,9 +33,6 @@ import type { SmsProcessingParams } from "./sms-processing.ts";
 import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../shared/error-summary.ts";
 import type { MailStage } from "../shared/mail-tasks.ts";
 
-/** Tries of the catalog commit within one attempt of its step: the head start (ADR 0029)
- * may commit the same source at that moment. */
-const INDEX_TRIES = 3;
 /** What the catalog step answers for a source the head start has catalogued. */
 const CATALOGUED = {
   indexed: 0,
@@ -43,19 +41,19 @@ const CATALOGUED = {
   rawState: "present",
   receiptState: "valid",
 } as const;
-// A read of the mail that failed is tried again for about two and a half minutes: a
+// Choice: a read of the mail that failed is tried again for about two and a half minutes. A
 // sign-in link is shown for minutes, and Cron does not build it later.
 const signInRetry: WorkflowStepConfig = {
   retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
-// A push is claimed before it is sent, so a retry never sends it twice; one that
+// Choice: a push is claimed before it is sent, so a retry never sends it twice; one that
 // failed is not worth more than a brief retry.
 const pushRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
-// A copy for an observer (ADR 0031) keeps its own row and retries; the step is retried
+// Choice: a copy for an observer (ADR 0031) keeps its own row and retries; the step is retried
 // only when the mail or D1 could not be read.
 const observerRetry: WorkflowStepConfig = {
   retries: { limit: 3, delay: "10 seconds", backoff: "exponential" },
@@ -93,7 +91,7 @@ export class MailProcessing extends WorkflowEntrypoint<
    * round pushes anyway. Each round returns only a status. */
   private async pushSteps(step: WorkflowStep, rawKey: string) {
     for (let round = 0; ; round++) {
-      const final = round === MAIL_PUSH.ownerWaitsMs.length;
+      const final = round === MAIL_PUSH_LIMITS.ownerWaitsMs.length;
       const stepName = `push-mail-v1-${round}`;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
       const result = await step.do(stepName, pushRetry, () =>
@@ -103,7 +101,7 @@ export class MailProcessing extends WorkflowEntrypoint<
       );
       if (result.status !== "owner_pending" || final) return;
       // oxlint-disable-next-line no-await-in-loop -- The wait is the point of the loop.
-      await step.sleep(`push-wait-v1-${round}`, MAIL_PUSH.ownerWaitsMs[round]!);
+      await step.sleep(`push-wait-v1-${round}`, MAIL_PUSH_LIMITS.ownerWaitsMs[round]!);
     }
   }
 
@@ -116,7 +114,7 @@ export class MailProcessing extends WorkflowEntrypoint<
       const { status } = await step.do(stepName, observerRetry, () =>
         redacted(stepName, rawKey, () => givePostRouting(this.env, rawKey)),
       );
-      const wait = MAIL_PUSH.ownerWaitsMs[round];
+      const wait = MAIL_PUSH_LIMITS.ownerWaitsMs[round];
       if (status !== "owner_pending") return true;
       if (wait === undefined) return false;
       // oxlint-disable-next-line no-await-in-loop -- The wait is the point of the loop.
@@ -280,7 +278,7 @@ export class MailProcessing extends WorkflowEntrypoint<
             this.env.MAIL_ARCHIVE,
             this.env.MAIL_CATALOG,
             params.rawKey,
-            { instanceId: event.instanceId, tries: INDEX_TRIES },
+            { instanceId: event.instanceId, tries: ARCHIVE_LIMITS.commitTries },
           );
           return { ...observed, changed: true };
         }),

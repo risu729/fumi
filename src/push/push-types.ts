@@ -49,8 +49,11 @@ export type PushState =
   | { status: "ready"; publicKey: string; devices: PushDevice[]; now: number; timeZone: string }
   | { status: "not_configured" | "not_allowed" | "unavailable" };
 
-/** Subscriptions per principal: a few browsers and phones, not a growing list. */
-export const WEB_PUSH_DEVICES = 10;
+export const PUSH_DEVICE_LIMITS = {
+  /** Subscriptions per principal: a few browsers and phones, not a growing list.
+   * Measured 2027-01-02: one. Each is one more request for every push. */
+  devices: 10,
+} as const;
 
 export type PushSaveResult =
   | { saved: true }

@@ -6,6 +6,7 @@
 // whatever this did not finish.
 import { DurableObject } from "cloudflare:workers";
 import { withTimeout } from "../shared/bounded-io.ts";
+import { ARCHIVE_LIMITS } from "../catalog/limits.ts";
 import { indexMailIdentity } from "../catalog/mail-identity.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
 import { buildMailPreview } from "../processing/mail-preview.ts";
@@ -27,12 +28,19 @@ import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { safeErrorSummary, type SafeErrorSummary } from "../shared/error-summary.ts";
 
-export const RECEIPT_RUNNER = {
-  /** Objects that share the mail, so a burst does not queue on one thread. */
+export const RECEIPT_RUNNER_LIMITS = {
+  /** Objects that share the mail, so a burst does not queue on one thread.
+   * Measured 2027-01-02: at most 15 mails came in one minute, and 194 were done 4.5 s after
+   * receipt at the latest, most of it waiting. */
   objects: 4,
-  /** How long the email handler waits for an object to take a mail. */
+  /** How long the email handler waits for an object to take a mail.
+   * Measured 2027-01-02: 194 mails were taken 0.9 s after receipt at the median and 2.3 s at
+   * most, with the storing before it. Two in a week were not taken in time; the Workflow
+   * alone then does the work. */
   acceptMs: 3_000,
-  /** How long an object keeps what it prepared for a mail that is never handed over. */
+  /** How long an object keeps what it prepared for a mail that is never handed over.
+   * From: above the 17 s that the slowest `email()` events take (99.9th percentile, 2027-01-02),
+   * and short, because it holds up to `INGRESS_OWNER_LIMITS.rawBytes` for each. */
   keepMs: 30_000,
 } as const;
 
@@ -78,7 +86,7 @@ export class ReceiptRunner extends DurableObject<Env> {
     this.early.set(ingestId, early);
     // Rules that could not be read are read again for the accepted mail.
     early.configuration.catch(forget);
-    setTimeout(forget, RECEIPT_RUNNER.keepMs);
+    setTimeout(forget, RECEIPT_RUNNER_LIMITS.keepMs);
   }
 
   /**
@@ -123,7 +131,7 @@ function deadline<T>(ms: number, operation: Promise<T>): Promise<T> {
 function runnerOf(env: Env, ingestId: string) {
   // A binding to this Worker's own class has no type of its own in the generated Env.
   const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
-  const name = `receipt-${Number.parseInt(ingestId.slice(0, 2), 16) % RECEIPT_RUNNER.objects}`;
+  const name = `receipt-${Number.parseInt(ingestId.slice(0, 2), 16) % RECEIPT_RUNNER_LIMITS.objects}`;
   // The hint counts only when the object is first made.
   return runners.getByName(name, { locationHint: "apac-ne" });
 }
@@ -138,7 +146,7 @@ export async function announceReceipt(
   if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes) return;
   try {
     await deadline(
-      RECEIPT_RUNNER.acceptMs,
+      RECEIPT_RUNNER_LIMITS.acceptMs,
       Promise.resolve(runnerOf(env, ingestId).prepare(ingestId, bytes)),
     );
   } catch {
@@ -150,7 +158,7 @@ export async function announceReceipt(
  * have been taken; it may still run then. */
 export async function handOffReceipt(env: Env, mail: StoredMail): Promise<void> {
   await deadline(
-    RECEIPT_RUNNER.acceptMs,
+    RECEIPT_RUNNER_LIMITS.acceptMs,
     Promise.resolve(runnerOf(env, mail.ingestId).accept(mail)),
   );
 }
@@ -311,12 +319,12 @@ export async function runReceipt(
 /** Whether the mail is in the catalog, within the bound. No try starts after it; one under
  * way may still commit, which the Workflow's own tries allow for. */
 async function catalogue(env: Env, rawKey: string): Promise<boolean> {
-  const { prepareMs, catalogTries } = INGRESS_OWNER_LIMITS;
+  const { prepareMs } = INGRESS_OWNER_LIMITS;
   try {
     await deadline(
       prepareMs,
       indexArchiveSourceAgain(env.MAIL_ARCHIVE, env.MAIL_CATALOG, rawKey, {
-        tries: catalogTries,
+        tries: ARCHIVE_LIMITS.commitTries,
         until: Date.now() + prepareMs,
       }),
     );

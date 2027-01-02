@@ -16,9 +16,12 @@ import { startSmsProcessing } from "./sms-processing.ts";
 /** What fumi reads of a message from R2. */
 const eventSchema = v.object({ object: v.object({ key: v.pipe(v.string(), v.maxLength(1024)) }) });
 
-/** A message whose work is not done when its event comes is looked at again after this long:
- * its request may still be at it. */
-const SECOND_LOOK_SECONDS = 60;
+const ARCHIVE_EVENT_LIMITS = {
+  /** A message whose work is not done when its event comes is looked at again after this long:
+   * its request may still be at it.
+   * Measured 2027-01-02: the slowest of 548 mails took 21 s to process. */
+  secondLookSeconds: 60,
+} as const;
 
 interface Known {
   raw_key: string;
@@ -94,7 +97,7 @@ export async function handleArchiveEvents(batch: MessageBatch, env: Env): Promis
       if (rawKey === null) await recordForeignKeys(env.MAIL_CATALOG, [key]);
       else if (!row?.held || !row.started) {
         if (message.attempts <= 1) {
-          message.retry({ delaySeconds: SECOND_LOOK_SECONDS });
+          message.retry({ delaySeconds: ARCHIVE_EVENT_LIMITS.secondLookSeconds });
           continue;
         }
         // oxlint-disable-next-line no-await-in-loop -- Rare, and each makes some ten calls.

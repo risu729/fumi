@@ -2,15 +2,17 @@
  * Cadence of the scheduled repair scans (docs/processing-workflows.md#scheduled-scan-cadence).
  *
  * A repair query that looks for catalog rows without some derived row reads its whole
- * driving table when it finds nothing. Each scan therefore runs its
- * full query at most once per FULL_SCAN_INTERVAL while that query comes back without
- * more work. In between, a scheduled run checks only the cheap part: archive sources
- * added after the last clean pass (`scanned_rowid`), or the retry rows due now, which
- * each scan reads through an index. A changed fingerprint, such as a new pipeline or
- * identity version, makes the next pass full. The interval is a little less than an hour,
- * so that a run of the hourly sweep that starts some seconds early is still full.
+ * driving table when it finds nothing. Each scan therefore runs its full query at most once
+ * per `fullIntervalMs` while that query comes back without more work. In between, a scheduled
+ * run checks only the cheap part: archive sources added after the last clean pass
+ * (`scanned_rowid`), or the retry rows due now, which each scan reads through an index. A
+ * changed fingerprint, such as a new pipeline or identity version, makes the next pass full.
  */
-export const FULL_SCAN_INTERVAL = 55 * 60 * 1000;
+export const SCAN_LIMITS = {
+  /** From: a little less than the hour between two sweeps, so that one that starts some
+   * seconds early is still full. */
+  fullIntervalMs: 55 * 60 * 1000,
+} as const;
 
 export type ScanName =
   | "processing_ledger"
@@ -82,7 +84,7 @@ export async function closeScan(
   fingerprint: string,
   window: ScanWindow,
   now: number,
-  interval = FULL_SCAN_INTERVAL,
+  interval = SCAN_LIMITS.fullIntervalMs,
 ) {
   if (window.full) {
     await db

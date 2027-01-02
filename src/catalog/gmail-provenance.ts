@@ -1,11 +1,15 @@
 import * as v from "valibot";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 
-/** UTF-8 bytes of X-Gmail-Labels kept in a receipt, which must stay under 16 KiB. */
-export const TAKEOUT_LABELS_LIMIT = 8 * 1024;
+export const TAKEOUT_LIMITS = {
+  /** UTF-8 bytes of X-Gmail-Labels kept in a receipt.
+   * From: half of `ARCHIVE_LIMITS.receiptBytes`. The longest imported one has 350. */
+  labelsBytes: 8 * 1024,
+} as const;
 const utf8 = new TextEncoder();
 export const takeoutLabelsFit = (labels: string) =>
-  labels.length <= TAKEOUT_LABELS_LIMIT && utf8.encode(labels).length <= TAKEOUT_LABELS_LIMIT;
+  labels.length <= TAKEOUT_LIMITS.labelsBytes &&
+  utf8.encode(labels).length <= TAKEOUT_LIMITS.labelsBytes;
 
 export const takeoutObjectKey = (value: unknown): value is string =>
   typeof value === "string" &&
