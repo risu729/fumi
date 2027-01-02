@@ -397,6 +397,7 @@ describe("enrichment after processing (#773)", () => {
     const check = vi.spyOn(bimi, "checkMailBimi");
     for (const [result, told] of [
       ["vmc", 1],
+      ["cmc", 1],
       ["self_asserted", 1],
       ["no_record", 0],
       ["check_failed", 0],

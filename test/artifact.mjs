@@ -312,13 +312,19 @@ try {
   );
   assert.ok(second);
   await waitForProcessing(second.key);
-  // The head start's catalog row, extraction and readings, then the Workflow's routing,
-  // and identity steps, which do not repeat the head start's, and the logo step of its
-  // enrichment (#773), which can come after the processing is complete.
-  const noticeDeadline = Date.now() + 10_000;
+  // The logo check is a step of the enrichment (#773), which goes on after the processing.
+  const [, day, ingestId] = second.key.split("/");
+  const enrichment = await bindings.MAIL_ENRICHMENT.get(`enrich-v1-${day}-${ingestId}-0`);
+  const enrichmentDeadline = Date.now() + 10_000;
   // oxlint-disable-next-line no-await-in-loop -- Bounded local runtime polling.
-  while (notices.length < 6 && Date.now() < noticeDeadline) await setTimeout(50);
-  assert.ok(notices.length >= 6, `${notices.length} notices`);
+  while ((await enrichment.status()).status !== "complete" && Date.now() < enrichmentDeadline)
+    // oxlint-disable-next-line no-await-in-loop -- As above.
+    await setTimeout(50);
+  assert.equal((await enrichment.status()).status, "complete");
+  // One each for the head start's catalog row, extraction and preview, and for the Workflow's
+  // identity and routing steps. Steps that repeat the head start's work send none, nor does
+  // the logo check, which finds no logo (#777).
+  assert.equal(notices.length, 5, `${notices.length} notices`);
   assert.deepEqual(new Set(notices), new Set(["changed"]));
   connection.webSocket.close();
   const extraction = await catalog
