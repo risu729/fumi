@@ -6,6 +6,7 @@ import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
 import { repairMailListItems } from "./mail/mail-list-items.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
+import { handleArchiveEvents } from "./processing/archive-events.ts";
 import { auditRecentArchive } from "./processing/archive-recovery.ts";
 import { fillStage } from "./processing/mail-stages.ts";
 import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
@@ -18,6 +19,7 @@ import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
 import { queueMessageLook } from "./shared/mail-tasks.ts";
 import {
+  ARCHIVE_EVENTS_QUEUE,
   DAILY_CRON,
   DELIVERY_EVENTS_QUEUE,
   HOURLY_CRON,
@@ -155,6 +157,7 @@ export default {
     // Each Queue has one sender: what Cloudflare says about a delivery is never mixed with
     // what fumi asks of itself.
     if (batch.queue === MAIL_TASKS_QUEUE) return handleMailTasks(batch, env);
+    if (batch.queue === ARCHIVE_EVENTS_QUEUE) return handleArchiveEvents(batch, env);
     if (batch.queue !== DELIVERY_EVENTS_QUEUE) throw new Error("Unexpected queue");
     let stored = 0;
     for (const message of batch.messages) {

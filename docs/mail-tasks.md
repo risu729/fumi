@@ -6,18 +6,19 @@ five-minute cron looked for such work in D1, so it began up to five minutes late
 and every run read the tables although nothing waited
 ([#775](https://github.com/risu729/fumi/issues/775)).
 
-## The two Queues
+## The three Queues
 
 | Queue                                                      | Who sends                                       | What a message says                                 | Who creates it          |
 | ---------------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------- | ----------------------- |
 | `fumi-delivery-events` ([setup](mail-activation.md))       | Cloudflare Email Sending, through subscriptions | What happened to a mail that fumi sent              | The operator            |
+| `fumi-archive-events` ([archive events](archive-catalog.md#archive-events)) | R2, through event notifications | Which receipt was stored | `risu729/infra` |
 | `fumi-mail-tasks`, binding `MAIL_TASKS`                    | Only fumi's Worker                              | What fumi is to look at                             | `risu729/infra`         |
 
 They never share messages. A delivery event is proof from the provider and
 changes what fumi says about a send. A task proves nothing. The `queue` handler
 in `src/index.ts` picks the consumer by the name of the Queue, and each consumer
-refuses what belongs to the other. A later source of messages, such as R2 event
-notifications, gets a Queue of its own for the same reason.
+refuses what belongs to another. A later source of messages gets a Queue of its
+own for the same reason.
 
 Each has a dead letter queue named after it with `-dlq`, which has no consumer.
 
@@ -174,7 +175,7 @@ sweep finds the row.
 
 ## Setup
 
-[risu729/infra](https://github.com/risu729/infra) creates both queues with the
-default settings. A deploy of fumi does not create them, and fails when one is
-missing. The binding, the consumer (batches of at most 5 messages, 5 retries)
-and the hourly cron are in `cloudflare.config.ts`.
+[risu729/infra](https://github.com/risu729/infra) creates this queue and that of
+the archive events, with the default settings. A deploy of fumi does not create
+them, and fails when one is missing. The binding, the consumer (batches of at
+most 5 messages, 5 retries) and the hourly cron are in `cloudflare.config.ts`.

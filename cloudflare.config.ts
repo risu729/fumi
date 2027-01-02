@@ -2,6 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import {
+  ARCHIVE_EVENTS_QUEUE,
   compatibilityDate,
   DAILY_CRON,
   DELIVERY_EVENTS_QUEUE,
@@ -151,6 +152,16 @@ export default defineConfig({
         name: DELIVERY_EVENTS_QUEUE,
         deadLetterQueue: `${DELIVERY_EVENTS_QUEUE}-dlq`,
         maxBatchSize: 10,
+        maxRetries: 5,
+      }),
+      // R2's notifications (docs/archive-catalog.md#archive-events). risu729/infra makes the
+      // Queue and the rules. The wait gives a mail's own request the time to finish.
+      triggers.queue({
+        name: ARCHIVE_EVENTS_QUEUE,
+        deadLetterQueue: `${ARCHIVE_EVENTS_QUEUE}-dlq`,
+        maxBatchSize: 100,
+        maxBatchTimeout: 20,
+        maxConcurrency: 1,
         maxRetries: 5,
       }),
       // A small batch, because its tasks run at once and each may hold a mail in memory.

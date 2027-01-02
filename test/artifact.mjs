@@ -18,7 +18,7 @@ assert.deepEqual(
   config.triggers.filter(({ type }) => type === "scheduled").map(({ schedule }) => schedule),
   ["*/5 * * * *", "41 * * * *", "17 3 * * *"],
 );
-// Cloudflare's delivery events and fumi's own tasks never share a Queue.
+// Cloudflare's delivery events, R2's notifications and fumi's own tasks never share a Queue.
 assert.deepEqual(config.env.MAIL_TASKS, { type: "queue", name: "fumi-mail-tasks" });
 assert.deepEqual(
   config.triggers
@@ -26,6 +26,7 @@ assert.deepEqual(
     .map(({ name, deadLetterQueue }) => [name, deadLetterQueue]),
   [
     ["fumi-delivery-events", "fumi-delivery-events-dlq"],
+    ["fumi-archive-events", "fumi-archive-events-dlq"],
     ["fumi-mail-tasks", "fumi-mail-tasks-dlq"],
   ],
 );

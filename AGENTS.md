@@ -302,11 +302,12 @@ agents
   the import starts it. [`test/cron-stages.test.ts`](test/cron-stages.test.ts)
   lists every stage that a cron may run. Do not add one for work that an event
   starts ([#776](https://github.com/risu729/fumi/issues/776)).
-- A Queue that a provider writes to, such as `fumi-delivery-events`, never
+- A Queue that a provider writes to (`fumi-delivery-events`,
+  `fumi-archive-events`) never
   carries fumi's own tasks, and no event from outside goes into
   `fumi-mail-tasks`. Each new source gets its own Queue and dead letter queue,
   and the `queue` handler refuses a name it does not know
-  ([the two Queues](docs/mail-tasks.md#the-two-queues)).
+  ([the three Queues](docs/mail-tasks.md#the-three-queues)).
 - Keep one catalog for every channel: a message's original goes in
   `archive_sources`, what only its channel has in one side table, and routing
   and state in the shared tables. Never clone a shared table for a channel, and

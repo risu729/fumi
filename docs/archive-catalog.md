@@ -171,15 +171,45 @@ one of the same raw key was committed since it read the revision, or when the
 Workflow attempt that made it is no longer the running one. Other sources commit
 meanwhile without disturbing it.
 
+## Archive events
+
+R2 sends a message to the Queue `fumi-archive-events` for every receipt that is
+stored under `ingest/` or `sms/`. The receipt is the last object that a request
+writes, so the message says that a mail or SMS is complete in R2. Its consumer
+(`src/processing/archive-events.ts`) brings in what the request could not
+finish, such as a mail whose background work was lost or met a D1 outage.
+
+- One query reads the catalog for a whole batch. A message is finished when both
+  of its objects are in `archive_sources` as present and valid, and its
+  processing was handed over: a live mail has a job that was dispatched or has
+  ended, an SMS has a routing job. An importer starts its own mail. Nearly every
+  event ends here, without an R2 call.
+- Otherwise the event comes again after a minute, because the request may still
+  be at it. What is then still missing is brought in as an [audit](#audits)
+  would, and logged as `archive_event` with `recovered`, `deferred` or
+  `settled`. A stored SMS is only started: storing it again would write its
+  receipt, which is a new event.
+- While D1, R2 or Workflows fails, the event is tried again for about 15
+  minutes. Then it is in the dead letter queue `fumi-archive-events-dlq`, and
+  the audit and the repair of the processing jobs take over.
+
+An object without a receipt sends no event, because its request may still come
+to it. The hourly audit finds those.
+
+[risu729/infra](https://github.com/risu729/infra) has both queues and the
+notification rules of the bucket. The consumer is in `cloudflare.config.ts`: a
+batch waits up to 20 seconds, so that most requests are done by then, and one
+batch runs at a time.
+
 ## Audits
 
-An audit compares the keys in R2 with the catalog and brings in what the catalog
-lacks (`src/catalog/archive-audit.ts` finds it,
-`src/processing/archive-recovery.ts` brings it in,
-[#778](https://github.com/risu729/fumi/issues/778)). It covers `ingest/` and
-`sms/`. One R2 listing and one D1 query cover up to 1,000 objects, about 500
-messages. fumi reads nothing more of a message that the catalog has as R2
-holds it. A message is looked at again when
+Events can be lost, and an original without a receipt has none. An audit
+compares the keys in R2 with the catalog and brings in what the catalog lacks
+(`src/catalog/archive-audit.ts` finds it, `src/processing/archive-recovery.ts`
+brings it in, [#778](https://github.com/risu729/fumi/issues/778)). It covers
+`ingest/` and `sms/`. One R2 listing and one D1 query cover up to 1,000 objects,
+about 500 messages. fumi reads nothing more of a message that the catalog has as
+R2 holds it. A message is looked at again when
 
 - it has no row in `archive_sources`;
 - its original or receipt is there and the row says otherwise, or the reverse;

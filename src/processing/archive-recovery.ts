@@ -29,18 +29,22 @@ export const ARCHIVE_AUDIT = {
 } as const;
 
 /**
- * Brings in one message, whatever of it is there already. False when it is none to bring in,
- * now or later: an SMS that came twice or is malformed, a mail that the catalog has under
- * another key, or one with an object that cannot be read. Throws when it could not.
+ * Brings in one message, whatever of it is there already. `settled` is one to leave as it is,
+ * now and later: an SMS that came twice or is malformed, a mail that the catalog has under
+ * another key, or one with an object that cannot be read. `deferred` is in the catalog and its
+ * processing could not be started yet. Throws when it could not be brought in.
  */
-export async function recoverSource(env: Env, rawKey: string): Promise<boolean> {
+export async function recoverSource(
+  env: Env,
+  rawKey: string,
+): Promise<"recovered" | "deferred" | "settled"> {
   if (rawKey.startsWith("sms/")) {
     const outcome = await finishSms(env, rawKey);
     // Somebody has to look at it: it is never turned into a row.
     if (outcome === "invalid") throw Object.assign(new Error(), { code: "sms_not_verified" });
-    if (outcome !== "stored") return false;
+    if (outcome !== "stored") return "settled";
     await startSmsProcessing(env, rawKey);
-    return true;
+    return "recovered";
   }
   const { indexed, rawState, receiptState } = await indexArchiveSourceAgain(
     env.MAIL_ARCHIVE,
@@ -48,9 +52,10 @@ export async function recoverSource(env: Env, rawKey: string): Promise<boolean> 
     rawKey,
     { tries: 3 },
   );
-  if (!indexed) return false;
-  await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey);
-  return rawState !== "invalid" && receiptState !== "invalid";
+  if (!indexed) return "settled";
+  const started = await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey);
+  if (rawState === "invalid" || receiptState === "invalid") return "settled";
+  return started === "deferred" ? "deferred" : "recovered";
 }
 
 /** Brings in messages until `most` of them took work. One that fails holds no other. */
@@ -60,8 +65,9 @@ async function recoverAll(env: Env, rawKeys: readonly string[], most: number) {
     if (done.recovered + done.failed >= most) break;
     try {
       // oxlint-disable-next-line no-await-in-loop -- Rare, and each makes some ten calls.
-      if (await recoverSource(env, rawKey)) done.recovered += 1;
-      else done.settled += 1;
+      const outcome = await recoverSource(env, rawKey);
+      // The repair of the processing jobs starts a deferred one.
+      done[outcome === "settled" ? "settled" : "recovered"] += 1;
     } catch (error) {
       done.failed += 1;
       logStageError("archive_recovery", "deferred", error, { ...safeRawKeyContext(rawKey) });
