@@ -2,14 +2,16 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleProcessingRetry } from "../src/http/processing-retry-http.ts";
+import { processingRetryRoutes } from "../src/http/processing-retry-http.ts";
 import { handleHttp } from "../src/http/http.ts";
 import {
   completeProcessing,
   processingInstanceId,
   readProcessingJob,
 } from "../src/processing/processing-jobs.ts";
+import { mounted } from "./mounted-routes.ts";
 
+const handleProcessingRetry = mounted("/api/admin/archive", processingRetryRoutes);
 const origin = "https://mail.example.invalid";
 const id = "00000000-0000-4000-8000-000000000001";
 const rawKey = `ingest/2026-11-10/${id}/raw.eml`;
@@ -464,4 +466,31 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
         .status,
     ).toBe(202);
   });
+});
+
+it("logs why a retry was unavailable, and answers only its code", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const broken = {
+    ...env,
+    MAIL_CATALOG: {
+      withSession() {
+        throw new Error("D1_ERROR: SQLITE_BUSY: synthetic detail");
+      },
+    },
+  };
+  const response = await handleProcessingRetry(post(), broken, operator);
+  expect([response.status, await response.json()]).toEqual([
+    503,
+    { error: { code: "processing_retry_unavailable" } },
+  ]);
+  expect(log).toHaveBeenCalledTimes(1);
+  const line = String(log.mock.calls[0]![0]);
+  expect(JSON.parse(line)).toMatchObject({
+    event: "http_error",
+    status: 503,
+    code: "processing_retry_unavailable",
+    errorName: "Error",
+    errorCode: "SQLITE_BUSY",
+  });
+  expect(line).not.toContain("synthetic detail");
 });

@@ -1,7 +1,15 @@
+import { Hono } from "hono";
 import * as v from "valibot";
+import { HttpError } from "../shared/auth.ts";
+import {
+  allowMethods,
+  type Authenticated,
+  emptyBody,
+  noQueryParams,
+  requireScope,
+  REST,
+} from "../shared/http.ts";
 import { MAIL_SOURCE_SQL } from "../shared/mail-record.ts";
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
-import { handleRoutingPolicy } from "./routing-policy-http.ts";
 import { routingRuntime } from "../routing/routing-runtime.ts";
 import {
   activateRoutingDispatch,
@@ -23,79 +31,85 @@ const receiptSchema = v.strictObject({
   requestSha256: digest,
   result: v.picklist(["handled", "not_applicable", "rejected", "not_found", "retryable_error"]),
 });
-const error = (code: string, status: number) => Response.json({ error: { code } }, { status });
 
-/** Only mounted after the parent's same-origin and Access JWT verification. */
-export async function handleRoutingAdmin(
-  request: Request,
-  env: Env,
-  principal: MailPrincipal,
-): Promise<Response> {
-  if (!hasScope(principal, "mail:routing")) return error("forbidden", 403);
-  const url = new URL(request.url);
-  if (url.search) return error("invalid_request", 400);
-  if (url.pathname.startsWith("/api/admin/routing/policy/"))
-    return handleRoutingPolicy(request, env.MAIL_CATALOG, principal);
-  const action = url.pathname.slice("/api/admin/routing/".length);
-  const ownerManifest = /^owner-manifest\/(.*)$/s.exec(action);
-  if (ownerManifest) {
-    if (request.method !== "GET") return error("method_not_allowed", 405);
-    if (request.body) return error("invalid_request", 400);
-    const ref = ownerManifest[1];
-    const owner = routingRpcOwnerBindings(env).find((entry) => entry.ref === ref);
-    if (!owner) return error("not_found", 404);
-    return readRoutingOwnerManifest(owner.binding, { serviceRef: owner.ref, name: owner.name });
-  }
-  if (action === "status") {
-    if (request.method !== "GET") return error("method_not_allowed", 405);
-    return Response.json(await routingDispatchStatus(env.MAIL_CATALOG));
-  }
-  const retry = /^retry\/(mail_[a-zA-Z0-9-]{1,128})$/.exec(action);
-  if (!["activate", "drain", "reconcile", "receipt", "repin"].includes(action) && !retry)
-    return error("not_found", 404);
-  if (request.method !== "POST") return error("method_not_allowed", 405);
-  let body: string;
-  try {
-    body = request.body
-      ? await readDispatchBytes(request.body, action === "receipt" ? 2048 : 0, 1000)
-      : "";
-  } catch {
-    return error("invalid_request", 400);
-  }
-  if (action === "receipt") {
-    if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
-      return error("invalid_request", 400);
-    let receipt;
-    try {
-      receipt = v.parse(receiptSchema, JSON.parse(body) as unknown);
-    } catch {
-      return error("invalid_request", 400);
-    }
-    try {
-      await recordRoutingDispatchReceipt(env.MAIL_CATALOG, receipt);
-    } catch {
-      return error("receipt_conflict", 409);
-    }
-    return Response.json({ recorded: true });
-  }
-  if (body.length) return error("invalid_request", 400);
-  if (action === "drain") {
-    await drainRoutingDispatch(env.MAIL_CATALOG);
-    return Response.json({ status: "draining" });
-  }
-  if (action === "activate") {
-    const status = await activateRoutingDispatch(env, routingRuntime(env));
-    return Response.json({ status, mode: (await routingDispatchStatus(env.MAIL_CATALOG)).mode });
-  }
-  // The scheduled owner-manifest pass, run now: it counts as one of the two reads.
-  if (action === "repin") return Response.json(await repinOwnerManifests(env));
-  if (action === "reconcile")
-    return Response.json(await reconcileRoutingDispatch(env, routingRuntime(env)));
-  const source = await env.MAIL_CATALOG.prepare(
-    `SELECT s.raw_key FROM archive_sources s WHERE s.external_id=? AND ${MAIL_SOURCE_SQL}`,
-  )
-    .bind(retry![1]!.slice(5))
-    .first<{ raw_key: string }>();
-  if (!source) return error("not_found", 404);
-  return Response.json(await dispatchRoutingSource(env, source.raw_key, routingRuntime(env)));
+async function policyStatus(db: D1Database) {
+  const rows = await db
+    .prepare(
+      `SELECT state,failure_code,COUNT(*) AS count FROM routing_classifications GROUP BY state,failure_code`,
+    )
+    .all();
+  const budget = await db
+    .prepare("SELECT calls FROM routing_model_budget WHERE utc_day=?")
+    .bind(new Date().toISOString().slice(0, 10))
+    .first<{ calls: number }>();
+  return { classifications: rows.results, modelCallsToday: budget?.calls ?? 0 };
 }
+
+async function readReceipt(request: Request) {
+  try {
+    const body = await readDispatchBytes(request.body, 2048, 1000);
+    if (request.headers.get("content-type")?.split(";")[0]?.trim() === "application/json")
+      return v.parse(receiptSchema, JSON.parse(body) as unknown);
+  } catch {
+    // Refused below, as another content type is.
+  }
+  throw new HttpError(400, "invalid_request");
+}
+
+/** `/api/admin/routing/…`: the operator's controls of routing (docs/routing-dispatch.md). */
+export const routingAdminRoutes = new Hono<Authenticated>();
+
+routingAdminRoutes.use(`/${REST}`, requireScope("mail:routing"), noQueryParams);
+
+routingAdminRoutes.all("/status", allowMethods("GET"), async (c) =>
+  Response.json(await routingDispatchStatus(c.env.MAIL_CATALOG)),
+);
+routingAdminRoutes.all("/policy/status", allowMethods("GET"), emptyBody, async (c) =>
+  Response.json(await policyStatus(c.env.MAIL_CATALOG)),
+);
+routingAdminRoutes.all("/owner-manifest/:ref{[^%]*}", allowMethods("GET"), emptyBody, async (c) => {
+  const ref = c.req.param("ref");
+  const owner = routingRpcOwnerBindings(c.env).find((entry) => entry.ref === ref);
+  if (!owner) throw new HttpError(404, "not_found");
+  return readRoutingOwnerManifest(owner.binding, { serviceRef: owner.ref, name: owner.name });
+});
+
+routingAdminRoutes.all("/receipt", allowMethods("POST"), async (c) => {
+  const receipt = await readReceipt(c.req.raw);
+  try {
+    await recordRoutingDispatchReceipt(c.env.MAIL_CATALOG, receipt);
+  } catch {
+    throw new HttpError(409, "receipt_conflict");
+  }
+  return Response.json({ recorded: true });
+});
+routingAdminRoutes.all("/drain", allowMethods("POST"), emptyBody, async (c) => {
+  await drainRoutingDispatch(c.env.MAIL_CATALOG);
+  return Response.json({ status: "draining" });
+});
+routingAdminRoutes.all("/activate", allowMethods("POST"), emptyBody, async (c) => {
+  const status = await activateRoutingDispatch(c.env, routingRuntime(c.env));
+  const { mode } = await routingDispatchStatus(c.env.MAIL_CATALOG);
+  return Response.json({ status, mode });
+});
+// The scheduled owner-manifest pass, run now: it counts as one of the two reads.
+routingAdminRoutes.all("/repin", allowMethods("POST"), emptyBody, async (c) =>
+  Response.json(await repinOwnerManifests(c.env)),
+);
+routingAdminRoutes.all("/reconcile", allowMethods("POST"), emptyBody, async (c) =>
+  Response.json(await reconcileRoutingDispatch(c.env, routingRuntime(c.env))),
+);
+routingAdminRoutes.all(
+  "/retry/:mail{mail_[a-zA-Z0-9-]{1,128}}",
+  allowMethods("POST"),
+  emptyBody,
+  async (c) => {
+    const source = await c.env.MAIL_CATALOG.prepare(
+      `SELECT s.raw_key FROM archive_sources s WHERE s.external_id=? AND ${MAIL_SOURCE_SQL}`,
+    )
+      .bind(c.req.param("mail").slice("mail_".length))
+      .first<{ raw_key: string }>();
+    if (!source) throw new HttpError(404, "not_found");
+    return Response.json(await dispatchRoutingSource(c.env, source.raw_key, routingRuntime(c.env)));
+  },
+);

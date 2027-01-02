@@ -7,9 +7,7 @@ import { HttpError } from "../shared/auth.ts";
 import type { CertificateSummary } from "./bimi-certificate.ts";
 import type { MailBimi } from "../shared/mail-facts.ts";
 
-/** `/api/web/bimi/<sha256>.png`: a logo drawn by the check, by its PNG's SHA-256. */
-export const BIMI_LOGO_ROUTE = /^\/api\/web\/bimi\/([0-9a-f]{64})\.png$/;
-
+/** A logo drawn by the check, by its PNG's SHA-256. */
 export const bimiLogoPath = (sha256: string) => `/api/web/bimi/${sha256}.png`;
 
 /** SQL of the logo a mail's row shows, for an archive source aliased `alias`. */

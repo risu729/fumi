@@ -26,16 +26,8 @@ export const MAIL_IMAGE_LIMITS = {
  */
 export const MAIL_IMAGE_USER_AGENT = "fumi-image/1 (+https://github.com/risu729/fumi)";
 
-/** `/api/web/mail/mail_<id>/image/<key>`: one remote image of one mail. */
-export const MAIL_IMAGE_ROUTE =
-  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/image\/([0-9a-f]{32})$/;
-
 /** Where a mail's remote images are served; the mail document's policy allows only it. */
 export const mailImagePrefix = (id: string) => `/api/web/mail/${id}/image/`;
-
-/** `/api/web/mail/mail_<id>/inline/<part>`: an image part of one mail (`cid:`). */
-export const MAIL_INLINE_ROUTE =
-  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/inline\/(0|[1-9]\d{0,3})$/;
 
 /** Where a mail's image parts are served (ADR 0013). */
 export const mailInlinePrefix = (id: string) => `/api/web/mail/${id}/inline/`;

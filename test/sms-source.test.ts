@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { repairMailIdentity } from "../src/catalog/mail-identity.ts";
-import { handleProcessingRetry } from "../src/http/processing-retry-http.ts";
-import { handleRoutingAdmin } from "../src/http/routing-admin-http.ts";
+import { processingRetryRoutes } from "../src/http/processing-retry-http.ts";
+import { routingAdminRoutes } from "../src/http/routing-admin-http.ts";
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { readMailRows } from "../src/mail/mail-list-rows.ts";
 import { readMail, readMailThread } from "../src/mail/mail-read.ts";
@@ -14,6 +14,7 @@ import { repairProcessing } from "../src/processing/processing-jobs.ts";
 import { explainRouting } from "../src/routing/routing-rules.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
+import { mounted } from "./mounted-routes.ts";
 
 // An SMS original is a catalog source beside mail (ADR 0010, docs/archive-catalog.md), so
 // whatever reads the catalog as mail must skip it: it has no MIME original.
@@ -84,13 +85,13 @@ describe("an SMS in the source catalog", () => {
 
   it("is refused by the operator routes that take a mail's ID", async () => {
     const origin = "https://mail.example.invalid";
-    const retry = await handleRoutingAdmin(
+    const retry = await mounted("/api/admin/routing", routingAdminRoutes)(
       new Request(`${origin}/api/admin/routing/retry/mail_${SMS}`, { method: "POST" }),
       env,
       principal,
     );
     expect(retry.status).toBe(404);
-    const reprocess = await handleProcessingRetry(
+    const reprocess = await mounted("/api/admin/archive", processingRetryRoutes)(
       new Request(`${origin}/api/admin/archive/retry/mail_${SMS}`, {
         method: "POST",
         headers: { origin, "content-type": "application/json" },

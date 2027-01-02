@@ -24,8 +24,6 @@ export const UPLOAD_LIMITS = {
 
 export const UPLOAD_PATH_PREFIX = "/api/uploads/";
 export const UPLOAD_TOKEN_HEADER = "X-Fumi-Upload-Token";
-const pathPattern =
-  /^\/api\/uploads\/(att_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 
@@ -145,11 +143,10 @@ function hex(buffer: ArrayBuffer | undefined) {
 export async function handleAttachmentUpload(
   request: Request,
   env: UploadEnvironment,
+  attachmentId: string,
   now = () => Date.now(),
 ): Promise<Response> {
-  const url = new URL(request.url);
-  const match = pathPattern.exec(url.pathname);
-  if (!match || url.search) return refuse(404, "not_found", request.body);
+  if (new URL(request.url).search) return refuse(404, "not_found", request.body);
   if (request.method !== "PUT") {
     void request.body?.cancel().catch(() => undefined);
     return Response.json(
@@ -168,7 +165,6 @@ export async function handleAttachmentUpload(
   const token = request.headers.get(UPLOAD_TOKEN_HEADER);
   if (!token || !tokenPattern.test(token)) return refuse(404, "upload_not_found", request.body);
 
-  const attachmentId = match[1]!;
   const catalog = db(env);
   const row = await catalog
     .prepare("SELECT * FROM outbound_uploads WHERE attachment_id = ?")

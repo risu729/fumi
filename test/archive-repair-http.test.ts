@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { handleArchiveRepair } from "../src/http/archive-repair-http.ts";
+import { archiveRepairRoutes } from "../src/http/archive-repair-http.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
+import { mounted } from "./mounted-routes.ts";
 
 const repair = vi.hoisted(() => ({
   processing: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("../src/extraction/attachment-passwords.ts", () => ({
 }));
 vi.mock("../src/search/content-search.ts", () => ({ repairContentSearch: repair.content }));
 
+const handleArchiveRepair = mounted("/api/admin/archive/repair", archiveRepairRoutes);
 const url = "https://mail.example.invalid/api/admin/archive/repair";
 const operator: MailPrincipal = {
   id: "synthetic-operator",

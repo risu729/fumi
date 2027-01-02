@@ -1,5 +1,11 @@
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
-import { isEmptyBody } from "../shared/bounded-io.ts";
+import { Hono } from "hono";
+import {
+  allowMethods,
+  type Authenticated,
+  emptyBody,
+  noQueryParams,
+  requireScope,
+} from "../shared/http.ts";
 import { repairProcessing } from "../processing/processing-jobs.ts";
 import {
   repairAttachmentConversions,
@@ -29,32 +35,7 @@ async function stage(name: StageName, run: () => Promise<StageResult>): Promise<
     return { status: "failed", counts: {}, error: { code: failureCodes[name] } };
   }
 }
-/** An HTTP POST can expose a stream containing no bytes instead of a null body. */
-async function emptyInput(request: Request): Promise<boolean> {
-  if (new URL(request.url).search) return false;
-  return isEmptyBody(request, { timeoutMs: 1000, maxReads: 8 });
-}
-/** Mount only behind the parent's same-origin and Access/JWT authentication. */
-export async function handleArchiveRepair(
-  request: Request,
-  env: ArchiveRepairEnvironment,
-  principal: MailPrincipal,
-): Promise<Response> {
-  const respond = (data: unknown, status = 200) =>
-    Response.json(data, {
-      status,
-      headers: {
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "no-referrer",
-      },
-    });
-  if (!hasScope(principal, "mail:import")) return respond({ error: { code: "forbidden" } }, 403);
-  if (new URL(request.url).pathname !== "/api/admin/archive/repair")
-    return respond({ error: { code: "not_found" } }, 404);
-  if (request.method !== "POST") return respond({ error: { code: "method_not_allowed" } }, 405);
-  if (!(await emptyInput(request))) return respond({ error: { code: "invalid_request" } }, 400);
-
+async function repairArchive(env: ArchiveRepairEnvironment) {
   const processing = await stage("processing", async () => {
     const result = await repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING);
     return {
@@ -81,10 +62,22 @@ export async function handleArchiveRepair(
     attachments,
     content_search: contentSearch,
   };
-  return respond({
+  return {
     status: Object.values(stages).some((result) => result.status === "failed")
       ? "partial"
       : "complete",
     stages,
-  });
+  };
 }
+
+/** `POST /api/admin/archive/repair` (docs/archive-repair.md). */
+export const archiveRepairRoutes = new Hono<Authenticated>();
+
+archiveRepairRoutes.all(
+  "/",
+  requireScope("mail:import"),
+  allowMethods("POST"),
+  noQueryParams,
+  emptyBody,
+  async (c) => Response.json(await repairArchive(c.env)),
+);

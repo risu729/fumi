@@ -6,7 +6,6 @@ import {
   resolveRoutingPolicy as resolvePolicy,
   type PolicySource,
 } from "../src/routing/routing-policy.ts";
-import { handleRoutingPolicy } from "../src/http/routing-policy-http.ts";
 import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 import { smsSources } from "./synthetic-live-mail.ts";
 
@@ -1496,11 +1495,6 @@ describe("bounded private routing policy in workerd", () => {
       outcome: "allow",
       evidenceCode: "current_source",
     });
-  });
-  it("requires the routing scope to read policy status", async () => {
-    const request = new Request("https://mail.example.invalid/api/admin/routing/policy/status");
-    const reader = { id: "synthetic-reader", fromAddresses: [], scopes: ["mail:read"] };
-    expect((await handleRoutingPolicy(request, env.MAIL_CATALOG, reader)).status).toBe(403);
   });
   it("drops the unused routing context table when applying migrations", async () => {
     expect(

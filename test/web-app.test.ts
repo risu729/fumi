@@ -1742,6 +1742,13 @@ describe("web client", () => {
       "/api/web/mail/mail_synthetic-attachment/attachment/2",
       "/api/web/mail/mail_synthetic-attachment/attachment/3",
       "/api/web/mail/mail_synthetic-attachment/attachment/00",
+      "/api/web/mail/mail_synthetic-attachment/attachment/01",
+      "/api/web/mail/mail_synthetic-attachment/attachment/10000",
+      "/api/web/mail/mail_synthetic-attachment/attachment/-1",
+      "/api/web/mail/mail_synthetic-attachment/attachment/part_0",
+      "/api/web/mail/mail_synthetic-attachment/attachment/0/",
+      "/api/web/mail/mail_synthetic%2Dattachment/attachment/0",
+      "/api/web/mail/synthetic-attachment/attachment/0",
       "/api/web/mail/mail_synthetic-absent/attachment/0",
       "/api/web/mail/mail_synthetic-attachment/%61ttachment/0",
     ]) {

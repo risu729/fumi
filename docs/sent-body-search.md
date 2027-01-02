@@ -532,8 +532,9 @@ Estimates, except where [measurements](#measurements) give a number.
   body is indexed as written.
 - **Downloads.** `/text` is served with `Content-Disposition: attachment`,
   `nosniff` and the sandbox CSP, as `/body` is. `/body` sets
-  `Cache-Control: private, no-store`, and `secured()` in `src/http/http.ts`
-  replaces it with `no-store` on every `/api/mail/` response.
+  `Cache-Control: private, no-store`, and `apiSecurityHeaders` in
+  `src/shared/http.ts` replaces it with `no-store` on every `/api/mail/`
+  response.
 
 ## Deletion and retention
 

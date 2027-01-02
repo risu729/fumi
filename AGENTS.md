@@ -105,6 +105,30 @@ lines and a function at 200. It lists the files that were over when this was
 set: lower their numbers as they shrink, and never raise one or add a file.
 Split the code instead.
 
+## Use adopted libraries first
+
+Before you write a helper, look for it in a library the repository already uses
+([libraries](docs/libraries.md)).
+
+HTTP routes are Hono routes
+([#766](https://github.com/risu729/fumi/issues/766)):
+
+- Write the endpoints of one area as a Hono app in `src/http/`, and mount it in
+  [`src/http/http.ts`](src/http/http.ts) with `app.route`. Add its path to the
+  list there that checks the origin and the Access JWT: mounting alone does not.
+- Let Hono match the path and its parameters, never a `pathname` in a handler.
+- List the checks of [`src/shared/http.ts`](src/shared/http.ts) before the
+  handler (`requireScope`, `allowMethods`, `noQueryParams`, `emptyBody`), and
+  throw `HttpError` for a refusal. Take every method with `app.all`, because
+  Hono answers 404 for a method that it has no route for. Put `allowMethods`
+  after the sign-in, so that nobody else learns which methods a path has.
+- Hono decodes a parameter. Give each one a pattern without `%`.
+
+[`test/http-architecture.test.ts`](test/http-architecture.test.ts) fails for a
+handler that reads the `pathname`, a second copy of a shared check, a route that
+does not take every method, and an API route that is not behind the Access JWT,
+but for the three it names.
+
 ## One mailbox
 
 fumi is one owner's mailbox, and its principals are the owner's sign-in and
