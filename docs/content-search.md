@@ -95,7 +95,7 @@ projection retries that are due and messages whose projection a trigger removed
 historical Gmail sources, then uses remaining capacity for backfill. Retry
 delays still apply within both groups. Each invocation reports `indexed`, the
 messages whose projection it published, and `deferred`, the messages it left for
-a later pass, in the `content_search_repair` log and the archive repair
+a later pass, in the `content_search` log and the archive repair
 `content_search` stage. A failed read waits for its retry delay. An extraction
 or conversion change during the invocation publishes nothing, and the next
 invocation selects the message again, without a delay, while its extraction
