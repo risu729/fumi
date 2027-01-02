@@ -143,7 +143,7 @@ person or the recipient's organization, and says when an SMS is spam
 - The first classification of a mail no rule read costs one R2 header read and
   one D1 write for its signals (rows written before them are read once more);
   later reads are one D1 row. Rules read the original only when they name
-  `authDomain` or `dmarc`.
+  `authDomain`, `dmarc` or `answersSentMail`.
 - A sender can make `dmarc` empty (`pass` only with an `authDomain`), and can
   write `spamScore` when Cloudflare wrote none; both are hints, documented as
   such.
@@ -198,7 +198,8 @@ Decisions:
    `null`.
 3. **`dmarc` is read when `authDomain` is set**, also from a field that ends
    Cloudflare's run. This amends decision 1. `authDomain` already rests on that
-   same `pass`, so a sender gains nothing from it. Rows stored before keep their
+   same `pass`, so a rule that trusts `dmarc == "pass"` now trusts exactly what
+   one on `authDomain` does. Rows stored before keep their
    empty value.
 
 Left out, with what was measured:

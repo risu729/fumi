@@ -77,9 +77,11 @@ is true when both hold, and false for an SMS:
   from fumi;
 - its `authDomain` is exactly the domain of a recipient of that sent mail.
 
-It says that the owner wrote to this sender, not that the content is true or
-harmless. The domain is asked for because anyone who has seen the sent mail
-knows its Message-ID. An answer to received mail is not counted, since a sender
+It says that the owner wrote to someone at this domain, not that the content is
+true or harmless. The domain is asked for because anyone who has seen the sent
+mail knows its Message-ID. At a shared mail provider such as Gmail the domain
+alone does not tell people apart: another user of it who has seen the sent mail
+can answer it. An answer to received mail is not counted, since a sender
 can answer their own. A reply from another domain than the one written to, such
 as a support desk's host or a subdomain, is false, and so is one without an
 `authDomain`. Mail sent from elsewhere, such as Gmail, is not counted.
@@ -88,11 +90,15 @@ as a support desk's host or a subdomain, is false, and so is one without an
 ([`src/routing/routing-auth.ts`](../src/routing/routing-auth.ts)) is the only
 reader. A mail that names an earlier one and whose original cannot be read is
 never taken as false: routing holds it as for `authDomain`, and the classifier
-gets `null`. An exclusive owner whose manifest names the field is offered such a
-mail by the Workflow, not
-[at receipt](routing-dispatch.md#owner-offers-at-ingress).
+gets `null`. When an
+exclusive owner's manifest names the field, every owner is offered such a mail
+by the Workflow, not [at receipt](routing-dispatch.md#owner-offers-at-ingress).
 
-A plugin that is offered the field learns whether the owner wrote to the sender.
+The answer is found once. An automatic reply that is routed before fumi has
+recorded the Message-ID of its own send stays false.
+
+A plugin that is offered the field learns whether the owner wrote to someone at
+the sender's domain.
 
 ### Reading the fields
 

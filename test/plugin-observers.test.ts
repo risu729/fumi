@@ -26,6 +26,8 @@ import { routingOperationId } from "../src/routing/routing-dispatch-outbox.ts";
 import { dispatchRoutingSource } from "../src/routing/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-transport.ts";
 import { routingAdminRoutes } from "../src/http/routing-admin-http.ts";
+import { routingAnswersSentMail, routingSignals } from "../src/routing/routing-auth.ts";
+import { recordSent } from "./sent-mail.ts";
 import { mounted } from "./mounted-routes.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
@@ -1205,6 +1207,40 @@ describe("the scheduled look for mail without a copy", () => {
     const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
     expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 0 });
     expect(reads).not.toHaveBeenCalled();
+  });
+
+  it("finds mail that answers sent mail, asked before or not (#815)", async () => {
+    await adopt([
+      {
+        ...OBSERVER,
+        inputFields: ["answersSentMail"],
+        match: "answersSentMail",
+        offerInputFields: ["answersSentMail"],
+      },
+    ]);
+    await recordSent("<sent@owner.invalid>", "support@example.com");
+    await mail();
+    const answers = [await mail(), await mail()];
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET metadata_json=json_set(metadata_json,'$.inReplyTo',?) WHERE raw_key IN (?,?)",
+    )
+      .bind("<sent@owner.invalid>", ...answers.map(({ rawKey }) => rawKey))
+      .run();
+    // Both senders were read by an earlier pass, which asked this of the first alone.
+    for (const { rawKey, rawSha256 } of answers)
+      // oxlint-disable-next-line no-await-in-loop -- One mail after another.
+      await routingSignals(env, rawKey, rawSha256, clock);
+    const { rawKey, rawSha256 } = answers[0]!;
+    expect(
+      await routingAnswersSentMail(env, rawKey, rawSha256, ["<sent@owner.invalid>"], clock),
+    ).toBe(true);
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await repairPluginDeliveries(env, run)).toMatchObject({ given: 2 });
+    expect(observer.requests.map(({ input }) => input)).toEqual([
+      { answersSentMail: true },
+      { answersSentMail: true },
+    ]);
   });
 
   it("gives a few mails each pass, the newest first, until none is left", async () => {

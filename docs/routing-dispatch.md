@@ -92,7 +92,9 @@ handler itself.
   it was given with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
   extraction) and evaluates the adopted CEL rules over the same
   [fields](plugins.md#fields) as the Workflow. Without a matching exclusive
-  owner it offers nothing.
+  owner it offers nothing. When an exclusive owner names `answersSentMail`, a
+  mail from an authenticated domain that names an earlier one is left to the
+  Workflow.
 - **Catalog first.** The message is catalogued with `indexArchiveSource` (up to
   three tries) before it is offered and before the Workflow is requested, so the
   two catalog commits do not race; the Workflow is requested at the latest 5

@@ -6,6 +6,7 @@
 // score Cloudflare recorded (ADR 0021 decision 1, migration 0053), and what a match may know
 // of its code and sign-in links (migration 0095) and whether it answers mail sent from fumi
 // (migration 0099).
+import * as v from "valibot";
 import { signInFacts } from "../extraction/sign-in-reading.ts";
 import type { SignInFacts, SignInReading } from "../extraction/sign-in-reading.ts";
 import { senderAuthentication, senderSignals } from "../security/dkim.ts";
@@ -137,10 +138,16 @@ export async function routingSignIn(
   return facts;
 }
 
+const replyHeadersSchema = v.object({
+  messageId: v.optional(v.unknown()),
+  inReplyTo: v.optional(v.unknown()),
+  references: v.optional(v.unknown()),
+});
+
 /** The IDs a mail names as earlier mail, from its extraction's stored metadata. */
 export function repliedIds(metadataJson: string): string[] {
   try {
-    return replyLinkIds(JSON.parse(metadataJson) as Record<string, unknown>);
+    return replyLinkIds(v.parse(replyHeadersSchema, JSON.parse(metadataJson)));
   } catch {
     return [];
   }
@@ -152,7 +159,8 @@ export function repliedIds(metadataJson: string): string[] {
  * seen the ID can name it, so the domain is asked for too. An answer to received mail does
  * not count: a sender can name their own earlier mail.
  *
- * Found once and stored, like {@link routingSignIn}. Throws `AuthDomainUnavailableError`
+ * Found once and stored, like {@link routingSignIn}, so an automatic answer that is routed
+ * before fumi has recorded the ID of its own send stays false. Throws `AuthDomainUnavailableError`
  * when the sender of such a mail cannot be read.
  */
 export async function routingAnswersSentMail(
@@ -165,14 +173,23 @@ export async function routingAnswersSentMail(
   if (!replied.length) return false;
   const { authDomain } = await routingSignals(env, rawKey, rawSha256, now);
   if (!authDomain) return false;
-  const row = await env.MAIL_CATALOG.prepare(`UPDATE routing_auth_domains SET
-      answers_sent_mail=COALESCE(answers_sent_mail,EXISTS(SELECT 1 FROM outbound_operations o
+  const db = env.MAIL_CATALOG;
+  const [, stored] = await db.batch<{ answers_sent_mail: number }>([
+    db
+      .prepare(`UPDATE routing_auth_domains SET answers_sent_mail=EXISTS(
+        SELECT 1 FROM outbound_operations o
         JOIN outbound_recipients r ON r.operation_id=o.operation_id
         WHERE o.provider_message_id IN (SELECT value FROM json_each(?))
-        AND lower(substr(r.address,instr(r.address,'@')+1))=auth_domain))
-      WHERE raw_key=? AND raw_sha256=? RETURNING answers_sent_mail`)
-    .bind(JSON.stringify(replied), rawKey, rawSha256)
-    .first<{ answers_sent_mail: number }>();
+        AND lower(substr(r.address,instr(r.address,'@')+1))=auth_domain)
+        WHERE raw_key=? AND raw_sha256=? AND answers_sent_mail IS NULL`)
+      .bind(JSON.stringify(replied), rawKey, rawSha256),
+    db
+      .prepare(
+        "SELECT answers_sent_mail FROM routing_auth_domains WHERE raw_key=? AND raw_sha256=?",
+      )
+      .bind(rawKey, rawSha256),
+  ]);
+  const row = stored!.results[0];
   // The row above was just read or written: other bytes have replaced it.
   if (!row) throw new AuthDomainUnavailableError();
   return row.answers_sent_mail === 1;
