@@ -40,11 +40,11 @@ const secretRule = {
 };
 const operator: MailPrincipal = {
   id: "service:synthetic-operator",
-  scopes: ["mail:routing", "mail:routing:write"],
+  scopes: ["mail:routing"],
   fromAddresses: [],
 };
-const routingReader: MailPrincipal = { ...operator, scopes: ["mail:routing"] };
-const writeOnly: MailPrincipal = { ...operator, scopes: ["mail:routing:write"] };
+/** What a grant that only names the retired scope (#789) would hold, were it not stripped. */
+const retiredWriter: MailPrincipal = { ...operator, scopes: ["mail:routing:write"] };
 const reader: MailPrincipal = {
   id: "service:synthetic-reader",
   scopes: ["mail:read", "mail:draft", "mail:send", "mail:events", "mail:import"],
@@ -186,7 +186,7 @@ async function clientFor(principal: MailPrincipal) {
 }
 
 describe("live rule set change authorization", () => {
-  it("denies and hides the write tools without both routing scopes, writing nothing", async () => {
+  it("denies and hides the write tools without mail:routing, writing nothing", async () => {
     await seed();
     const inputs = {
       propose_routing_rule: { expected_rule_set_id: 3, rule: secretRule },
@@ -199,23 +199,21 @@ describe("live rule set change authorization", () => {
       rollback_routing_rules: { expected_rule_set_id: 3, to_rule_set_id: 3 },
       update_routing_settings: { expected_rule_set_id: 3, fallback: "ignore" },
     };
-    // mail:routing alone reads rules but cannot change them; mail:routing:write
-    // alone grants nothing, because a writer must also read the rule set.
-    for (const principal of [reader, routingReader, writeOnly])
+    for (const principal of [reader, retiredWriter])
       for (const name of WRITE_TOOLS)
         // oxlint-disable-next-line no-await-in-loop -- Each tool is checked independently.
         expect(await rejected(call(name, inputs[name], principal))).toMatchObject({
           code: "forbidden",
         });
     expect(await setCount()).toBe(1);
-    for (const principal of [reader, routingReader, writeOnly]) {
+    for (const principal of [reader, retiredWriter]) {
       // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
       const client = await clientFor(principal);
       try {
         // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
         const names = (await client.listTools()).tools.map((tool) => tool.name);
         for (const name of WRITE_TOOLS) expect(names).not.toContain(name);
-        expect(names.includes("list_routing_rules")).toBe(principal === routingReader);
+        expect(names).not.toContain("list_routing_rules");
       } finally {
         // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
         await client.close();

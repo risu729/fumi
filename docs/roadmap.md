@@ -331,10 +331,12 @@ alone do not establish production delivery.
       [routing shadow](routing-shadow.md#reading-rules-and-their-usage-over-mcp).
 - [x] Change rules over MCP: propose, update or retire a candidate rule as a new
       configuration revision, validated before anything is written, behind
-      `mail:routing` plus `mail:routing:write`, with an expected SHA-256 and an
-      R2 conditional write, and immutable revision records so rule history
-      becomes available ([#145](https://github.com/risu729/fumi/issues/145) item
-      2). Activation stays a separate administrator action. See
+      `mail:routing` plus `mail:routing:write` (retired since,
+      [#789](https://github.com/risu729/fumi/issues/789)), with an expected
+      SHA-256 and an R2 conditional write, and immutable revision records so
+      rule history becomes available
+      ([#145](https://github.com/risu729/fumi/issues/145) item 2). Activation
+      stays a separate administrator action. See
       [routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp).
 - [x] Change the live rules over MCP from D1 rule sets: propose, update, retire,
       roll back and change settings as a new rule set with

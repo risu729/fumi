@@ -80,10 +80,11 @@ Date: 2026-12-12
    on untrusted headers. Setting the state a mail already has changes nothing.
 
 3. **Scopes** (agent): a new scope `mail:state` that adds to `mail:read` (as
-   `mail:routing:write` adds to `mail:routing`); `sms_` IDs also need
-   `sms:read`, since mail scopes grant no SMS (`mail:read` reads them since
-   2026-12-31, [ADR 0010](0010-sms-from-the-owners-phone.md)). The Worker that
-   knows the scope deploys before the scope is added to `MAIL_GRANTS`.
+   `mail:routing:write`, retired on 2027-01-02, added to `mail:routing`); `sms_`
+   IDs also need `sms:read`, since mail scopes grant no SMS (`mail:read` reads
+   them since 2026-12-31, [ADR 0010](0010-sms-from-the-owners-phone.md)). The
+   Worker that knows the scope deploys before the scope is added to
+   `MAIL_GRANTS`.
 
 4. **Reading** (agent): search operators `is:new`, `is:kept`, `is:todo` and
    `is:done` (live mail only; with copies collapsed a message is to do while any

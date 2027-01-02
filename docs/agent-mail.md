@@ -86,25 +86,29 @@ Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An
 unlisted principal has no access. Grants contain `scopes`, `fromAddresses` and
 optional `fromDomains`; every field is validated. The scopes are `mail:read`,
-`mail:draft`, `mail:send`, `mail:import`, `mail:routing`, `mail:routing:write`,
+`mail:draft`, `mail:send`, `mail:import`, `mail:routing`
 and `mail:state` ([mail state](mail-state.md#changing-it)).
-(`mail:events` and `sms:read` are retired: they grant nothing, and are stripped
-if still present in `MAIL_GRANTS`;
+(`mail:events`, `sms:read` and `mail:routing:write` are retired: they grant
+nothing, and are stripped if still present in `MAIL_GRANTS`, with the log event
+`retired_scopes_granted`;
 [#790](https://github.com/risu729/fumi/issues/790),
-[#787](https://github.com/risu729/fumi/issues/787).) `mail:import` grants the
+[#787](https://github.com/risu729/fumi/issues/787),
+[#789](https://github.com/risu729/fumi/issues/789).) `mail:import` grants the
 operator archive-repair and processing-retry routes (`/api/admin/archive/*`).
 `mail:routing` is the operator scope for the `/api/admin/routing/*` routes,
-including activation, and the routing rule read tools below; it grants no mail
-read or send. Without it, `mail:read` still shows the
-[outcome of each live mail](web-client.md#outcome) in the web client's list:
-whether it was notified, the deciding rule's label or ID or the classifier's
-reason code, the category and the owner plugin's ID, but no rule's expression
-and no policy text (owner, 2026-12-09 16:44 UTC). The MCP `read_email`,
-`batch_read_email` and `read_email_thread` tools return the same outcome as
-`routing_outcome` to any `mail:read` principal, service principals included
-(2026-12-11, with the owner's ask that the MCP read show what the mail page
-shows). The live rule change tools need `mail:routing:write` in addition to
-`mail:routing`; `mail:routing:write` alone grants nothing. `mail:read` also
+including activation, and for the routing tools below, which read and change the
+rules and the classifier policy; it grants no mail read or send. Without it,
+`mail:read` still shows the [outcome of each live mail](web-client.md#outcome)
+in the web client's list: whether it was notified, the deciding rule's label or
+ID or the classifier's reason code, the category and the owner plugin's ID, but
+no rule's expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
+`read_email`, `batch_read_email` and `read_email_thread` tools return the same
+outcome as `routing_outcome` to any `mail:read` principal, service principals
+included (2026-12-11, with the owner's ask that the MCP read show what the mail
+page shows). To let a client read the rules but not change them, turn the change
+tools off for it in the MCP Portal
+([ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2027-01-02-one-routing-scope)).
+`mail:read` also
 reads the [SMS](sms.md) of the owner's phone, with the last SMS time in
 `get_profile`. Since 2026-12-28 `read_sms` returns the SMS's `routing_outcome`
 with it, the same summary as for a mail. `mail:state` adds `set_mail_state` to
@@ -172,8 +176,8 @@ an archive CC/BCC.
 | `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
-| `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing` and `mail:routing:write`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
-| `get_routing_policy`, `update_routing_policy`, `rollback_routing_policy` | `mail:routing` to read; with `mail:routing:write`, change the live classifier policy as a new policy with `expected_policy_id` ([changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp)) |
+| `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
+| `get_routing_policy`, `update_routing_policy`, `rollback_routing_policy` | `mail:routing`: read the live classifier policy, and change it as a new policy with `expected_policy_id` ([changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp)) |
 | `search_sms`, `read_sms` | `mail:read`: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters; `read_sms` carries `routing_outcome` as `read_email` does ([SMS](sms.md#reading)) |
 | `set_mail_state` | `mail:read` and `mail:state`: set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
 

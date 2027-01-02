@@ -539,13 +539,14 @@ each change is a new rule set whose principal and time are kept.
   that row's receipt. Until 2027-01-01 every change was refused with
   `dispatch_uncertain` ([#785](https://github.com/risu729/fumi/issues/785)).
 - **Not yet.** A rollback does not route again the mail ignored in between.
-- **Authorization** is unchanged: `mail:routing` and `mail:routing:write`,
-  hidden from and refused for any other principal; the HTTP admin routes still
-  need only `mail:routing`. The descriptions ask for the owner's explicit
-  instruction and the tools are annotated destructive. A change takes effect at
-  once, so an injected instruction read in the same session could hide alerts;
-  the MCP Portal can turn the write tools off for a client that reads untrusted
-  mail (ADR 0020, Consequences).
+- **Authorization** is `mail:routing`, as for the read tools and the HTTP admin
+  routes; the tools are hidden from and refused for any other principal. Until
+  2027-01-02 they also needed `mail:routing:write`
+  ([#789](https://github.com/risu729/fumi/issues/789)). The descriptions ask for
+  the owner's explicit instruction and the tools are annotated destructive. A
+  change takes effect at once, so an injected instruction read in the same
+  session could hide alerts; the MCP Portal can turn the write tools off for a
+  client that reads untrusted mail (ADR 0020, Consequences).
 - **Labels.** A rule's optional `label` is its readable name shown in the web
   client in place of the ID ([web client: outcome](web-client.md#outcome);
   owner, 2026-12-11 16:15 UTC): 1 to 80 UTF-16 code units, no control, direction
