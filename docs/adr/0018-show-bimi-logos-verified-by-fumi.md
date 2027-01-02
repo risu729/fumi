@@ -219,8 +219,11 @@ it, and the logo route reads it there, with the same checks and headers. D1 had
 
 They are content-addressed and never change, so there is no reading from both
 places. The stored ones are copied before the version that reads R2 goes live,
-and once more after it for those drawn in between. A later migration then drops
-`bimi_logos`. A logo that is missing in between shows as no picture, and nothing
-else depends on it. A version from before this reads D1 alone, so after going
-back to one, the logos drawn since then show no picture until they are copied
-back.
+and once more after it for those drawn in between. Migration
+`0088_drop_bimi_logos.sql` then drops `bimi_logos`. A logo that is missing in
+between shows as no picture, and nothing else depends on it. A version from
+before this needs that table. After going back to one, no logo shows, and a
+check that has to draw a logo ends as `check_failed`. Making the table again
+lets new checks work, and filling it from R2 brings the pictures back. A mail
+that used up its five checks in between stays `check_failed` until its row is
+reset. Nothing else needs the table.
