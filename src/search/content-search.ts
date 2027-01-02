@@ -376,7 +376,8 @@ export async function repairContentSearch(
 ) {
   const db = env.MAIL_CATALOG;
   let rows: Extraction[];
-  let missing = 0;
+  // Whether this run reads all that its full pass found, and there was no more to find.
+  let complete = true;
   const window = scheduled ? await openScan(db, "content_search", VERSION, now) : FULL_SCAN;
   if (!scheduled) {
     rows = (
@@ -402,12 +403,13 @@ export async function repairContentSearch(
             .all<Extraction & { searched: 0 | 1 }>()
         ).results
       : [];
-    missing = found.length;
+    complete = found.length < limit;
     const unsearched = found.filter((row) => !row.searched);
     const outdated = found.filter((row) => row.searched);
     rows = unsearched;
-    if (rows.length < limit) {
-      const chosen = new Set(rows.map((row) => row.raw_key));
+    const left = limit - unsearched.length;
+    if (left > 0) {
+      const chosen = new Set(found.map((row) => row.raw_key));
       const due = (
         await db
           .prepare(`SELECT DISTINCT ${PROJECTION_COLUMNS}
@@ -416,14 +418,16 @@ export async function repairContentSearch(
     CROSS JOIN mail_extractions e ON e.raw_key=c.raw_key CROSS JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
     WHERE ${PROJECTION_WORK_SQL} ${PROJECTION_ORDER}`)
-          // Half of a run is kept for the older entries, also when many retries keep failing.
-          .bind(now, now, outdated.length ? Math.ceil(limit / 2) : limit)
+          .bind(now, now, limit)
           .all<Extraction>()
       ).results;
-      rows = [...unsearched, ...due.filter((row) => !chosen.has(row.raw_key)), ...outdated].slice(
-        0,
-        limit,
-      );
+      const retries = due.filter((row) => !chosen.has(row.raw_key));
+      // Half of it is kept for the older entries, also when many retries keep failing.
+      const kept = Math.min(outdated.length, Math.floor(left / 2));
+      rows.push(...retries.slice(0, left - kept));
+      const older = outdated.slice(0, limit - rows.length);
+      rows.push(...older);
+      complete &&= older.length === outdated.length;
     }
   }
   let indexed = 0;
@@ -458,7 +462,7 @@ export async function repairContentSearch(
       LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
       WHERE e.raw_key=mail_search_pending.raw_key AND ${CURRENT_EXTRACTION_SQL}
       AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key))`).run();
-    if (window.full && missing < limit) await closeScan(db, "content_search", VERSION, window, now);
+    if (window.full && complete) await closeScan(db, "content_search", VERSION, window, now);
   }
   await repairSearchCoverage(db, now, scheduled);
   return { indexed, deferred };

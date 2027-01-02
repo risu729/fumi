@@ -130,8 +130,8 @@ the [scan cadence](processing-workflows.md#scheduled-scan-cadence) it reads only
 projection retries that are due and messages whose projection a trigger removed
 (`mail_search_pending`). It selects present Email Routing sources before
 historical Gmail sources, each newest first. Entries of an older version come
-after every message that no search finds yet, and get at least half of what a
-run has left for them and retries. Retry delays still apply within both groups.
+after every message that no search finds yet, and get half of what a run has
+left when there are retries too. Retry delays still apply within both groups.
 Each invocation reports `indexed`, the messages whose projection it published,
 and `deferred`, the messages it left for a later pass, in the `content_search`
 log and the archive repair `content_search` stage. A failed read waits for its

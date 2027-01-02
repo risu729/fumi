@@ -419,6 +419,9 @@ describe("bounded content retrieval", () => {
     await env.MAIL_CATALOG.exec(
       "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
     );
+    for (const id of ["behind-1", "behind-2", "behind-3"])
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      await insert(id, "behind needle");
     await repairContentSearch(env, 100);
     await env.MAIL_CATALOG.exec(
       "UPDATE mail_search_documents SET coverage_json=json_set(coverage_json,'$.version','text-v2');",
@@ -439,6 +442,35 @@ describe("bounded content retrieval", () => {
           .bind(raw_key)
           .first(),
       ).toEqual({ status: "ready" });
+  });
+  it("shares a run between retries and older entries, and ends no full pass early", async () => {
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
+    );
+    for (const id of ["shared-1", "shared-2", "shared-3", "shared-4", "shared-5"])
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      await insert(id, "shared needle");
+    await repairContentSearch(env, 100);
+    await env.MAIL_CATALOG.exec(
+      "UPDATE mail_search_documents SET status='retry',next_attempt_at=100 WHERE raw_key NOT IN (SELECT raw_key FROM mail_search_documents ORDER BY raw_key LIMIT 3);",
+    );
+    await env.MAIL_CATALOG.exec(
+      "UPDATE mail_search_documents SET coverage_json=json_set(coverage_json,'$.version','text-v2') WHERE status='ready';",
+    );
+    // One of them is on the list of removed entries too, and is read once.
+    await env.MAIL_CATALOG.exec(
+      "INSERT INTO mail_search_pending(raw_key) SELECT raw_key FROM mail_search_documents WHERE status='ready' LIMIT 1;",
+    );
+    const older = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM mail_search_documents WHERE json_extract(coverage_json,'$.version')='text-v2'",
+      ).first<number>("n");
+    expect(await older()).toBe(3);
+    const { indexed, deferred } = await repairContentSearch(env, 100, true, 4);
+    expect(indexed + deferred).toBe(4);
+    expect(await older()).toBe(1);
+    await repairContentSearch(env, 101, true, 4);
+    expect(await older()).toBe(0);
   });
   it("reads only due retries between full scheduled passes", async () => {
     await env.MAIL_CATALOG.exec(
