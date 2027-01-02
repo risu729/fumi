@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  REPAIR_LIMIT,
   repairContentSearch,
   searchMailContent,
   indexMailContent,
@@ -30,6 +31,7 @@ async function insert(
   id: string,
   text: string | null,
   attachment?: { text: string; mimeType: string },
+  { html, at = "2026-11-11T00:00:00.000Z" }: { html?: string; at?: string } = {},
 ) {
   const body = text === null ? null : await object(text);
   const part = attachment
@@ -37,15 +39,16 @@ async function insert(
     : null;
   const row = {
     raw_key: `ingest/2026-11-11/${id}/raw.eml`,
+    received_at: at,
     manifest_key: `synthetic/manifest/${id}`,
     body_text_key: body?.key ?? null,
-    body_html_key: text === null ? "opaque-html" : null,
+    body_html_key: html === undefined ? null : (await object(html)).key,
     attachments_json: JSON.stringify(part ? [part] : []),
   };
   await env.MAIL_CATALOG.prepare(
-    `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES('email_routing','ingress-v1',?,?,?,'2026-11-11T00:00:00.000Z','present','missing',?,0,0)`,
+    `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES('email_routing','ingress-v1',?,?,?,?,'present','missing',?,0,0)`,
   )
-    .bind(id, row.raw_key, `${row.raw_key}.receipt`, "a".repeat(64))
+    .bind(id, row.raw_key, `${row.raw_key}.receipt`, at, "a".repeat(64))
     .run();
   await env.MAIL_CATALOG.prepare(`INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
     VALUES(?,'mime-v1',?,1,?,'complete',?,?,?,?,?,?,?,0)`)
@@ -269,8 +272,205 @@ describe("bounded content retrieval", () => {
       "SELECT coverage_json FROM mail_search_documents WHERE raw_key LIKE '%/pdf/%'",
     ).first<{ coverage_json: string }>();
     expect(JSON.parse(coverage!.coverage_json)).toMatchObject({
-      omitted: ["html_only_body", "part_0:conversion_not_enabled_or_pending"],
+      omitted: ["part_0:conversion_not_enabled_or_pending"],
     });
+  });
+  it("finds the text of an HTML body where a message has no plain text", async () => {
+    const html =
+      "<html><head><style>.hidden-css{}</style></head><body><p>Your order&nbsp;<b>A-4821</b> has shipped</p></body></html>";
+    await insert("html-only", null, undefined, { html });
+    await insert("html-blank", " \r\n\u200b", undefined, { html });
+    // The plain text is what is searched when there is one.
+    await insert("html-both", "See the web page", undefined, { html });
+    await insert("html-empty", null, undefined, { html: "<img src=x>" });
+    expect(await repairContentSearch(env)).toEqual({ indexed: 4, deferred: 0 });
+    const { matches, coverage } = await searchMailContent(
+      env,
+      reader,
+      { query: "order a-4821 has" },
+      base,
+    );
+    expect(matches.map((match) => match.message_id).sort()).toEqual([
+      "mail_html-blank",
+      "mail_html-only",
+    ]);
+    expect(coverage).toMatchObject({ extracted_messages: 4, indexed_messages: 4 });
+    const { sha256 } = await object(html);
+    const match = matches.find(({ message_id }) => message_id === "mail_html-only")!;
+    const uri = `${base}/api/mail/mail_html-only/html`;
+    expect(match).toMatchObject({
+      excerpt: "Your order A-4821 has shipped",
+      citation: {
+        part: "body",
+        representation: "html_to_text",
+        sha256,
+        original_sha256: sha256,
+        file_uri: uri,
+        original_file_uri: uri,
+      },
+      coverage: { version: "text-v3", omitted: [] },
+    });
+    const file = await readMailResource(new Request(uri), env, reader, "mail_html-only", "html");
+    expect(file.headers.get("content-disposition")).toBe("attachment");
+    expect(file.headers.get("content-type")).toBe("application/octet-stream");
+    expect(await file.text()).toBe(html);
+    for (const query of ["hidden-css", "<b>A-4821"])
+      // oxlint-disable-next-line no-await-in-loop -- Two searches.
+      expect((await searchMailContent(env, reader, { query }, base)).matches).toEqual([]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT json_extract(coverage_json,'$.omitted[0]') AS omitted FROM mail_search_documents WHERE raw_key LIKE '%/html-empty/%'",
+      ).first("omitted"),
+    ).toBe("html_body_without_text");
+  });
+  it("returns the newest message first, whenever it was indexed", async () => {
+    const rows = [
+      await insert("order-new", "ordered needle", undefined, { at: "2026-12-30T00:00:00.000Z" }),
+      await insert("order-old", `ordered needle ${"x".repeat(7000)} ordered needle`, undefined, {
+        at: "2020-06-10T13:15:53.000Z",
+      }),
+      await insert("order-older", "ordered needle", undefined, { at: "1969-12-31T23:59:59.000Z" }),
+      await insert("order-middle", "ordered needle", undefined, { at: "2026-12-01T00:00:00.400Z" }),
+      await insert("order-same", "ordered needle", undefined, { at: "2026-12-01T00:00:00.100Z" }),
+    ];
+    for (const row of rows)
+      // oxlint-disable-next-line no-await-in-loop -- Not in the order of their times.
+      expect(await indexMailContent(env, row)).toBe(true);
+    const [sms] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2026-12-15T00:00:00.000Z", body: "Ordered needle" },
+    ]);
+    const expected = [
+      "mail_order-new",
+      sms!.id,
+      // Within one second, the one indexed last.
+      "mail_order-same",
+      "mail_order-middle",
+      "mail_order-old",
+      "mail_order-old",
+      "mail_order-older",
+    ];
+    const all = async () => {
+      const ids: string[] = [];
+      let token: string | undefined;
+      do {
+        // oxlint-disable-next-line no-await-in-loop -- Each page needs the previous token.
+        const page = await searchMailContent(
+          env,
+          reader,
+          { query: "ordered needle", max_results: 2, next_page_token: token },
+          base,
+        );
+        ids.push(...page.matches.map((match) => match.message_id));
+        token = page.next_page_token ?? undefined;
+      } while (token);
+      return ids;
+    };
+    expect(await all()).toEqual(expected);
+    // Indexing one again does not move it.
+    await indexMailContent(env, rows[1]!);
+    expect(await all()).toEqual(expected);
+  });
+  it("rebuilds the entries of an older version, which stay searched until then", async () => {
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
+    );
+    const html = { html: "<p>version needle</p>" };
+    const only = await insert("version-html", null, undefined, {
+      ...html,
+      at: "2026-11-01T00:00:00.000Z",
+    });
+    const plain = await insert("version-plain", "version needle");
+    const broken = await insert("version-broken", "version needle");
+    await repairContentSearch(env, 100, true);
+    // As `text-v2` left them: small IDs, and no text of the HTML.
+    const old = "json_set(coverage_json,'$.version','text-v2')";
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(`UPDATE mail_search_documents SET coverage_json=${old}`),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_search_chunks"),
+      ...[plain, broken].map((row, index) =>
+        env.MAIL_CATALOG.prepare(
+          "INSERT INTO mail_search_chunks(id,raw_key,part,ordinal,text,sha256) VALUES(?,?,'body',0,'version needle','')",
+        ).bind(index + 1, row.raw_key),
+      ),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE catalog_scans SET fingerprint='' WHERE name='content_search'",
+      ),
+    ]);
+    await env.MAIL_ARCHIVE.delete(broken.body_text_key!);
+    const ids = async () =>
+      (await searchMailContent(env, reader, { query: "version needle" }, base)).matches.map(
+        (match) => match.message_id,
+      );
+    expect(await ids()).toEqual(["mail_version-broken", "mail_version-plain"]);
+    // At once, although the last full pass was just now.
+    expect(await repairContentSearch(env, 101, true)).toEqual({ indexed: 1, deferred: 2 });
+    expect(await ids()).toEqual(["mail_version-html", "mail_version-broken", "mail_version-plain"]);
+    // What failed waits, holds no full pass open, and is tried again.
+    expect(await repairContentSearch(env, 102, true)).toEqual({ indexed: 0, deferred: 0 });
+    await object("version needle");
+    expect(await repairContentSearch(env, 102 + FULL_SCAN_INTERVAL, true)).toEqual({
+      indexed: 2,
+      deferred: 0,
+    });
+    expect((await ids()).at(-1)).toBe("mail_version-html");
+    expect(await indexContentSearchSource(env, only.raw_key)).toEqual({ status: "ready" });
+  });
+  it("rebuilds older entries after what no search finds yet", async () => {
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
+    );
+    for (const id of ["behind-1", "behind-2", "behind-3"])
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      await insert(id, "behind needle");
+    await repairContentSearch(env, 100);
+    await env.MAIL_CATALOG.exec(
+      "UPDATE mail_search_documents SET coverage_json=json_set(coverage_json,'$.version','text-v2');",
+    );
+    const old = { at: "2019-01-01T00:00:00.000Z" };
+    const missing = await insert("behind-missing", "behind needle", undefined, old);
+    const retry = await insert("behind-retry", "behind needle", undefined, old);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json,next_attempt_at) VALUES(?,?,'retry','{}',50)",
+    )
+      .bind(retry.raw_key, retry.manifest_key)
+      .run();
+    await repairContentSearch(env, 100, true, 2);
+    for (const { raw_key } of [missing, retry])
+      expect(
+        // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+        await env.MAIL_CATALOG.prepare("SELECT status FROM mail_search_documents WHERE raw_key=?")
+          .bind(raw_key)
+          .first(),
+      ).toEqual({ status: "ready" });
+  });
+  it("shares a run between retries and older entries, and ends no full pass early", async () => {
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
+    );
+    for (const id of ["shared-1", "shared-2", "shared-3", "shared-4", "shared-5"])
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      await insert(id, "shared needle");
+    await repairContentSearch(env, 100);
+    await env.MAIL_CATALOG.exec(
+      "UPDATE mail_search_documents SET status='retry',next_attempt_at=100 WHERE raw_key NOT IN (SELECT raw_key FROM mail_search_documents ORDER BY raw_key LIMIT 3);",
+    );
+    await env.MAIL_CATALOG.exec(
+      "UPDATE mail_search_documents SET coverage_json=json_set(coverage_json,'$.version','text-v2') WHERE status='ready';",
+    );
+    // One of them is on the list of removed entries too, and is read once.
+    await env.MAIL_CATALOG.exec(
+      "INSERT INTO mail_search_pending(raw_key) SELECT raw_key FROM mail_search_documents WHERE status='ready' LIMIT 1;",
+    );
+    const older = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM mail_search_documents WHERE json_extract(coverage_json,'$.version')='text-v2'",
+      ).first<number>("n");
+    expect(await older()).toBe(3);
+    const { indexed, deferred } = await repairContentSearch(env, 100, true, 4);
+    expect(indexed + deferred).toBe(4);
+    expect(await older()).toBe(1);
+    await repairContentSearch(env, 101, true, 4);
+    expect(await older()).toBe(0);
   });
   it("reads only due retries between full scheduled passes", async () => {
     await env.MAIL_CATALOG.exec(
@@ -315,13 +515,16 @@ describe("bounded content retrieval", () => {
     await env.MAIL_CATALOG.exec(
       "DELETE FROM catalog_scans; DELETE FROM mail_search_documents; DELETE FROM mail_search_pending;",
     );
-    for (const id of ["retry-a", "retry-b", "retry-c"]) {
+    for (const id of Array.from({ length: REPAIR_LIMIT }, (_, index) => `retry-${index}`)) {
       // oxlint-disable-next-line no-await-in-loop -- Synthetic rows in order.
       const row = await insert(id, `${id} text`);
       // oxlint-disable-next-line no-await-in-loop -- Remove the derivative to force a retry.
       await env.MAIL_ARCHIVE.delete(row.body_text_key!);
     }
-    expect(await repairContentSearch(env, 100, true)).toEqual({ indexed: 0, deferred: 3 });
+    expect(await repairContentSearch(env, 100, true)).toEqual({
+      indexed: 0,
+      deferred: REPAIR_LIMIT,
+    });
     const state = () =>
       env.MAIL_CATALOG.prepare(
         "SELECT next_full_at FROM catalog_scans WHERE name='content_search'",
@@ -330,7 +533,10 @@ describe("bounded content retrieval", () => {
     expect(await repairContentSearch(env, 101, true)).toEqual({ indexed: 0, deferred: 0 });
     expect(await state()).toBe(101 + FULL_SCAN_INTERVAL);
     // The cheap pass still retries them when due.
-    expect(await repairContentSearch(env, 300100, true)).toEqual({ indexed: 0, deferred: 3 });
+    expect(await repairContentSearch(env, 300100, true)).toEqual({
+      indexed: 0,
+      deferred: REPAIR_LIMIT,
+    });
   });
   it("retries corrupt or missing derivatives without publishing partial results or starving work", async () => {
     const broken = await insert("a-broken", "private missing content");
@@ -431,7 +637,7 @@ describe("bounded content retrieval", () => {
         .bind(live.raw_key)
         .first(),
     ).toBeNull();
-    expect(await repairContentSearch(env, 100)).toEqual({ indexed: 3, deferred: 0 });
+    expect(await repairContentSearch(env, 100, false, 3)).toEqual({ indexed: 3, deferred: 0 });
     expect(
       (
         await env.MAIL_CATALOG.prepare(
@@ -465,7 +671,7 @@ describe("bounded content retrieval", () => {
     ).run();
     const live = await insert("z-live-retry", "live retry needle");
     await env.MAIL_ARCHIVE.delete(live.body_text_key!);
-    expect(await repairContentSearch(env, 100)).toEqual({ indexed: 2, deferred: 1 });
+    expect(await repairContentSearch(env, 100, false, 3)).toEqual({ indexed: 2, deferred: 1 });
     expect(await repairContentSearch(env, 101)).toEqual({ indexed: 2, deferred: 0 });
     expect(await repairContentSearch(env, 300099)).toEqual({ indexed: 0, deferred: 0 });
     await object("live retry needle");
@@ -821,7 +1027,7 @@ interface SyntheticMessage {
   ready: boolean;
 }
 // Writes catalog rows directly: search reads only D1, and indexing thousands of
-// messages through repair would take three per pass.
+// messages through repair would take many passes.
 async function catalog(messages: SyntheticMessage[]) {
   const statements = messages.flatMap((message) => {
     const rawKey = `ingest/2026-11-11/${message.id}/raw.eml`;
@@ -965,22 +1171,18 @@ describe("content search paging", () => {
     }
   });
   it("pages through mail and SMS in one order", async () => {
-    const messages = Array.from({ length: 5 }, (_, index) => ({
-      id: `beside-${index}`,
-      subject: "Synthetic",
-      receivedAt: "2026-11-11T00:00:00.000Z",
-      attachments: 0,
-      current: true,
-      ready: true,
-    }));
-    await catalog(messages);
     const expected: string[] = [];
-    for (const { id } of messages) {
-      // oxlint-disable-next-line no-await-in-loop -- The order of the entries is the order of the results.
-      await chunkRows([{ id, ordinal: 0, text: "interleaved needle" }]);
+    for (const minute of [0, 1, 2, 3, 4]) {
+      const id = `beside-${minute}`;
+      // oxlint-disable-next-line no-await-in-loop -- One after the other.
+      const row = await insert(id, "interleaved needle", undefined, {
+        at: `2026-11-11T00:0${minute}:00.000Z`,
+      });
+      // oxlint-disable-next-line no-await-in-loop -- Same as above.
+      await indexMailContent(env, row);
       // oxlint-disable-next-line no-await-in-loop -- Same as above.
       const [sms] = await insertSms(env.MAIL_CATALOG, [
-        { at: "2026-11-11T00:00:00.000Z", body: "Interleaved needle" },
+        { at: `2026-11-11T00:0${minute}:30.000Z`, body: "Interleaved needle" },
       ]);
       expected.unshift(sms!.id, `mail_${id}`);
     }

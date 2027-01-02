@@ -632,6 +632,7 @@ describe("web client", () => {
     expect(
       await indexMailContent(env, {
         raw_key: rawKey,
+        received_at: "2026-12-11T06:30:00.000Z",
         manifest_key: `synthetic/manifest/${rawKey}`,
         body_text_key: `synthetic/web-app/${sha256}`,
         body_html_key: null,

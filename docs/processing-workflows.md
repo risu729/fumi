@@ -243,9 +243,10 @@ The same table holds `content_search_coverage`, the daily check of the stored
 [coverage counts](content-search.md#coverage-counts).
 
 A full content-search or routing pass looks only for rows without a current
-derived row (no projection or another manifest; no job or a stale one) and fills
-its remaining budget from the cheap query, so retries that stay due cannot keep
-every pass full.
+derived row (no projection, another manifest or an older
+[index version](content-search.md#coverage-and-resource-bounds); no job or a
+stale one) and fills its remaining budget from the cheap query, so retries that
+stay due cannot keep every pass full.
 
 An attachment conversion or extraction change removes a message's search
 projection through the existing triggers; the `mail_search_document_removed`

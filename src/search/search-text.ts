@@ -1,5 +1,6 @@
+import { htmlToText } from "../extraction/html-text.ts";
 import { sha256Hex } from "../shared/sha256.ts";
-import { pairBoundary } from "../shared/utf16.ts";
+import { pairBoundary, truncateCodeUnits } from "../shared/utf16.ts";
 
 /** Chunk length and overlap, in UTF-16 code units, of every lexical index. */
 const CHUNK = 3500;
@@ -49,4 +50,81 @@ export function chunks(text: string, part: string, sha256: string): Chunk[] {
     if (start + CHUNK >= text.length) break;
   }
   return result;
+}
+
+/** The representation of a chunk whose text was read out of an HTML body. */
+export const HTML_TEXT = "html_to_text";
+const VISIBLE = /[^\s\p{Cf}]/u;
+
+interface BodyPart {
+  text: string;
+  sha256: string;
+}
+
+/**
+ * The chunks of a message's body: its plain text or, when it has none or a blank one, the text
+ * that a reader sees of its HTML, which is only then read. The hash is always of the part that
+ * is stored, so for HTML it is that of the HTML.
+ */
+export async function bodyChunks(plain: BodyPart | null, html: (() => Promise<BodyPart>) | null) {
+  const fromHtml = html !== null && (plain === null || !VISIBLE.test(plain.text));
+  const part = fromHtml ? await html() : plain;
+  if (!part) return { entries: [], omitted: [] };
+  const text = fromHtml ? htmlToText(part.text) : part.text;
+  const entries = chunks(truncateCodeUnits(text, BODY_SEARCH_CHARACTERS), "body", part.sha256);
+  return {
+    entries: fromHtml ? entries.map((entry) => ({ ...entry, representation: HTML_TEXT })) : entries,
+    omitted: [
+      ...(text.length > BODY_SEARCH_CHARACTERS ? ["body_truncated"] : []),
+      ...(fromHtml && text === "" ? ["html_body_without_text"] : []),
+    ],
+  };
+}
+
+/** The chunks that one second can hold. */
+const SECOND = 1024;
+/** IDs of messages without a time, or from before 1970-01-13: below those of every second from
+ * then on, and above those of `text-v2`, which counted up from 1. */
+const UNDATED = { from: 2 ** 20, to: 2 ** 30 };
+
+/**
+ * The IDs for the chunks of a message of this time: its second in the high digits, so that the
+ * index, which returns matches by descending ID and stops at a full page, returns the newest
+ * message first (docs/content-search.md#order). Migration 0092 repeats this for SMS.
+ */
+function chunkIds(time: number) {
+  const second = Math.floor(time / 1000);
+  return second * SECOND >= UNDATED.to && Number.isSafeInteger((second + 1) * SECOND)
+    ? { from: second * SECOND, to: (second + 1) * SECOND }
+    : UNDATED;
+}
+
+/** Adds one chunk after those that its second already has, while `guard` holds. */
+export function insertChunk(
+  db: D1DatabaseSession,
+  rawKey: string,
+  time: number,
+  chunk: Chunk,
+  guard: { sql: string; values: unknown[] },
+) {
+  const ids = chunkIds(time);
+  return db
+    .prepare(
+      `INSERT INTO mail_search_chunks(id,raw_key,part,ordinal,text,sha256,original_sha256,representation,source_part)
+       SELECT COALESCE((SELECT MAX(id)+1 FROM mail_search_chunks WHERE id>=? AND id<?),?),?,?,?,?,?,?,?,? WHERE ${guard.sql}`,
+    )
+    .bind(
+      ids.from,
+      ids.to,
+      ids.from,
+      rawKey,
+      chunk.part,
+      chunk.ordinal,
+      chunk.text,
+      chunk.sha256,
+      chunk.original_sha256 ?? chunk.sha256,
+      chunk.representation ?? "original_text",
+      chunk.source_part ?? chunk.part,
+      ...guard.values,
+    );
 }

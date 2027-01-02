@@ -47,6 +47,7 @@ beforeAll(async () => {
     { at: "2026-12-09T00:00:00.000Z", body: "Synthetic backfill, older" },
     { at: "2026-12-08T00:00:00.000Z", body: long },
     { at: "2026-12-07T00:00:00.000Z", body: "" },
+    { at: "2026-12-10T00:00:00.500Z", body: "Synthetic same second" },
   ]);
   await applyD1Migrations(db, env.TEST_MIGRATIONS);
 });
@@ -55,6 +56,43 @@ describe("SMS in the content search", () => {
   it("indexes the SMS stored before the migration, newest match first", async () => {
     expect(await found("BACKFILL")).toEqual([before[0]!.id, before[1]!.id]);
     expect(await entries(before[3]!.rawKey)).toEqual([]);
+  });
+
+  it("gives the chunks IDs by time, before and after the migration", async () => {
+    const ids = async (rawKey: string) =>
+      (
+        await db
+          .prepare("SELECT id FROM mail_search_chunks WHERE raw_key=? ORDER BY ordinal")
+          .bind(rawKey)
+          .all<{ id: number }>()
+      ).results.map(({ id }) => id);
+    const second = (time: string) => (Date.parse(time) / 1000) * 1024;
+    const newest = second("2026-12-10T00:00:00.000Z");
+    expect(await ids(before[0]!.rawKey)).toEqual([newest]);
+    expect(await ids(before[4]!.rawKey)).toEqual([newest + 1]);
+    const first = second("2026-12-08T00:00:00.000Z");
+    const cut = await ids(before[2]!.rawKey);
+    expect(cut).toEqual(cut.map((_, ordinal) => first + ordinal));
+    const [later] = await insertSms(db, [
+      { at: "2026-12-10T00:00:00.900Z", body: "Synthetic same second, later" },
+    ]);
+    expect(await ids(later!.rawKey)).toEqual([newest + 2]);
+  });
+
+  it("stores an SMS of a second whose IDs are all taken", async () => {
+    const full = "2026-11-10T00:00:00.000Z";
+    const [sms] = await insertSms(db, [{ at: full, body: "Synthetic full second" }]);
+    const next = (Date.parse(full) / 1000 + 1) * 1024;
+    await db.batch([
+      db.prepare("UPDATE mail_search_chunks SET id=? WHERE raw_key=?").bind(next - 1, sms!.rawKey),
+      db
+        .prepare(
+          "INSERT INTO mail_search_chunks(id,raw_key,part,ordinal,text,sha256) VALUES(?,?,'body',9,'taken','')",
+        )
+        .bind(next, sms!.rawKey),
+    ]);
+    const [stored] = await insertSms(db, [{ at: full, body: "Synthetic overflow" }]);
+    expect(await entries(stored!.rawKey)).toEqual([]);
   });
 
   it("returns an SMS by its own ID, with the hash that read_sms returns", async () => {
