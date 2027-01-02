@@ -161,7 +161,7 @@ describe("historical Gmail retrieval integration", () => {
   });
   it("takes an imported mail through the indexing steps alone (#793)", async () => {
     const imported = await source("indexed123", ["INBOX"]);
-    const { names, outcome } = await processingSteps(imported.rawKey);
+    const { names, outcome, last } = await processingSteps(imported.rawKey);
     expect(outcome).toMatchObject({ status: "extracted" });
     expect(names).toEqual([
       "begin-mime-v1",
@@ -172,8 +172,10 @@ describe("historical Gmail retrieval integration", () => {
       "link-replies-v1",
       "list-correspondents-v1",
       "index-content-search-v1",
-      "check-smime-v1",
+      "start-enrichment-v1",
     ]);
+    // Without a signature there is nothing to enrich.
+    expect(last).toEqual({ status: "nothing_to_enrich" });
   });
   it("does not dispatch routing when an imported mail fails (#793)", async () => {
     const imported = await source("failed123", ["INBOX"]);

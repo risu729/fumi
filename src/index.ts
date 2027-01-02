@@ -31,6 +31,7 @@ import { DAILY_CRON } from "../worker-runtime.ts";
 
 export { MailLive } from "./mail/mail-live.ts";
 export { OutboundScheduler } from "./outbound/outbound-scheduler.ts";
+export { MailEnrichment } from "./processing/mail-enrichment.ts";
 export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { PstImport, TakeoutImport } from "./importers/imports.ts";
