@@ -61,7 +61,8 @@ dynamic `import()` where it is used
 | a page or a server function | the [web client](web-client.md#requests), with React |
 | a request to `/mcp` | `src/mcp/mcp.ts`, with the MCP SDK and the tools' schemas |
 | a `MailEnrichment` instance | `src/processing/mail-enrichment.ts`, with the BIMI and S/MIME checks (`pkijs`, `asn1js`, the root certificates, the logo renderer's WebAssembly) and attachment conversion (`zip.js`, the PDF parser) |
-| the five-minute cron and the archive repair route | the same checks and conversions, and the importers |
+| the five-minute cron | the same checks and conversions, and the importers |
+| the archive repair route | attachment conversion |
 | a `TakeoutImport` or `PstImport` instance | its importer |
 
 A class that the entry point exports, such as a Workflow's, is always evaluated.
@@ -75,13 +76,22 @@ imports of the sources, and `mise run test:startup`
 where packages and shared chunks count too. The second also prints how much a
 start evaluates.
 
-Measured on 2027-01-02, before and after the modules above became dynamic:
+A dynamic import saves evaluation alone. workerd still parses every chunk of the
+bundle and compiles its WebAssembly when it starts, used or not (checked with
+workerd 1.20261217.1: an invalid module that only an `import()` names stops the
+Worker from starting). Only a second Worker would save that, which is not
+decided (stage 2 of [#768](https://github.com/risu729/fumi/issues/768)).
 
-| | Before | After |
-| --- | --- | --- |
-| JavaScript evaluated at a start | 5,118 kB | 1,740 kB |
-| WebAssembly compiled at a start | 2,479 kB | none |
-| Loading the built entry in Node.js 26 on one machine, median of 15 | 192 ms | 82 ms |
+Measured on 2027-01-02, before and after the modules above became dynamic, on
+one cloud machine with that workerd, from the start of its process to its first
+answer (median of 15 runs, taking turns):
+
+| | Before | After | After, without the chunks of enrichment and the importers |
+| --- | --- | --- | --- |
+| JavaScript evaluated at a start | 5,118 kB | 1,740 kB | 1,740 kB |
+| First answer | 250 ms | 205 ms | 155 ms |
+
+The process with an almost empty Worker takes 34 ms of each.
 
 ## Capture and recovery
 

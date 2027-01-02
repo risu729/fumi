@@ -161,8 +161,13 @@ export default {
       logStageError("content_search_repair", "deferred", error);
       failed = true;
     }
-    const { resumeImports } = await import("./importers/resume-imports.ts");
-    if (!(await resumeImports(env))) failed = true;
+    try {
+      const { resumeImports } = await import("./importers/resume-imports.ts");
+      if (!(await resumeImports(env))) failed = true;
+    } catch (error) {
+      logStageError("bulk_imports", "deferred", error);
+      failed = true;
+    }
     try {
       // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
       const repin = await repinOwnerManifests(env);

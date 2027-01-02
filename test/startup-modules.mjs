@@ -37,9 +37,11 @@ const chunks = new Map(
         const { sources } = files.includes(`${file}.map`)
           ? JSON.parse(await readFile(`${bundle}/${file}.map`, "utf8"))
           : { sources: [] };
-        const loads = parseAst(code)
-          .body.flatMap((node) => ("source" in node && node.source ? [node.source.value] : []))
-          .filter((name) => name.startsWith("."))
+        const imports = parseAst(code).body.flatMap((node) =>
+          "source" in node && node.source ? [node.source.value] : [],
+        );
+        const loads = imports
+          .filter((name) => !name.startsWith("cloudflare:") && !name.startsWith("node:"))
           .map((name) => posix.join(posix.dirname(file), name));
         return [file, { size: Buffer.byteLength(code), sources, loads }];
       }),
@@ -47,10 +49,15 @@ const chunks = new Map(
 );
 
 const atStart = new Set(["index.js"]);
-for (const file of atStart) for (const load of chunks.get(file)?.loads ?? []) atStart.add(load);
+for (const file of atStart) {
+  assert.ok(files.includes(file), `The build has no ${file} to follow`);
+  for (const load of chunks.get(file)?.loads ?? []) atStart.add(load);
+}
 
 const holds = (file, part) =>
   (chunks.get(file)?.sources ?? []).some((source) => `/${source}`.includes(part));
+// The walk does reach what a start needs.
+assert.ok([...atStart].some((file) => holds(file, "/src/processing/mail-processing.ts")));
 for (const part of LAZY) {
   const places = [...chunks.keys()].filter((file) => holds(file, part));
   // Otherwise a renamed module would pass unseen.
@@ -61,7 +68,7 @@ for (const part of LAZY) {
     `${part} is evaluated by every start of the Worker: import it with import()`,
   );
 }
-// The logo renderer: compiling it is slow too.
+// The logo renderer.
 assert.deepEqual(
   [...atStart].filter((file) => file.endsWith(".wasm")),
   [],
