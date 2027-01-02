@@ -71,11 +71,8 @@ export interface PluginOfferRequest {
   input: Record<string, unknown>;
 }
 export interface RoutingOfferService {
-  /** A new OpenID Connect token that names the fumi Worker to this receiver, the second
-   * argument of the one call it is asked for. Never log or store it. */
-  token?(): Promise<string>;
-  offer(request: PluginOfferRequest, token?: string): Promise<unknown>;
-  receipt(request: { schemaVersion: 1; operationId: string }, token?: string): Promise<unknown>;
+  offer(request: PluginOfferRequest): Promise<unknown>;
+  receipt(request: { schemaVersion: 1; operationId: string }): Promise<unknown>;
 }
 /** Exact-size/byte bounded reads; the caller supplies the shared operation deadline. */
 /** {@link readDispatchBytes} read the whole body, but it is not UTF-8: reading it again
@@ -118,17 +115,6 @@ export async function dispatchDigest(value: string): Promise<string> {
   ).join("");
 }
 
-const DEADLINE = "Adapter deadline";
-/** Why no token was issued, from a fixed list; the error's own text is not kept. Cloudflare
- * documents two errors:
- * https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/ */
-function tokenFailure(error: unknown) {
-  const message = error instanceof Error ? error.message : "";
-  if (message === DEADLINE) return "deadline";
-  if (message.startsWith("authorization_error")) return "authorization_error";
-  return message.startsWith("Internal error") ? "internal_error" : "unknown";
-}
-
 /** Offers a body to an owner, which must atomically deduplicate its `operationId`, or asks for
  * the operation's stored result. */
 export async function exchangeOffer(
@@ -144,29 +130,13 @@ export async function exchangeOffer(
   if (!rpc) return uncertain;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(DEADLINE)), adapter.timeoutMs);
+    timer = setTimeout(() => reject(new Error("Adapter deadline")), adapter.timeoutMs);
   });
   try {
-    let token: string | undefined;
-    try {
-      token = rpc.token && (await Promise.race([rpc.token(), deadline]));
-    } catch (error) {
-      // Nothing was sent, so an offer had no effect; a status lookup learned nothing.
-      const { serviceRef } = adapter;
-      console.error(
-        JSON.stringify({
-          event: "offer_token",
-          status: "unavailable",
-          serviceRef,
-          cause: tokenFailure(error),
-        }),
-      );
-      return payloadJson === null ? uncertain : { ...uncertain, result: "retryable_error" };
-    }
     const value = await Promise.race([
       payloadJson === null
-        ? rpc.receipt({ schemaVersion: 1, operationId }, token)
-        : rpc.offer(JSON.parse(payloadJson) as PluginOfferRequest, token),
+        ? rpc.receipt({ schemaVersion: 1, operationId })
+        : rpc.offer(JSON.parse(payloadJson) as PluginOfferRequest),
       deadline,
     ]);
     const receipt = v.parse(receiptSchema, value);
