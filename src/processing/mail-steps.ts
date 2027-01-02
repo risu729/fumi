@@ -1,10 +1,8 @@
 import { NonRetryableError } from "cloudflare:workflows";
 import type { WorkflowStepConfig } from "cloudflare:workers";
-import { notifyMailLive } from "../mail/mail-live.ts";
-import type { MailLiveEnvironment } from "../mail/mail-live.ts";
 import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../shared/error-summary.ts";
 
-/** What the steps of the processing and enrichment Workflows share: retries and safe failure logs. */
+/** What the steps of the mail processing Workflow share: retries and safe failure logs. */
 export const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
@@ -51,28 +49,6 @@ export async function redacted<T>(
     }
     throw safe;
   }
-}
-
-/** A step that writes what the mail list shows: open lists are told once it is written,
- * inside the step, so a replayed Workflow does not tell them again. They are not told of
- * a stage that answers `changed: false`, most often because the head start at receipt
- * (ADR 0029) did its work. */
-export function shown<T>(
-  env: MailLiveEnvironment,
-  step: string,
-  rawKey: string,
-  operation: () => Promise<T>,
-): Promise<T> {
-  return redacted(step, rawKey, async () => {
-    const result = await operation();
-    const unchanged =
-      typeof result === "object" &&
-      result !== null &&
-      "changed" in result &&
-      result.changed === false;
-    if (!unchanged) await notifyMailLive(env);
-    return result;
-  });
 }
 
 /** Logs a failed step that does not fail the mail's processing. */

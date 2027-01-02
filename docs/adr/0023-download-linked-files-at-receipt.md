@@ -35,9 +35,7 @@ Date: 2026-12-18
 ## Decision
 
 1. **A receipt-workflow step, live mail only.** Selection and download run as
-   steps of `MailProcessing` (since 2027-01-01 of `MailEnrichment`,
-   [ADR 0022](0022-process-live-mail-in-the-receipt-workflow.md#amendment-2027-01-01))
-   for new live mail (`email_routing`), not as a
+   steps of `MailProcessing` for new live mail (`email_routing`), not as a
    scheduled pass, and never for imported mail or for a re-extraction or repair
    of an older mail. (agent) Mail treated as spam
    ([ADR 0021](0021-flag-and-close-spam.md)) is neither sent to the model nor
