@@ -11,7 +11,7 @@ import type { NormalizedMail, OutboundContext } from "./outbound-input.ts";
 import { sentInput } from "./outbound-sent.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError } from "./outbound-error.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 interface Mail {
   raw_key: string;
@@ -41,7 +41,7 @@ export async function scheduledReply(
   const parent = input.reply_message_id;
   if (!parent) return { hash: null, sql: "1", bindings: [] };
   const id = input.headers["In-Reply-To"];
-  if (!principal.scopes.includes("mail:read") || !id || messageIds(id)[0] !== id) unavailable();
+  if (!hasScope(principal, "mail:read") || !id || messageIds(id)[0] !== id) unavailable();
   const db = ctx.MAIL_CATALOG.withSession("first-primary");
   const sent = SENT_ID.test(parent);
   const gmail = sent

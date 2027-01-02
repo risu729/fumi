@@ -122,12 +122,19 @@ HTTP routes are Hono routes
   throw `HttpError` for a refusal. Take every method with `app.all`, because
   Hono answers 404 for a method that it has no route for. Put `allowMethods`
   after the sign-in, so that nobody else learns which methods a path has.
+- Name the scopes a route or an MCP tool needs in one
+  [`ScopePolicy`](src/shared/principal.ts), such as
+  `requireScope({ all: ["mail:read"] })`
+  ([#789](https://github.com/risu729/fumi/issues/789)). Under `/api/admin/*` and
+  `/api/mail/*` it comes before every other check of the route.
 - Hono decodes a parameter. Give each one a pattern without `%`.
 
 [`test/http-architecture.test.ts`](test/http-architecture.test.ts) fails for a
 handler that reads the `pathname`, a second copy of a shared check, a route that
-does not take every method, and an API route that is not behind the Access JWT,
-but for the three it names.
+does not take every method, an API route that is not behind the Access JWT, but
+for the three it names, and an operator or download route whose first check is
+not `requireScope`. [`test/mcp-scopes.test.ts`](test/mcp-scopes.test.ts) fails
+for an MCP tool, other than `get_profile`, without scopes of its own.
 
 ## Check external input with Valibot
 

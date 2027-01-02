@@ -912,16 +912,17 @@ describe("official MCP HTTP transport", () => {
       const id = `sent_${String(sent["operation_id"])}`;
       expect((await get("owner", id)).status).toBe(200);
       expect((await get("other", id)).status).toBe(200);
-      // A missing record and a caller without mail:read
-      // are all unavailable downloads, like inbound mail, never 500 internal_error.
+      // A missing record is an unavailable download, like inbound mail, never 500
+      // internal_error. A caller without mail:read is refused before any record is read.
       const refused = await Promise.all([
         get("owner", "sent_send_synthetic-missing"),
         get("sender", id),
       ]);
-      expect(refused.map((response) => response.status)).toEqual([404, 404]);
-      expect(await Promise.all(refused.map(async (response) => response.json()))).toEqual(
-        Array.from({ length: 2 }, () => ({ error: { code: "mail_unavailable" } })),
-      );
+      expect(refused.map((response) => response.status)).toEqual([404, 403]);
+      expect(await Promise.all(refused.map(async (response) => response.json()))).toEqual([
+        { error: { code: "mail_unavailable" } },
+        { error: { code: "forbidden" } },
+      ]);
     } finally {
       fetchSpy.mockRestore();
     }

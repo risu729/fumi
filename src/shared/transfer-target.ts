@@ -7,7 +7,7 @@
 import type { MiddlewareHandler } from "hono";
 import { HttpError, resolveGrant } from "./auth.ts";
 import { cancelStream } from "./bounded-io.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { type MailPrincipal, meetsPolicy, type ScopePolicy } from "./principal.ts";
 import { sha256Hex } from "./sha256.ts";
 
 export interface TransferKind {
@@ -84,16 +84,15 @@ export const transferRequest =
   };
 
 /**
- * The current grant of the principal that created a target, with one of the scopes: a grant
+ * The current grant of the principal that created a target, if it meets the policy: a grant
  * that was revoked or narrowed since then takes effect.
  */
 export function transferGrant(
   env: { MAIL_GRANTS: string },
   principalId: string,
-  ...scopes: string[]
+  policy: ScopePolicy,
 ): MailPrincipal {
   const grant = resolveGrant(env.MAIL_GRANTS, principalId);
-  if (!grant || !scopes.some((scope) => hasScope(grant, scope)))
-    throw new HttpError(403, "grant_required");
+  if (!grant || !meetsPolicy(grant, policy)) throw new HttpError(403, "grant_required");
   return grant;
 }

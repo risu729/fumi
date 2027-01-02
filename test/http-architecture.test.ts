@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { app, origin, unknownPath } from "../src/http/http.ts";
-import { accessJwt, apiSecurityHeaders, REST } from "../src/shared/http.ts";
+import {
+  accessJwt,
+  allowMethods,
+  apiSecurityHeaders,
+  requireScope,
+  REST,
+} from "../src/shared/http.ts";
 
 // How fumi's HTTP routes are written (AGENTS.md, "Use adopted libraries first"): Hono matches
 // the paths, and the shared checks of src/shared/http.ts stand before the handlers.
@@ -45,14 +51,22 @@ const WITHOUT_JWT = [
  * The routes that answer without the Access JWT, and those that take only some methods: a
  * guard on one method says nothing about another.
  */
-function unguarded(routes: Hono["routes"]): string[] {
+function unguarded(
+  routes: Hono["routes"],
+  isGuard = (handler: unknown) => handler === accessJwt,
+): string[] {
   // Checks that answer nothing but a refusal, and the 404 of a path that no route matches.
   const harmless: unknown[] = [origin, accessJwt, apiSecurityHeaders, unknownPath];
-  const guards = [...routes.entries()].filter(([, { handler }]) => handler === accessJwt);
+  const guards = [...routes.entries()].filter(([, { handler }]) => isGuard(handler));
   return routes
     .filter(({ path, method, handler }, index) => {
       if (method !== "ALL") return true;
-      if (harmless.includes(handler) || WITHOUT_JWT.some((route) => route.test(path))) return false;
+      if (
+        isGuard(handler) ||
+        harmless.includes(handler) ||
+        WITHOUT_JWT.some((route) => route.test(path))
+      )
+        return false;
       return !guards.some(
         ([at, guard]) =>
           at < index &&
@@ -62,6 +76,26 @@ function unguarded(routes: Hono["routes"]): string[] {
     })
     .map(({ method, path }) => `${method} ${path}`);
 }
+
+/** The routes whose scopes `unscoped` checks. The MCP endpoint checks those of each tool
+ * (test/mcp-scopes.test.ts), and the web client those of each read. */
+const SCOPED = ["/api/admin/", "/api/mail/"];
+
+/** Whether a route can match a path of SCOPED, by what stands before its first parameter. The
+ * web client's "/*" cannot: what no route of the API matches is a 404 before it. */
+function reachesScoped(path: string): boolean {
+  const fixed = path.slice(0, path.search(/[:*]|$/));
+  return (
+    path !== "/*" && SCOPED.some((prefix) => fixed.startsWith(prefix) || prefix.startsWith(fixed))
+  );
+}
+
+/** The routes of SCOPED that something answers, or looks at, before `requireScope`. */
+const unscoped = (routes: Hono["routes"]) =>
+  unguarded(
+    routes.filter(({ path }) => reachesScoped(path)),
+    (handler) => typeof handler === "function" && "policy" in handler,
+  );
 
 describe("HTTP routes (#766)", () => {
   it("finds code that reads a request's path", () => {
@@ -119,6 +153,43 @@ describe("HTTP routes (#766)", () => {
       expect(
         app.routes.some(({ path }) => route.test(path)),
         String(route),
+      ).toBe(true);
+  });
+
+  it("finds a route without a scope check", () => {
+    const answer = () => new Response("open");
+    const scope = requireScope({ all: ["mail:read"] });
+    const routes = (add: (added: Hono) => unknown) => {
+      const added = new Hono();
+      // Mounted, as the routes of src/http/ are.
+      add(added);
+      return unscoped(new Hono().route("/", added).routes);
+    };
+    for (const add of [
+      (added) => added.all("/api/mail/:id", origin, accessJwt, scope, answer),
+      (added) => added.use(`/api/mail/${REST}`, accessJwt, scope).all("/api/mail/:id", answer),
+      (added) => added.all("/api/other", accessJwt, answer),
+    ] satisfies ((added: Hono) => unknown)[])
+      expect(routes(add), String(add)).toEqual([]);
+    for (const add of [
+      (added) => added.all("/api/mail/:id", accessJwt, answer),
+      (added) => added.all("/api/mail/:id", accessJwt, answer, scope),
+      (added) => added.all("/api/mail/:id", accessJwt, allowMethods("GET"), scope, answer),
+      (added) => added.use(`/api/mail/x/${REST}`, scope).all("/api/mail/:id", answer),
+      (added) => added.all("/api/admin/x", accessJwt, answer),
+      (added) => added.all("/api/:area/x", accessJwt, answer),
+      (added) => added.all("/api/*", accessJwt, answer),
+      (added) => added.all("/api/mail", accessJwt, answer),
+    ] satisfies ((added: Hono) => unknown)[])
+      expect(routes(add), String(add)).not.toEqual([]);
+  });
+
+  it("checks the scopes of every operator and download route first (#789)", () => {
+    expect(unscoped(app.routes as Hono["routes"])).toEqual([]);
+    for (const prefix of SCOPED)
+      expect(
+        app.routes.some(({ path }) => path.startsWith(prefix)),
+        prefix,
       ).toBe(true);
   });
 });

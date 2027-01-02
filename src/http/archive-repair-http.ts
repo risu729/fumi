@@ -75,7 +75,7 @@ export const archiveRepairRoutes = new Hono<Authenticated>();
 
 archiveRepairRoutes.all(
   "/",
-  requireScope("mail:import"),
+  requireScope({ all: ["mail:import"] }),
   allowMethods("POST"),
   noQueryParams,
   emptyBody,

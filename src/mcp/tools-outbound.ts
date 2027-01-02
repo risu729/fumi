@@ -44,8 +44,7 @@ async function inputWithReply<T extends { reply_message_id?: string | undefined 
 
 export const outboundTools = {
   preview_email: {
-    scopes: [],
-    anyScope: ["mail:draft", "mail:send"],
+    scopes: { any: ["mail:draft", "mail:send"] },
     description: `Validate a proposed message without submitting it. to/cc/bcc are arrays. payload has text and/or html plus uploaded attachment IDs and SHA-256. ${REPLY_NOTE} Returns the composed message as it would be sent.`,
     readOnly: true,
     async run(input, { env, p }) {
@@ -53,8 +52,7 @@ export const outboundTools = {
     },
   },
   upload_attachment: {
-    scopes: [],
-    anyScope: ["mail:draft", "mail:send"],
+    scopes: { any: ["mail:draft", "mail:send"] },
     description:
       "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed). A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. For a file on disk that a command can PUT, create_attachment_upload keeps its bytes out of the call. Does not send mail.",
     run(input, { env, p }) {
@@ -62,8 +60,7 @@ export const outboundTools = {
     },
   },
   create_attachment_upload: {
-    scopes: [],
-    anyScope: ["mail:draft", "mail:send"],
+    scopes: { any: ["mail:draft", "mail:send"] },
     description:
       'Stage a file you hold on disk without passing its bytes through the call: declare its filename, content_type, exact size in bytes and SHA-256 (sha256sum), then PUT exactly those bytes to upload.url with every upload.headers entry within 15 minutes, for example curl -sS --fail-with-body -T <path> -H "X-Fumi-Upload-Token: <token>" <upload.url>. A 200 response with status stored makes attachment_id and sha256 usable in a draft/message payload, like upload_attachment; until then they are refused. The token is single-use and writes only a file with the declared size and SHA-256. Up to 10 MiB per file, 16 MiB of attachments per message, 32 attachments, 16 pending uploads. Does not send mail.',
     run(input, { env, p, base }) {
@@ -71,8 +68,7 @@ export const outboundTools = {
     },
   },
   copy_attachment: {
-    scopes: ["mail:read"],
-    anyScope: ["mail:draft", "mail:send"],
+    scopes: { all: ["mail:read"], any: ["mail:draft", "mail:send"] },
     description:
       "Copy a selected archived attachment, or a file fumi downloaded from the mail's link, into immutable outgoing attachment storage. Supply exact parent message_id, the part_N attachment_id or link_N download_id, and the SHA-256 returned by read_email. The bytes are copied inside Fumi and never pass through the call. Returns an attachment_id/hash usable in drafts and sends. Does not send mail.",
     async run(a, { env, p }) {
@@ -87,14 +83,14 @@ export const outboundTools = {
     },
   },
   create_draft: {
-    scopes: ["mail:draft"],
+    scopes: { all: ["mail:draft"] },
     description: `Save a draft with explicit recipients, a permitted sender, subject and text/html payload. ${REPLY_NOTE} The draft stores your own text, for every sign-in of this mailbox. ${INCOMPLETE_NOTE} preview_email shows the composed message. Returns saved input and revision for review. Does not send.`,
     async run(input, { env, p }) {
       return publicResult(env, await createDraft(env, p, await inputWithReply(env, p, input)));
     },
   },
   get_draft: {
-    scopes: ["mail:draft"],
+    scopes: { all: ["mail:draft"] },
     description:
       "Read a saved draft of the shared mailbox, whoever wrote it, including current revision, who began it (created_by) and who changed it last (updated_by), and complete payload, for review before sending. A draft may still lack recipients or a body, which sending refuses. One with forward_message_id forwards that mail when it is sent.",
     readOnly: true,
@@ -103,7 +99,7 @@ export const outboundTools = {
     },
   },
   list_drafts: {
-    scopes: ["mail:draft"],
+    scopes: { all: ["mail:draft"] },
     description:
       "List the mailbox's saved drafts, whoever wrote them (created_by, updated_by), with bounded pagination. Read a selected draft using get_draft.",
     readOnly: true,
@@ -116,7 +112,7 @@ export const outboundTools = {
     },
   },
   update_draft: {
-    scopes: ["mail:draft"],
+    scopes: { all: ["mail:draft"] },
     description: `Patch a saved draft using expected_revision for conflict protection. Omitted fields preserve the current value. A provided payload replaces the whole MIME payload, including attachment references. Arrays may be empty to clear cc/bcc. ${INCOMPLETE_NOTE} ${REPLY_NOTE} Editing stops any pending send of this revision: a scheduled one is cancelled, one the owner just sent by hand is held as needs_review. Returns the newly saved revision.`,
     async run({ draft_id, expected_revision, ...patch }, { env, p }) {
       const existing = await getDraft(env, p, draft_id);
@@ -128,7 +124,7 @@ export const outboundTools = {
     },
   },
   send_email: {
-    scopes: ["mail:send"],
+    scopes: { all: ["mail:send"] },
     description: `Submit the explicit message using a required stable idempotency_key. Use only after user authorization to send. ${REPLY_NOTE} Retries must reuse the identical input/key. accepted is provider acceptance, never proof of recipient delivery. Never retry unknown with a new key. ${SCHEDULE_NOTE}`,
     idempotent: true,
     openWorld: true,
@@ -142,7 +138,7 @@ export const outboundTools = {
     },
   },
   send_draft: {
-    scopes: ["mail:draft", "mail:send"],
+    scopes: { all: ["mail:draft", "mail:send"] },
     description:
       "Send the reviewed draft at expected_revision with a stable idempotency_key. Requires both draft and send scopes. A changed revision is rejected, and so is one already submitted or scheduled under another key (draft_conflict). Editing the draft cancels a scheduled send. accepted is not delivery proof. " +
       SCHEDULE_NOTE,
@@ -157,7 +153,7 @@ export const outboundTools = {
     },
   },
   forward_emails: {
-    scopes: ["mail:read", "mail:send"],
+    scopes: { all: ["mail:read", "mail:send"] },
     description:
       'Forward one selected inbound message Gmail-style. Recipients are never inferred. fumi appends a "---------- Forwarded message ---------" block (From, Date, Subject, To, Cc) and the original text below your optional note, turns an empty subject, or the original\'s own, into "Fwd: <original subject>" and attaches the original attachments unless include_attachments is false. message_id must come from read/search. Requires read and send scopes and a stable idempotency_key; user must authorize sending.',
     idempotent: true,
@@ -173,7 +169,7 @@ export const outboundTools = {
     },
   },
   get_send_status: {
-    scopes: ["mail:send"],
+    scopes: { all: ["mail:send"] },
     description:
       "Read the current schedule state or a submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send. Without mail:read, the recipients of a send of another sign-in are left out (recipients_omitted).",
     readOnly: true,
@@ -182,7 +178,7 @@ export const outboundTools = {
     },
   },
   list_scheduled_sends: {
-    scopes: ["mail:send"],
+    scopes: { all: ["mail:send"] },
     description:
       "List the mailbox's scheduled and needs_review operations, whoever scheduled them, by ID and time, including draft revision when applicable. No message content. Follow next_page_token for more.",
     readOnly: true,
@@ -194,7 +190,7 @@ export const outboundTools = {
     },
   },
   cancel_scheduled_send: {
-    scopes: ["mail:send"],
+    scopes: { all: ["mail:send"] },
     description:
       "Cancel a scheduled operation by operation_id before it is claimed. Repeating a cancellation is safe. too_late_to_cancel means submission has started. Check get_send_status.",
     idempotent: true,

@@ -8,7 +8,7 @@ import { apiOrigin, type AuthEnvironment, authenticate, HttpError } from "./auth
 import { isEmptyBody, readStreamBytes } from "./bounded-io.ts";
 import { safeErrorSummary } from "./error-summary.ts";
 import { MailReadError } from "./mail-read-error.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
+import { type MailPrincipal, meetsPolicy, type ScopePolicy } from "./principal.ts";
 
 /** What `accessJwt` leaves for the routes behind it. */
 export type SignedIn = { Variables: { principal: MailPrincipal } };
@@ -103,13 +103,19 @@ export const accessJwt: MiddlewareHandler<{ Bindings: AuthEnvironment } & Signed
   await next();
 };
 
-/** Behind `accessJwt` only: without a principal it fails, and the answer is 500. */
-export const requireScope =
-  (scope: string): MiddlewareHandler<SignedIn> =>
-  async (c, next) => {
-    if (!hasScope(c.var.principal, scope)) throw new HttpError(403, "forbidden");
+/**
+ * Behind `accessJwt` only: without a principal it fails, and the answer is 500. It carries
+ * its policy, by which test/http-architecture.test.ts finds the routes that lack one.
+ */
+export function requireScope(
+  policy: ScopePolicy,
+): MiddlewareHandler<SignedIn> & { policy: ScopePolicy } {
+  const check: MiddlewareHandler<SignedIn> = async (c, next) => {
+    if (!meetsPolicy(c.var.principal, policy)) throw new HttpError(403, "forbidden");
     await next();
   };
+  return Object.assign(check, { policy });
+}
 
 /**
  * Hono answers 404 when only the method does not match, and hands a HEAD request to a GET

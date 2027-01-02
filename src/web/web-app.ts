@@ -293,7 +293,7 @@ const MAIL = "/api/web/mail/:id{mail_[A-Za-z0-9-]{1,128}}";
 /** A part's index, in one spelling only. */
 const INDEX = ":index{0|[1-9][0-9]{0,3}}";
 const readOnly = allowMethods("GET", "HEAD");
-const readScope = requireScope("mail:read");
+const readScope = requireScope({ all: ["mail:read"] });
 
 /** The web client's requests, in the order of docs/web-client.md#requests. */
 export const webApp = createApp<WebApp>();

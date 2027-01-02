@@ -126,9 +126,18 @@ opaque content and never rendered. Both hold for `/mcp` and `/api/mail/*`; the
 [web client](web-client.md) has its own pages, caches its own script and style
 files, and renders a mail's HTML after cleaning it, in a frame that runs no
 scripts, with its remote images fetched by the Worker and cached on the device
-for a day ([mail HTML](web-client.md#mail-html)). A `/api/mail/*` download the
-caller cannot read, such as a missing message or any message without
-`mail:read`, answers HTTP 404 with `{"error":{"code":"mail_unavailable"}}`.
+for a day ([mail HTML](web-client.md#mail-html)). A `/api/mail/*` download that
+does not exist answers HTTP 404 with `{"error":{"code":"mail_unavailable"}}`. A
+caller without `mail:read` gets HTTP 403 with `{"error":{"code":"forbidden"}}`
+for every path there, whether or not the message exists.
+
+An MCP tool and an HTTP route name the scopes they need in the same form, a
+`ScopePolicy` of [`src/shared/principal.ts`](../src/shared/principal.ts):
+`{ all: ["mail:read"], any: ["mail:draft", "mail:send"] }` is every scope of
+`all` and at least one of `any`. Each tool has one in its entry in
+[`src/mcp/`](../src/mcp/), but for `get_profile`, which tells any caller its own
+grant. Each route of `/api/admin/*` and `/api/mail/*` has one in `requireScope`
+([#789](https://github.com/risu729/fumi/issues/789)).
 
 For replies to live mail, omitting `from_address` selects the original SMTP
 envelope recipient recorded by Fumi. Header `To` cannot choose this default.

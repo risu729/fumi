@@ -85,7 +85,7 @@ for (const [action, start] of [
   ["retry", retryFailedProcessing],
   ["reextract", reextractProcessing],
 ] as const) {
-  processingRetryRoutes.use(`/${action}/${REST}`, requireScope("mail:import"));
+  processingRetryRoutes.use(`/${action}/${REST}`, requireScope({ all: ["mail:import"] }));
   processingRetryRoutes.all(
     `/${action}/:mail{${MAIL_ID}}`,
     sameOrigin({ requireOriginHeader: true }),

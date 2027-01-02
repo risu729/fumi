@@ -5,7 +5,12 @@ import { messageIds } from "../mail/mail-reply-links.ts";
 import { OutboundError } from "./outbound-error.ts";
 import { mailAddress } from "../shared/mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "../shared/mail-record.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import {
+  hasScope,
+  type MailPrincipal,
+  type MailScope,
+  type ScopePolicy,
+} from "../shared/principal.ts";
 import type { ScheduleAlarmEnvironment } from "./schedule-alarm.ts";
 
 export interface OutboundContext extends ScheduleAlarmEnvironment {
@@ -121,8 +126,11 @@ export function fail(code: string): never {
   throw new OutboundError(code);
 }
 
-export function scope(principal: MailPrincipal, required: string) {
-  if (!principal.id || !principal.scopes.includes(required)) fail("forbidden");
+/** Previewing a mail, and staging an attachment for one, needs one of these. */
+export const COMPOSE_SCOPES: ScopePolicy = { any: ["mail:draft", "mail:send"] };
+
+export function scope(principal: MailPrincipal, required: MailScope) {
+  if (!principal.id || !hasScope(principal, required)) fail("forbidden");
 }
 
 export function record(value: unknown): Record<string, unknown> {
