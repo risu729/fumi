@@ -103,4 +103,17 @@ it("carries over each notification that left fumi, now and while the old Worker 
     .prepare("UPDATE routing_dispatch_outbox SET state='retry' WHERE operation_id='b-retry'")
     .run();
   expect((await deliveries())[1]).toBe("b-retry handled  2 50 0");
+
+  // Migration 0087 leaves the offers to owners alone in the outbox.
+  await db
+    .prepare(
+      "UPDATE routing_dispatch_outbox SET lane='owner:synthetic' WHERE operation_id='g-refused'",
+    )
+    .run();
+  const kept = await deliveries();
+  await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  expect(await db.prepare("SELECT operation_id FROM routing_dispatch_outbox").raw()).toEqual([
+    ["g-refused"],
+  ]);
+  expect(await deliveries()).toEqual(kept);
 });

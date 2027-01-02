@@ -3,43 +3,19 @@ import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bound
 import { standardWebhookHeaders, validSigningSecret } from "./webhook-signature.ts";
 
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
-const url = v.pipe(
-  v.string(),
-  v.maxLength(2048),
-  v.check((value) => {
-    try {
-      const parsed = new URL(value);
-      return (
-        parsed.protocol === "https:" &&
-        !parsed.username &&
-        !parsed.password &&
-        !parsed.hash &&
-        !parsed.search &&
-        !parsed.port &&
-        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(parsed.hostname) &&
-        !/(?:^|\.)(?:localhost|local|internal|invalid|test|onion|home|lan)$/.test(parsed.hostname)
-      );
-    } catch {
-      return false;
-    }
-  }),
-);
 export const adapterSchema = v.strictObject({
   kind: v.literal("rpc"),
   serviceRef: id,
   timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
 });
 export type PluginAdapter = v.InferOutput<typeof adapterSchema>;
-export const webhookAdapterSchema = v.strictObject({
-  kind: v.literal("webhook"),
-  url,
-  authRef: id,
-  timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
-});
-/** An outbox row's adapter: RPC for an owner's offer, a webhook for a notification. */
-export const offerAdapterSchema = v.union([adapterSchema, webhookAdapterSchema]);
-export type OfferAdapter = v.InferOutput<typeof offerAdapterSchema>;
-export type WebhookAdapter = v.InferOutput<typeof webhookAdapterSchema>;
+/** A receiver of signed webhooks. */
+export interface WebhookAdapter {
+  url: string;
+  /** The name of its signing secret. */
+  authRef: string;
+  timeoutMs: number;
+}
 export type OfferResult =
   | "handled"
   | "not_applicable"

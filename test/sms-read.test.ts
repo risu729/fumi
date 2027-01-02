@@ -318,7 +318,6 @@ describe("SMS reading", () => {
         }),
         manifests: [],
       },
-      destination: null,
     });
     const [ruled, flagged, waiting] = await insertSms(env.MAIL_CATALOG, [
       { at: "2034-12-31T23:59:59.000Z" },

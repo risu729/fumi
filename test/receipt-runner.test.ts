@@ -217,7 +217,6 @@ beforeAll(async () => {
       }),
       manifests: [{ json: JSON.stringify(manifest) }],
     },
-    destination: null,
   });
 });
 beforeEach(() => {

@@ -15,7 +15,6 @@ import type {
   PluginAdapter,
   PluginOfferRequest,
   RoutingOfferService,
-  WebhookAdapter,
 } from "../src/routing/plugin-offer.ts";
 import {
   activateRoutingDispatch,
@@ -62,15 +61,7 @@ const rpcAdapter = (ref: string): PluginAdapter => ({
   serviceRef: ref,
   timeoutMs: 5000,
 });
-/** The signed webhook of a synthetic destination. `runtime` serves it with the service of
- * the same name. */
-const destinationAdapter = (name: string): WebhookAdapter => ({
-  kind: "webhook",
-  url: `https://${name}.example.com/notify`,
-  authRef: name,
-  timeoutMs: 1000,
-});
-function artifact(): Artifact & { destination: NonNullable<Artifact["destination"]> } {
+function artifact(): Artifact {
   return {
     revision: 1,
     generation: 1,
@@ -86,7 +77,6 @@ function artifact(): Artifact & { destination: NonNullable<Artifact["destination
       }),
       manifests: [],
     },
-    destination: { id: "active-a", adapter: destinationAdapter("active-a") },
     notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
   };
 }
@@ -308,14 +298,14 @@ function runtime(bindings: Record<string, RoutingOfferService>): RoutingDispatch
   return {
     now: () => clock,
     transport: {
-      // A destination is a webhook of the same name: its service gets the signed body, and
+      // The receiver of notifications is the service `active-a`: it gets the signed body, and
       // the answer `handled` is its 2xx.
-      auth: { "active-a": signingSecret, "active-b": signingSecret },
+      auth: { "tayori-fumi": signingSecret },
       rpcServices: bindings,
       fetch: async (input, init) => {
         const request = new globalThis.Request(input as RequestInfo, init as RequestInit);
         const body = await request.text();
-        const receiver = bindings[new URL(request.url).hostname.split(".")[0]!];
+        const receiver = bindings["active-a"];
         if (!receiver) return new Response(null, { status: 503 });
         const answer = (await receiver.offer({
           ...(JSON.parse(body) as PluginOfferRequest),
@@ -417,9 +407,6 @@ async function advance() {
 }
 const signingSecret = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
 const otherSigningSecret = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(9)))}`;
-function webhookAdapter(url: string, authRef = "synthetic") {
-  return { kind: "webhook" as const, url, authRef, timeoutMs: 1000 };
-}
 function webhookRuntime(
   auth: Record<string, string>,
   handle: (request: globalThis.Request) => Promise<Response>,
@@ -613,7 +600,7 @@ describe("durable routing dispatch in workerd", () => {
     "never looks up or re-offers an old %s claim on a changed native RPC target",
     async (outcome) => {
       const config: Artifact = await withOwner(artifact());
-      config.destination = null;
+      delete config.notifyReceivedAfter;
       await configure(config);
       await source();
       const oldOwner = service(outcome),
@@ -644,7 +631,7 @@ describe("durable routing dispatch in workerd", () => {
   );
   it("rebuilds a never-sent owner offer for changed credentials instead of holding the mail", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await source(1, { receivedAt: new Date(clock).toISOString() });
     const oldOwner = service(),
@@ -679,7 +666,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("maps a native RPC binding to the owner its reference names", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await source(1, { receivedAt: new Date(Date.now()).toISOString() });
     const owner = service();
@@ -689,7 +676,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("offers an owner what its pinned manifest asks for, through its ref (ADR 0015)", async () => {
     const config: Artifact = await withOwner(artifact(), ["subject", "envelope"]);
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     const loaded = await loadDispatchConfiguration(env);
     expect(loaded?.owners).toEqual([
@@ -720,20 +707,19 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     expect((await loadDispatchConfiguration(env))?.owners[0]?.offerFields).toEqual(["subject"]);
   });
-  it("keeps the digests that fence activation stable", async () => {
-    // The control row stores these digests; a change in what they are made of would
-    // make the stored revision stale and stop dispatch until a new revision.
+  it("keeps the digest that a Worker of before fences activation with", async () => {
+    // The control row stores it, and that Worker stops as stale on another one. Taken from
+    // the code that still read the receiver of notifications from the rule set (#806).
     const config: Artifact = artifact();
     config.routing.configJson = config.routing.configJson.replace('channel != \\"\\"', "true");
     await configure(await withOwner(config));
     expect(await loadDispatchConfiguration(env)).toMatchObject({
-      configurationSha256: "5ac9ca2182e96f6fb228810ded73ef44705f76fa1b772880b7367e3206239171",
-      destinationSha256: "ab47c9bcfdaf19fe0e51eff5219fc5008521c159ea122be88d2fd0b4b95006e8",
+      configurationSha256: "532f69dabbbd343b9acfbdf2c194ddd3f2c5ba50affbb8ea08f9ce796810fe65",
     });
   });
   it("derives no owner while one is disabled", async () => {
     const disabled: Artifact = await withOwner(artifact());
-    disabled.destination = null;
+    delete disabled.notifyReceivedAfter;
     disabled.routing.configJson = disabled.routing.configJson.replace(
       '"enabled":true',
       '"enabled":false',
@@ -748,7 +734,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("maps a named native RPC owner by its serviceRef and binding index", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     withRef(config, "synthetic-b");
     await configure(config);
     await source();
@@ -770,7 +756,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("sends a named owner a new token with each offer and status lookup", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     withRef(config, "synthetic-b");
     await configure(config);
     await source(1, atClock());
@@ -815,7 +801,7 @@ describe("durable routing dispatch in workerd", () => {
     "moves an unfinished owner row to another reference where %s",
     async (_case, worker, offers) => {
       const config: Artifact = await withOwner(artifact());
-      config.destination = null;
+      delete config.notifyReceivedAfter;
       await configure(config);
       await source(1, atClock());
       const legacy = service("retryable_error"),
@@ -829,7 +815,7 @@ describe("durable routing dispatch in workerd", () => {
       await configure(config);
       await advance();
       const moved = nativeOwner(bound.binding, worker, "synthetic-a");
-      expect(await activateRoutingDispatch(moved, run)).toBe("active");
+      expect(await activateRoutingDispatch(moved)).toBe("active");
       await repairRoutingDispatch(moved, run);
       expect(bound.requests).toHaveLength(offers);
       expect(legacy.requests).toHaveLength(1);
@@ -859,7 +845,7 @@ describe("durable routing dispatch in workerd", () => {
     ],
   ])("holds a named RPC owner before any offer when the runtime has %s", async (_case, owners) => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     withRef(config, "synthetic-b");
     await configure(config);
     await source(1, { receivedAt: new Date(Date.now()).toISOString() });
@@ -876,7 +862,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("handles an adopted owner with no destination and never re-offers its durable claim", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     const item = await source();
     const owner = service();
@@ -885,7 +871,7 @@ describe("durable routing dispatch in workerd", () => {
     run.notification = noNotification();
     const fetch = vi.fn();
     run.transport!.fetch = fetch;
-    expect(await activateRoutingDispatch(env, run)).toBe("active");
+    expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).mode).toBe("owner_only");
     await dispatchRoutingSource(env, item.rawKey, run);
     config.revision = 2;
@@ -902,7 +888,7 @@ describe("durable routing dispatch in workerd", () => {
     "holds %s owner-only mail before classification or webhook work",
     async (kind) => {
       const config: Artifact = await withOwner(artifact());
-      config.destination = null;
+      delete config.notifyReceivedAfter;
       const routing = JSON.parse(config.routing.configJson);
       routing.rules = [];
       routing.fallback = "unresolved";
@@ -937,7 +923,7 @@ describe("durable routing dispatch in workerd", () => {
   );
   it("keeps an uncertain owner exclusive through an owner-only revision and later handled receipt", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await env.MAIL_CATALOG.prepare(
       "INSERT INTO mail_state_start(id,start_at) VALUES(1,'2026-11-11T00:00:00.000Z')",
@@ -970,39 +956,35 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run);
     expect(await state()).toEqual({ state: "done", actor: "owner:synthetic-owner" });
   });
-  it("requires a new generation before enabling a previously absent notification destination", async () => {
+  it("notifies once a rule set has a cutoff, without a new generation", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await source();
     const owner = service("not_applicable"),
       destination = service(),
       run = runtime({ owner: owner.binding, "active-a": destination.binding });
     await repairRoutingDispatch(env, run);
-    config.destination = artifact().destination;
-    config.revision = 2;
-    await configure(config);
-    expect((await repairRoutingDispatch(env, run)).status).toBe("stale");
     expect(destination.requests).toHaveLength(0);
-    config.generation = 2;
+    config.notifyReceivedAfter = artifact().notifyReceivedAfter;
+    config.revision = 2;
     await configure(config);
     await repairRoutingDispatch(env, run);
     expect(owner.requests).toHaveLength(1);
     expect(destination.requests).toHaveLength(1);
-    expect((await routingDispatchStatus(env.MAIL_CATALOG)).mode).toBe("configured_destination");
+    expect((await routingDispatchStatus(env.MAIL_CATALOG)).mode).toBe("notifying");
   });
-  it("requires a well-formed notification cutoff whenever a destination is configured", async () => {
+  it("requires a well-formed notification cutoff, or none", async () => {
     const { notifyReceivedAfter: _cutoff, ...missing } = artifact();
-    await expect(configure(missing as never)).rejects.toThrow();
     for (const value of ["2026-11-01T00:00:00Z", "2026-02-30T00:00:00.000Z", 1_795_000_000_000]) {
       // oxlint-disable-next-line no-await-in-loop -- Each malformed value is checked alone.
       await expect(
         configure({ ...artifact(), notifyReceivedAfter: value } as never),
       ).rejects.toThrow();
     }
-    // Owner-only dispatch sends no notification, so it needs no cutoff.
-    await configure({ ...missing, destination: null });
-    expect((await loadDispatchConfiguration(env))?.stored.destination).toBeNull();
+    // Without one nothing is notified.
+    await configure(missing);
+    expect((await loadDispatchConfiguration(env))?.stored.notifyReceivedAfter).toBeNull();
   });
   it("classifies live mail without a text part on the text of its HTML", async () => {
     const config = artifact();
@@ -1161,7 +1143,7 @@ describe("durable routing dispatch in workerd", () => {
     });
 
     // Without a destination nothing is routed: a hold before the rules has no rule.
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     config.revision = 3;
     config.generation = 2;
     await configure(config);
@@ -1554,7 +1536,6 @@ describe("durable routing dispatch in workerd", () => {
       ],
       fallback: "leave",
     });
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
     await configure(config);
     await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
@@ -1563,7 +1544,7 @@ describe("durable routing dispatch in workerd", () => {
     const dropped = await sms("Synthetic notice");
     const other = await sms("Synthetic other", undefined, "+81000000008");
     const base = webhookRuntime(
-      { synthetic: signingSecret },
+      { "tayori-fumi": signingSecret },
       async () => new Response(null, { status: 202 }),
     );
     await repairRoutingDispatch(env, base, undefined, true);
@@ -1772,7 +1753,6 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
     delete config.notifyReceivedAfter;
     // No static rule matches, so newer mail needs the classifier.
     config.routing.configJson = JSON.stringify({
@@ -1802,7 +1782,6 @@ describe("durable routing dispatch in workerd", () => {
       state: "held",
       failure_code: "notification_not_configured",
     });
-    config.destination = artifact().destination;
     config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
     config.revision = 2;
     config.generation = 2;
@@ -1828,11 +1807,10 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("revokes a pending notification retry when a new revision moves the cutoff past its mail", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const item = await source();
     const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 503 });
     });
@@ -1938,11 +1916,10 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("revokes a pending notification when an ignore rule decides mail before the cutoff", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const item = await source();
     const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 503 });
     });
@@ -1979,21 +1956,6 @@ describe("durable routing dispatch in workerd", () => {
       outcome: "ignore",
       rule_id: "synthetic-noise",
     });
-  });
-  it("holds mail before the cutoff without a destination, as other mail", async () => {
-    const config: Artifact = artifact();
-    config.destination = null;
-    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
-    await configure(config);
-    const early = await source(1, { receivedAt: "2026-11-19T23:59:59.999Z" });
-    await repairRoutingDispatch(env, runtime({}));
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
-      )
-        .bind(early.rawKey)
-        .first(),
-    ).toEqual({ state: "held", failure_code: "notification_not_configured" });
   });
   it("keeps mail ignored by the cutoff ignored under a new revision, until a targeted retry", async () => {
     const config = artifact();
@@ -2051,7 +2013,6 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("routes a held job again as soon as a new revision is active", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
     delete config.notifyReceivedAfter;
     await configure(config);
     const item = await source();
@@ -2067,7 +2028,6 @@ describe("durable routing dispatch in workerd", () => {
     expect(held).toMatchObject({ state: "held", failure_code: "notification_not_configured" });
     // Not yet due: only the new revision makes the next pass pick it up.
     expect(held!.next_attempt_at).toBeGreaterThan(clock);
-    config.destination = artifact().destination;
     config.notifyReceivedAfter = artifact().notifyReceivedAfter;
     config.revision = 2;
     config.generation = 2;
@@ -2241,7 +2201,6 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("tries a due notification again in a pass whose sources all stay held", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.routing.configJson = JSON.stringify({
       schemaVersion: 1,
       adoptions: [],
@@ -2251,7 +2210,7 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     let status = 503;
     const run = webhookRuntime(
-      { synthetic: signingSecret },
+      { "tayori-fumi": signingSecret },
       async () => new Response(null, { status }),
     );
     run.resolveFallback = async () => ({
@@ -2442,13 +2401,8 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     expect((await loadDispatchConfiguration(env))?.owners).toHaveLength(2);
   });
-  it.each([
-    { url: "https://tayori.takuk.me/in/fumi", through: "binding" },
-    { url: "https://tayori.takuk.me.example.com/in/fumi", through: "network" },
-    { url: "https://notification.example.com/in/fumi", through: "network" },
-  ])("sends the notification webhook to $url through the $through", async ({ url, through }) => {
+  it("sends the notification webhook through the binding of tayori", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter(url);
     await configure(config);
     await source();
     const sent: { through: string; request: globalThis.Request }[] = [];
@@ -2464,7 +2418,7 @@ describe("durable routing dispatch in workerd", () => {
         {
           MAIL_ARCHIVE: env.MAIL_ARCHIVE,
           MAIL_CATALOG: env.MAIL_CATALOG,
-          ROUTING_DISPATCH_AUTH: JSON.stringify({ synthetic: signingSecret }),
+          ROUTING_DISPATCH_AUTH: JSON.stringify({ "tayori-fumi": signingSecret }),
           TAYORI: { fetch: accept("binding") },
         },
         {
@@ -2476,7 +2430,7 @@ describe("durable routing dispatch in workerd", () => {
       network.mockRestore();
     }
     expect(sent.map((call) => [call.through, call.request.method, call.request.url])).toEqual([
-      [through, "POST", url],
+      ["binding", "POST", "https://tayori.takuk.me/in/fumi"],
     ]);
     const row = (await rows())[0]!;
     expect(row.state).toBe("handled");
@@ -2485,7 +2439,6 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("routes a notification in a bounded number of D1 round trips", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const mail = await source();
     // As the receipt workflow and the rules leave it by then.
@@ -2496,7 +2449,7 @@ describe("durable routing dispatch in workerd", () => {
       .bind(mail.rawKey, mail.sha)
       .run();
     const run = webhookRuntime(
-      { synthetic: signingSecret },
+      { "tayori-fumi": signingSecret },
       async () => new Response(null, { status: 202 }),
     );
     // Each call below is one round trip to D1; on a Workflow far from the database each
@@ -2563,11 +2516,10 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("signs one accepted webhook with identifiers and classification only", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     await source();
     const sent: globalThis.Request[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 202 });
     });
@@ -2591,7 +2543,7 @@ describe("durable routing dispatch in workerd", () => {
   it("never follows redirects on a webhook delivery and retries 302 responses", async () => {
     const seen: { url: string; redirect: string | undefined }[] = [];
     const result = await exchangeWebhook(
-      webhookAdapter("https://notification.example.com/notify"),
+      { url: "https://notification.example.com/notify", authRef: "synthetic", timeoutMs: 1000 },
       {
         auth: { synthetic: signingSecret },
         fetch: async (input, init) => {
@@ -2611,17 +2563,12 @@ describe("durable routing dispatch in workerd", () => {
     expect(result).toBe("retry");
     expect(seen).toEqual([{ url: "https://notification.example.com/notify", redirect: "manual" }]);
   });
-  it("holds a webhook destination whose authRef hits an inherited prototype key", async () => {
+  it("sends nothing under a signing secret that the secret map does not itself define", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter(
-      "https://notification.example.com/notify",
-      "constructor",
-    );
     await configure(config);
-    const loaded = (await loadDispatchConfiguration(env))!;
     await source();
     const sent: globalThis.Request[] = [];
-    const inheritedAuth = Object.create({ constructor: signingSecret }) as Record<string, string>;
+    const inheritedAuth = Object.create({ "tayori-fumi": signingSecret }) as Record<string, string>;
     inheritedAuth["synthetic"] = signingSecret;
     const run = webhookRuntime(inheritedAuth, async (request) => {
       sent.push(request);
@@ -2630,13 +2577,6 @@ describe("durable routing dispatch in workerd", () => {
     expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "complete" });
     expect(sent).toHaveLength(0);
     expect(await rows()).toMatchObject([{ state: "pending", attempts: 0 }]);
-    expect(
-      await env.MAIL_CATALOG.prepare(
-        "SELECT destination_sha256 FROM routing_dispatch_control",
-      ).first(),
-    ).toEqual({
-      destination_sha256: await dispatchDigest(JSON.stringify([loaded.destinationSha256, null])),
-    });
   });
   it("notifies an SMS through the same rules, classifier, gate and webhook, never offering it to an owner that does not read channel", async () => {
     // An owner whose manifest matches everything still never sees an SMS.
@@ -2653,7 +2593,6 @@ describe("durable routing dispatch in workerd", () => {
       },
     ];
     config.routing.configJson = JSON.stringify(rules);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
     await configure(config);
     const owner = service("handled");
@@ -2667,7 +2606,7 @@ describe("durable routing dispatch in workerd", () => {
       urgent: false,
       evidenceCode: "model_policy_exclusion",
     }));
-    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 202 });
     });
@@ -2720,11 +2659,10 @@ describe("durable routing dispatch in workerd", () => {
   it("finds a new SMS on the next scheduled pass and an older one on the full pass", async () => {
     await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 3 * 24 * 60 * 60 * 1000).toISOString();
     await configure(config);
     const sent: string[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(JSON.parse(await request.text()).messageId);
       return new Response(null, { status: 202 });
     });
@@ -2744,12 +2682,11 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("does not notify an SMS whose row changes while it is decided", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
     await configure(config);
     const stored = await sms("Synthetic code 000000");
     const sent: globalThis.Request[] = [];
-    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 202 });
     });
@@ -2764,12 +2701,11 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("resends a failed webhook with the same id and body until accepted", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     await source();
     const sent: globalThis.Request[] = [];
     let status = 503;
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       if (status === 0) throw new Error("Synthetic lost response");
       return new Response(null, { status });
@@ -2798,11 +2734,10 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("ends an unaccepted webhook dead after the attempt budget", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     await source();
     let calls = 0;
-    const run = webhookRuntime({ synthetic: signingSecret }, async () => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async () => {
       calls++;
       return new Response(null, { status: 500 });
     });
@@ -2820,12 +2755,11 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("retries an interrupted webhook attempt instead of holding it uncertain", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     await source();
     let accept = false;
     let calls = 0;
-    const run = webhookRuntime({ synthetic: signingSecret }, async () => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async () => {
       calls++;
       return new Response(null, { status: accept ? 204 : 500 });
     });
@@ -2839,14 +2773,13 @@ describe("durable routing dispatch in workerd", () => {
     expect(calls).toBe(2);
     expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
   });
-  it("keeps an attempted webhook on its destination across a rule revision", async () => {
+  it("sends the retry of a notification after a rule revision", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     await source();
     const hosts: string[] = [];
     let status = 500;
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const run = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       hosts.push(new URL(request.url).host);
       return new Response(null, { status });
     });
@@ -2856,37 +2789,15 @@ describe("durable routing dispatch in workerd", () => {
     status = 200;
     clock += 600_000;
     await repairRoutingDispatch(env, run);
-    expect(hosts).toEqual(["notification.example.com", "notification.example.com"]);
+    expect(hosts).toEqual(["tayori.takuk.me", "tayori.takuk.me"]);
     expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 2 });
-  });
-  it("sends a notification that never left to the destination in force by then", async () => {
-    const config = artifact();
-    config.destination.adapter = webhookAdapter("https://old.example.com/notify", "missing");
-    await configure(config);
-    await source();
-    const hosts: string[] = [];
-    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
-      hosts.push(new URL(request.url).host);
-      return new Response(null, { status: 202 });
-    });
-    await repairRoutingDispatch(env, run);
-    expect((await rows())[0]).toMatchObject({ state: "pending", attempts: 0 });
-    config.revision = 2;
-    config.generation = 2;
-    config.destination.adapter = webhookAdapter("https://new.example.com/notify");
-    await configure(config);
-    await advance();
-    await repairRoutingDispatch(env, run);
-    expect(hosts).toEqual(["new.example.com"]);
-    expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 1 });
   });
   it("holds a webhook whose secret is not a whsec signing secret", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     await source();
     let calls = 0;
-    const run = webhookRuntime({ synthetic: "synthetic-webhook-auth-0000000" }, async () => {
+    const run = webhookRuntime({ "tayori-fumi": "synthetic-webhook-auth-0000000" }, async () => {
       calls++;
       return new Response(null, { status: 202 });
     });
@@ -2900,7 +2811,7 @@ describe("durable routing dispatch in workerd", () => {
     "holds an owner whose RPC serviceRef %s has no mapped service, before any offer",
     async (ref) => {
       const config: Artifact = await withOwner(artifact());
-      config.destination = null;
+      delete config.notifyReceivedAfter;
       withRef(config, ref);
       await configure(config);
       const item = await source(1, atClock());
@@ -2919,17 +2830,16 @@ describe("durable routing dispatch in workerd", () => {
   );
   it("keeps an immutable per-invocation credential snapshot across the decision", async () => {
     const config = artifact();
-    config.destination.adapter = webhookAdapter("https://adapter.example.com/notify", "active");
     await configure(config);
     await source();
-    const auth: Record<string, string> = { active: signingSecret };
+    const auth: Record<string, string> = { "tayori-fumi": signingSecret };
     let sent: globalThis.Request | undefined;
     const run = webhookRuntime(auth, async (request) => {
       sent = request;
       return new Response(null, { status: 202 });
     });
     beforeNotification(run, async () => {
-      auth["active"] = otherSigningSecret;
+      auth["tayori-fumi"] = otherSigningSecret;
     });
     await repairRoutingDispatch(env, run);
     const row = (await rows())[0]!;
@@ -3012,7 +2922,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("never discloses modified derivative text, and ends that owner's lane without a send", async () => {
     const config: Artifact = await withOwner(artifact(), ["subject", "text"]);
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     const item = await source();
     await env.MAIL_ARCHIVE.put(item.textKey, "altered");
@@ -3039,41 +2949,34 @@ describe("durable routing dispatch in workerd", () => {
     expect(destination.requests).toHaveLength(0);
     expect((await rows())[0]?.state).toBe("handled");
   });
-  it("blocks replacement destination activation until an ambiguous owner offer is reconciled", async () => {
+  it("moves to a new generation while an owner's offer is ambiguous, which holds its own source", async () => {
     const config = await withOwner(artifact());
     await configure(config);
     await source(1, atClock());
-    const first = service("uncertain"),
-      second = service();
-    const run = runtime({ owner: first.binding, "active-b": second.binding });
+    const owner = service("uncertain"),
+      destination = service();
+    const run = runtime({ owner: owner.binding, "active-a": destination.binding });
     await repairRoutingDispatch(env, run);
     config.revision = 2;
     config.generation = 2;
-    config.destination = {
-      ...config.destination,
-      id: "active-b",
-      adapter: destinationAdapter("active-b"),
-    };
     await configure(config);
     await source(2, { ...atClock(), subject: "合成" });
     await advance();
-    expect((await repairRoutingDispatch(env, run)).status).toBe("draining");
-    expect(second.requests).toHaveLength(0);
-    const control = async () =>
-      env.MAIL_CATALOG.prepare(
+    expect((await repairRoutingDispatch(env, run)).status).toBe("complete");
+    expect(
+      await env.MAIL_CATALOG.prepare(
         "SELECT revision,generation,accepting FROM routing_dispatch_control WHERE id=1",
-      ).first();
-    // The old revision stops accepting claims while the handoff drains.
-    expect(await control()).toEqual({ revision: 1, generation: 1, accepting: 0 });
-    first.setStatus("handled");
+      ).first(),
+    ).toEqual({ revision: 2, generation: 2, accepting: 1 });
+    expect(destination.requests).toHaveLength(1);
+    owner.setStatus("handled");
     await advance();
     await repairRoutingDispatch(env, run);
-    expect(await control()).toEqual({ revision: 2, generation: 2, accepting: 1 });
-    expect(first.requests).toHaveLength(1);
-    expect(second.requests).toHaveLength(1);
-    expect((await rows()).map((row) => [row.lane, row.state, row.generation])).toEqual([
-      ["notification", "handled", 0],
-      ["owner:synthetic-owner", "handled", 1],
+    expect(owner.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(1);
+    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
+      ["notification", "handled"],
+      ["owner:synthetic-owner", "handled"],
     ]);
   });
   it("stamps an owner offer with its generation and an expiry within the owner's timeout", async () => {
@@ -3099,14 +3002,13 @@ describe("durable routing dispatch in workerd", () => {
     expect(remaining[0]).toBeGreaterThan(0);
     expect(remaining[0]).toBeLessThanOrEqual(5000);
   });
-  it("rejects stale revisions and a destination change without a generation increase", async () => {
+  it("rejects a stale revision", async () => {
     const config = artifact();
     await configure(config);
     await repairRoutingDispatch(env, runtime({}));
     config.revision = 2;
-    config.destination.id = "active-b";
     await configure(config);
-    expect((await repairRoutingDispatch(env, runtime({}))).status).toBe("stale");
+    expect((await repairRoutingDispatch(env, runtime({}))).status).toBe("complete");
     config.revision = 1;
     await configure(config);
     expect((await repairRoutingDispatch(env, runtime({}))).status).toBe("stale");
@@ -3140,40 +3042,24 @@ describe("durable routing dispatch in workerd", () => {
       }),
     } as unknown as D1Database;
   }
-  it("cannot activate a same-generation destination change after a concurrent activation", async () => {
+  it("leaves the rule set that another worker activated when it is newer", async () => {
     await configure(artifact());
     await repairRoutingDispatch(env, runtime({}));
-    const first = artifact();
-    first.revision = 2;
-    first.generation = 2;
-    first.destination.id = "active-b";
-    const second = artifact();
-    second.revision = 3;
-    second.generation = 2;
-    second.destination.id = "active-c";
+    const second = { ...artifact(), revision: 2 };
+    const third = { ...artifact(), revision: 3 };
     await configure(second);
-    let interleaved = false;
-    // Hold this worker's activation until another worker, which read the artifact with
-    // revision 2, has activated it.
+    // Hold this worker's activation of revision 2 until another worker has activated 3.
     const catalog = beforeActivation(async () => {
-      interleaved = true;
-      await configure(first);
-      expect(await activateRoutingDispatch(env, runtime({}))).toBe("active");
+      await configure(third);
+      expect(await activateRoutingDispatch(env)).toBe("active");
     });
-    expect(
-      (
-        await repairRoutingDispatch(
-          { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: catalog },
-          runtime({}),
-        )
-      ).status,
-    ).toBe("stale");
-    expect(interleaved).toBe(true);
+    const environment = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: catalog };
+    expect((await repairRoutingDispatch(environment, runtime({}))).status).toBe("stale");
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT revision,generation FROM routing_dispatch_control WHERE id=1",
+        "SELECT revision,accepting FROM routing_dispatch_control WHERE id=1",
       ).first(),
-    ).toEqual({ revision: 2, generation: 2 });
+    ).toEqual({ revision: 3, accepting: 1 });
   });
   it("leaves acceptance open when a concurrent worker activated first", async () => {
     await configure(artifact());
@@ -3185,7 +3071,7 @@ describe("durable routing dispatch in workerd", () => {
       const catalog = beforeActivation(async () => {
         interleaved = true;
         await configure(winner);
-        expect(await activateRoutingDispatch(env, runtime({}))).toBe("active");
+        expect(await activateRoutingDispatch(env)).toBe("active");
         await configure(stored);
       });
       await configure(stored);
@@ -3202,18 +3088,8 @@ describe("durable routing dispatch in workerd", () => {
       ).first();
     const same = artifact();
     same.revision = 2;
-    expect(await race(same, same)).not.toBe("draining");
+    expect(await race(same, same)).not.toBe("stale");
     expect(await control()).toEqual({ revision: 2, generation: 1, accepting: 1 });
-    const winner = artifact();
-    winner.revision = 3;
-    winner.generation = 2;
-    winner.destination.id = "active-b";
-    const loser = artifact();
-    loser.revision = 4;
-    loser.generation = 2;
-    loser.destination.id = "active-c";
-    expect(await race(winner, loser)).toBe("stale");
-    expect(await control()).toEqual({ revision: 3, generation: 2, accepting: 1 });
   });
   it("revocation while a source is decided prevents its notification", async () => {
     const config = artifact();
@@ -3263,7 +3139,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("retries a guaranteed-no-effect owner error with the same id/hash, then ends the lane dead", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await source(1, atClock());
     const owner = service("retryable_error");
@@ -3282,7 +3158,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("quarantines repeated unknown status and allows verified administrative receipt reconciliation", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await source(1, atClock());
     const owner = service("uncertain");
@@ -3313,7 +3189,7 @@ describe("durable routing dispatch in workerd", () => {
     await source();
     expect((await repairRoutingDispatch(env, run)).status).toBe("paused");
     expect(destination.requests).toHaveLength(0);
-    expect(await activateRoutingDispatch(env, run)).toBe("active");
+    expect(await activateRoutingDispatch(env)).toBe("active");
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(1);
   });
@@ -3327,14 +3203,14 @@ describe("durable routing dispatch in workerd", () => {
     await drainRoutingDispatch(env.MAIL_CATALOG);
     await source();
     expect((await scheduled()).status).toBe("paused");
-    expect(await activateRoutingDispatch(env, run)).toBe("active");
+    expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await scheduled()).processed).toBe(1);
     expect(destination.requests).toHaveLength(1);
     // A pause between two Cron runs that only the Workflow hook saw.
     await drainRoutingDispatch(env.MAIL_CATALOG);
     const missed = await source(2);
     expect((await dispatchRoutingSource(env, missed.rawKey, run)).status).toBe("paused");
-    expect(await activateRoutingDispatch(env, run)).toBe("active");
+    expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await scheduled()).processed).toBe(1);
     expect(destination.requests).toHaveLength(2);
   });
@@ -3776,7 +3652,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       let reply = status;
       const classify = vi.fn();
       const run: RoutingDispatchRuntime = {
-        ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+        ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
           sent.push({ id: request.headers.get("webhook-id"), body: await request.clone().text() });
           return new Response(null, { status: reply });
         }),
@@ -3797,7 +3673,6 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       const rules = JSON.parse(config.routing.configJson) as { rules: unknown[] };
       rules.rules = [{ id: "synthetic-ignore", priority: 1, match: "true", outcome: "ignore" }];
       config.routing.configJson = JSON.stringify(rules);
-      config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
       await configure(config);
       return config;
     }
@@ -3913,7 +3788,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     });
     it("routes a completed retry normally when the failure notification was never sent", async () => {
       const config = await failureConfig();
-      config.destination = null as never;
+      delete config.notifyReceivedAfter;
       await configure(config);
       const item = await source();
       await processing(item.rawKey, "failed");
@@ -3985,7 +3860,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     });
     it("keeps held failures from taking every slot of a full pass", async () => {
       const config: Artifact = artifact();
-      config.destination = null;
+      delete config.notifyReceivedAfter;
       await configure(config);
       for (const index of [1, 2, 3, 4]) {
         // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic setup.
@@ -4209,7 +4084,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     await configure(config);
     const owner = service();
     const run = runtime({ owner: owner.binding });
-    await observeRoutingDispatch(env, run);
+    await observeRoutingDispatch(env);
     await configure({ ...config, revision: 2 });
     const control = () =>
       env.MAIL_CATALOG.prepare(
@@ -4242,14 +4117,14 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
         },
       }),
     } as unknown as D1Database;
-    expect(await observeRoutingDispatch({ ...env, MAIL_CATALOG: catalog }, run)).toBe("active");
+    expect(await observeRoutingDispatch({ ...env, MAIL_CATALOG: catalog })).toBe("active");
     expect(seen.at(-1)).toEqual({ revision: 2, accepting: 1 });
     expect(seen.filter((row) => row?.accepting !== 1)).toEqual([]);
     // Mail that arrives during the next change is offered at once.
     await configure({ ...config, revision: 3 });
     const arriving = [await unextracted(1), await unextracted(2)];
     const [state, ...offers] = await Promise.all([
-      observeRoutingDispatch(env, run),
+      observeRoutingDispatch(env),
       ...arriving.map((item) => offer(item.rawKey, run)),
     ]);
     expect(state).toBe("active");
@@ -4330,9 +4205,9 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
         runtime({ owner: owner.binding }),
       ),
     ).toMatchObject({ status: "offered", result: "handled", sends: 1 });
-    // The dispatch state takes two, beside the catalog commit at receipt. Then the source,
+    // The dispatch state takes one, beside the catalog commit at receipt. Then the source,
     // the lease, and the offer with its claim; after the answer, the receipt and the job.
-    expect({ before: asked, after: counted.trips() - asked }).toEqual({ before: 5, after: 2 });
+    expect({ before: asked, after: counted.trips() - asked }).toEqual({ before: 4, after: 2 });
   });
 
   it.each([
@@ -4433,7 +4308,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
         run,
       ),
     ).toEqual({ status: "no_owner" });
-    await activateRoutingDispatch(env, run);
+    await activateRoutingDispatch(env);
     await drainRoutingDispatch(env.MAIL_CATALOG);
     expect(await offer(item.rawKey, run)).toEqual({ status: "inactive" });
     expect(owner.requests).toHaveLength(0);
@@ -4506,13 +4381,12 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
 
   it("retries a sent ingress offer before notifying a MIME failure", async () => {
     const config = await withOwner(artifact(), fields);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const item = await unextracted(1, atClock());
     const owner = service("retryable_error");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
         sent.push(await request.text());
         return new Response(null, { status: 200 });
       }),
@@ -4535,13 +4409,12 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
 
   it("notifies a MIME failure after a sent ingress offer ends in a decline", async () => {
     const config = await withOwner(artifact(), fields);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const item = await unextracted(1, atClock());
     const owner = service("retryable_error");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
         sent.push(await request.text());
         return new Response(null, { status: 200 });
       }),
@@ -4562,13 +4435,12 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
 
   it("notifies a MIME failure as such, not as an owner failure, after a rejected ingress offer", async () => {
     const config = await withOwner(artifact(), fields);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const item = await unextracted(1, atClock());
     const owner = service("rejected");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
         sent.push(await request.text());
         return new Response(null, { status: 200 });
       }),
@@ -4588,13 +4460,12 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
 
   it("retries a refused MIME failure notification while an ingress owner's answer is lost", async () => {
     const config = await withOwner(artifact(), fields);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     await configure(config);
     const item = await unextracted(1, atClock());
     const owner = service("uncertain");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
-      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      ...webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
         sent.push(await request.text());
         return new Response(null, { status: sent.length === 1 ? 503 : 200 });
       }),
@@ -4836,13 +4707,12 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
   });
   it("leaves a declined SMS waiting and due for the scheduled pass's ordinary routing", async () => {
     const config = await withOwners(artifact(), [signIn]);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
     await configure(config);
     const message = await sms("Synthetic notice");
     const owner = service("not_applicable");
     const sent: globalThis.Request[] = [];
-    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 202 });
     });
@@ -4914,13 +4784,12 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
   });
   it("routes a rejected SMS through ordinary rules, logs the plugin error, and starts no round after the window", async () => {
     const config = await withOwners(artifact(), [signIn]);
-    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
     await configure(config);
     const message = await sms("Synthetic code 000000");
     const owner = service("rejected");
     const sent: globalThis.Request[] = [];
-    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+    const base = webhookRuntime({ "tayori-fumi": signingSecret }, async (request) => {
       sent.push(request);
       return new Response(null, { status: 202 });
     });
@@ -5337,66 +5206,9 @@ describe("owner failures fall through to ordinary routing and log Workers errors
       errors.mockRestore();
     }
   });
-  it("takes over a notification that the Worker before migration 0086 had tried", async () => {
-    const config = artifact();
-    await configure(config);
-    const item = await source(1, atClock());
-    const destination = service("handled");
-    const run = watched({ "active-a": destination.binding });
-    const operationId = await routingOperationId(item.rawKey, "action");
-    const payload = canonicalOfferJson({
-      schemaVersion: 1,
-      kind: "notification",
-      operationId,
-      source: {
-        eventId: "synthetic-event",
-        rawSha256: rawSha,
-        receivedAt: new Date(clock).toISOString(),
-      },
-      classification: {
-        outcome: "review",
-        category: "owner_failed",
-        urgent: false,
-        evidenceCode: "owner_failed",
-      },
-      input: {},
-    });
-    const hash = await dispatchDigest(payload);
-    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,
-      source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,
-      request_sha256,grant_fields_json,state,attempts,next_attempt_at,created_at,updated_at)
-      VALUES(?,?,'action',1,1,?,1,?,'active-a',?,?,?,?,'[]','ready',0,?,?,?)`)
-      .bind(
-        operationId,
-        item.rawKey,
-        rawSha,
-        item.manifestKey,
-        JSON.stringify(config.destination.adapter),
-        await dispatchDigest(JSON.stringify(["fumi-routing-credential-v1", signingSecret])),
-        payload,
-        hash,
-        clock,
-        clock,
-        clock,
-      )
-      .run();
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE routing_dispatch_outbox SET state='retry',attempts=1,failure_code='webhook_not_accepted'",
-    ).run();
-    await repairRoutingDispatch(env, run);
-    expect(destination.requests).toHaveLength(1);
-    expect(destination.requests[0]!.classification).toMatchObject({
-      category: "owner_failed",
-      evidenceCode: "owner_failed",
-    });
-    expect((await rows()).find((r) => r.lane === "notification")).toMatchObject({
-      state: "handled",
-      attempts: 2,
-    });
-  });
   it("logs owner_unavailable_timeout and owner_settle_timeout once even when ordinary routing stays held", async () => {
     const config: Artifact = await withOwner(artifact());
-    config.destination = null;
+    delete config.notifyReceivedAfter;
     await configure(config);
     await source(1, atClock());
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);

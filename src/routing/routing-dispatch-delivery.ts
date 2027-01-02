@@ -100,14 +100,8 @@ export function turnFence(turn: RoutingTurn, item: RoutingDispatchSource) {
   const fence = sourceFence(item);
   return {
     sql: `EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`,
-    binds: () => [
-      item.rawKey,
-      ...fence.binds,
-      turn.token,
-      turn.config.configurationSha256,
-      Date.now(),
-    ],
+      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.revision=? AND j.lease_until>?)`,
+    binds: () => [item.rawKey, ...fence.binds, turn.token, turn.config.stored.id, Date.now()],
   };
 }
 
@@ -320,7 +314,7 @@ async function recordDecline(
 }
 
 /** Whether a row built with other credentials may be sent with the current ones: only when a
- * new destination generation revoked it and its last answer guaranteed that it had no
+ * rule set of a new generation revoked it and its last answer guaranteed that it had no
  * effect. */
 function credentialsReplaceable(row: Outbox, generation: number) {
   const noEffect = row.receipt_json

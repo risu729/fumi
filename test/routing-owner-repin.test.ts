@@ -48,7 +48,6 @@ function artifact(ref = "owner", enabled = true) {
     generation: 2,
     enabled: true,
     routing: { configJson: rules(ref, enabled), manifests: [{ json: PINNED }] },
-    destination: null,
   };
 }
 
@@ -82,7 +81,7 @@ function environment(binding: unknown, bucket: R2Bucket = env.MAIL_ARCHIVE) {
 }
 async function configure(config: unknown = artifact(), activate = true) {
   await storeRuleSet(config);
-  if (activate) expect(await activateRoutingDispatch(env, {})).toBe("active");
+  if (activate) expect(await activateRoutingDispatch(env)).toBe("active");
 }
 async function stored() {
   return (await loadDispatchConfiguration(env))!;
@@ -171,7 +170,6 @@ describe("owner manifest re-pin", () => {
     const after = await stored();
     expect(after.stored.id).toBe(5);
     expect(after.stored.generation).toBe(before.stored.generation);
-    expect(after.destinationSha256).toBe(before.destinationSha256);
     expect(after.stored.rules).toEqual(before.stored.rules);
     expect(after.stored.owners).toEqual([{ ...before.stored.owners[0], manifestJson: NEXT }]);
     expect(after.adoptions[0]).toMatchObject({
@@ -207,7 +205,6 @@ describe("owner manifest re-pin", () => {
     ]);
     const after = await stored();
     expect(after.stored.rules).toEqual(before.stored.rules);
-    expect(after.destinationSha256).toBe(before.destinationSha256);
     await repairRoutingDispatch(env, {}, undefined, true);
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(5);
   });
@@ -376,7 +373,7 @@ describe("owner manifest re-pin", () => {
     });
     expect((await stored()).stored.id).toBe(4);
     // Activated later, the next pass writes without a third sighting.
-    expect(await activateRoutingDispatch(env, {})).toBe("active");
+    expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
   });
 
@@ -412,7 +409,7 @@ describe("owner manifest re-pin", () => {
         status: "held",
         owners: [{ outcome: "waiting" }],
       });
-    expect(await activateRoutingDispatch(env, {})).toBe("active");
+    expect(await activateRoutingDispatch(env)).toBe("active");
     expect((await repinOwnerManifests(run, start + 30 * 60_000)).status).toBe("pinned");
   });
 

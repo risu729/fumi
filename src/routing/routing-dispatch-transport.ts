@@ -1,11 +1,16 @@
 // What a dispatch pass runs with: its bindings and callbacks, and the transport that
-// reaches owners and notification destinations with their credentials.
+// reaches owners and the receiver of notifications with their credentials.
 import * as v from "valibot";
+import { NOTIFICATION_RECEIVER } from "./builtin-plugins.ts";
 import { dispatchDigest, mappedEntry } from "./plugin-offer.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 import { validSigningSecret } from "./webhook-signature.ts";
-import type { OfferAdapter, OfferTransport, RoutingOfferService } from "./plugin-offer.ts";
-import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import type {
+  OfferTransport,
+  PluginAdapter,
+  RoutingOfferService,
+  WebhookAdapter,
+} from "./plugin-offer.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { NotificationSink } from "./routing-notification.ts";
 import type { RoutingOutcome } from "./routing-outcome.ts";
@@ -27,7 +32,7 @@ export interface RoutingDispatchRuntime {
     source: RoutingDispatchSource,
     decision: ShadowDecision,
   ): Promise<RoutingFallback>;
-  /** What carries notifications. Without it, as with no destination, none is made. */
+  /** What carries notifications. Without it, as without a cutoff, none is made. */
   notification?: NotificationSink;
   transport?: OfferTransport;
   now?: () => number;
@@ -47,7 +52,7 @@ export interface RoutingDispatchEnvironment {
 }
 
 /** The origin of tayori, the relay that receives the notification webhook. */
-export const TAYORI_ORIGIN = "https://tayori.takuk.me";
+const TAYORI_ORIGIN = new URL(NOTIFICATION_RECEIVER.url).origin;
 
 declare global {
   interface Env {
@@ -133,41 +138,22 @@ export function snapshotRuntime(
   };
 }
 
-export function ready(adapter: OfferAdapter, transport: OfferTransport) {
-  if (adapter.kind === "rpc") return !!mappedEntry(transport.rpcServices, adapter.serviceRef);
-  return validSigningSecret(mappedEntry(transport.auth, adapter.authRef));
-}
+/** Whether fumi is bound to the owner. */
+export const ready = (adapter: PluginAdapter, transport: OfferTransport) =>
+  !!mappedEntry(transport.rpcServices, adapter.serviceRef);
+
+/** Whether there is a secret to sign the receiver's webhooks with. */
+export const canSign = (receiver: WebhookAdapter, transport: OfferTransport) =>
+  validSigningSecret(mappedEntry(transport.auth, receiver.authRef));
 
 export async function credentialIdentity(
-  adapter: OfferAdapter,
+  adapter: PluginAdapter,
   transport: OfferTransport,
 ): Promise<string | null> {
-  if (adapter.kind === "rpc") {
-    const identity = mappedEntry(transport.rpcIdentities, adapter.serviceRef);
-    return identity
-      ? dispatchDigest(JSON.stringify(["fumi-routing-rpc-identity-v1", identity]))
-      : null;
-  }
-  const secret = mappedEntry(transport.auth, adapter.authRef);
-  return secret ? dispatchDigest(JSON.stringify(["fumi-routing-credential-v1", secret])) : null;
-}
-
-/** The configuration with the credential of its destination in `destinationSha256`. */
-export async function bindDestinationIdentity(
-  config: DispatchConfiguration,
-  transport: OfferTransport,
-): Promise<DispatchConfiguration> {
-  const { destination } = config.stored;
-  if (!destination) return config;
-  return {
-    ...config,
-    destinationSha256: await dispatchDigest(
-      JSON.stringify([
-        config.destinationSha256,
-        await credentialIdentity(destination.adapter, transport),
-      ]),
-    ),
-  };
+  const identity = mappedEntry(transport.rpcIdentities, adapter.serviceRef);
+  return identity
+    ? dispatchDigest(JSON.stringify(["fumi-routing-rpc-identity-v1", identity]))
+    : null;
 }
 
 /** The codes that callbacks give as evidence. */

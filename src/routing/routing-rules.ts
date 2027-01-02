@@ -66,7 +66,7 @@ export interface RuleSet {
   adoptions: readonly RoutingAdoption[];
   router: ShadowRouter | null;
   /** Whether dispatch runs this set now: it is the newest, enabled, and the control row
-   * accepts its revision and digest. null when it could not be read. */
+   * accepts its revision. null when it could not be read. */
   activated: boolean | null;
 }
 const empty = (status: RuleSet["status"]): RuleSet => ({
@@ -107,10 +107,9 @@ export async function loadRuleSet(env: RoutingRulesEnvironment, id?: number): Pr
   try {
     [control, newest] = await Promise.all([
       env.MAIL_CATALOG.prepare(
-        "SELECT revision,configuration_sha256,accepting,paused FROM routing_dispatch_control WHERE id=1",
+        "SELECT revision,accepting,paused FROM routing_dispatch_control WHERE id=1",
       ).first<{
         revision: number;
-        configuration_sha256: string;
         accepting: number;
         paused: number;
       }>(),
@@ -137,7 +136,6 @@ export async function loadRuleSet(env: RoutingRulesEnvironment, id?: number): Pr
         : newest === stored.id &&
           stored.enabled &&
           control?.revision === stored.id &&
-          control.configuration_sha256 === loaded.configurationSha256 &&
           control.accepting === 1 &&
           control.paused === 0,
   };
@@ -160,7 +158,6 @@ function publicRuleSet(set: RuleSet, now: number) {
     enabled: stored?.enabled ?? null,
     activated: set.activated,
     notify_received_after: stored?.notifyReceivedAfter ?? null,
-    destination_id: stored?.destination?.id ?? null,
     configuration_sha256: set.configurationSha256,
     fallback: set.config?.fallback ?? null,
     fallback_suppresses_push_only_rules: set.config
@@ -284,7 +281,7 @@ export const USAGE_SQL = {
   jobs: `SELECT state,failure_code FROM routing_dispatch_jobs
     WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
   offers: `SELECT lane,state FROM routing_dispatch_outbox
-    WHERE raw_key>=? AND raw_key<? AND lane!='action' ORDER BY raw_key DESC LIMIT ?`,
+    WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
   deliveries: `SELECT plugin_id,state FROM plugin_deliveries
     WHERE raw_key>=? AND raw_key<? ORDER BY raw_key DESC LIMIT ?`,
 } as const;
@@ -691,7 +688,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     db
       .prepare(`SELECT lane,state,failure_code,attempts,revision,generation,updated_at,
         json_extract(payload_json,'$.manifestVersion') AS manifest_version
-        FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action' ORDER BY lane LIMIT ?`)
+        FROM routing_dispatch_outbox WHERE raw_key=? ORDER BY lane LIMIT ?`)
       .bind(source.raw_key, limit + 1)
       .all<{
         lane: string;

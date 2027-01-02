@@ -38,7 +38,7 @@ flowchart TD
   Rules --> Owner[Owner Worker: atomic offer and claim]
   Owner -->|not_applicable| Classify[Normal rules and bounded Claude/GPT classifier]
   Owner -->|handled| Receipt
-  Classify --> Dispatch[Active-destination webhook outbox]
+  Classify --> Dispatch[Signed webhook to tayori]
   SendMCP[Authenticated send MCP] --> SendOutbox[Durable outbound outbox]
   SendOutbox --> Provider[Cloudflare Email Sending]
   Provider --> Sent[Sent inputs and delivery receipts]
@@ -161,10 +161,9 @@ proposed action. Author schemas in Valibot; reusable integration contracts use
 Standard Schema, with explicit JSON Schema conversion for MCP/model tooling as
 described in [schema boundaries](schema-boundaries.md). Claude/GPT are provider
 choices; the model cannot choose a URL or grant capabilities.
-Low-confidence/error outcomes remain explicit. Webhook destination IDs map to
-configured allowed endpoints, with signing, idempotency and retries outside the
-model. Dispatch only to the currently active destination, using a
-generation/lease fence and rechecking ownership at dispatch time.
+Low-confidence/error outcomes remain explicit. The one webhook receiver is part
+of the code, with signing, idempotency and retries outside the
+model. Dispatch under a lease, rechecking ownership at dispatch time.
 
 Treat envelope/header identity as distinct from authenticated sender identity.
 Only trust authentication results at the verified inbound boundary; an address

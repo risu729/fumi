@@ -87,18 +87,9 @@ async function adopt(plugins: Plugin[], revision = 1, active = true) {
         }),
       })),
     },
-    destination: {
-      id: "synthetic-destination",
-      adapter: {
-        kind: "webhook",
-        url: "https://destination.example.com/notify",
-        authRef: "synthetic-destination",
-        timeoutMs: 1000,
-      },
-    },
     notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
   });
-  if (active) expect(await activateRoutingDispatch(env, {})).toBe("active");
+  if (active) expect(await activateRoutingDispatch(env)).toBe("active");
 }
 
 /** A new live mail, extracted, received at the test clock. */

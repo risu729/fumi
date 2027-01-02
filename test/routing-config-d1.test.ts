@@ -55,15 +55,6 @@ const artifact = {
   generation: 2,
   enabled: true,
   routing: { configJson: JSON.stringify(routing), manifests: [{ json: MANIFEST }] },
-  destination: {
-    id: "synthetic-destination",
-    adapter: {
-      kind: "webhook",
-      url: "https://destination.example.com/notify",
-      authRef: "synthetic-auth",
-      timeoutMs: 3000,
-    },
-  },
   notifyReceivedAfter: "2026-01-01T00:00:00.000Z",
 };
 const policy = {
@@ -94,7 +85,7 @@ const goldenManifest = (pluginId: string, more: object) =>
 
 async function activate(value: unknown = artifact) {
   await storeRuleSet(value);
-  expect(await activateRoutingDispatch(env, {})).toBe("active");
+  expect(await activateRoutingDispatch(env)).toBe("active");
 }
 async function control() {
   return env.MAIL_CATALOG.prepare(
@@ -119,7 +110,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   // Rules, destinations and the prompt never reach logs.
   const text = JSON.stringify(logs);
-  for (const value of [SECRET, PROMPT, "synthetic-secret", "destination.example.com"])
+  for (const value of [SECRET, PROMPT, "synthetic-secret", "tayori.takuk.me"])
     expect(text).not.toContain(value);
 });
 
@@ -134,7 +125,6 @@ describe("rule sets in D1", () => {
       generation: 2,
       fallback: "unresolved",
       notifyReceivedAfter: artifact.notifyReceivedAfter,
-      destination: artifact.destination,
       owners: [
         { pluginId: PLUGIN, ref: "owner", priority: 1, enabled: true, manifestJson: MANIFEST },
       ],
@@ -144,26 +134,20 @@ describe("rule sets in D1", () => {
     expect(set.rules[1]).toEqual({ ...routing.rules[0], addedAt: null, changedAt: null });
     const loaded = (await loadDispatchConfiguration(env))!;
     expect(loaded.stored.id).toBe(7);
-    expect(loaded.destinationSha256).toBe(original.destinationSha256);
+    expect(loaded.configurationSha256).toBe(original.configurationSha256);
     expect(loaded.adoptions).toEqual(original.adoptions);
-    // Dispatch activates on the hash of the rows.
+    // A Worker of before reads the receiver here, and checks the hash (#806).
+    expect(
+      await env.MAIL_CATALOG.prepare(`SELECT destination_id,destination_kind,destination_url,
+        destination_auth_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=7`)
+        .raw()
+        .then((found) => found[0]),
+    ).toEqual(["tayori", "webhook", "https://tayori.takuk.me/in/fumi", "tayori-fumi", 5000]);
     expect(await control()).toEqual({
       revision: 7,
       configuration_sha256: loaded.configurationSha256,
     });
     expect(await readRuleLabels(env)).toEqual(new Map([["synthetic-secret", "Synthetic notice"]]));
-  });
-
-  it("accepts only a webhook destination", async () => {
-    const compile = (adapter: object) =>
-      compileRuleSet(
-        fixtureRuleSet({
-          ...artifact,
-          destination: { ...artifact.destination, adapter },
-        } as never),
-      );
-    await expect(compile(artifact.destination.adapter)).resolves.toBeDefined();
-    await expect(compile({ kind: "rpc", serviceRef: "owner", timeoutMs: 2000 })).rejects.toThrow();
   });
 
   it("names the stored rows by the digests of the configuration object they replaced", async () => {
@@ -221,13 +205,8 @@ describe("rule sets in D1", () => {
     };
     await storeRuleSet(golden);
     const loaded = (await loadDispatchConfiguration(env))!;
-    expect([
-      loaded.configurationSha256,
-      loaded.destinationSha256,
-      loaded.router.configurationSha256,
-    ]).toEqual([
-      "532fdf543ef3ecc3f51efd815f31324c2aa9002807286ff4a1248ca9ad8ad755",
-      "6287811d7e80be486ef9fc3c7f1878fa151f4d6641b19b4b3ed7c7bd415153d0",
+    expect([loaded.configurationSha256, loaded.router.configurationSha256]).toEqual([
+      "a54b558bd5f36d6ac62ea7a960762aeeae54f379e557cf12e33f02e7a1b22399",
       "e3908d9b36797cd87078e401a6148f56d326ee947827b505c385b678669c7364",
     ]);
     await storeRuleSet({
@@ -243,16 +222,10 @@ describe("rule sets in D1", () => {
         }),
         manifests: [],
       },
-      destination: null,
     });
     const ownerOnly = (await loadDispatchConfiguration(env))!;
-    expect([
-      ownerOnly.configurationSha256,
-      ownerOnly.destinationSha256,
-      ownerOnly.router.configurationSha256,
-    ]).toEqual([
+    expect([ownerOnly.configurationSha256, ownerOnly.router.configurationSha256]).toEqual([
       "faee2232df3c61b8560c949e20a36e044bf31b7d05a1e8f245094ea1a7526e42",
-      "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "f552113f2f601ebba4213ae4ada1820aeb6534317354dc78dae105091796da97",
     ]);
   });
@@ -282,13 +255,12 @@ describe("rule sets in D1", () => {
   });
 
   it("keeps a disabled owner-only rule set without a cutoff", async () => {
-    const value = { ...artifact, enabled: false, destination: null };
+    const value = { ...artifact, enabled: false };
     delete (value as { notifyReceivedAfter?: string }).notifyReceivedAfter;
     await storeRuleSet(value);
     const loaded = (await loadDispatchConfiguration(env))!;
     expect(loaded.stored).toMatchObject({
       enabled: false,
-      destination: null,
       notifyReceivedAfter: null,
     });
   });
@@ -317,7 +289,7 @@ describe("rule sets in D1", () => {
     expect((await control())?.configuration_sha256).toBe(loaded.configurationSha256);
   });
 
-  it("refuses rows the validator refuses: no labels shown, no destination of an unknown kind", async () => {
+  it("shows no label that the validator refuses", async () => {
     await activate();
     await env.MAIL_CATALOG.prepare(
       "UPDATE routing_rules SET label=? WHERE rule_id='synthetic-secret'",
@@ -325,18 +297,6 @@ describe("rule sets in D1", () => {
       .bind("bad\u202elabel")
       .run();
     expect(await readRuleLabels(env)).toEqual(new Map());
-    for (const kind of ["synthetic-kind", "rpc", "https", "service"]) {
-      // oxlint-disable-next-line no-await-in-loop -- Each update mutates the same singleton row in place.
-      await env.MAIL_CATALOG.prepare(
-        "UPDATE routing_rule_sets SET destination_kind=?,created_at=created_at+1",
-      )
-        .bind(kind)
-        .run();
-      // oxlint-disable-next-line no-await-in-loop -- Must assert immediately after each row mutation.
-      await expect(readRuleSet(env.MAIL_CATALOG)).rejects.toThrow("Invalid destination kind");
-      // oxlint-disable-next-line no-await-in-loop -- Must assert immediately after each row mutation.
-      await expect(loadDispatchConfiguration(env)).rejects.toThrow();
-    }
   });
 
   it("names no rule when the labels cannot be read, and logs why without the configuration", async () => {

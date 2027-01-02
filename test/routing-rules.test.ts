@@ -88,20 +88,19 @@ function artifact(routing: unknown = config, revision = 3) {
       configJson: JSON.stringify(routing),
       manifests: routing === ownedConfig ? [{ json: OWNER_MANIFEST }] : [],
     },
-    destination: null,
   };
 }
 /** Store `routing` as rule set `revision`; with `activate`, the control row accepts it. */
 async function configure(routing: unknown = config, revision = 3, activate = true) {
-  const { configurationSha256, destinationSha256 } = await compileRuleSet(
+  const { configurationSha256 } = await compileRuleSet(
     await storeRuleSet(artifact(routing, revision)),
   );
   if (activate)
     await env.MAIL_CATALOG.prepare(
       `INSERT OR REPLACE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting,paused)
-      VALUES (1,?,1,?,?,1,0)`,
+      VALUES (1,?,1,?,'',1,0)`,
     )
-      .bind(revision, configurationSha256, destinationSha256)
+      .bind(revision, configurationSha256)
       .run();
 }
 const routerHash = async (routing: unknown) =>
@@ -287,7 +286,6 @@ describe("list_routing_rules", () => {
       generation: 1,
       enabled: true,
       activated: true,
-      destination_id: null,
       notify_received_after: null,
       configuration_sha256: await routerHash(newerConfig),
       fallback: "unresolved",
@@ -316,8 +314,6 @@ describe("list_routing_rules", () => {
       changed_at: null,
     });
     expect(listed.rule_sets?.map((entry) => entry.id)).toEqual([4, 3]);
-    // The destination's adapter is never returned.
-    expect(Object.keys(listed.rule_set)).not.toContain("destination");
   });
 
   it("shows an older rule set by id, never as activated, and not_found for an unknown id", async () => {

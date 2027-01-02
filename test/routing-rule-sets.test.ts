@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { readRuleSet, ruleSetStatements } from "../src/routing/routing-config-store.ts";
+import { readRuleSet } from "../src/routing/routing-config-store.ts";
 import { digestInput, loadDispatchConfiguration } from "../src/routing/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
@@ -67,9 +67,8 @@ async function seed(config: unknown = baseConfig) {
     generation: 1,
     enabled: true,
     routing: { configJson: JSON.stringify(config), manifests: [] },
-    destination: null,
   });
-  expect(await activateRoutingDispatch(env, {})).toBe("active");
+  expect(await activateRoutingDispatch(env)).toBe("active");
   logs.length = 0;
 }
 const newest = async () => (await readRuleSet(env.MAIL_CATALOG))!;
@@ -393,6 +392,13 @@ describe("live rule set changes", () => {
         }),
       ),
     ).toMatchObject({ code: "configuration_unchanged" });
+    // Notifications are off without a cutoff, and nothing else is.
+    const cutoff = (notify_received_after: string | null, expected_rule_set_id: number) =>
+      call("update_routing_settings", { expected_rule_set_id, notify_received_after });
+    await cutoff(null, 8);
+    expect(await newest()).toMatchObject({ id: 9, notifyReceivedAfter: null, enabled: true });
+    await cutoff("2026-12-02T00:00:00.000Z", 9);
+    expect(await newest()).toMatchObject({ notifyReceivedAfter: "2026-12-02T00:00:00.000Z" });
 
     // The audit lines name the principal and ids only.
     expect(logs.map((line) => JSON.parse(line[0] as string))).toContainEqual({
@@ -404,7 +410,7 @@ describe("live rule set changes", () => {
       dispatch: "active",
     });
     listed = await listRoutingRules(env);
-    expect(listed.rule_sets?.[0]).toMatchObject({ id: 8, created_by: operator.id });
+    expect(listed.rule_sets?.[0]).toMatchObject({ id: 10, created_by: operator.id });
   });
 
   it("stores a change while an operator has paused dispatch, and leaves it paused", async () => {
@@ -442,9 +448,9 @@ describe("live rule set changes", () => {
     const late = catalogWith({
       sql: (query) => query.replaceAll("(SELECT max(id) FROM routing_rule_sets)", "4"),
     });
-    expect(await observeRoutingDispatch({ ...env, MAIL_CATALOG: late }, {})).toBe("disabled");
+    expect(await observeRoutingDispatch({ ...env, MAIL_CATALOG: late })).toBe("disabled");
     expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
-    expect((await repairRoutingDispatch(env, {})).status).not.toBe("draining");
+    expect((await repairRoutingDispatch(env, {})).status).toBe("complete");
   });
 
   it("stores rules in evaluation order and returns the router hash list shows", async () => {
@@ -559,20 +565,6 @@ describe("live rule set changes", () => {
     expect(
       await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_outbox").first("state"),
     ).toBe("uncertain");
-  });
-
-  it("holds a new generation back while an offer is uncertain", async () => {
-    await seed();
-    await outbox("uncertain");
-    const current = await newest();
-    await env.MAIL_CATALOG.batch(
-      ruleSetStatements(env.MAIL_CATALOG, { ...current, id: 4, generation: 2 }, 3),
-    );
-    expect(await observeRoutingDispatch(env, {})).toBe("draining");
-    expect(await control()).toMatchObject({ revision: 3, accepting: 0 });
-    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET state='handled'").run();
-    expect(await observeRoutingDispatch(env, {})).toBe("active");
-    expect(await control()).toMatchObject({ revision: 4, accepting: 1 });
   });
 
   it("refuses while no rule set is stored", async () => {

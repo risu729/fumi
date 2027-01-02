@@ -4,8 +4,8 @@ Status: accepted by the owner, as recorded in
 [#806](https://github.com/risu729/fumi/issues/806) ("Approval gate: Approved by
 owner"). The details marked below are an agent's. Implemented in steps: the
 registry, the shared table, Web Push, the external observers and the
-notification webhook are in it; the rule set's destination columns are still
-there
+notification webhook are in it; the columns and tables that only an older Worker
+reads are still there
 ([roadmap](../roadmap.md#phase-2b-routing-and-selective-model-use-parallel-with-2a)).
 
 Date: 2027-01-02
@@ -82,6 +82,13 @@ Added by an agent and not confirmed by the owner:
 13. **No separate check before a notification.** The gate that asked whether the
     original had changed is now part of the statements that add and claim the
     delivery.
+14. **The receiver of notifications is a constant**, as a built-in plugin is
+    code: its URL, the name of its secret and its time limit. The rule set keeps
+    `notify_received_after`, and null there turns notifications off. With no
+    receiver to hand over, a new generation no longer closes dispatch until
+    every offer is settled, and dispatch is fenced by the ID of the rule set
+    instead of a digest. The signing secret's identity is in no fence, so its
+    rotation needs no new rule set.
 
 ## Consequences
 
@@ -100,6 +107,10 @@ Added by an agent and not confirmed by the owner:
   sends none that still waits for a try, and ends those as `retry_expired` a day
   after they were made. After a rollback, go forward again within a day, or
   notify the owner of what is pending in another way.
+- Migration 0087 deletes the notifications' old outbox rows. New rule sets still
+  carry the receiver and the digest that the Worker before it checks, so a
+  rollback by one version finds its configuration valid
+  ([#902](https://github.com/risu729/fumi/issues/902) ends that).
 - `explain_routing` and `routing_rule_usage` show what plugins were given apart
   from the owners' offers.
 

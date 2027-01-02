@@ -83,7 +83,7 @@ routingAdminRoutes.all("/drain", allowMethods("POST"), emptyBody, async (c) => {
   return Response.json({ status: "draining" });
 });
 routingAdminRoutes.all("/activate", allowMethods("POST"), emptyBody, async (c) => {
-  const status = await activateRoutingDispatch(c.env, routingRuntime(c.env));
+  const status = await activateRoutingDispatch(c.env);
   const { mode } = await routingDispatchStatus(c.env.MAIL_CATALOG);
   return Response.json({ status, mode });
 });
