@@ -104,23 +104,23 @@ handler itself.
 - **Payload.** `text` is the decoded text part when it fits 16 KiB, or for mail
   without a text part the text of its HTML part, as in
   [HTML-only text](#html-only-text). When an owner's grant needs text or an
-  envelope that is not available, neither it nor a later owner is offered at
-  ingress: an incomplete body under the shared operation ID could be refused for
-  good. The outbox row records `manifest_key` `ingress-owner-v1` and
+  envelope that is not available, neither it nor an owner of a later priority is
+  offered at ingress: an incomplete body under the shared operation ID could be
+  refused for good. The outbox row records `manifest_key` `ingress-owner-v1` and
   `extraction_updated_at` 0; the source fence for it is the live source with the
   same bytes.
-- **Lanes.** Owners are offered in priority order under the source's job lease
-  (45 seconds, one offer per lease), with the attempt expiry stamped before the
-  D1 claim; a durable `not_applicable`, `rejected`, or guaranteed-no-effect
-  `dead` moves on to the next owner, while `uncertain` stops further exclusive
-  offers. The mail
-  waits for each D1 round trip, so an offer takes few: the lease with what is
-  read under it, the outbox row with its claim, and after the answer the receipt
-  and the job with the lease's release. A
-  `retryable_error` is retried when due. No round starts later than 20 seconds
-  after receipt. The job row then records the owner lane's state (`complete`, or
-  `waiting` with `owner_declined`, `owner_failed`, `owner_pending`,
-  `owner_uncertain` or `ingress_held`) and extraction time 0.
+- **Lanes.** Owners are offered in priority order, those of
+  [one priority](plugins.md#owners-of-one-priority) at once, under the source's
+  job lease (45 seconds, one offer to each per lease), with the attempt expiry
+  stamped before the D1 claim; a durable `not_applicable`, `rejected`, or
+  guaranteed-no-effect `dead` of them all moves on to the next priority, while
+  `uncertain` stops further exclusive offers. The mail waits for each D1 round
+  trip, so an offer takes few: the lease with what is read under it, the outbox
+  row with its claim, and after the answer the receipt and the job with the
+  lease's release. A `retryable_error` is retried when due. No round starts
+  later than 20 seconds after receipt. The job row then records the owner lane's
+  state (`complete`, or `waiting` with `owner_declined`, `owner_failed`,
+  `owner_pending`, `owner_uncertain` or `ingress_held`) and extraction time 0.
 - **Afterwards.** The extraction's time never matches 0, so the Workflow hook
   (and a full Cron pass) routes the source again. It returns an owner's recorded
   outcome, and resends a retryable ingress offer with its frozen body against
@@ -149,16 +149,19 @@ with a matching catalog/extraction SHA, or a failed MIME job (see
 creates no offers or notifications. Per-source leases let an urgent owner
 proceed independently of another source's asynchronous classification. At most
 three sources, three offers and three status lookups are processed per repair
-invocation; the targeted path reconciles only its own source. Each adapter call
-is capped at five seconds, response data at 4 KiB, and injected asynchronous
-classification at 45 seconds.
+invocation, except that the owners of one priority are all asked when the first
+of them may be; the targeted path reconciles only its own source. Each adapter
+call is capped at five seconds, response data at 4 KiB, and injected
+asynchronous classification at 45 seconds.
 
-Specialist matches run first in deterministic CEL priority order. `handled`
-stops the exclusive lane. `not_applicable`, `rejected`, and guaranteed-no-effect
-`dead` outcomes continue to the next matching exclusive owner and then to
-ordinary CEL rules and the classifier. Timed-out or reconciliation-exhausted
-`uncertain` outcomes skip subsequent exclusive owners (to avoid double-consuming
-a single-use token) and still fall through to ordinary CEL rules and the
+Specialist matches run first, in the order of their priority and
+[at once within one](plugins.md#owners-of-one-priority). `handled` stops the
+exclusive lane, and closes the mail for the first by ID if several answered it.
+`not_applicable`, `rejected`, and guaranteed-no-effect `dead` outcomes continue
+to the matching exclusive owners of the next priority and then to ordinary CEL
+rules and the classifier. Timed-out or reconciliation-exhausted `uncertain`
+outcomes skip subsequent exclusive owners (to avoid double-consuming a
+single-use token) and still fall through to ordinary CEL rules and the
 classifier ([owner failures](#owner-failures)). Existing `handled` or active
 in-flight `sending`/`uncertain` owner operations remain authoritative when a new
 manifest stops matching or an adoption is removed.
@@ -1187,12 +1190,12 @@ notification as live mail.
   can send an SMS that shows any number, and an email-to-SMS gateway can show an
   address), `to` = the owner's line number from the private line map and
   `receivedAt` = fumi's receive time; `text` is the SMS body from its D1 row. An
-  SMS whose line number is unknown is offered to no owner. Owners come first in
-  priority order, as for mail; a `not_applicable`, `rejected`, or `dead` owner
-  lets the SMS continue to the next exclusive owner and then to rules, the
-  classifier and the notification, while a timed-out `uncertain` owner
-  skips subsequent exclusive owners and still falls through to ordinary rules
-  and the classifier ([owner failures](#owner-failures)).
+  SMS whose line number is unknown is offered to no owner. Owners come first, in
+  the order of their priority as for mail; a `not_applicable`, `rejected`, or
+  `dead` owner lets the SMS continue to the next exclusive owner and then to
+  rules, the classifier and the notification, while a timed-out `uncertain`
+  owner skips subsequent exclusive owners and still falls through to ordinary
+  rules and the classifier ([owner failures](#owner-failures)).
 - **Owners at once.** After the ingest endpoint answers `stored`, the same
   request's `waitUntil` offers the SMS to its matching owners
   (`offerSmsOwners`), with the same outbox rows, operation IDs and retries as

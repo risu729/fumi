@@ -1,5 +1,6 @@
 // The rows of `routing_dispatch_jobs`, one per source, and the mail state a decision
 // writes with them.
+import { endPassedOver } from "./routing-dispatch-outbox.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { NotificationFacts, SqlCondition } from "./routing-notification.ts";
@@ -114,9 +115,9 @@ export function jobStatements(
       token,
       ...(condition?.binds ?? []),
     );
-  return closeAs === null
-    ? [update]
-    : [update, ...closeStatements(db, item, closeAs, closeNote, now)];
+  if (closeAs === null) return [update];
+  const closed = [update, ...closeStatements(db, item, closeAs, closeNote, now)];
+  return state === "complete" ? [...closed, endPassedOver(db, item.rawKey, now)] : closed;
 }
 
 /** The principal stored with a state routing writes (`mail_states.principal`). */

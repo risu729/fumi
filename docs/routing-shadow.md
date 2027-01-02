@@ -158,15 +158,6 @@ rule evaluation, with no candidate or selected ordinary rule. Invalid metadata
 and evaluation failures are explicit nonactionable statuses, never successful
 claims.
 
-`shadowClaimState` is a pure protocol simulator for exclusive candidates, not a
-receipt verifier or owner handler. A match starts at `awaiting_claim`. A durable
-`handled` receipt stops the lane. Only `not_applicable` advances to the next
-owner and eventually ordinary fallback. `retryable_error` and `rejected` hold
-the lane; timeout, connection loss or malformed reply must be supplied as
-`uncertain` and never cause fallback. Results in a different owner order hold
-the lane. Observers cannot claim the exclusive lane. Every path remains
-shadow-only.
-
 [Routing dispatch](routing-dispatch.md) adds what acting on a decision needs:
 authenticated owner adapters, owner claims and receipts, stable operation
 identities, bounded retries and a durable outbox. Gmail forwarding and raw

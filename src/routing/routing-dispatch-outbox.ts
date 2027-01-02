@@ -316,17 +316,23 @@ export async function markOwnerSettleTimeout(
     });
 }
 
-/** The earliest due time of a retryable offer of this source (or of one operation), or
- * null. */
-export async function dueRetry(
-  db: D1DatabaseSession,
-  rawKey: string,
-  operationId?: string,
-): Promise<number | null> {
+/** Ends the lanes that no offer is under way in, once another owner has handled the source:
+ * nobody asks these owners again. */
+export const endPassedOver = (db: D1DatabaseSession, rawKey: string, now: number) =>
+  db
+    .prepare(`UPDATE routing_dispatch_outbox SET state='not_applicable',failure_code='owner_handled',
+      payload_json=CASE WHEN ${SIGN_IN_ROW_SQL} THEN ${SCRUBBED_PAYLOAD_SQL} ELSE payload_json END,
+      next_attempt_at=?1,updated_at=?1
+      WHERE raw_key=?2 AND lane LIKE 'owner:%' AND state IN ('ready','retry','revoked')
+      AND EXISTS(SELECT 1 FROM routing_dispatch_outbox h WHERE h.raw_key=?2 AND h.state='handled')`)
+    .bind(now, rawKey);
+
+/** The earliest due time of a retryable offer of this source, or null. */
+export async function dueRetry(db: D1DatabaseSession, rawKey: string): Promise<number | null> {
   const row = await db
     .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
-    AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
-    .bind(rawKey, MAX_ATTEMPTS, operationId ?? null, operationId ?? null)
+    AND state='retry' AND attempts<?`)
+    .bind(rawKey, MAX_ATTEMPTS)
     .first<{ due: number | null }>();
   return row?.due ?? null;
 }

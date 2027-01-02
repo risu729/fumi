@@ -251,3 +251,19 @@ because the rules and the notification wait for it. The key is optional, so
 `schemaVersion` stays 1 and no owner has to change. A Worker from before this
 change treats a manifest with the key as one with an unknown field: see the
 amendment above.
+
+## Amendment 2027-01-02: owners of one priority are asked at once
+
+Decision (owner, 2026-12-31,
+[#809](https://github.com/risu729/fumi/issues/809)): `priority` stays for owners
+that have to be asked one before the other, and exclusive owners of the same
+`priority` are asked at once. Every exclusive owner has to check for a waiting
+challenge or session of its own before it claims a single-use code or link, and
+answers `not_applicable` when it has none
+([plugins: owners of one priority](../plugins.md#owners-of-one-priority)).
+
+The agent chose the rest: `handled` by any of them wins; while the answer of one
+is unknown nobody else is asked, as for owners in turn
+([ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), amendment of
+2026-12-31); and the priorities in use, which all differed on this day, stay as
+they are.

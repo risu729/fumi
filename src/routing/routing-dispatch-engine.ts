@@ -4,12 +4,8 @@
 import * as v from "valibot";
 import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { routedCopy } from "./routing-copies.ts";
-import {
-  attemptOffer,
-  ownerOffer,
-  receivedTime,
-  recordOwnerDead,
-} from "./routing-dispatch-delivery.ts";
+import { attemptOffers, priorityGroups } from "./owner-round.ts";
+import { ownerOffer, receivedTime, recordOwnerDead } from "./routing-dispatch-delivery.ts";
 import {
   OWNER_SETTLE_MS,
   ingressOwnerCandidates,
@@ -34,7 +30,7 @@ import {
 } from "./routing-outcome.ts";
 import { routingCategorySchema, routingReceivedAt } from "./routing.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
-import type { RoutingOffer, RoutingTurn } from "./routing-dispatch-delivery.ts";
+import type { LaneState, RoutingOffer, RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { JobDecision } from "./routing-dispatch-job.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
@@ -171,14 +167,14 @@ async function endUnreachableOwner(round: Round, offer: RoutingOffer): Promise<b
   );
 }
 
-/** Offers the source to one exclusive owner that it matched. */
-async function offerToOwner(
-  round: Round,
-  candidate: ShadowCandidate,
-  owner: DispatchConfiguration["owners"][number],
-): Promise<OwnerStep> {
-  const offer = ownerOffer(round.item, candidate, owner);
-  const state = await attemptOffer(round, offer);
+/** An owner that the source matched; none when it is no longer adopted. */
+interface AskedOwner {
+  candidate: ShadowCandidate;
+  owner: DispatchConfiguration["owners"][number] | undefined;
+}
+
+/** What the state of an owner's lane after its offer leads to. */
+async function stepAfter(round: Round, offer: RoutingOffer, state: LaneState): Promise<OwnerStep> {
   // An owner that handled the mail closes it (ADR 0017 item 7).
   if (state === "handled") return { state: "complete", reason: null, closeAs: offer.lane };
   // Guaranteed no-effect terminal outcomes continue to any subsequent exclusive owner and
@@ -193,20 +189,46 @@ async function offerToOwner(
   return { state: "waiting", reason: state === "uncertain" ? "owner_uncertain" : "owner_pending" };
 }
 
-/** Offers the source to its exclusive owners in order. Null when none of them ends the
- * routing. */
+/** Offers the source to the owners of one priority at once. */
+async function offerToGroup(round: Round, group: readonly AskedOwner[]): Promise<OwnerStep> {
+  const offers = group.flatMap(({ candidate, owner }) =>
+    owner ? [ownerOffer(round.item, candidate, owner)] : [],
+  );
+  // One that is no longer adopted is alone in its group.
+  if (!offers.length) return passRevokedOwner(round, `owner:${group[0]!.candidate.pluginId}`);
+  const states = await attemptOffers(round, offers);
+  const steps: OwnerStep[] = [];
+  for (const [index, offer] of offers.entries())
+    // oxlint-disable-next-line no-await-in-loop -- A few reads of lanes that did not end.
+    steps.push(await stepAfter(round, offer, states[index]!));
+  const decisions = steps.filter((step) => typeof step === "object");
+  // The first by ID closes the mail if several handled it. An owner whose answer is out past
+  // its time ends the offers, and one that may still answer holds the mail (`blockingClaim`).
+  return (
+    decisions.find(({ state }) => state === "complete") ??
+    steps.find((step) => step === "stop") ??
+    decisions.find(({ reason }) => reason === "owner_uncertain") ??
+    decisions[0] ??
+    "next"
+  );
+}
+
+/** Offers the source to its exclusive owners in the order of their priority. Null when none
+ * of them ends the routing. */
 async function offerToOwners(
   round: Round,
   candidates: readonly ShadowCandidate[],
 ): Promise<JobDecision | null> {
-  for (const candidate of candidates) {
-    if (candidate.mode !== "exclusive") continue;
-    // Only an enabled adoption has an owner.
-    const owner = round.config.owners.find((entry) => entry.pluginId === candidate.pluginId);
-    // oxlint-disable-next-line no-await-in-loop -- Only the current exclusive owner may act before the next one or the fallback.
-    const step = await (owner
-      ? offerToOwner(round, candidate, owner)
-      : passRevokedOwner(round, `owner:${candidate.pluginId}`));
+  const asked = candidates
+    .filter(({ mode }) => mode === "exclusive")
+    .map((candidate) => ({
+      candidate,
+      // Only an enabled adoption has an owner.
+      owner: round.config.owners.find((entry) => entry.pluginId === candidate.pluginId),
+    }));
+  for (const group of priorityGroups(asked)) {
+    // oxlint-disable-next-line no-await-in-loop -- Only the owners of one priority may act before the next ones or the fallback.
+    const step = await offerToGroup(round, group);
     if (step === "stop") break;
     if (step !== "next") return step;
   }

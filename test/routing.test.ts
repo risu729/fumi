@@ -4,7 +4,6 @@ import {
   isValidRoutingRuleMatch,
   ROUTING_LIMITS,
   RoutingConfigError,
-  shadowClaimState,
 } from "../src/routing/routing.ts";
 import { MATCH_FIELDS } from "../src/routing/routing-fields.ts";
 
@@ -672,10 +671,6 @@ describe("bounded shadow CEL routing in workerd", () => {
         fallback: { outcome: "notify", ruleId: "synthetic-review" },
       });
       expect(decision.configurationSha256).toMatch(/^[a-f0-9]{64}$/);
-      expect(shadowClaimState(decision, [])).toEqual({
-        state: "awaiting_claim",
-        pluginId: manifest.pluginId,
-      });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
@@ -703,32 +698,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     });
   });
 
-  it("never treats a static match as a durable owner claim or ambiguous failure as fallback", async () => {
-    const router = await (await adopted()).router();
-    const decision = router.evaluate(mail, "live", null);
-    for (const result of [
-      "handled",
-      "not_applicable",
-      "retryable_error",
-      "rejected",
-      "uncertain",
-    ] as const) {
-      expect(shadowClaimState(decision, [{ pluginId: manifest.pluginId, result }]).state).toBe(
-        {
-          handled: "handled",
-          not_applicable: "fallback",
-          retryable_error: "held",
-          rejected: "held",
-          uncertain: "uncertain",
-        }[result],
-      );
-    }
-    expect(
-      shadowClaimState(decision, [{ pluginId: "untrusted-owner", result: "handled" }]).state,
-    ).toBe("held");
-  });
-
-  it("observes owner order and lets only not_applicable advance the exclusive lane", async () => {
+  it("lists the owners that match in the order of their priority", async () => {
     const first = await adopted();
     const secondJson = JSON.stringify({ ...manifest, pluginId: "second-owner", mode: "exclusive" });
     first.config.adoptions.push({
@@ -744,9 +714,6 @@ describe("bounded shadow CEL routing in workerd", () => {
       manifest.pluginId,
       "second-owner",
     ]);
-    expect(
-      shadowClaimState(decision, [{ pluginId: manifest.pluginId, result: "not_applicable" }]),
-    ).toEqual({ state: "awaiting_claim", pluginId: "second-owner" });
   });
 
   it("adopts an observer, which may ask for whatever an owner may (ADR 0031)", async () => {
@@ -756,8 +723,6 @@ describe("bounded shadow CEL routing in workerd", () => {
     expect(decision.candidates).toEqual([
       expect.objectContaining({ pluginId: manifest.pluginId, mode: "observer" }),
     ]);
-    // It has no claim on the mail: the rules decide.
-    expect(shadowClaimState(decision, []).state).not.toBe("awaiting_claim");
     const reads = { inputFields: ["subject", "channel"] };
     const all = await adopted(
       {},
@@ -791,7 +756,6 @@ describe("bounded shadow CEL routing in workerd", () => {
       candidates: [],
       fallback: { outcome: "unresolved", ruleId: null },
     });
-    expect(shadowClaimState(decision, []).state).toBe("suppressed");
   });
 
   it("treats message text as data and rejects injected configuration fields", async () => {
