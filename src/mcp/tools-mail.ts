@@ -242,7 +242,7 @@ format: full, or ids for message_ids alone. archive_source and label_ids (Gmail 
   },
   read_messages: {
     scopes: { all: ["mail:read"] },
-    description: `Read 1 to 10 messages by mail_, sent_ or sms_ ID. messages has one entry per ID, in that order; one that cannot be read is {id, error: {code}}.
+    description: `Read 1 to ${MAIL_READ_LIMITS.messages} messages by mail_, sent_ or sms_ ID. messages has one entry per ID, in that order; one that cannot be read is {id, error: {code}}.
 conversation: true, with one ID, reads the whole conversation instead: oldest first, the ${CONVERSATION_LIMITS.read} messages nearest to it (truncated when there are more), with the replies sent through fumi. Messages are linked by Message-ID, In-Reply-To, References and Gmail's thread, never by subject; these are the senders' claims. An SMS has no others.
 format: full; metadata (no body, files or SMS text); minimal; raw (a link to the original, mail_ only).
 - content: text and html, at most 16,000 characters each; when content_truncated, extraction_file_uri has all of it. extraction can be pending or blocked: then nothing is known about the content.
@@ -313,7 +313,7 @@ ${WEB_URL_NOTE} ${UNTRUSTED_NOTE}`,
   },
   search_mail_content: {
     scopes: { all: ["mail:read"] },
-    description: `Find a phrase of 3 to 200 characters, as written, in the bodies of received, imported and fumi-sent mail, in SMS, and in text attachments, downloaded files and converted documents (OCR). Each match has the message_id, an excerpt and a citation of its source; the newest message comes first. filters takes the operators of search_messages, for example channel:sms or from:. coverage says what is not searched yet; there is no semantic search. Follow next_page_token with the same query and filters. The same passage in another copy of a mail is left out unless expand_copies is true. ${WEB_URL_NOTE} ${UNTRUSTED_NOTE}`,
+    description: `Find a phrase of ${SEARCH_LIMITS.phraseLeast} to ${SEARCH_LIMITS.phraseMost} characters, as written, in the bodies of received, imported and fumi-sent mail, in SMS, and in text attachments, downloaded files and converted documents (OCR). Each match has the message_id, an excerpt and a citation of its source; the newest message comes first. filters takes the operators of search_messages, for example channel:sms or from:. coverage says what is not searched yet; there is no semantic search. Follow next_page_token with the same query and filters. The same passage in another copy of a mail is left out unless expand_copies is true. ${WEB_URL_NOTE} ${UNTRUSTED_NOTE}`,
     readOnly: true,
     invalidInput: (path) => new InvalidToolArguments(path),
     failureCode: "search_unavailable",

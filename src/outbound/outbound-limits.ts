@@ -26,11 +26,13 @@ export const OUTBOUND_LIMITS = {
    * Platform: Cloudflare takes 16 KB of custom headers in all. Choice: far less, as some servers
    * refuse a long one; the root and the newest IDs place the reply. */
   referencesBytes: 2048,
-  /** UTF-8 bytes of the name of an attachment, which is cut.
+  /** UTF-8 bytes of the name of an attachment. A longer one is cut, or refused
+   * when a caller of MCP names it.
    * Platform: most file systems take 255. */
   filenameBytes: 200,
   /** Characters of the ID that the provider gives a send.
-   * Standard: a Message-ID is part of a line of at most 998 (RFC 5322, 2.1.1). */
+   * Standard: a Message-ID is part of a line of at most 998 (RFC 5322, 2.1.1);
+   * this is just above it. */
   providerIdCharacters: 1024,
   /** The receipt of an accepted send. Choice: it holds two IDs and a time. */
   receiptBytes: 4096,

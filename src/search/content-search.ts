@@ -544,13 +544,13 @@ interface SearchInput {
 const EXCERPT_LIMITS = {
   /** Characters before and after the phrase. Choice: a sentence or two on each side. */
   aroundCharacters: 150,
-  /** Characters of the text when the phrase is not found in it as written.
-   * Choice: its beginning says what it is. */
-  wholeCharacters: 1000,
+  /** Characters of the index's own excerpt, which stands in when the phrase is not found as
+   * written. Choice: the index gives at most 48 trigrams, so this is never reached. */
+  fallbackCharacters: 1000,
 } as const;
 function excerpt(text: string, query: string, fallback: string) {
   const at = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu").exec(text)?.index ?? -1;
-  if (at < 0) return truncateCodeUnits(fallback, EXCERPT_LIMITS.wholeCharacters);
+  if (at < 0) return truncateCodeUnits(fallback, EXCERPT_LIMITS.fallbackCharacters);
   const start = pairBoundary(text, Math.max(0, at - EXCERPT_LIMITS.aroundCharacters));
   const end = pairBoundary(
     text,
