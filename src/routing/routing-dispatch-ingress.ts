@@ -122,10 +122,10 @@ async function ingressRound(
     ...leaseStatements(turn, item, now, INGRESS_LEASE),
     // An outcome another pass already recorded for this source stands, as in `routeSource`.
     db
-      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?1
+      .prepare(`SELECT state FROM (SELECT state FROM routing_dispatch_outbox WHERE raw_key=?1
       AND state IN ('handled','sending','uncertain')
       UNION ALL SELECT 'held' FROM plugin_deliveries
-      WHERE raw_key=?1 AND plugin_id=?2 AND attempts>0 LIMIT 1`)
+      WHERE raw_key=?1 AND plugin_id=?2 AND attempts>0) ORDER BY state='handled' DESC LIMIT 1`)
       .bind(item.rawKey, TAYORI_WEBHOOK_PLUGIN),
     ...operationIds.map((operationId) => outboxRow(db, operationId)),
   ]);
@@ -295,7 +295,8 @@ async function offerOwnersInOrder(
       // The earliest retry of these owners: those of an earlier priority have ended.
       // oxlint-disable-next-line no-await-in-loop -- The due time that the round recorded.
       const due = await dueRetry(db, item.rawKey);
-      if (due === null || due > deadline) return done(state);
+      // One that was due and was not sent is held, such as by a paused dispatch.
+      if (due === null || due > deadline || (!round.sent && due <= now)) return done(state);
       // oxlint-disable-next-line no-await-in-loop -- Bounded by the deadline and the attempt budget.
       await (runtime.sleep ?? sleep)(Math.max(0, due - (runtime.now?.() ?? Date.now())));
     }

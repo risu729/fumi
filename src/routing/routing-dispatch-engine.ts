@@ -8,6 +8,7 @@ import { attemptOffers, priorityGroups } from "./owner-round.ts";
 import { ownerOffer, receivedTime, recordOwnerDead } from "./routing-dispatch-delivery.ts";
 import {
   OWNER_SETTLE_MS,
+  endPassedOver,
   ingressOwnerCandidates,
   markOwnerSettleTimeout,
   ownerLaneUncertainTimedOut,
@@ -229,7 +230,11 @@ async function offerToOwners(
   for (const group of priorityGroups(asked)) {
     // oxlint-disable-next-line no-await-in-loop -- Only the owners of one priority may act before the next ones or the fallback.
     const step = await offerToGroup(round, group);
-    if (step === "stop") break;
+    if (step === "stop") {
+      // oxlint-disable-next-line no-await-in-loop -- Once: it ends the loop.
+      await endPassedOver(round.db, round.item.rawKey, round.now).run();
+      break;
+    }
     if (step !== "next") return step;
   }
   return null;
@@ -242,7 +247,7 @@ async function blockingClaim({ db, item, now, received }: Round): Promise<JobDec
     AND (state='handled'
       OR (state IN ('sending','uncertain')
         AND COALESCE(failure_code,'')!='reconciliation_exhausted'
-        AND ?<MAX(created_at,?)+?)) LIMIT 1`)
+        AND ?<MAX(created_at,?)+?)) ORDER BY state='handled' DESC LIMIT 1`)
     .bind(item.rawKey, now, received, OWNER_SETTLE_MS)
     .first<{ state: string; lane: string }>();
   if (!blocking) return null;
@@ -369,7 +374,10 @@ async function decide(round: Round): Promise<Decided> {
   const decided = (decision: JobDecision) => ({ decision, sent: sent !== null });
   if (prior) return decided(priorDecision(prior, sent));
   if (sent) return decided(sentDecision(sent));
-  if (timedOutOwner) await markOwnerSettleTimeout(round.db, timedOutOwner, round.now);
+  if (timedOutOwner) {
+    await markOwnerSettleTimeout(round.db, timedOutOwner, round.now);
+    await endPassedOver(round.db, round.item.rawKey, round.now).run();
+  }
   return decided(await decideUnsent(round, timedOutOwner !== undefined));
 }
 

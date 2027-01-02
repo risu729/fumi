@@ -149,7 +149,10 @@ only when one has to be asked before the other.
 - Each has its own row, retries and receipts
   ([routing dispatch](routing-dispatch.md#runtime-and-ownership)).
 - `handled` by any of them ends the routing. Another one that was to be asked
-  again is not (`not_applicable`, `owner_handled`).
+  again is not (`not_applicable`, `other_owner_handled`), and neither is one
+  when the answer of another was given up (`other_owner_uncertain`).
+- An owner whose offer cannot be made, such as for an original that cannot be
+  read now, is asked later and does not hold back the others.
 - While the answer of one is unknown, no other owner is asked, nor one of them
   again. The next priority is asked once all have declined or failed without
   effect.

@@ -3,6 +3,7 @@
 import type { ParsedOnce } from "../extraction/mime-extraction.ts";
 import { signInFacts } from "../extraction/sign-in-reading.ts";
 import { senderSignals } from "../security/dkim.ts";
+import { priorityGroups } from "./owner-round.ts";
 import { earlyOwnerMatches, offerOwnerAtIngress } from "./routing-dispatch-ingress.ts";
 import { GRANTED_HTML_BYTES, grantedHtmlText } from "./routing-dispatch-input.ts";
 import { addressList, boundedAddress, boundedRecipients } from "./routing-dispatch-source.ts";
@@ -102,7 +103,12 @@ export async function prepareOwnerOffer(
     }
   // An offer without every granted field would be refused by the owner for good under
   // the operation ID the Workflow uses too, so it is left to the Workflow.
-  if (matches?.[0]!.owner.offerFields.includes("text") && text === null)
+  const first = matches ? priorityGroups(matches)[0]! : [];
+  if (
+    text === null &&
+    first.length &&
+    first.every(({ owner }) => owner.offerFields.includes("text"))
+  )
     return { status: "skipped", reason: "text_unavailable" };
   return {
     status: "ready",

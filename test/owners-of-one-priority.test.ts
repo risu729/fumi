@@ -2,9 +2,10 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OfferResult, PluginOfferRequest } from "../src/routing/plugin-offer.ts";
+import * as delivery from "../src/routing/routing-dispatch-delivery.ts";
 import { activateRoutingDispatch } from "../src/routing/routing-dispatch-control.ts";
 import { offerSmsOwners } from "../src/routing/routing-dispatch-ingress.ts";
-import { dispatchRoutingSource } from "../src/routing/routing-dispatch.ts";
+import { dispatchRoutingSource, repairRoutingDispatch } from "../src/routing/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing/routing-dispatch-transport.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 import { clearMail, insertSms } from "./synthetic-live-mail.ts";
@@ -32,10 +33,11 @@ function guarded(sender: string, waiting: boolean) {
   return owner;
 }
 
+type Retry = "none" | "short" | "long";
 type Answer = (request: PluginOfferRequest) => OfferResult | "lost" | Promise<OfferResult | "lost">;
 
 /** Adopts owners that all want every SMS with a code, with these priorities and answers. */
-async function adopt(owners: Record<string, { priority: number; answer: Answer }>) {
+async function adopt(owners: Record<string, { priority: number; answer: Answer; retry?: Retry }>) {
   const ids = Object.keys(owners);
   await storeRuleSet({
     revision: 1,
@@ -64,6 +66,7 @@ async function adopt(owners: Record<string, { priority: number; answer: Answer }
           offerInputFields: ["channel", "from", "signIn"],
           capabilities: ["offer"],
           match: 'channel == "sms" && hasCode',
+          retry: owners[pluginId]!.retry,
         }),
       })),
     },
@@ -206,14 +209,14 @@ describe.each(Object.entries(WAYS))("owners of one priority, asked %s (#809)", (
     await route(env, await sms(), runtime);
     expect(asked).toHaveLength(2);
     const [bank] = await lanes();
-    expect(bank).toMatchObject({ state: "not_applicable", failure_code: "owner_handled" });
+    expect(bank).toMatchObject({ state: "not_applicable", failure_code: "other_owner_handled" });
     expect(bank!.payload_json).not.toContain("482913");
     clock += 60_000;
     await dispatchRoutingSource(env, await onlyKey(), runtime);
     expect(asked).toHaveLength(2);
   });
 
-  it("asks no later owner while the answer of one is lost, and keeps a handled one", async () => {
+  it("asks no later owner while the answer of one is lost", async () => {
     const lost = await adopt({
       bank: { priority: 1, answer: () => "lost" },
       shop: { priority: 1, answer: () => "not_applicable" },
@@ -226,14 +229,96 @@ describe.each(Object.entries(WAYS))("owners of one priority, asked %s (#809)", (
   });
 
   it("closes the message when one handles it and the answer of another is lost", async () => {
-    const { runtime } = await adopt({
+    const { runtime, asked } = await adopt({
       bank: { priority: 1, answer: () => "lost" },
       shop: { priority: 1, answer: () => "handled" },
     });
     await route(env, await sms(), runtime);
     expect(await states()).toEqual({ bank: "uncertain", shop: "handled" });
     expect(await job()).toMatchObject({ state: "complete" });
+    // The lookup says that the lost offer never arrived: it is not made again.
+    clock += 60_000;
+    await repairRoutingDispatch(env, runtime);
+    expect((await lanes())[0]).toMatchObject({
+      state: "not_applicable",
+      failure_code: "other_owner_handled",
+    });
+    expect(asked).toHaveLength(2);
   });
+
+  it("closes the message for the first by ID when two say that they handled it", async () => {
+    const { runtime } = await adopt({
+      shop: { priority: 1, answer: () => "handled" },
+      bank: { priority: 1, answer: () => "handled" },
+    });
+    await env.MAIL_CATALOG.exec(
+      "INSERT OR REPLACE INTO mail_state_start(id,start_at) VALUES(1,'2026-01-01T00:00:00.000Z')",
+    );
+    await route(env, await sms(), runtime);
+    expect(await states()).toEqual({ bank: "handled", shop: "handled" });
+    expect(await env.MAIL_CATALOG.prepare("SELECT actor FROM mail_states").first("actor")).toBe(
+      "owner:bank",
+    );
+  });
+
+  it("keeps what one answered when the offer to another cannot be made", async () => {
+    const { attemptOffer } = delivery;
+    vi.spyOn(delivery, "attemptOffer").mockImplementation((turn, offer) =>
+      offer.lane === "owner:bank"
+        ? Promise.reject(new Error("Synthetic outage"))
+        : attemptOffer(turn, offer),
+    );
+    const { runtime } = await adopt({
+      bank: { priority: 1, answer: () => "handled" },
+      shop: { priority: 1, answer: () => "handled" },
+    });
+    await route(env, await sms(), runtime);
+    expect(await states()).toEqual({ shop: "handled" });
+    expect(await job()).toMatchObject({ state: "complete" });
+  });
+});
+
+it("makes no retry once the answer of another owner was given up", async () => {
+  const { runtime, asked } = await adopt({
+    bank: { priority: 1, answer: () => "lost" },
+    shop: { priority: 1, answer: () => "retryable_error" },
+  });
+  const rawKey = await sms();
+  await dispatchRoutingSource(env, rawKey, runtime);
+  await env.MAIL_CATALOG.exec(
+    "UPDATE routing_dispatch_outbox SET failure_code='reconciliation_exhausted',reconciliation_attempts=99 WHERE state='uncertain'",
+  );
+  const before = asked.length;
+  clock += 60_000;
+  await dispatchRoutingSource(env, rawKey, runtime);
+  expect(asked).toHaveLength(before);
+  expect((await lanes())[1]).toMatchObject({
+    state: "not_applicable",
+    failure_code: "other_owner_uncertain",
+  });
+  // The rules decide.
+  expect(await job()).toMatchObject({ outcome: "leave" });
+});
+
+it("leaves a paused dispatch to a later pass, while another retry is still to come", async () => {
+  const { runtime } = await adopt({
+    bank: { priority: 1, answer: () => "retryable_error", retry: "short" },
+    shop: { priority: 1, answer: () => "retryable_error", retry: "long" },
+  });
+  const waits: number[] = [];
+  const rawKey = await sms();
+  const offered = await offerSmsOwners(env, rawKey, {
+    ...runtime,
+    sleep: async (ms) => {
+      waits.push(ms);
+      clock += ms;
+      // Before the third offer to `bank`; `shop` is due in 10 seconds.
+      if (waits.length === 2)
+        await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_control SET paused=1");
+    },
+  });
+  expect(waits).toEqual([1000, 2000]);
+  expect(offered).toMatchObject({ result: "retry", sends: 4 });
 });
 
 const onlyKey = async () =>
