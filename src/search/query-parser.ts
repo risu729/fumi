@@ -168,14 +168,21 @@ const isItemFilter = (filter: SearchFilter): filter is ItemFilter =>
  * decision 4). */
 const SPAM_SQL = "li.spam=1";
 
-const stateSql = (values: readonly SearchState[], kind: "mail" | "sms") =>
-  `(${values
+/**
+ * An SMS has no copies, so the one rule of copies leaves it alone. `done` holds most items:
+ * beside another state no index applies, or SQLite would read and sort every done item
+ * where a walk in the order of the list ends at a full page.
+ */
+const stateSql = (values: readonly SearchState[]) => {
+  const indexed = values.length === 1 || !values.includes("done");
+  return `(${values
     .map((value) =>
-      kind === "mail" && value === "done"
-        ? `(${itemStateSql("li", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
-        : itemStateSql("li", value),
+      value === "done"
+        ? `(${itemStateSql("li", "done", indexed)} AND NOT ${OTHER_COPY_TODO_SQL})`
+        : itemStateSql("li", value, indexed),
     )
     .join(" OR ")})`;
+};
 
 /** Only the constants returned by searchOutcomes reach SQL. Missing results count as
  * `none`, so `-outcome:notified` still matches items without a decision. One result is
@@ -198,14 +205,14 @@ function outcomeSql(filter: Extract<SearchFilter, { kind: "outcome" }>) {
 function archiveItemSql(filter: ItemFilter) {
   const clause =
     filter.kind === "state"
-      ? stateSql(filter.values, "mail")
+      ? stateSql(filter.values)
       : filter.kind === "spam"
         ? SPAM_SQL
         : outcomeSql(filter);
   const kept = filter.kind === "state" && filter.values.every((value) => value === "kept");
   const match = `(+s.source_kind IN ('email_routing','sms') AND ${
     kept
-      ? `s.raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE li.source_kind IN ('email_routing','sms') AND ${clause})`
+      ? `s.raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE ${clause})`
       : `EXISTS(SELECT 1 FROM mail_list_items li WHERE li.raw_key=s.raw_key AND ${clause})`
   })`;
   return filter.kind === "spam" && !filter.value ? `NOT ${match}` : match;
@@ -215,42 +222,36 @@ function archiveItemSql(filter: ItemFilter) {
  * The web list's own reading of a query (docs/web-client.md, "One screen"): when every
  * operator of it selects live items by their own records (`is:<state>`, `is:spam`,
  * `outcome:`, `-outcome:`), the list reads it with the clauses the search tools use, over
- * the items `li` of live mail (`listLiveMail`) and of SMS (`listSmsRows`), so it keeps its
- * order of both and pages both ways. Null for any other query, which the search reads.
- * Bound values: none.
+ * the items `li` of live mail and SMS (`listItems`), so it keeps its order of both and pages
+ * both ways. `where` is null when the query is empty. Null for any other query, which the
+ * search reads. Bound values: none.
  */
 export function listFilterSql(
   query: string,
-): { mail: string[]; sms: string[]; showsProcessing: boolean } | null {
+): { where: string | null; showsProcessing: boolean } | null {
   let filters: SearchFilter[];
   try {
     filters = parseSearchFilters(query, false);
   } catch {
     return null;
   }
-  const mail: string[] = [];
-  const sms: string[] = [];
+  const clauses: string[] = [];
   let showsProcessing = true;
   for (const filter of filters)
     if (filter.kind === "state") {
-      mail.push(stateSql(filter.values, "mail"));
-      sms.push(stateSql(filter.values, "sms"));
+      clauses.push(stateSql(filter.values));
       if (!filter.values.includes("new")) showsProcessing = false;
     } else if (filter.kind === "outcome") {
-      mail.push(outcomeSql(filter));
-      sms.push(outcomeSql(filter));
+      clauses.push(outcomeSql(filter));
       const allowsNone = filter.negated
         ? !filter.values.includes("none")
         : filter.values.includes("none") || filter.values.includes("pending");
       if (!allowsNone) showsProcessing = false;
     } else if (filter.kind === "spam" && filter.value) {
-      mail.push(SPAM_SQL);
-      sms.push(SPAM_SQL);
+      clauses.push(SPAM_SQL);
       showsProcessing = false;
     } else return null;
-  return mail.length === 0
-    ? { mail, sms, showsProcessing }
-    : { mail: [balancedAnd(mail)], sms: [balancedAnd(sms)], showsProcessing };
+  return { where: clauses.length === 0 ? null : balancedAnd(clauses), showsProcessing };
 }
 
 /**

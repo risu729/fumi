@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { freshMailListItems } from "../src/mail/mail-list-items.ts";
-import { listLiveMail, readMailPage } from "../src/web/mail-queries.ts";
+import { listItems, readMailPage } from "../src/web/mail-queries.ts";
 import type { SenderAuthentication } from "../src/security/dkim.ts";
 import { buildMailSignInLink, scrubMailSignInLinks } from "../src/processing/mail-sign-in-link.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
@@ -399,7 +399,8 @@ describe("sign-in links of live mail", () => {
     // The page reads at the real time, long after the synthetic receipt.
     expect(page.sign_in).toBeNull();
     await freshMailListItems(env);
-    const [old] = await listLiveMail(env, principal, { limit: 1, before: null });
+    const [oldest] = await listItems(env, principal, { limit: 1, kind: "mail" });
+    const old = oldest && "mail" in oldest ? oldest.mail : undefined;
     expect(old).toMatchObject({ id: "mail_served", sign_in_link: null });
     expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toEqual({
       candidates: [{ url, host: "app.example.com", label: "sign_in", words: [], offered: true }],
@@ -415,7 +416,8 @@ describe("sign-in links of live mail", () => {
     await env.MAIL_CATALOG.prepare("UPDATE mail_sign_in_links SET expires_at=? WHERE raw_key=?")
       .bind(expiresAt, rawKey)
       .run();
-    const [listed] = await listLiveMail(env, principal, { limit: 1, before: null });
+    const [first] = await listItems(env, principal, { limit: 1, kind: "mail" });
+    const listed = first && "mail" in first ? first.mail : undefined;
     expect(listed?.sign_in_link).toEqual({
       url,
       host: "app.example.com",

@@ -287,8 +287,8 @@ The [web client](web-client.md) reads and changes the same state:
   work, then the `kept` mail and SMS with their notes, then the `new` ones.
   Before the start time it lists only `kept` items.
 - **As a list.** `/mail?q=is:todo` lists both together, newest first, with the
-  `is:todo` condition of the search tools (`listFilterSql` gives `listLiveMail`
-  and the SMS list the clause). The State line's "To do" writes it. It goes with
+  `is:todo` condition of the search tools (`listFilterSql` gives `listItems`
+  the clause). The State line's "To do" writes it. It goes with
   Handling and the kind on the list, and with any other filter in a mail search.
 - **Row marks.** A `new` or `kept` row's sender is bold, and a `new` row's
   subject (an SMS's text) is in full ink, as an unread mail in a mail app

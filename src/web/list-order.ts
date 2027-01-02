@@ -1,6 +1,6 @@
-// The order of the web client's list (docs/web-client.md, "SMS"), shared by the Worker,
-// which merges mail and SMS into a page, and the browser, which merges a fresh page into
-// the rows on screen: the two must agree, or a row is skipped or shown twice.
+// The order of the web client's list (docs/web-client.md, "SMS") as the browser needs it, to
+// merge a fresh page into the rows on screen. It must be that of the Worker's statement
+// (`itemOrder` in src/mail/mail-list-rows.ts), or a row is skipped or shown twice.
 
 /** A row of the list as the order sees it: its time (null sorts last) and its ID. */
 export interface Ordered {
@@ -10,8 +10,7 @@ export interface Ordered {
 
 /**
  * Newest first: by time, then a mail (`mail_`) before an SMS (`sms_`) of the same time,
- * then by ID, newest first, as each query orders its own rows. Negative when `a` comes
- * first.
+ * then by ID, newest first. Negative when `a` comes first.
  */
 export function newestFirst(a: Ordered, b: Ordered) {
   const [left, right] = [a.time ?? "", b.time ?? ""];

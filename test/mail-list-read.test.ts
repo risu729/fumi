@@ -8,8 +8,8 @@ import { readMailRows } from "../src/mail/mail-list-rows.ts";
 import { listFilterSql } from "../src/search/query-parser.ts";
 import type { MailReadEnvironment } from "../src/shared/mail-record.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { listSmsRows } from "../src/sms/sms-read.ts";
-import { countProcessingLiveMail, listLiveMail } from "../src/web/mail-queries.ts";
+import { searchSms } from "../src/sms/sms-read.ts";
+import { countProcessingLiveMail, listItems } from "../src/web/mail-queries.ts";
 import { webMail } from "../src/web/web-mail.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import {
@@ -22,7 +22,12 @@ import {
 
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
 const SHA = "a".repeat(64);
-const PLACE = { time: "2026-12-01T00:00:00.000Z", id: null };
+const PLACE = { time: "2026-12-01T00:00:00.000Z", id: "mail_synthetic" };
+/** The mail of a page, as the list shows it. */
+const listedMail = async () =>
+  (await listItems(env, reader, { limit: 10 })).flatMap((item) =>
+    "mail" in item ? [item.mail] : [],
+  );
 
 beforeAll(() => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(() => clearMail(env.MAIL_CATALOG));
@@ -50,11 +55,11 @@ async function planOf(read: (environment: MailReadEnvironment) => Promise<unknow
 
 describe("query plans of the inbox list", () => {
   const ORDER = "mail_list_items_order";
+  const TIME = "mail_list_items_time";
   const STATE = "mail_list_items_state";
   const OUTCOME = "mail_list_items_outcome";
   const SIGN_IN =
     "SEARCH sl USING INDEX sqlite_autoindex_mail_sign_in_links_1 (raw_key=?) LEFT-JOIN";
-  const SMS = "SEARCH s USING INDEX sqlite_autoindex_sms_messages_2 (raw_key=?)";
   const START = "SEARCH mail_state_start USING INTEGER PRIMARY KEY (rowid=?)";
   // What a plan may name beside the walk of the items. `is:done` also looks up the other
   // copies of each done mail.
@@ -65,39 +70,78 @@ describe("query plans of the inbox list", () => {
   ];
 
   it.each([
-    ["", ORDER],
+    ["", TIME],
     ["is:kept", STATE],
     ["is:new", STATE],
     ["is:done", STATE, COPIES],
-    ["is:todo", ORDER],
-    ["is:unmarked", ORDER],
-    ["is:spam", ORDER],
+    ["is:new,done", TIME, COPIES],
+    ["is:kept,done", TIME, COPIES],
+    ["is:unmarked", TIME],
+    ["is:spam", TIME],
     ["outcome:owner", OUTCOME],
-    ["outcome:left,ignored", ORDER],
-    ["outcome:none", ORDER],
-    ["-outcome:notified", ORDER],
+    ["outcome:left,ignored", TIME],
+    ["outcome:none", TIME],
+    ["-outcome:notified", TIME],
   ])("reads %j from one index in the order of the list", async (query, index, extra = []) => {
-    const where = listFilterSql(query)!;
-    for (const place of [{ before: null }, { before: PLACE }, { before: null, after: PLACE }]) {
-      // oxlint-disable-next-line no-await-in-loop -- Three statements in turn.
-      const plans = await Promise.all([
-        planOf((environment) =>
-          listLiveMail(environment, reader, { limit: 51, ...place, where: where.mail }),
-        ),
-        planOf((environment) =>
-          listSmsRows(environment, reader, { limit: 51, ...place, where: where.sms }),
-        ),
-      ]);
-      for (const [kind, plan] of plans.entries()) {
+    const { where } = listFilterSql(query)!;
+    for (const kind of ["all", "mail", "sms"] as const)
+      for (const place of [{}, { before: PLACE }, { after: PLACE }]) {
+        // oxlint-disable-next-line no-await-in-loop -- Nine statements in turn.
+        const plan = await planOf((environment) =>
+          listItems(environment, reader, { limit: 51, kind, where, ...place }),
+        );
         const steps = plan.filter((step) => !/SUBQUERY/.test(step));
         // The walk of the items comes first and needs no sort; the rest are lookups by key.
-        expect(steps[0]).toMatch(new RegExp(`^SEARCH li USING INDEX ${index} \\(source_kind=\\?`));
-        const allowed = kind === 0 ? [SIGN_IN, START, ...extra] : [SMS, START];
-        expect(allowed).toEqual(expect.arrayContaining(steps.slice(1)));
-        if (query === "" && place.before) expect(steps[0]).toContain("<expr><?");
+        // SMS alone are few, and walked by themselves whatever the filter.
+        const walked = kind === "sms" ? ORDER : index;
+        expect([kind, steps[0]]).toEqual([
+          kind,
+          expect.stringMatching(new RegExp(`^(SEARCH|SCAN) li USING INDEX ${walked}\\b`)),
+        ]);
+        expect([SIGN_IN, START, ...extra]).toEqual(expect.arrayContaining(steps.slice(1)));
+        if (query === "" && "before" in place) expect(steps[0]).toContain("<expr><?");
+        if (query === "" && "after" in place) expect(steps[0]).toContain("<expr>>?");
+        // A filter with an index reads the matching items alone.
+        if (walked === STATE || walked === OUTCOME)
+          expect(steps[0]).toMatch(/\((stored_state|outcome)=\?/);
       }
-    }
   });
+
+  it("finds what is to do, a few items among thousands, by the index of the state", async () => {
+    const { where } = listFilterSql("is:todo")!;
+    for (const kind of ["all", "mail"] as const)
+      for (const place of [{}, { before: PLACE }, { after: PLACE }]) {
+        // oxlint-disable-next-line no-await-in-loop -- Six statements in turn.
+        const plan = await planOf((environment) =>
+          listItems(environment, reader, { limit: 51, kind, where, ...place }),
+        );
+        // Both halves, kept and new, and then a sort of the few found.
+        expect(plan).toContain("MULTI-INDEX OR");
+        const walks = plan.filter((step) => / li /.test(step));
+        expect(walks).toHaveLength(2);
+        for (const step of walks)
+          expect(step).toContain(`SEARCH li USING INDEX ${STATE} (stored_state=?`);
+      }
+  });
+
+  it("finds the marked items by their mark, not by reading all in the order of time", async () => {
+    const plan = await planOf((environment) => repairMailListItems(environment));
+    expect(plan.find((step) => / mail_list_items /.test(step))).toContain(
+      "USING INDEX mail_list_items_projection",
+    );
+  });
+
+  it.each(["new", "kept", "todo", "done"] as const)(
+    "narrows search_sms to %s without reading the items of mail",
+    async (state) => {
+      const plan = await planOf((environment) =>
+        searchSms(environment, reader, { max_results: 10, state }),
+      );
+      expect(plan.find((step) => / li /.test(step))).toContain(
+        "USING INDEX mail_list_items_order (source_kind=?",
+      );
+    },
+  );
 
   it("counts mail being read without the tables behind the items", async () => {
     const counted = await planOf((environment) => countProcessingLiveMail(environment, reader));
@@ -161,7 +205,7 @@ describe("rows of the inbox list", () => {
       receivedAt: "2026-12-10T04:00:00.000Z",
     });
     await freshMailListItems(env);
-    const listed = await listLiveMail(env, reader, { limit: 10, before: null });
+    const listed = await listedMail();
     expect(listed.map((row) => [row.id, row.state, row.outcome?.result])).toEqual([
       ["mail_synthetic-full", "new", "notified"],
       ["mail_synthetic-done", "done", "owner"],
@@ -184,7 +228,7 @@ describe("rows of the inbox list", () => {
   it("counts a mail it has not computed yet as being read, and never shows it blank", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-late");
     // As when it arrives between the refresh and the read.
-    expect(await listLiveMail(env, reader, { limit: 10, before: null })).toEqual([]);
+    expect(await listedMail()).toEqual([]);
     expect(await countProcessingLiveMail(env, reader)).toBe(1);
     // It changes while it is computed: the same refresh computes it again.
     let writes = 0;
@@ -210,7 +254,7 @@ describe("rows of the inbox list", () => {
     } as unknown as Parameters<typeof freshMailListItems>[0];
     await freshMailListItems(racing);
     expect(writes).toBe(2);
-    const listed = await listLiveMail(env, reader, { limit: 10, before: null });
+    const listed = await listedMail();
     expect(listed.map((row) => row.subject)).toEqual(["Changed"]);
     expect(await countProcessingLiveMail(env, reader)).toBe(0);
   });

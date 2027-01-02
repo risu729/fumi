@@ -286,6 +286,7 @@ describe("mail previews", () => {
       { at: "2026-12-05T00:00:00.000Z", body },
       { at: "2026-12-01T00:00:00.000Z", body: "あ".repeat(400) },
     ]);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_previews");
     const mail = await insert("beside", { subject: "Hello", text: "Mail text" });
     expect(await repairMailPreviews(env, now, true)).toMatchObject({ built: 1, sms: 2 });
     expect(await row(mail)).toMatchObject({ preview: "Mail text" });
@@ -314,6 +315,9 @@ describe("mail previews", () => {
     const [later] = await insertSms(env.MAIL_CATALOG, [
       { at: "2026-12-11T03:59:00.000Z", body: "Synthetic later" },
     ]);
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_previews WHERE raw_key=?")
+      .bind(later!.rawKey)
+      .run();
     expect(await repairMailPreviews(env, now + 3, true)).toMatchObject({ sms: 1, full: false });
     expect(await row(later!.rawKey)).toMatchObject({ preview: "Synthetic later" });
   });

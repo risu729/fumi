@@ -14,7 +14,7 @@ button and pushes code mail to the owner's devices
 | `code` with a copy button at the top of To do | implemented ([web client: To do](web-client.md#to-do)); on every row of the list until 2026-12-24 |
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
-| `code` on SMS rows and the SMS page | implemented, read from the text at each request |
+| `code` on SMS rows and the SMS page | implemented, stored with the SMS since 2027-01-02 |
 | Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so does mail a rule with `push` decides (item 16); the classifier's security alerts do not (owner, 2026-12-12) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
 
@@ -206,11 +206,11 @@ the preview hold it anyway, and readers apply the time themselves.
 - **Readers.** The web client's list rows read `preview` and `code`
   ([web client](web-client.md#mail-list)), and the mail page reads `code`
   ([web client](web-client.md#mail-page)), each with `expiresAt`, `stated` and
-  `expired` as of the request and no code once 12 hours past its expiry. An
-  SMS's code and expiry are read from its text at the time of the request. A
-  reader needs `mail:read` and takes only a row whose `manifest_key` names the
-  current extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its
-  extraction later stops being current. MCP tools do not return them.
+  `expired` as of the request and no code once 12 hours past its expiry. The
+  rows and the page of an SMS read its stored row in the same way. A reader
+  needs `mail:read` and takes only a row whose `manifest_key` names the current
+  extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction
+  later stops being current. MCP tools do not return them.
 
 ## Push
 

@@ -13,7 +13,11 @@ import {
 } from "../extraction/sign-in-link-view.ts";
 import {
   itemOrder,
+  itemsFrom,
+  type ListedMail,
   listedMail,
+  type ListedSms,
+  listedSms,
   type ListPosition,
   WEB_COLUMNS,
   WEB_JOINS,
@@ -25,7 +29,6 @@ import { mailBimi, mailSmime } from "../mail/mail-read.ts";
 import { imagePart, MAIL_PAGE_LIMITS, pdfPart } from "../mail/mail-resources.ts";
 import {
   type Attachment,
-  externalId,
   extractionCurrent,
   MAIL_COLUMNS,
   MAIL_JOINS,
@@ -41,6 +44,7 @@ import { readMailAuth } from "../security/mail-auth.ts";
 import type { MailReadEnvironment } from "../shared/mail-record.ts";
 import { objectPrefix } from "../shared/object-prefix.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
+import type { MailListKind } from "./web-context.ts";
 
 /** Maximum newest live rows checked when counting mail currently awaiting MIME extraction. */
 const PROCESSING_SCAN_LIMIT = 20;
@@ -70,64 +74,62 @@ export async function countProcessingLiveMail(
 }
 
 /**
- * Live mail (`email_routing` originals) newest first, one row per original, for the web
- * client's list. `before` is the time and ID of the last row of the page before.
+ * Live mail (`email_routing` originals) and SMS newest first, one row per original, for the
+ * web client's list, in one statement. `before` is the place of the last row of the page
+ * before.
  *
  * It reads `mail_list_items` alone (docs/archive-catalog.md, "The list table"), and the
- * sign-in link of each row it returns. `searchMail` returns the same rows for
+ * sign-in link of each row it returns. `searchMail` returns the same mail for
  * `archive_source: "email_routing"` with `expand_copies: true`, but looks up every row's
  * copy group first, and this list, which shows no copies, is read again once a minute.
  * The caller brings the items up to date first (`freshMailListItems`).
  */
-export async function listLiveMail(
+export async function listItems(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   args: {
     limit: number;
-    before: ListPosition | null;
+    /** Leaves out the other kind. */
+    kind?: MailListKind;
+    before?: ListPosition | null;
     /**
      * Rows newer than this position instead, the nearest first, read upwards from it;
      * returned newest first as every page is.
      */
     after?: ListPosition | null;
-    /** Only mail these clauses select (`listFilterSql`); they bind nothing. */
-    where?: string[];
+    /** Only the items this clause selects (`listFilterSql`); it binds nothing. */
+    where?: string | null;
   },
-) {
+): Promise<({ mail: ListedMail } | { sms: ListedSms })[]> {
   requireRead(principal);
-  const { before } = args;
-  const after = args.after ?? null;
+  const { kind = "all", before, after, where } = args;
+  const direction = before || !after ? "DESC" : "ASC";
+  const place = before ?? after;
+  const from = place && itemsFrom(place, direction);
+  const clauses = [
+    "li.extracting=0",
+    // SMS are few among the mail, so their own index finds them soonest. Mail is most of
+    // every index, so the filter's index or the one of time serves it (`+`).
+    ...(kind === "all"
+      ? []
+      : [kind === "sms" ? "li.source_kind='sms'" : "+li.source_kind='email_routing'"]),
+    ...(from ? [from.clause] : []),
+    // Where no index of one state or outcome applies, the walk skips the other rows, one
+    // row read each.
+    ...(where ? [where] : []),
+  ];
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT li.*,${listedStateSql("li")} AS list_state,${SIGN_IN_LINK_COLUMNS}
-     FROM mail_list_items li ${signInLinkJoin("li")}
-     WHERE li.source_kind='email_routing' AND li.extracting=0${
-       // The first bound on the time lets the walk start in the index; the second places
-       // it among rows of the same time.
-       before
-         ? " AND COALESCE(li.received_at,'')<=? AND (COALESCE(li.received_at,'')<? OR li.external_id<?)"
-         : after
-           ? " AND COALESCE(li.received_at,'')>=? AND (COALESCE(li.received_at,'')>? OR li.external_id>?)"
-           : ""
-     }${
-       // Only the mail the query's filters select. Where no index of one state or outcome
-       // applies, the walk skips the other rows, one row read each.
-       (args.where ?? []).map((clause) => ` AND ${clause}`).join("")
-     }
-     ORDER BY ${itemOrder(after ? "ASC" : "DESC")} LIMIT ?`,
+     FROM mail_list_items li ${kind === "sms" ? "INDEXED BY mail_list_items_order" : ""} ${signInLinkJoin("li")}
+     WHERE ${clauses.join(" AND ")}
+     ORDER BY ${itemOrder(direction)} LIMIT ?`,
   )
-    .bind(
-      // No external ID is below '', so a place at an SMS (no mail ID) leaves out the mail
-      // of its time going down and takes all of it going up.
-      ...(before
-        ? [before.time, before.time, before.id === null ? "" : externalId(before.id)]
-        : after
-          ? [after.time, after.time, after.id === null ? "" : externalId(after.id)]
-          : []),
-      args.limit,
-    )
-    .all<Parameters<typeof listedMail>[0]>();
-  const rows = results.map(listedMail);
-  return after ? rows.reverse() : rows;
+    .bind(...(from?.values ?? []), args.limit)
+    .all<Parameters<typeof listedMail>[0] & { source_kind: string }>();
+  const rows = results.map((row) =>
+    row.source_kind === "sms" ? { sms: listedSms(row) } : { mail: listedMail(row) },
+  );
+  return direction === "ASC" ? rows.reverse() : rows;
 }
 
 /**

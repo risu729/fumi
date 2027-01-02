@@ -3,12 +3,6 @@
 // or instructions.
 import * as v from "valibot";
 import {
-  itemOrder,
-  listedOutcome,
-  type ListPosition,
-  type OutcomeValues,
-} from "../mail/mail-list-rows.ts";
-import {
   recordedOutcome,
   ROUTING_COLUMNS,
   ROUTING_JOINS,
@@ -16,12 +10,12 @@ import {
 } from "../mail/mail-routing.ts";
 import { requireRead } from "../mail/mail-rows.ts";
 import { freshMailListItems } from "../mail/mail-list-items.ts";
-import { itemStateSql, listedStateSql } from "../mail/mail-state-sql.ts";
+import { itemStateSql } from "../mail/mail-state-sql.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import { decodePageToken, encodePageToken } from "../shared/page-token.ts";
 import type { RoutingRecord } from "../mail/mail-outcome.ts";
+import { SMS_MANIFEST } from "../shared/mail-record.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
-import { VERIFICATION_CODE_BODY_CHARACTERS } from "../extraction/verification-code.ts";
 
 export interface SmsReadEnvironment {
   MAIL_CATALOG: D1Database;
@@ -30,12 +24,6 @@ export interface SmsReadEnvironment {
 export const SMS_READ_LIMITS = {
   /** Characters of text per search result; read_sms returns the whole text. */
   searchText: 2000,
-  /**
-   * Characters of text read per row of the web client's list: as many as the code
-   * patterns read before they normalize and cut (`extractVerificationCode`), so that a
-   * row shows the code its page does. The row shows the first 300.
-   */
-  listText: VERIFICATION_CODE_BODY_CHARACTERS * 2,
 } as const;
 
 interface SmsRow {
@@ -141,7 +129,7 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
   if (input.state !== undefined) {
     await freshMailListItems(env);
     where.push(
-      `raw_key IN (SELECT li.raw_key FROM mail_list_items li WHERE li.source_kind='sms' AND ${itemStateSql("li", input.state)})`,
+      `raw_key IN (SELECT li.raw_key FROM mail_list_items li INDEXED BY mail_list_items_order WHERE li.source_kind='sms' AND ${itemStateSql("li", input.state)})`,
     );
   }
   if (input.next_page_token !== undefined) {
@@ -205,84 +193,20 @@ export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: str
   };
 }
 
-type SmsListSqlRow = {
-  sms_id: string;
-  sender: string;
-  line_number: string | null;
-  text: string;
-  received_at: string;
-  list_state: "new" | "kept" | "done" | null;
-  list_note: string | null;
-} & OutcomeValues;
-
-/**
- * SMS newest first for the web client's list, beside live mail (docs/web-client.md,
- * "SMS"), with the outcome and state of each from `mail_list_items`, as for mail. A
- * place at a mail (`id` null) lies above every SMS of its time: a mail comes first where
- * the two share a time.
- */
-export async function listSmsRows(
-  env: SmsReadEnvironment,
-  p: MailPrincipal,
-  args: {
-    limit: number;
-    before?: ListPosition | null;
-    /** Rows newer than this place instead, read upwards; returned newest first. */
-    after?: ListPosition | null;
-    /** Only SMS these clauses select (`listFilterSql`); they bind nothing. */
-    where?: string[];
-  },
-) {
+/** The stored verification code of an SMS, for its page in the web client; the client
+ * applies the expiry (`codeView`). */
+export async function readSmsCode(env: SmsReadEnvironment, p: MailPrincipal, id: string) {
   requireRead(p);
-  const where = ["li.source_kind='sms'"];
-  const values: (string | number)[] = [];
-  const before = args.before ?? null;
-  const after = before ? null : (args.after ?? null);
-  for (const place of [before, after])
-    if (place && (place.id === null ? false : !SMS_ID.test(place.id)))
-      throw new MailReadError("invalid_page_token");
-  // The item of an SMS has its receive time, and its ID without `sms_`. The first
-  // bound lets the walk start in the index; the second places it among SMS of the same time.
-  const time = "COALESCE(li.received_at,'')";
-  if (before)
-    if (before.id === null) {
-      where.push(`${time}<=?`);
-      values.push(before.time);
-    } else {
-      where.push(`${time}<=? AND (${time}<? OR li.external_id<?)`);
-      values.push(before.time, before.time, before.id.slice(4));
-    }
-  if (after)
-    if (after.id === null) {
-      where.push(`${time}>?`);
-      values.push(after.time);
-    } else {
-      where.push(`${time}>=? AND (${time}>? OR li.external_id>?)`);
-      values.push(after.time, after.time, after.id.slice(4));
-    }
-  where.push(...(args.where ?? []));
-  const { results } = await db(env)
+  const row = await db(env)
     .prepare(
-      `SELECT s.sms_id, s.sender, s.line_number, substr(s.body, 1, ?) AS text, s.received_at,
-        li.outcome, li.outcome_by, li.outcome_rule, li.outcome_category, li.outcome_owner,
-        li.outcome_reason, li.spam, ${listedStateSql("li")} AS list_state, li.note AS list_note
-      FROM mail_list_items li CROSS JOIN sms_messages s ON s.raw_key=li.raw_key
-      WHERE ${where.join(" AND ")}
-      ORDER BY ${itemOrder(after ? "ASC" : "DESC")} LIMIT ?`,
+      `SELECT pv.code_value AS value, pv.code_display AS display, pv.code_expires_at AS expires_at,
+        pv.code_lifetime_stated AS stated
+      FROM sms_messages s JOIN mail_previews pv ON pv.raw_key = s.raw_key
+      WHERE s.sms_id = ? AND pv.manifest_key = ? AND pv.code_value IS NOT NULL`,
     )
-    .bind(SMS_READ_LIMITS.listText, ...values, args.limit)
-    .all<SmsListSqlRow>();
-  const rows = results.map((row) => ({
-    id: row.sms_id,
-    sender: row.sender,
-    line_number: row.line_number,
-    text: row.text,
-    received_at: row.received_at,
-    outcome: listedOutcome(row),
-    state: row.list_state,
-    note: row.list_note,
-  }));
-  return after ? rows.reverse() : rows;
+    .bind(id, SMS_MANIFEST)
+    .first<{ value: string; display: string; expires_at: number | null; stated: number | null }>();
+  return row && { ...row, stated: row.stated === 1 };
 }
 
 /** fumi's receive time of the newest stored SMS, for get_profile. */

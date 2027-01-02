@@ -9,7 +9,6 @@ import {
 import { getMailHealth } from "../src/mail/mail-health.ts";
 import { setMailStates } from "../src/mail/mail-state.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
-import { smsPreviewStatement } from "../src/sms/sms-preview.ts";
 import {
   clearMail,
   insertMail,
@@ -170,11 +169,6 @@ describe("the list table", () => {
     const [sms] = await insertSms(db(), [
       { at, sender: "SyntheticBank", line: "+817000000001", body },
     ]);
-    await smsPreviewStatement(
-      db(),
-      { raw_key: sms!.rawKey, body, received_at: at },
-      Date.parse(at),
-    ).run();
     await insertOutcome(db(), sms!.rawKey, {
       state: "ignored",
       failureCode: "model_policy_exclusion",

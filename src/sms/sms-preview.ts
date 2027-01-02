@@ -12,7 +12,7 @@ import { SMS_MANIFEST } from "../shared/mail-record.ts";
 import { previewText } from "../shared/preview-text.ts";
 
 /** Characters of an SMS's text a row shows; it holds two lines. */
-export const SMS_PREVIEW_CHARACTERS = 300;
+const SMS_PREVIEW_CHARACTERS = 300;
 
 export interface PreviewedSms {
   raw_key: string;
