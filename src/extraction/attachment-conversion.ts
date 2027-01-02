@@ -943,7 +943,7 @@ export class ConversionBusy extends Error {
 }
 
 /**
- * Convert one new live mail's attachments and downloaded files in its enrichment workflow
+ * Convert one new live mail's attachments and downloaded files in its receipt workflow
  * (ADR 0022, ADR 0023): discover its parts, convert the due ones and collect finished
  * OCR items without waiting for their five-minute poll. `submitted` counts OCR items still processing, for the
  * workflow to collect later. Throws ConversionBusy while another run holds the lease.

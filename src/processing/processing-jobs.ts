@@ -194,7 +194,7 @@ export async function dispatchProcessingJobs(
   }));
   const acknowledged = new Set<string>();
   try {
-    const batch = await createInstances(workflow, instances);
+    const batch = await createProcessingInstances(workflow, instances);
     for (const instance of batch.created) acknowledged.add(instance.id);
     for (const error of batch.errors) {
       const id = instances[error.index]?.id;
@@ -256,9 +256,9 @@ export async function dispatchDueProcessingJobs(
  * answers 10405, which every caller already counts as acknowledged. If the retry throws,
  * the first answer stands (or the first error is rethrown) for the caller's own handling.
  */
-export async function createInstances<Params>(
-  workflow: Pick<Workflow<Params>, "createBatch">,
-  instances: WorkflowInstanceCreateOptions<Params>[],
+async function createProcessingInstances(
+  workflow: WorkflowBinding,
+  instances: WorkflowInstanceCreateOptions<ProcessingParams>[],
 ): Promise<WorkflowBatchCreateResult> {
   const retryWithoutHint = (error: unknown) => {
     // The error's kind only: messages can name instance IDs and so raw keys.
@@ -357,7 +357,7 @@ async function dispatchJob(
       return expired.meta.changes ? "terminal" : "deferred";
     }
     try {
-      const batch = await createInstances(workflow, [
+      const batch = await createProcessingInstances(workflow, [
         { id: job.instance_id, params: { rawKey, pipelineVersion, attempt: job.attempt } },
       ]);
       const created = batch.created.some((instance) => instance.id === job.instance_id);

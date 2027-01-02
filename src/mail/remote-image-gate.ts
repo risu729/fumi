@@ -49,7 +49,7 @@ export async function mayLoadRemoteImages(
 }
 
 /**
- * True when the enrichment Workflow may fetch the mail's remote images before anyone opens
+ * True when the receipt Workflow may fetch the mail's remote images before anyone opens
  * it (ADR 0019 decision 2). Stricter than opening: only a live mail that routing decided
  * without the spam flag, since fetching spam's images would tell its sender the address
  * is live (owner, 2026-12-12 04:51 UTC: "DO NOT open images for them"). The step runs

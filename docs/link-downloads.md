@@ -414,8 +414,7 @@ link an attacker wrote into the mail and talked the model into choosing.
 
 ## Implemented: part C, selection and download at receipt
 
-`src/processing/mail-link-downloads.ts` runs as steps of the
-[enrichment Workflow](processing-workflows.md#enrichment)
+`src/processing/mail-link-downloads.ts` runs as steps of the receipt workflow
 ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)), after the
 remote-image step and before attachment conversion:
 
@@ -539,5 +538,5 @@ record, with quotes and the points agents chose, is
 7. MCP returns the full URL of a pending download.
 8. No end date for files or ledger rows for now.
 
-Part C runs as steps of a Workflow at receipt, not as a scheduled repair
+Part C runs as receipt-workflow steps, not as a scheduled repair
 ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)).

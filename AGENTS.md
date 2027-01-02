@@ -82,7 +82,7 @@ folders above it in this list:
 - `outbound/`: drafts, sending and scheduled sends.
 - `sms/`: SMS intake and reads.
 - `push/`: Web Push.
-- `processing/`: the steps that run on a stored mail, and their two Workflows.
+- `processing/`: the steps that run on a stored mail, and their Workflow.
 - `ingress/`: receiving a mail, up to the first steps after it is stored.
 - `web/`: the Worker's side of the web client, whose own code is in the
   top-level `web/`.
@@ -226,13 +226,6 @@ agents
   column, or pipeline version in an ADR, file a tracked follow-up cleanup issue
   for the post-release drop rather than leaving only a roadmap checkbox
   ([#794](https://github.com/risu729/fumi/issues/794)).
-- `MailProcessing` and the head start at receipt do only what a mail needs to be
-  read, found, decided on and notified. External-network fetches, AI or OCR
-  other than routing's classifier, and optional enrichments never run inside
-  them: add those to `MailEnrichment`, which `MailProcessing` starts and does
-  not wait for ([enrichment](docs/processing-workflows.md#enrichment),
-  [#773](https://github.com/risu729/fumi/issues/773)). A stage that finds its
-  work done answers `changed: false`, and no open list is told of it.
 - D1's `meta.changes` also counts the rows that triggers write, so one updated
   row can read as 2. Ask whether a statement changed a row with `> 0` or
   `!result.meta.changes`, never with a comparison to another number

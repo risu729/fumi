@@ -6,10 +6,9 @@ Decision: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) (owner,
 ## Status
 
 - Implemented: the check of each live mail on arrival (`src/security/bimi.ts`,
-  the step `check-bimi-v1` of the
-  [enrichment Workflow](processing-workflows.md#enrichment)), the per-mail
-  record in D1, the scheduled pass that retries temporary failures and checks
-  live mail received before the check started, and what shows it (below).
+  the Workflow step `check-bimi-v1`), the per-mail record in D1, the scheduled
+  pass that retries temporary failures and checks live mail received before the
+  check started, and what shows it (below).
 
 ## The check
 

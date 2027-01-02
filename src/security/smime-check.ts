@@ -1,5 +1,5 @@
 // The S/MIME check of an archived mail (ADR 0024, docs/smime.md), live or imported: run
-// by a step of the enrichment Workflow and by the scheduled pass, kept in `mail_smime` as it held
+// by a receipt workflow step and by the scheduled pass, kept in `mail_smime` as it held
 // when checked. CRLs are fetched under the BIMI fetch policy and kept in D1 until their
 // nextUpdate. No routing, classifier or owner decision reads the result.
 
@@ -13,7 +13,6 @@ import {
 } from "./bimi-certificate.ts";
 import { type LinkFetchResult, fetchLinkFile } from "../extraction/link-fetch.ts";
 import { checkBimiUrl } from "../extraction/link-policy.ts";
-import { SIGNATURE_PART } from "./smime-view.ts";
 import { type CrlEntry, type CrlLookup, type SmimeResult, checkSmime } from "./smime.ts";
 import type { SmimeRoot } from "./smime-roots.ts";
 
@@ -63,6 +62,9 @@ const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 export function smimeRuntime(): SmimeRuntime {
   return { fetch: (input, init) => fetch(input, init), now: Date.now };
 }
+
+/** Mail whose extraction found a PKCS #7 signature part: only those are read. */
+const SIGNATURE_PART = "%pkcs7-signature%";
 
 interface Attachment {
   mimeType?: unknown;

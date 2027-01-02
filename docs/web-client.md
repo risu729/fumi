@@ -1743,9 +1743,7 @@ HTML is never part of the page's own HTML.
   never does this, also after "Show images".
 
 - **Images fetched at receipt.** A live mail's remote images are fetched once,
-  after routing by the
-  [enrichment Workflow](processing-workflows.md#enrichment), and kept in R2
-  (owner, 2026-12-12 04:52 UTC,
+  right after routing, and kept in R2 (owner, 2026-12-12 04:52 UTC,
   [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decisions 2-4,
   `src/processing/mail-image-prefetch.ts`): only by the first processing within
   30 minutes of receipt, never for imported mail or a mail that may not load
