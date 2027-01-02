@@ -191,7 +191,7 @@ reads only the cheap part:
 | `repairRoutingDispatch` | `routing_dispatch_jobs` rows in `waiting` or `held` that are due, through `routing_dispatch_jobs_due` |
 | `repairMailPreviews` | sources with `rowid` above `scanned_rowid` ([verification codes](verification-codes.md#storage)) |
 | `repairMailReplyLinks` | sources with `rowid` above `scanned_rowid` ([web client: conversation](web-client.md#conversation)) |
-| `repairMailObservers` | copies in `mail_observer_copies` that are due, through `mail_observer_copies_due` ([observers](routing-dispatch.md#observers)) |
+| `repairPluginDeliveries` | rows of `plugin_deliveries` that are due, through `plugin_deliveries_due` ([plugin deliveries](plugins.md#deliveries)) |
 
 The same table holds `content_search_coverage`, the daily check of the stored
 [coverage counts](content-search.md#coverage-counts).

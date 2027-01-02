@@ -1,11 +1,11 @@
 /** A push for mail that was sent and could not be delivered, whoever sent it (ADR 0030). */
 import {
   clip,
-  MAIL_PUSH,
+  PUSH_TEXT,
   readRecipients,
   subjectText,
   type MailPushEnvironment,
-} from "./mail-push.ts";
+} from "./mail-text.ts";
 import { pushToDevices, type PushNotification } from "./web-push.ts";
 
 export const SEND_PUSH = {
@@ -73,8 +73,8 @@ function notification(failure: Failure): PushNotification {
       tag,
     };
   const others = failure.failed - 1;
-  const to = `${clip(failure.address ?? "", MAIL_PUSH.titleCharacters)}${others ? ` and ${others} more` : ""}`;
-  const subject = clip(subjectText(failure.subject) || "(no subject)", MAIL_PUSH.subjectCharacters);
+  const to = `${clip(failure.address ?? "", PUSH_TEXT.titleCharacters)}${others ? ` and ${others} more` : ""}`;
+  const subject = clip(subjectText(failure.subject) || "(no subject)", PUSH_TEXT.subjectCharacters);
   return {
     // Refused as it was handed over: it never left.
     title: failure.state === "rejected" ? "Mail not sent" : "Mail not delivered",

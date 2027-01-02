@@ -141,6 +141,16 @@ const row = (table: string, rawKey: string) =>
     .bind(rawKey)
     .first<Record<string, unknown>>();
 
+/** What the mail's push recorded; null when there was none. */
+const pushed = async (rawKey: string) =>
+  JSON.parse(
+    (await env.MAIL_CATALOG.prepare(
+      "SELECT result_json FROM plugin_deliveries WHERE raw_key=? AND plugin_id='web-push'",
+    )
+      .bind(rawKey)
+      .first<string>("result_json")) ?? "null",
+  ) as Record<string, unknown> | null;
+
 /** The head start's own log line. */
 function line(log: { mock: { calls: unknown[][] } }) {
   return log.mock.calls
@@ -223,7 +233,7 @@ describe("head start at receipt (ADR 0029)", () => {
     await headStart(whole, mail);
     expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" });
     expect(fetched).toHaveBeenCalledOnce();
-    expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ reason: "code", accepted: 1 });
+    expect(await pushed(mail.rawKey)).toEqual({ reason: "code", devices: 1, accepted: 1 });
     // The Workflow was created under the same ID, and only it completes the job.
     expect(createBatch).toHaveBeenCalledOnce();
     expect(createBatch.mock.calls[0]![0].instances[0].id).toBe(processingInstanceId(mail.rawKey));
@@ -388,7 +398,7 @@ describe("head start at receipt (ADR 0029)", () => {
     // Left to the Workflow's rounds, which wait for the owner.
     expect(line(log)).toMatchObject({ status: "owner_pending" });
     expect(fetched).not.toHaveBeenCalled();
-    expect(await row("mail_pushes", second.rawKey)).toBeNull();
+    expect(await pushed(second.rawKey)).toBeNull();
     // A copy of the message routed meanwhile finds these offers through the identity.
     for (const mail of [first, second])
       // oxlint-disable-next-line no-await-in-loop -- Two rows.
@@ -430,7 +440,7 @@ describe("head start at receipt (ADR 0029)", () => {
     expect(line(error)).toMatchObject({ status: "deferred" });
     expect(JSON.stringify(error.mock.calls)).not.toMatch(/private object/);
     expect(fetched).not.toHaveBeenCalled();
-    expect(await row("mail_pushes", mail.rawKey)).toBeNull();
+    expect(await pushed(mail.rawKey)).toBeNull();
     expect(createBatch).toHaveBeenCalledOnce();
     // The sender's verdict was read beside the mail, not first when the push needs it.
     expect(await row("routing_auth_domains", mail.rawKey)).not.toBeNull();
@@ -533,7 +543,7 @@ describe("head start at receipt (ADR 0029)", () => {
     await runner.accept(mail);
     expect(await job(mail.rawKey)).not.toBeNull();
     // No push could have been sent within the answer.
-    expect(await row("mail_pushes", mail.rawKey)).toBeNull();
+    expect(await pushed(mail.rawKey)).toBeNull();
     await vi.waitFor(async () =>
       expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" }),
     );
@@ -593,7 +603,7 @@ describe("preparing for a mail that is still being stored (ADR 0029)", () => {
         expect(fetched).not.toHaveBeenCalled();
         await runner.accept(mail);
         await vi.waitFor(async () =>
-          expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ accepted: 1 }),
+          expect(await pushed(mail.rawKey)).toMatchObject({ accepted: 1 }),
         );
         expect(declining.offers).toHaveLength(1);
         expect(reads()).toBe(once);

@@ -1,22 +1,24 @@
 /**
- * Web Push of a new live mail a routing rule asks for (a rule with `push`, such as the
- * owner's push-only rule for codes and sign-in links), to the owner's devices
- * ([ADR 0017](../../docs/adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16, [ADR 0011](../../docs/adr/0011-verification-codes-in-the-web-client.md)
+ * The built-in plugin `web-push`: Web Push of a new live mail a routing rule asks for (a
+ * rule with `push`, such as the owner's push-only rule for codes and sign-in links), to the
+ * owner's devices ([ADR 0017](../../docs/adr/0017-track-what-is-still-owed-on-each-mail.md)
+ * items 14 to 16, [ADR 0011](../../docs/adr/0011-verification-codes-in-the-web-client.md)
  * decisions 4 and 5; [web client: notifications](../../docs/web-client.md#notifications)).
  *
  * Runs after the preview and the sign-in link are built, first in the head start at receipt
  * (src/ingress/receipt-runner.ts) and then as a Workflow step beside routing: it reads
  * the stored code and link, the routing configuration's owners and rule for the mail,
  * and the owner lanes routing has written, and never waits for or calls the
- * classifier. Each mail is pushed at most once (`mail_pushes`). Only a status leaves
- * this module: the code, the link and the sender never enter Workflow step state or
+ * classifier. Each mail is pushed at most once. Only a status leaves this module: the
+ * code, the link and the sender never enter `plugin_deliveries`, Workflow step state or
  * logs.
  */
-import { resolveGrant } from "../shared/auth.ts";
 import { codeView } from "../extraction/code-expiry.ts";
 import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import { WEB_PUSH_PLUGIN } from "../routing/builtin-plugins.ts";
+import { ownerStanding, ownerStandingStatements } from "../routing/owner-standing.ts";
 import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
+import { routingOperationId } from "../routing/routing-dispatch-outbox.ts";
 import { liveRoutingMetadata } from "../routing/routing-dispatch-source.ts";
 import { AuthDomainUnavailableError } from "../routing/routing-auth.ts";
 import {
@@ -27,17 +29,16 @@ import {
 import type { SignInLinkRow } from "../extraction/sign-in-link-view.ts";
 import type { ShadowRouter } from "../routing/routing.ts";
 import {
-  pushDevices,
-  pushToDevices,
-  type PushNotification,
-  type StoredSubscription,
-  type WebPushEnvironment,
-} from "./web-push.ts";
-
-export interface MailPushEnvironment extends WebPushEnvironment {
-  MAIL_ARCHIVE: R2Bucket;
-  MAIL_GRANTS: string;
-}
+  clip,
+  PUSH_TEXT,
+  readRecipients,
+  subjectText,
+  type MailPushEnvironment,
+  type PushRecipient,
+} from "../push/mail-text.ts";
+import { pushToDevices, type PushNotification } from "../push/web-push.ts";
+import { insertDelivery, logDelivery, recordAnswer } from "./deliveries.ts";
+import type { RoutingPlugin } from "./plugin.ts";
 
 export const MAIL_PUSH = {
   /** Only mail received at most this long before the step runs is pushed (ADR 0011). */
@@ -52,14 +53,10 @@ export const MAIL_PUSH = {
   ttlMaxSeconds: 15 * 60,
   /** …and at least this long, even for a code that expires sooner. */
   ttlMinSeconds: 60,
-  /** Characters of the sender address in the title. */
-  titleCharacters: 120,
   /** Characters of the sender address in the tag that replaces its older notification. */
   tagCharacters: 254,
   /** Characters of the link's host in the text. */
   hostCharacters: 100,
-  /** Characters of the subject in the text of a rule's push. */
-  subjectCharacters: 120,
   /** How long the push service keeps a push that carries the subject (no code or link). */
   subjectTtlSeconds: 60 * 60,
 } as const;
@@ -78,8 +75,47 @@ export type MailPushStatus =
   /** Sent; `accepted` of `devices` subscriptions were accepted by the push service. */
   | "pushed";
 
+/** One notification, for every device that may read the mailbox. */
+interface PushContext {
+  env: MailPushEnvironment;
+  recipients: readonly PushRecipient[];
+  notification: PushNotification;
+  ttl: number;
+}
+
+export const webPushPlugin = {
+  id: WEB_PUSH_PLUGIN,
+  mode: "observer",
+  stage: "fast",
+  source: "builtin",
+  // A code is worthless minutes later, and a push that was lost may still have arrived.
+  retry: "none",
+  wants: ({ push }) => push,
+  async deliver({ env, recipients, notification, ttl }: PushContext) {
+    let devices = 0;
+    let accepted = 0;
+    for (const recipient of recipients) {
+      // oxlint-disable-next-line no-await-in-loop -- One principal (the owner) in practice.
+      const sent = await pushToDevices(
+        env,
+        recipient.principal,
+        recipient.devices,
+        notification,
+        ttl,
+      );
+      devices += sent.devices;
+      accepted += sent.accepted;
+    }
+    return {
+      result: accepted ? "handled" : devices ? "rejected" : "not_applicable",
+      facts: { devices, accepted },
+    };
+  },
+} satisfies RoutingPlugin<PushContext>;
+
 interface PushSource extends SignInLinkRow {
   external_id: string;
+  raw_sha256: string;
   received_at: string | null;
   from_address: string | null;
   message_id: string | null;
@@ -99,25 +135,8 @@ export interface GateConfiguration {
   router: Pick<ShadowRouter, "evaluate" | "readsSignals">;
 }
 
-/** Owner lane states that settle the mail as `routeSource` reads them. */
-const SETTLED_LANE = new Set(["handled", "accepted"]);
-/** Owner lane states that are still in progress: the owner may yet answer `handled`. A
- * `revoked` lane is offered again after a configuration change. */
-const PENDING_LANE = new Set(["ready", "sending", "retry", "uncertain", "revoked"]);
-
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((n) => n.toString(16).padStart(2, "0")).join("");
-
-/** Control, direction and invisible characters, removed from notification text: the
- * sender and subject are untrusted. */
-const HIDDEN =
-  // oxlint-disable-next-line no-control-regex -- Removing them is the point.
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g;
-
-export function clip(value: string, characters: number): string {
-  const all = Array.from(value.replace(HIDDEN, ""));
-  return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : all.join("");
-}
 
 interface Gate {
   status: "push" | "owner_handled" | "ignore_rule" | "owner_pending";
@@ -127,6 +146,8 @@ interface Gate {
   /** The authenticated From domain (`""` for none) when the rules read it, so the
    * notification does not read it again. */
   authDomain?: string | undefined;
+  /** The rule set that was read. */
+  ruleSetId?: number | undefined;
 }
 
 /** Whether the newest rule set has a rule with `push` (one indexed read). */
@@ -136,12 +157,6 @@ async function rulePushStored(db: D1DatabaseSession): Promise<boolean> {
       AND rule_set_id=(SELECT max(id) FROM routing_rule_sets) LIMIT 1`)
     .first();
   return row !== null;
-}
-
-export function subjectText(subject: unknown): string {
-  return typeof subject === "string"
-    ? subject.replace(HIDDEN, " ").replace(/\s+/g, " ").trim()
-    : "";
 }
 
 /** What the gate reads besides the owner lanes, or null when no rule can say to push. */
@@ -176,11 +191,10 @@ async function gateInputs(
 }
 
 /**
- * Whether routing has kept the mail from pushing: an owner answered `handled`, or the
- * rule routing applies is `ignore`; and whether that rule asks for a push. Mirrors
- * `routeSource`'s order: exclusive owners first, a `not_applicable` or failed (`rejected`/
- * `dead`) owner passes the mail on, and the rule decides last (ADR 0014 amendment). The
- * classifier is never consulted: its answer does not matter here (ADR 0017 item 15).
+ * Whether routing has kept the mail from pushing: an owner handled it, or the rule routing
+ * applies is `ignore`; and whether that rule asks for a push. The owners stand as routing
+ * reads them, and the rule decides last (ADR 0014 amendment). The classifier is never
+ * consulted: its answer does not matter here (ADR 0017 item 15).
  */
 async function routingGate(
   env: MailPushEnvironment,
@@ -195,17 +209,12 @@ async function routingGate(
   // A session of its own: it must see the answer of an owner that was waited for, and the
   // rules as they are now.
   const session = env.MAIL_CATALOG.withSession("first-primary");
-  const [owned, newest] = await session.batch<{ lane: string; state: string; id: number | null }>([
-    session
-      .prepare(
-        "SELECT lane,state FROM routing_dispatch_outbox WHERE raw_key=? AND lane LIKE 'owner:%'",
-      )
-      .bind(rawKey),
+  const [newest, ...standing] = await session.batch<{ id: number | null }>([
     session.prepare("SELECT max(id) AS id FROM routing_rule_sets"),
+    ...ownerStandingStatements(session, rawKey),
   ]);
-  const lanes = owned!.results;
   // Any owner that handled it, at ingress or in routing, under any configuration.
-  if (lanes.some((lane) => SETTLED_LANE.has(lane.state)))
+  if (ownerStanding({ owners: [] }, [], standing) === "handled")
     return { status: "owner_handled", rulePush: false };
   let inputs = await reading;
   // Rules that changed since they were read ahead, or could not be read then, are read again.
@@ -214,43 +223,26 @@ async function routingGate(
     inputs = await read();
   if (!inputs) return { status: "push", rulePush: false };
   const { config, live } = inputs;
-  const gate = decideGate(config, lanes, live, pushInputs);
-  return config.router.readsSignals ? { ...gate, authDomain: live.metadata.authDomain } : gate;
-}
-
-/** routingGate's answer from what it read. */
-function decideGate(
-  config: GateConfiguration,
-  lanes: readonly { lane: string; state: string }[],
-  live: NonNullable<Awaited<ReturnType<typeof liveRoutingMetadata>>>,
-  pushInputs: { hasCode: boolean; hasSignInLink: boolean },
-): Gate {
   const decision = config.router.evaluate(
     { ...live.metadata, ...pushInputs },
     "live",
     live.receivedAt,
   );
   if (decision.status !== "shadow") return { status: "push", rulePush: false };
-  const rulePush = decision.fallback.push === true;
-  // Dispatch switched off routes nothing, so no owner holds the mail; the rules still say
-  // what pushes.
-  if (!config.stored.enabled)
-    return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
-  for (const candidate of decision.candidates) {
-    if (candidate.mode !== "exclusive") continue;
-    const state = lanes.find((lane) => lane.lane === `owner:${candidate.pluginId}`)?.state;
-    // Only an enabled adoption has an owner, and routing skips the others, unless an
-    // earlier offer to it is still in flight: then routing holds the mail.
-    if (!config.owners.some((owner) => owner.pluginId === candidate.pluginId)) {
-      if (state === "sending" || state === "uncertain")
-        return { status: "owner_pending", rulePush };
-      continue;
-    }
-    if (state === "not_applicable" || state === "rejected" || state === "dead") continue;
-    if (state === undefined || PENDING_LANE.has(state))
-      return { status: "owner_pending", rulePush };
-  }
-  return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
+  const { candidates, fallback } = decision;
+  return {
+    // Dispatch switched off routes nothing, so no owner holds the mail; the rules still say
+    // what pushes.
+    status:
+      config.stored.enabled && ownerStanding(config, candidates, standing) === "pending"
+        ? "owner_pending"
+        : fallback.outcome === "ignore"
+          ? "ignore_rule"
+          : "push",
+    rulePush: webPushPlugin.wants({ candidates, push: fallback.push === true }),
+    ruleSetId: config.stored.id,
+    ...(config.router.readsSignals ? { authDomain: live.metadata.authDomain } : {}),
+  };
 }
 
 /**
@@ -317,7 +309,7 @@ export async function pushMail(
     loaded,
     options.now ?? Date.now(),
     pushCode ? "code" : pushLink ? "sign_in_link" : "rule",
-    gate.authDomain,
+    gate,
     // Read before the claim: a failed read then spends nothing.
     early && (await early.recipients),
   );
@@ -329,36 +321,13 @@ function unread<T>(promise: Promise<T>): Promise<T> {
   return promise;
 }
 
-type Recipient = { principal: MailPrincipal; devices: StoredSubscription[] };
-
-/** The devices to push to: of every principal with a subscription whose grant still reads
- * mail (a revoked grant gets nothing). */
-export async function readRecipients(
-  env: MailPushEnvironment,
-  db: D1DatabaseSession,
-): Promise<Recipient[]> {
-  const { results } = await db
-    .prepare("SELECT DISTINCT principal_id FROM web_push_subscriptions ORDER BY principal_id")
-    .all<{ principal_id: string }>();
-  const principals = results.flatMap(({ principal_id }) => {
-    const principal = resolveGrant(env.MAIL_GRANTS, principal_id);
-    return principal && hasScope(principal, "mail:read") ? [principal] : [];
-  });
-  return Promise.all(
-    principals.map(async (principal) => ({
-      principal,
-      devices: await pushDevices(env, principal),
-    })),
-  );
-}
-
 type Loaded = NonNullable<ReturnType<typeof pushable>>;
 type PushReason = "code" | "sign_in_link" | "rule";
 
 /** A live mail that may notify, with its code and link; null otherwise. */
 function readPush(db: D1DatabaseSession, rawKey: string): Promise<PushSource | null> {
   return db
-    .prepare(`SELECT s.external_id,s.received_at,
+    .prepare(`SELECT s.external_id,s.raw_sha256,s.received_at,
       json_extract(e.metadata_json,'$.from.address') AS from_address,
       json_extract(e.metadata_json,'$.messageId') AS message_id,
       json_extract(e.metadata_json,'$.subject') AS subject,
@@ -422,7 +391,7 @@ async function authenticatedSender(
   return !!live?.metadata.authDomain && live.metadata.authDomain === domain;
 }
 
-/** Claims the mail in `mail_pushes` and sends one notification to the owner's devices. */
+/** Claims the mail in `plugin_deliveries` and sends one notification to the owner's devices. */
 async function deliver(
   env: MailPushEnvironment,
   db: D1DatabaseSession,
@@ -430,9 +399,9 @@ async function deliver(
   { row, pushCode, pushLink }: Loaded,
   now: number,
   reason: PushReason,
-  authDomain: string | undefined,
+  { authDomain, ruleSetId }: Gate,
   /** The recipients, when they are read already. */
-  known?: Recipient[],
+  known?: PushRecipient[],
 ): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const expiresAt = pushCode
     ? Date.parse(pushCode.expires_at)
@@ -464,24 +433,29 @@ async function deliver(
       ? `from:${clip(from.toLowerCase(), MAIL_PUSH.tagCharacters)}`
       : null;
   // Claimed before sending: a retry after a failure in between does not push twice.
+  const operationId = await routingOperationId(rawKey, `observer:${webPushPlugin.id}`);
   const [claimed, recipients] = await Promise.all([
-    db
-      .prepare(`INSERT INTO mail_pushes(raw_key,reason,message_key,created_at) VALUES(?,?,?,?)
-        ON CONFLICT DO NOTHING`)
-      .bind(rawKey, reason, messageKey, now)
-      .run(),
+    insertDelivery(db, webPushPlugin, {
+      operationId,
+      rawKey,
+      rawSha256: row.raw_sha256,
+      ruleSetId: ruleSetId ?? null,
+      dedupeKey: messageKey,
+      facts: { reason },
+      now,
+    }).run(),
     known ?? readRecipients(env, db),
   ]);
   if (claimed.meta.changes === 0) return { status: "already_pushed" };
 
   const page = `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`;
   const notification: PushNotification = {
-    title: clip(from ?? "fumi", MAIL_PUSH.titleCharacters),
+    title: clip(from ?? "fumi", PUSH_TEXT.titleCharacters),
     body: pushCode
       ? `Code ${pushCode.display}`
       : pushLink
         ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH.hostCharacters)}`
-        : clip(subjectText(row.subject) || "(no subject)", MAIL_PUSH.subjectCharacters),
+        : clip(subjectText(row.subject) || "(no subject)", PUSH_TEXT.subjectCharacters),
     // A tap on a code opens the mail page, which copies the code as it opens: a service
     // worker cannot write the clipboard (docs/web-client.md#notifications).
     path: pushCode ? `${page}?copy=code` : page,
@@ -492,23 +466,16 @@ async function deliver(
     pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,
     Math.max(MAIL_PUSH.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
   );
-  let devices = 0;
-  let accepted = 0;
-  for (const recipient of recipients) {
-    // oxlint-disable-next-line no-await-in-loop -- One principal (the owner) in practice.
-    const sent = await pushToDevices(
-      env,
-      recipient.principal,
-      recipient.devices,
-      notification,
-      ttl,
-    );
-    devices += sent.devices;
-    accepted += sent.accepted;
-  }
-  await db
-    .prepare("UPDATE mail_pushes SET devices=?,accepted=? WHERE raw_key=?")
-    .bind(devices, accepted, rawKey)
-    .run();
-  return { status: "pushed", devices, accepted };
+  const started = Date.now();
+  const { result, facts } = await webPushPlugin.deliver({ env, recipients, notification, ttl });
+  const ended = now + Date.now() - started;
+  logDelivery(rawKey, webPushPlugin.id, result, 1, ended - Date.parse(row.received_at!));
+  await recordAnswer(
+    db,
+    webPushPlugin,
+    { operation_id: operationId },
+    { result, facts: { reason, ...facts } },
+    ended,
+  );
+  return { status: "pushed", ...facts };
 }

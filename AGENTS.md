@@ -81,7 +81,9 @@ folders above it in this list:
   with their queries.
 - `outbound/`: drafts, sending and scheduled sends.
 - `sms/`: SMS intake and reads.
-- `push/`: Web Push.
+- `push/`: Web Push subscriptions and sending.
+- `plugins/`: what acts on a message without deciding about it: the plugin
+  registry, its deliveries and the built-in plugins.
 - `processing/`: the steps that run on a stored mail, and their Workflow.
 - `ingress/`: receiving a mail, up to the first steps after it is stored.
 - `web/`: the Worker's side of the web client, whose own code is in the
@@ -305,10 +307,16 @@ agents
   non-Cloudflare hosts via Standard Webhooks or a thin Bridge Worker rather than
   adding custom HTTP offer adapters to fumi
   ([#799](https://github.com/risu729/fumi/issues/799)).
+- A new notification, push or integration is a plugin: built in, in
+  `src/plugins/`, or external over RPC. Never add destination columns to rule
+  sets, a lane to `routing_dispatch_outbox`, or a delivery table of its own; it
+  uses `plugin_deliveries`
+  ([ADR 0032](docs/adr/0032-give-side-effects-one-plugin-registry.md),
+  [#806](https://github.com/risu729/fumi/issues/806)).
 - Exclusive owner and observer failures are operational errors reported to
   Cloudflare Workers Logs and Workers Issues via structured `console.error`
   diagnostics (`pluginId`, `mode`, `failureCode` — never mail content or tokens)
-  and recorded in `routing_dispatch_outbox` / `mail_observer_copies` for
+  and recorded in `routing_dispatch_outbox` / `plugin_deliveries` for
   `explain_routing`, never synthetic mail routing outcomes: adding a plugin only
   alters a message's routing outcome when an exclusive owner returns `handled`;
   `rejected` and guaranteed-no-effect `dead` lanes continue to any subsequent

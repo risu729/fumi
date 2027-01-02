@@ -15,7 +15,7 @@ import { indexSentBodies } from "./search/sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
 import { repairContentSearch } from "./search/content-search.ts";
-import { repairMailObservers } from "./routing/mail-observers.ts";
+import { repairPluginDeliveries } from "./plugins/post-routing.ts";
 import { repairMailPreviews } from "./processing/mail-preview.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
 import { repairAttachmentConversions } from "./extraction/attachment-conversion.ts";
@@ -244,13 +244,13 @@ export default {
       logStageError("sent_body_search", "deferred", error);
       failed = true;
     }
-    // After the dispatch repair and everything else but the senders' checks: an observer
+    // After the dispatch repair and everything else but the senders' checks: a plugin
     // that does not answer holds nothing up (ADR 0031).
     try {
-      const observers = await repairMailObservers(env);
-      console.log(JSON.stringify({ event: "mail_observers", ...observers }));
+      const plugins = await repairPluginDeliveries(env);
+      console.log(JSON.stringify({ event: "plugin_deliveries", ...plugins }));
     } catch (error) {
-      logStageError("mail_observers", "deferred", error);
+      logStageError("plugin_deliveries", "deferred", error);
       failed = true;
     }
     // Last: it fetches from senders' hosts and draws logos, the slowest pass here.

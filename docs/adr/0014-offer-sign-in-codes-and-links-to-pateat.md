@@ -512,5 +512,5 @@ Decision 10 now reads:
   `input_deferred`, `input_unavailable`, `retry_expired`) emit structured
   `console.error` diagnostics (`pluginId`, `mode`, `failureCode` — never mail
   content or tokens) for Cloudflare Workers Logs and Workers Issues, and remain
-  recorded in `routing_dispatch_outbox` / `mail_observer_copies` for
+  recorded in `routing_dispatch_outbox` / `plugin_deliveries` for
   `explain_routing`.

@@ -7,7 +7,10 @@ decides nothing, with the limits listed under Decision, and leaves the name and
 shape to fumi. The details marked below are an agent's. Implemented; no observer
 is adopted yet. Extends
 [ADR 0015](0015-name-owners-once-and-trust-their-manifests.md), which allowed
-only exclusive owners to be adopted.
+only exclusive owners to be adopted. Amended 2027-01-02 by
+[ADR 0032](0032-give-side-effects-one-plugin-registry.md): an observer is an
+external plugin of the one registry, and its rows are in `plugin_deliveries`
+instead of the table of decision 9.
 
 Date: 2026-12-25
 

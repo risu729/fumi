@@ -1,11 +1,12 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/push/mail-push.ts";
+import { MAIL_PUSH, pushMail } from "../src/plugins/web-push.ts";
+import type { MailPushEnvironment } from "../src/push/mail-text.ts";
 import { compileShadowRouter } from "../src/routing/routing.ts";
 import { countTrips } from "./count-trips.ts";
 import { openPush, pushDevice, vapidPair } from "./push-device.ts";
-import { insertMail } from "./synthetic-live-mail.ts";
+import { insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 
 // Synthetic live mail and subscriptions only.
 const NOW = Date.UTC(2026, 11, 12, 8, 30);
@@ -159,10 +160,11 @@ beforeAll(async () => {
 beforeEach(async () => {
   await env.MAIL_CATALOG.batch(
     [
-      "mail_pushes",
+      "plugin_deliveries",
       "routing_auth_domains",
       "web_push_subscriptions",
       "routing_dispatch_outbox",
+      "routing_dispatch_jobs",
       "mail_sign_in_links",
       "mail_previews",
       "mail_extractions",
@@ -199,10 +201,21 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT raw_key,reason,message_key,devices,accepted FROM mail_pushes",
+        "SELECT raw_key,plugin_id,state,attempts,dedupe_key,payload_json,result_json FROM plugin_deliveries",
       ).all(),
     ).toMatchObject({
-      results: [{ raw_key: rawKey, reason: "code", message_key: null, devices: 1, accepted: 1 }],
+      results: [
+        {
+          raw_key: rawKey,
+          plugin_id: "web-push",
+          state: "handled",
+          attempts: 1,
+          dedupe_key: null,
+          // The code is not stored with the push.
+          payload_json: null,
+          result_json: '{"reason":"code","devices":1,"accepted":1}',
+        },
+      ],
     });
   });
 
@@ -462,6 +475,28 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(failedAllowed)).status).toBe("pushed");
   });
 
+  it("pushes when an owner's answer was lost for good, as routing goes on to its rules", async () => {
+    pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("lost", { code, subject: "確認コード" });
+    await ownerLane(rawKey, "uncertain");
+    expect(await push(rawKey)).toEqual({ status: "owner_pending" });
+    await env.MAIL_CATALOG.exec(
+      "UPDATE routing_dispatch_outbox SET failure_code='reconciliation_exhausted'",
+    );
+    expect((await push(rawKey)).status).toBe("pushed");
+  });
+
+  it("does not wait for an owner that routing decided the mail without", async () => {
+    pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("decided", { code, subject: "確認コード" });
+    await ownerLane(rawKey, "revoked");
+    expect(await push(rawKey)).toEqual({ status: "owner_pending" });
+    await insertOutcome(env.MAIL_CATALOG, rawKey, { state: "complete", outcome: "leave" });
+    expect((await push(rawKey)).status).toBe("pushed");
+  });
+
   it("reads all but the owner's answer while the offer runs, and claims only after it", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
@@ -503,7 +538,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     const before = await settled();
     expect(before).toBeGreaterThan(0);
     expect(fetched).not.toHaveBeenCalled();
-    expect(await env.MAIL_CATALOG.prepare("SELECT 1 FROM mail_pushes").first()).toBeNull();
+    expect(await env.MAIL_CATALOG.prepare("SELECT 1 FROM plugin_deliveries").first()).toBeNull();
     // The owner's answer is recorded while the push waits, and is what it reads.
     await ownerLane(declined, "not_applicable");
     answer.resolve();
@@ -721,7 +756,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     );
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT reason FROM mail_pushes ORDER BY created_at, raw_key",
+        "SELECT result_json->>'reason' AS reason FROM plugin_deliveries ORDER BY created_at, raw_key",
       ).all(),
     ).toMatchObject({ results: expect.arrayContaining([{ reason: "rule" }, { reason: "code" }]) });
   });
@@ -734,7 +769,9 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(await push(noise)).toEqual({ status: "ignore_rule" });
     expect(fetched).toHaveBeenCalledTimes(1);
     expect(
-      await env.MAIL_CATALOG.prepare("SELECT raw_key,reason FROM mail_pushes").all(),
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key,result_json->>'reason' AS reason FROM plugin_deliveries",
+      ).all(),
     ).toMatchObject({ results: [{ raw_key: alert, reason: "rule" }] });
   });
 

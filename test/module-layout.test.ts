@@ -14,6 +14,7 @@ const FOLDERS = [
   "outbound",
   "sms",
   "push",
+  "plugins",
   "processing",
   "ingress",
   "web",
@@ -109,7 +110,7 @@ const heavyChain = (from: string) => chainTo(from, isHeavy);
  * loads other routing files, so those are named one by one: of the dispatch files, all but
  * the configuration. */
 const LIVE_ONLY =
-  /^src\/(?:push\/.+|(?:.+\/)?(?:routing-dispatch(?:-(?!config)\w+)?|mail-observers|owner-ingress|mail-preview|mail-sign-in-link|mail-image-prefetch|mail-link-downloads|bimi)\.ts)$/;
+  /^src\/(?:(?:push|plugins)\/.+|(?:.+\/)?(?:routing-dispatch(?:-(?!config)\w+)?|owner-ingress|mail-preview|mail-sign-in-link|mail-image-prefetch|mail-link-downloads|bimi)\.ts)$/;
 
 describe("source layout (#762)", () => {
   it("reads the imports it checks", () => {

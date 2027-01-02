@@ -1,0 +1,54 @@
+/**
+ * What a plugin is ([ADR 0032](../../docs/adr/0032-give-side-effects-one-plugin-registry.md),
+ * [plugins](../../docs/plugins.md)): something that acts on a message. Every notification,
+ * push and integration is one, built in or external, and `plugin_deliveries` keeps what
+ * each was given (src/plugins/deliveries.ts).
+ */
+import type { OfferResult } from "../routing/plugin-offer.ts";
+import type { ShadowCandidate } from "../routing/routing.ts";
+
+/** When a try without a final answer is made again. */
+export const PLUGIN_RETRIES = {
+  /** Never: what is late is worthless, or cannot be given twice. */
+  none: [],
+  /** The scheduled pass makes each retry, so up to five minutes later; the last wait
+   * repeats until the delivery is a day old (`DELIVERIES.keepMs`). */
+  long: [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000],
+} as const satisfies Record<string, readonly number[]>;
+
+/** What routing knows of a message when a plugin may want it. */
+export interface PluginTrigger {
+  /** The external plugins whose manifest matches it. */
+  candidates: readonly Pick<ShadowCandidate, "pluginId">[];
+  /** Whether the deciding rule or a push-only rule has `push`. */
+  push: boolean;
+}
+
+/** A plugin's answer to one try. */
+export interface PluginAnswer {
+  /** `retryable_error` and `uncertain` are tried again, as the plugin's `retry` says. */
+  result: OfferResult;
+  /** Facts for the delivery's row. Never mail content, an address or a token. */
+  facts?: Record<string, string | number>;
+}
+
+export interface RoutingPlugin<Context = never> {
+  readonly id: string;
+  /**
+   * `exclusive`: may take a message and end its routing. Routing itself asks these
+   * (src/routing/routing-dispatch-engine.ts), and all of them are external.
+   * `observer`: only acts on it. Its failure changes neither the outcome nor the mail's
+   * state.
+   */
+  readonly mode: "observer";
+  /** `fast`: may act before the classifier and the rules decide. `post-routing`: acts only
+   * once no exclusive owner can take the message. */
+  readonly stage: "fast" | "post-routing";
+  /** In this Worker, or another one over a Service Binding. */
+  readonly source: "builtin" | "rpc";
+  readonly retry: keyof typeof PLUGIN_RETRIES;
+  /** The trigger. Reads and writes nothing. */
+  wants(trigger: PluginTrigger): boolean;
+  /** One try of a delivery that this Worker has claimed. */
+  deliver(context: Context): Promise<PluginAnswer>;
+}

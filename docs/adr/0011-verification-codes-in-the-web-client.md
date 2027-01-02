@@ -18,15 +18,17 @@ set push for other mail. Amended on 2026-12-11 by
 is also offered, as `signIn.codes`, to an exclusive owner granted that field
 (Pateat), and fumi records the sender's DKIM-verified domain for such offers.
 Changed on 2026-12-11 at the owner's request (16:37 UTC, "do B"), on a
-subagent-reviewed proposal with production timings: the step of decision 2
-runs at the same time as routing instead of after it. Routing (rules, owners,
-the classifier and the notification webhook) took a median of 8 s, and the code
+subagent-reviewed proposal with production timings: the step of decision 2 runs
+at the same time as routing instead of after it. Routing (rules, owners, the
+classifier and the notification webhook) took a median of 8 s, and the code
 waited for all of it: live mail reached its code at a median of 20.9 s after
 receipt. Neither step reads what the other writes, and the push of decision 4,
-which reads the routing outcome, will run after both.
-Amended on 2026-12-24 by [ADR 0029](0029-start-live-mail-near-the-catalog.md): a
-Durable Object extracts and pushes the code of a new mail before the Workflow
-starts. The Workflow's steps repeat what it did not finish.
+which reads the routing outcome, will run after both. Amended on 2026-12-24 by
+[ADR 0029](0029-start-live-mail-near-the-catalog.md): a Durable Object extracts
+and pushes the code of a new mail before the Workflow starts. The Workflow's
+steps repeat what it did not finish. Amended on 2027-01-02 by
+[ADR 0032](0032-give-side-effects-one-plugin-registry.md): the push is the
+built-in plugin `web-push`, and its rows are in `plugin_deliveries`.
 
 Date: 2026-12-11
 

@@ -1,5 +1,6 @@
 import { CelScalar, celEnv, celMethod, parse, plan } from "@bufbuild/cel";
 import * as v from "valibot";
+import { BUILTIN_PLUGIN_IDS } from "./builtin-plugins.ts";
 import { ROUTING_RPC_OWNER_REF } from "./routing-rpc-owners.ts";
 
 export const ROUTING_VERSION = "shadow-cel-v1";
@@ -171,7 +172,7 @@ export const routingRuleSchema = v.strictObject({
   urgent: v.optional(v.boolean()),
   label: v.optional(routingLabelSchema),
   /** Web Push to the owner's devices for new mail this rule decides, with any outcome
-   * (ADR 0017 item 16, src/push/mail-push.ts). */
+   * (ADR 0017 item 16, src/plugins/web-push.ts). */
   push: v.optional(v.boolean()),
   /** Marks the mail this `ignore` rule decides as spam (ADR 0021 decisions 2 and 4); only
    * an `ignore` rule may set it. */
@@ -522,7 +523,8 @@ async function readManifests(published: PublishedManifest[]): Promise<Map<string
   const manifests = new Map<string, { manifest: ManifestBundle["manifest"]; json: string }>();
   for (const { json } of published) {
     const manifest = v.parse(manifestSchema, boundedJson(json, ROUTING_LIMITS.manifestBytes));
-    if (manifests.has(manifest.pluginId)) throw new RoutingConfigError();
+    if (manifests.has(manifest.pluginId) || BUILTIN_PLUGIN_IDS.has(manifest.pluginId))
+      throw new RoutingConfigError();
     manifests.set(manifest.pluginId, { manifest, json });
   }
   return new Map(

@@ -170,9 +170,9 @@ is done was chosen by agents.
   offer and its extraction therefore always hold the same text.
 - The Workflow's steps skip what the object finished: each stage checks the
   table it writes (`archive_sources`, `mail_extractions`, `mail_previews`,
-  `mail_sign_in_links`, `mail_identity`, `mail_pushes`) and answers whether it
-  changed anything. There is no separate column for the stage a mail has
-  reached, because the object and the Workflow could both write it.
+  `mail_sign_in_links`, `mail_identity`, `plugin_deliveries`) and answers
+  whether it changed anything. There is no separate column for the stage a mail
+  has reached, because the object and the Workflow could both write it.
 - A notice to the open lists follows only a stage that changed something. When
   the object or a step stops between a write and its notice, the next stage's
   notice brings the list up to date, or at the latest its own read every 60
