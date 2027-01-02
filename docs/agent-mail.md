@@ -205,7 +205,7 @@ ones, fail with `query_too_long`. `get_profile` reports the operator cap as
 `limits.search_filters`. The cap keeps every search, including the `filters` of
 `search_mail_content`, within D1's 100 bound parameters per statement: a
 `from:`, `to:` or `subject:` value with uppercase non-ASCII binds two values
-(in the archive and the sent statement alike), `rfc822msgid:` two (the value
+(for archived and sent mail alike), `rfc822msgid:` two (the value
 with and without angle brackets), and `in:`, `is:`, `outcome:` and `-outcome:`
 none. Operators join as a balanced `AND` tree, so 33 of them nest six
 levels deep instead of 33 and stay within D1's expression depth limit of 100. It
@@ -232,15 +232,15 @@ threads use retained account and thread IDs, with a Fumi message anchor as
 public thread ID. Live thread links are direct untrusted header hints. Neither
 claims a complete conversation model.
 
-`search_mail_content` is a separate lexical baseline over bounded message
-text (the plain-text body or, without one, the text of the HTML body) and
-supported UTF-8 text attachments. It returns citations and explicit
+`search_mail_content` is a separate lexical baseline over bounded message text
+(the plain-text body or, without one, the text of the HTML body) and supported
+UTF-8 text attachments. It returns citations and explicit
 indexing/representation coverage. See [content search](content-search.md) for
 limits, phrase syntax and activation. Metadata search semantics are unchanged.
-It also searches the plain-text bodies of fumi-sent mail, and
-its `filters` accept `in:sent` and `in:inbox`
-([sent mail body search](sent-body-search.md)). Without `in:`, it searches the
-text of SMS too and returns their `sms_` IDs
+It also searches the bodies of fumi-sent mail, and its `filters` accept
+`in:sent` and `in:inbox`
+([sent mail in the content search](sent-body-search.md)). Without `in:`, it
+searches the text of SMS too and returns their `sms_` IDs
 ([SMS](content-search.md#sms)).
 
 ## Diagnosing an unavailable MCP tool
@@ -281,8 +281,8 @@ the point of rejection can be inferred from that message.
 
 Owner request (2026-11-23, before 00:14 UTC): make sent mail searchable over MCP
 too. Part 1, metadata search, is implemented with synthetic tests; part 2, body
-search, is described in [sent mail body search](sent-body-search.md). On
-2026-11-23 the owner approved part 1 as designed, including sent mail in the
+search, is described in [sent mail in the content search](sent-body-search.md).
+On 2026-11-23 the owner approved part 1 as designed, including sent mail in the
 default search; `in:inbox` narrows to received mail. The legacy
 `label_ids:["SENT"]` listing stays for now, to be revisited separately.
 
@@ -345,10 +345,11 @@ or `{ searched: false }` when the filters exclude sent mail.
 - **Operators.** `from:` matches the sender address, `to:` To and Cc addresses
   (the caller addressed both; archived mail matches only the To header),
   `subject:` the composed subject (with `Re:` or `Fwd:`), `after:` and `before:`
-  the operation's `created_at` (when the send was requested, in UTC), and
+  the operation's `created_at` (when the send was requested, in UTC),
   `has:attachment` any attached file, including a forward's original
-  attachments. Text matching follows the rules above. Sent records have no
-  display names.
+  attachments, and `rfc822msgid:` the Message-ID that the provider gave the
+  send. Text matching follows the rules above. Sent records have no display
+  names.
 - **Pagination.** One token covers both sources. Each page takes at most
   `max_results + 1` results from each source after the token's position
   (archived mail with a bounded walk, see
@@ -388,7 +389,7 @@ Part 2, searching the bodies of sent mail, was approved by the owner on
 2026-11-24 and is implemented and verified in production on 2026-11-24:
 `search_mail_content` also searches the sent plain-text bodies and accepts
 `in:sent` and `in:inbox`; see
-[sent mail body search](sent-body-search.md).
+[sent mail in the content search](sent-body-search.md).
 
 Search pages contain at most 50 records; batches contain at most ten messages;
 thread reads contain at most 20. Bodies of `mail_` and `sent_` messages inline

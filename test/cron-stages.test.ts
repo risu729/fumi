@@ -11,7 +11,6 @@ const ALLOWED = {
   HOURLY_CRON: [
     "outbound_reconcile",
     "send_failure_push",
-    "sent_body_search",
     "resumeBulkImports",
     "mail_identity",
     "mail_preview",

@@ -126,7 +126,7 @@ of a stage reaches the whole archive that way.
 ## The hourly sweep
 
 The cron `41 * * * *` does once an hour what a lost or given up message left
-undone: `outbound_reconcile`, `send_failure_push`, `sent_body_search` and the
+undone: `outbound_reconcile`, `send_failure_push` and the
 [stages of a mail](#a-stage-of-a-mail). While a [bulk import](bulk-imports.md)
 is configured, it also starts that import. A
 stage that fails holds no other, and the run is then reported failed. The sweep

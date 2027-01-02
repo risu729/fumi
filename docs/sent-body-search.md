@@ -1,413 +1,106 @@
-# Sent mail body search
+# Sent mail in the content search
 
-Status: implemented and verified in production (see
-[production check](#production-check)). Written 2026-11-23 02:30 UTC and
-approved by the owner on 2026-11-24 02:14 UTC (see
-[owner decisions](#owner-decisions)), as part 2 of the owner's request
-(2026-11-23, before 00:14 UTC) to make sent mail searchable over MCP. Part 1,
-metadata search, is implemented; see
-[searching sent mail](agent-mail.md#searching-sent-mail). The archive side is
-described in [content search](content-search.md) (the optional
-[managed retrieval](managed-mail-search.md) adapter referenced below stayed
-archive-only and was retired on 2026-12-31 at 21:08 UTC in
-[#800](https://github.com/risu729/fumi/issues/800)).
+`search_mail_content` finds the bodies of mail sent through fumi together with
+received mail and SMS: one index, one order, one continuation token
+([content search](content-search.md)). This page says what is particular to
+sends. Searching their subjects and addresses is described in
+[agent mail](agent-mail.md#searching-sent-mail).
 
-Since the owner's decision of 2026-12-31 at 19:34 UTC
-([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox),
-[#786](https://github.com/risu729/fumi/issues/786)) a search finds the mailbox's
-sent mail, whoever sent it: the statement and the counts no longer filter on
-`principal_id`, and `sent_operations` has no `principal` field. What this page
-says about isolation between principals is why the index was built as it was,
-and is no longer how it behaves. The separate tables stay, for the archive's own
-statements and counts.
-
-## Summary
-
-- Add a lexical index of the bodies of mail sent through fumi, in its own tables
-  (`sent_search_chunks`, `sent_search_fts`), apart from the archive's
-  `mail_search_*` tables. Archive search statements never read them.
-- Every query of the sent index joins `outbound_operations` for the send's state
-  and the filters. Until 2026-12-31 it also compared the caller's principal ID.
-- `search_mail_content` searches the sent bodies beside the archive,
-  with `in:sent` and `in:inbox` in `filters`, as part 1 does for
-  `search_emails`. Sent matches come first, then archive matches, behind one
-  continuation token.
-- The send path indexes a send's plain-text body from its SHA-256-verified
-  `input.json` as soon as the send settles, before it answers
-  ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md),
-  2026-12-18). A [mail task](mail-tasks.md) a minute after the send indexes what
-  that missed (a failed index, a send that ended `unknown` or `rejected` before
-  acceptance), and the hourly sweep what the task missed, five operations per
-  run, newest first. Until 2027-01-02 the five-minute cron did this.
-- `search_mail_semantic` stays archive-only. Managed AI Search cannot isolate
-  one principal's bodies inside fumi's single shared instance (see
-  [semantic search](#semantic-search)).
-- One new migration,
-  [`0024_sent_body_search.sql`](../migrations/0024_sent_body_search.sql). Code:
-  `src/search/sent-body-search.ts` (indexing stage, sent statement, coverage),
-  `searchMailContent` in `src/search/content-search.ts` (phases and tokens),
-  chunking shared in `src/search/search-text.ts`, and the `/text` download in
-  `handleMailResource` (`src/mcp/mail-resource.ts`) and `getSentText`
-  (`src/outbound/outbound-sent.ts`).
-
-## What existed before
-
-These facts, from the code on main at
-[199d333](https://github.com/risu729/fumi/commit/199d333), constrained the
-design.
-
-- A send stores its composed message once, at
-  `outbound/sent/<operation_id>/input.json` in R2, and its SHA-256 as
-  `outbound_operations.input_hash`. Readers fetch it with a 6 MiB bound and
-  compare the digest (`getSentMailImpl` in
-  `src/outbound/outbound-sent.ts`). The object is never rewritten.
-
-- `input.json` holds the composed message: a reply's Gmail-style quote and a
-  forward's block are already part of `payload.text` and `payload.html`. The
-  author's own text is not stored separately, except in a draft.
-
-  ```json
-  {
-    "version": "outbound-v1",
-    "input": {
-      "to": ["recipient@example.invalid"],
-      "cc": [],
-      "bcc": ["hidden@example.invalid"],
-      "from_address": "owner@example.invalid",
-      "subject": "Re: Invoice",
-      "payload": {
-        "text": "The revised total is 48,200 yen.\n\nOn Tue, Nov 17, 2026 at 11:13 PM Sato <sato@example.invalid> wrote:\n\n> Could you confirm the total?",
-        "attachments": []
-      },
-      "reply_message_id": "…",
-      "headers": { "In-Reply-To": "<…>", "References": "<…>" }
-    },
-    "draft": null,
-    "forward_message_id": null
-  }
-  ```
-
-- Text and HTML bodies together are at most 256 KiB
-  (`OUTBOUND_LIMITS.bodyBytes`).
-
-- Sent records belonged to one principal (`outbound_operations.principal_id`).
-  The archive is single-owner: `mail:read` reads every archived message.
-
-- `/api/mail/sent_<id>/body` answers `{"input": …}` as JSON: the composed
-  message, including Bcc, with attachment object keys removed and
-  `reply_message_id` rewritten to a `mail_` ID (or `null`) by `publicResult` in
-  `src/mcp/mcp-tool.ts` for an archived parent. A
-  [sent parent](agent-mail.md#following-up-on-sent-mail) retains its `sent_`
-  ID. It has no state, draft or `forward_message_id`, its bytes are
-  not `input.json`, and they can change with the catalog. Any other download of
-  a `sent_` ID answered HTTP 404 `mail_unavailable` (`handleMailResource`);
-  `/text` now serves the plain-text body (see [API](#api)).
-
-- The archive index (`0007_content_search.sql`) is an external-content FTS5
-  table,
-  `mail_search_fts(text, content='mail_search_chunks', content_rowid='id', tokenize='trigram')`.
-  Pages walk `rowid` (the chunk ID) in descending order and stop after
-  `max_results + 1` matches.
-
-- `search_mail_content` and `search_mail_semantic` parsed `filters` with
-  `parseMailSearch`, which rejects `in:`. `search_mail_content` now uses
-  `parseContentSearch`, which accepts it; `search_mail_semantic` still rejects
-  it.
-
-## Isolation
-
-Isolation between principals ended on 2026-12-31
+Since 2026-12-31 a search finds the mailbox's sent mail, whoever sent it
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md#amendment-2026-12-31-one-shared-mailbox)).
+It needs `mail:read` alone, as `read_email` on a `sent_` ID does.
 
-### Separate tables
+## One index for every message
 
-[`0024_sent_body_search.sql`](../migrations/0024_sent_body_search.sql) adds:
+Decided 2027-01-02 at 07:30 UTC
+([#802](https://github.com/risu729/fumi/issues/802)). From 2026-11-24 sent mail
+had an index of its own (`sent_search_chunks`, `sent_search_fts`), because it
+belonged to one principal and no mistake in a statement over the archive was to
+show it to another. Since the mailbox is one, that reason is gone, and what was
+left was the cost: two statements, two sets of counts, two schedules, and every
+sent match before every received one, however old it was.
 
-```sql
--- Rebuildable private index of fumi-sent bodies. Each operation's input.json stays
--- authoritative. Searches always join outbound_operations on the caller's principal.
-ALTER TABLE outbound_operations ADD COLUMN body_search_json TEXT;
--- Operations the scheduled stage still has to index or mark.
-CREATE INDEX outbound_operations_body_unindexed ON outbound_operations (created_at)
-  WHERE body_search_json IS NULL;
-CREATE TABLE sent_search_chunks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  operation_id TEXT NOT NULL REFERENCES outbound_operations(operation_id),
-  part TEXT NOT NULL CHECK (part = 'body'),
-  ordinal INTEGER NOT NULL,
-  text TEXT NOT NULL,
-  sha256 TEXT NOT NULL,
-  UNIQUE (operation_id, part, ordinal)
-);
-CREATE VIRTUAL TABLE sent_search_fts USING fts5(
-  text, content='sent_search_chunks', content_rowid='id', tokenize='trigram'
-);
-CREATE TRIGGER sent_search_chunk_insert AFTER INSERT ON sent_search_chunks BEGIN
-  INSERT INTO sent_search_fts(rowid,text) VALUES(new.id,new.text);
-END;
-CREATE TRIGGER sent_search_chunk_delete AFTER DELETE ON sent_search_chunks BEGIN
-  INSERT INTO sent_search_fts(sent_search_fts,rowid,text) VALUES('delete',old.id,old.text);
-END;
-CREATE TRIGGER sent_search_operation_delete AFTER DELETE ON outbound_operations BEGIN
-  DELETE FROM sent_search_chunks WHERE operation_id=old.operation_id;
-END;
-```
-
-The `UNIQUE` constraint's index already serves lookups and deletes by
-`operation_id`, so no separate index is added (`0007` has one for `raw_key` next
-to its `UNIQUE`).
-
-Example rows:
-
-| `id` | `operation_id` | `part` | `ordinal` | `text` (start) | `sha256` |
-| --- | --- | --- | --- | --- | --- |
-| 41 | `send_0b6c…` | `body` | 0 | `The revised total is 48,200 yen.…` | `3f1a…` |
-| 42 | `send_7d2e…` | `body` | 0 | `Please find the minutes below.…` | `9c40…` |
-| 43 | `send_7d2e…` | `body` | 1 | `…action items for next week…` | `9c40…` |
-
-`sha256` is the digest of the UTF-8 bytes of the whole `payload.text`, before
-the 100,000-unit cut, as the archive index stores the digest of the whole body
-text object its `/text` download serves. Every chunk of one body carries the
-same value.
-
-`outbound_operations.body_search_json` records each operation's indexing
-outcome:
-
-| Value | Meaning |
-| --- | --- |
-| `NULL` | Not indexed yet; the partial index lists it |
-| `{"version":"sent-text-v1","status":"ready","chunks":2,"omitted":[],"composed":"reply"}` | Indexed. `composed` is `forward` when `forward_message_id` is set, else `reply` when `reply_message_id` is, else `new`; `omitted` can hold `body_truncated` or `html_only_body` (then `chunks` is 0) |
-| `{"version":"sent-text-v1","status":"unavailable"}` | `input.json` missing, over 6 MiB, not its digest, or not the expected JSON; not read again |
-| `{"version":"sent-text-v1","status":"not_sent"}` | `rejected`; never indexed or read |
-
-A column on `outbound_operations` rather than a separate documents table keeps
-the work list a partial index, as `0021` does with `attachment_count IS NULL`,
-so the scheduled stage does not scan every operation to find unindexed ones. It
-also keeps the coverage counts on one table.
-
-### Why a separate FTS5 table
-
-- **Separate table (chosen).** `mail_search_fts` and every archive statement
-  stay as they are, so no archive filter mistake can return a sent chunk, and
-  the archive's global coverage counts never include sent mail. Sent chunk IDs
-  come from their own sequence.
-- **Shared table with a principal column.** One index, but every archive
-  statement would need `principal_id IS NULL`, and one missed clause would
-  expose another principal's sent bodies to every `mail:read` caller. Rejected.
-- **One FTS5 table per principal.** The only physical separation, but principals
-  come from the `MAIL_GRANTS` secret at runtime and migrations are static; the
-  Worker would have to create tables from request data. Rejected.
-
-FTS5 content options:
-
-- **External content with triggers (chosen).** As in `0007`: the chunk table
-  holds the text once, `snippet()` works, and the delete trigger passes the
-  exact old text that FTS5's `'delete'` command needs.
-- **Regular FTS5 table with `UNINDEXED` operation columns.** One table, but
-  `UNINDEXED` columns cannot be indexed, so deleting or replacing one
-  operation's chunks would scan the whole table. Rejected.
-- **Contentless (`content=''`, or `contentless_delete=1`).** Saves no storage,
-  because excerpts need the chunk text anyway, and `contentless_delete` needs
-  SQLite 3.43 or later, which would need checking on D1. Rejected.
-- `detail=column` or `detail=none` would make the index smaller but disable the
-  phrase queries the trigram search depends on. The default `detail=full` stays.
-
-### Keeping MATCH and the principal filter bounded
-
-Sent-phase statement (`searchSentBodies`):
-
-```sql
-SELECT c.id, o.operation_id, c.part, c.ordinal, c.sha256, c.text, o.input_hash,
-       snippet(sent_search_fts,0,'','','…',48) AS excerpt, o.body_search_json
-FROM sent_search_fts
-JOIN sent_search_chunks c ON c.id = sent_search_fts.rowid
-JOIN outbound_operations o ON o.operation_id = c.operation_id
-WHERE sent_search_fts MATCH ?            -- the quoted phrase
-  AND sent_search_fts.rowid < ?          -- token position
-  AND o.state IN ('accepted','unknown','submitting')
-  AND json_extract(o.body_search_json,'$.status') = 'ready'
-  AND <sentFilterSql clauses over o>     -- from:, to:, subject:, after:, before:, has:
-ORDER BY sent_search_fts.rowid DESC
-LIMIT ?
-```
-
-FTS5 returns matches in descending `rowid`, and each passes or fails the
-state and filter checks through two primary-key lookups. `snippet()`
-and the excerpt are computed only for rows that pass. The walk stops after
-`limit + 1` passing rows.
-
-The walk also visits matching chunks that the filters reject, like the archive
-search with a selective filter
-([content search](content-search.md#coverage-and-resource-bounds)). While the
-statement also filtered on the principal, it visited other principals' matches
-too. The alternative, a second FTS5 column holding a fixed-length principal key
-(`principal_key:"<hex>" AND text:"<phrase>"`), would let FTS5 intersect the two
-before any row lookup, but every query would then read the position lists of
-every chunk of the caller (about 14 trigram lists for a 16-character key). Which
-is cheaper depends on data this design does not have, so it is proposed only as
-a later change, after measuring with synthetic data (question 6); see
-[measurements](#measurements).
-
-### Scopes
-
-`search_mail_content` keeps requiring `mail:read` only, as `read_email` on a
-`sent_` ID and part 1 do. `mail:send` or `mail:draft` is not required and does
-not grant this search: a principal that can send but not read cannot read its
-sent records today.
+Migration `0093` copied the 571 chunks of the 468 sends into
+`mail_search_chunks`, with IDs by the time of the send, and the Worker reads and
+writes only these. A later release drops the old tables and
+`outbound_operations.body_search_json`
+([#931](https://github.com/risu729/fumi/issues/931)).
 
 ## What is indexed
 
+A send's composed message is stored once, at
+`outbound/sent/<operation_id>/input.json` in R2, with its SHA-256 as
+`outbound_operations.input_hash`, and never changes. That key is the `raw_key`
+of the entry, and its `manifest_key` is `sent-v1`. A send has no row in
+`archive_sources`.
+
 | Content | Indexed | Reason |
 | --- | --- | --- |
-| `payload.text` | Yes, the first 100,000 UTF-16 code units | Same cap, 3,500-unit chunks with a 200-unit overlap and surrogate-pair rules as the archive ([content search](content-search.md#coverage-and-resource-bounds)); `body_truncated` when cut |
-| Reply quote inside `payload.text` | Yes | It is what was sent, and Gmail's Sent search matches quoted text. fumi stores only the composed text, so separating the quote would mean parsing it back out |
-| Forward block inside `payload.text` | Yes | Same reasons (question 2) |
-| `payload.html` when `payload.text` exists | No | The archive also indexes only the text part of received mail; a reply or forward puts the same quote in both parts |
-| HTML-only send | No, `html_only_body` | Not done yet (question 3); the archive has [indexed them](content-search.md#html-bodies) since 2027-01-02 |
-| Subject | No | `subject:` in `filters` already matches it through `outbound_operations.subject` (`0021`) |
-| Attachment names and contents | No | No download serves sent attachments for a citation; a forward's original attachments are already indexed under their `mail_` ID (question 4) |
-| To, Cc, Bcc, sender | No | `from:` and `to:` in `filters` cover To and Cc; Bcc is never indexed or searched |
+| `payload.text` | Yes, as the plain text of a received mail: the same limit, chunks and `body_truncated` | |
+| Reply quote and forward block in it | Yes | It is what was sent, and Gmail's Sent search matches them too. fumi stores only the composed text (owner, 2026-11-24 02:14 UTC) |
+| `payload.html` | Only without a `payload.text` that has visible text, as for [received mail](content-search.md#html-bodies) | A reply or forward has the same quote in both |
+| Subject, sender, To, Cc | No | `subject:`, `from:` and `to:` in `filters` match them in D1 |
+| Bcc | Never | No search returns or matches it |
+| Attachments | No | [Below](#attachments) |
 
-States follow part 1: operations in `accepted` and `unknown` (including a
-surviving `submitting` claim) are indexed and searched. `prepared` operations
-stay unindexed until they move on, `rejected` ones are marked `not_sent`, and
-drafts are not operations. The state check is repeated at query time, so an
-indexed operation whose state later changes to one that is not searched stops
-matching.
+The states that are searched are `accepted` and `unknown`, which includes a
+surviving `submitting` claim. `prepared` and `rejected` operations and drafts
+are not. The statement checks the state again, so a send that leaves these
+states stops matching.
 
-Forwards and quotes repeat archive content in the sent index. A phrase from a
-forwarded original then matches both the archived `mail_` message and the
-`sent_` record; `in:sent` or `in:inbox` narrows to one side. This grants no new
-access: the same principal can read both the archive and its own `input.json`
-with `mail:read`. The repeated text also stays searchable after its archived
-extraction stops being current, as it stays readable through `read_email` on the
-`sent_` ID. A future retention policy has to decide whether deleting archived
-mail also removes copies quoted or forwarded in sent records (see
-[deletion and retention](#deletion-and-retention)).
+`coverage` of a match has `composed`: `reply`, `forward` or `new`. When
+`input.json` is missing, over 6 MiB, not the one its hash names, or not the
+expected JSON, the entry has no text and `omitted` is
+`["sent_record_unavailable"]`; it is not read again.
 
-A reply quoting a long thread stores the thread again in each reply. The
-100,000-unit cap bounds this per operation.
+### Attachments
 
-## Indexing pipeline
+Evaluated 2027-01-02 for [#802](https://github.com/risu729/fumi/issues/802), and
+left out. 17 of the 468 sends had attachments: one text file of 50 bytes, and
+otherwise PDF files, images and unnamed binary files. Only the
+[conversion](attachment-conversion.md), which is paid and works on the parts of
+an archived mail, could read those. The send is found by its subject, recipients
+and body, and an attachment that came from a received mail is searched there.
 
-The send path calls `indexSentBody` for its operation once the acceptance (or
-the `unknown` state after a missing receipt) is stored, waits for it at most 5
-seconds, and logs `{"event":"sent_body_search","status":"deferred"}` (or
-`"timeout"`) when it does not finish; the steps below then run for that one
-operation. The task `settle_send` calls it again 60 seconds after the send and
-is itself tried again while it fails ([mail tasks](mail-tasks.md)). A repair,
-`sent_body_search` (`indexSentBodies`), runs in the
-[hourly sweep](mail-tasks.md#the-hourly-sweep). It logs only counts:
-`{"event":"sent_body_search","indexed":3,"unavailable":0,"skipped":1,"deferred":0}`,
-where `skipped` counts `rejected` rows marked `not_sent`.
+## Indexing
 
-1. The repair selects at most five operations, newest first, so a send that was
-   missed is indexed in the next run even while older ones wait:
+1. The send path calls `indexSentBody` (`src/search/sent-body-search.ts`) when
+   the send has settled, waits for it at most 5 seconds and logs
+   `sent_body_search` with `deferred` or `timeout` when it does not finish
+   ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)). An
+   indexing failure never turns an accepted send into an error.
+2. The task `settle_send` calls it again a minute later
+   ([mail tasks](mail-tasks.md)).
+3. The hourly stage `content_search` (`repairContentSearch`) finds what both
+   missed, and the entries of an older index version. It takes sends first,
+   newest first: they are few, and a query of their own finds them all. They
+   count toward the 50 messages of a run.
 
-   ```sql
-   SELECT operation_id, input_key, input_hash, state FROM outbound_operations
-   WHERE body_search_json IS NULL
-     AND state IN ('accepted','unknown','submitting','rejected')
-   ORDER BY created_at DESC LIMIT 5
-   ```
+Each replaces the entry in one D1 batch. The message never changes, so two runs
+at once write the same entry. A failed D1 or R2 request leaves the send to the
+next run.
 
-2. A `rejected` row gets `not_sent` without reading R2.
+Deleting the row of an operation deletes its entry, through the trigger
+`mail_search_sent_delete`. Nothing deletes sent records today
+([roadmap](roadmap.md#phase-2a-historical-import-and-attachment-aware-retrieval)).
+Text of received mail that a reply or forward repeats stays searchable here when
+the received mail is gone.
 
-3. Otherwise read `input.json` with the 6 MiB bound and compare its SHA-256 with
-   `input_hash`. Missing, oversized, mismatched or
-   malformed input gets `unavailable` and is not read again.
+## Results
 
-4. Chunk `payload.text` with the archive's chunking: `chunks()` in
-   `src/search/content-search.ts`, moved to a shared module, and
-   `truncateCodeUnits` from `src/shared/utf16.ts`.
-
-5. Publish in one D1 batch, which commits atomically:
-
-   ```sql
-   DELETE FROM sent_search_chunks WHERE operation_id=?
-     AND EXISTS (SELECT 1 FROM outbound_operations
-                 WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL);
-   INSERT INTO sent_search_chunks(operation_id,part,ordinal,text,sha256)
-     SELECT ?,'body',?,?,? WHERE EXISTS (…same guard…);   -- one per chunk
-   UPDATE outbound_operations SET body_search_json=?
-     WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL;
-   ```
-
-- **Idempotence.** `input.json` never changes, so a repeat produces the same
-  chunks. The guard makes the batch a no-op once another run has published, and
-  an overlapping run that loses the race writes nothing.
-- **Retries.** A D1 or R2 request failure leaves the row `NULL`, counts it as
-  `deferred` and moves on to the next row; the next run selects it again. A run
-  with a deferred row logs its counts as an error and marks the scheduled run
-  failed, so repeated failures are visible. A row that keeps failing takes one
-  of the five places per run: newer sends still come first, but five such rows
-  would stop the backfill of older sends until they succeed.
-- **Latency.** A send is indexed before it answers, or about a minute later. The
-  sends from before 2026-12-18 were backfilled by the repair while it ran every
-  five minutes. `pending` in coverage shows what is not indexed.
-- **Bounds.** Each operation reads one object of at most 6 MiB and writes at
-  most 31 chunks (100,000 units at a 3,300-unit stride), one operation in memory
-  at a time.
-- **Migration safety.** The running Worker does not know `body_search_json`; its
-  new operations get `NULL` and are indexed by the next run of the new version.
-  The migration adds a nullable column, new tables, a partial index and triggers
-  that fire only on statements the running Worker never issues.
-- **Re-indexing.** A later change to what is indexed bumps `version` and resets
-  `body_search_json` to `NULL` for older versions in its own migration; the
-  stage then rebuilds them, five per run.
-
-An indexing failure never turns an accepted send into an error.
-
-## API
-
-### `search_mail_content`
-
-- `filters` accepts `in:sent` and `in:inbox`, which ignore case. Without `in:`,
-  the sent bodies and the archive are both searched, as in
-  `search_emails`. `in:sent` searches sent bodies and archived sent mail, as
-  `search_emails` selects it ([mailboxes](agent-mail.md#searching-sent-mail));
-  `in:inbox` searches only the archive, as live ingress or Gmail `INBOX`. Other
-  values fail with `unsupported_query`.
-- Other operators apply to sent mail exactly as in part 1 (`sentFilterSql`):
-  `to:` matches To and Cc, `after:` and `before:` the operation's `created_at`.
-- The archive statement gains `LEFT JOIN gmail_messages g` so the `in:` clauses
-  of `archiveFilterSql` can read labels; its other clauses are unchanged.
-- `get_profile`'s `search_coverage` text, which today says `search_mail_content`
-  and `search_mail_semantic` are "both over archived mail only", names the
-  sent bodies for `search_mail_content`. The `search_mail_content` tool
-  description mentions sent mail and `in:`.
-
-Order and pages: matches are not ordered by relevance or time today; they follow
-index entries. Sent and archive chunk IDs are separate sequences and cannot be
-merged into one order, so a traversal returns every sent match first, newest
-chunk first, then every archive match, as today. One page can hold the last sent
-matches and the first archive matches. The continuation token gains the phase:
-
-```json
-{ "version": 2, "phase": "sent", "before": 43, "query": "48,200", "filter": "" }
-```
-
-`phase` is `sent` or `archive`, and `before` is the chunk ID in that phase's
-index. The archive phase starts below the highest possible ID, as the first page
-does today, so the archive part of a traversal behaves exactly as it does now. A
-sent chunk indexed during a traversal has a higher ID than `before` and is not
-returned by later pages. While the deploy job runs, a page served by the
-previous Worker version reads a version-2 token as an archive token with the
-same `before`; a sent-phase token can then skip matches for the rest of that
-traversal. This lasts only until the new version is live. Tokens without
-`version` were issued before sent mail joined content search. They keep working
-as archive-phase tokens with the same `before`, `query` and `filter`, so a
-traversal started before the change continues through the archive with the order
-and results it had (owner decision, 2026-11-24). The token is not bound to a
-principal.
-
-A sent match keeps every field of an archive match, so clients parse both alike:
+- `in:sent` selects sends and archived sent mail, as `search_emails` does
+  ([mailboxes](agent-mail.md#searching-sent-mail)). `in:inbox` leaves sends out.
+- `to:` matches To and Cc, `after:` and `before:` the time of the send, and
+  `rfc822msgid:` the Message-ID that the provider gave it. `is:` and `outcome:`
+  select no send, except `-is:spam`.
+- `group_id` is always null: sends are never grouped with their archived copies
+  ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)).
 
 ```json
 {
   "message_id": "sent_send_0b6c…",
   "group_id": null,
-  "excerpt": "The revised total is 48,200 yen.\n\nOn Tue, Nov 17, 2026 at 11:13 PM Sato…",
+  "excerpt": "The revised total is 48,200 yen.…",
   "citation": {
     "part": "body",
     "chunk": 0,
@@ -419,226 +112,20 @@ A sent match keeps every field of an archive match, so clients parse both alike:
     "input_sha256": "77b0…",
     "record_uri": "https://fumi.example.invalid/api/mail/sent_send_0b6c…/body"
   },
-  "coverage": {
-    "version": "sent-text-v1",
-    "status": "ready",
-    "chunks": 1,
-    "omitted": [],
-    "composed": "reply"
-  }
+  "coverage": { "version": "text-v3", "chunks": 1, "omitted": [], "composed": "reply" }
 }
 ```
 
-- `file_uri` is a new download, `GET` or
-  `HEAD /api/mail/sent_<operation_id>/text`: the exact UTF-8 bytes of
-  `payload.text` from the verified `input.json`, as `text/plain; charset=utf-8`
-  with the headers `/body` already sends. `sha256` is the digest of those bytes,
-  as archive body citations hash their `/text` download. It needs `mail:read`
-  and answers HTTP 404 `mail_unavailable`
-  otherwise, as other `sent_` downloads do. It contains no recipients, so no
-  Bcc.
-- Citing `/body` instead would not work: its bytes are JSON of the whole record,
-  rewritten by `publicResult`, and can change after the citation is made. It is
-  returned as `record_uri`, and `input_sha256` is the operation's `input_hash`,
-  the digest of the archived `input.json`, which no route serves byte for byte.
-- `group_id` is always `null`; sent records are never grouped (ADR
-  [0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)). `expand_copies`
-  affects only archive matches.
+`/api/mail/sent_<operation_id>/text` and `/html` serve the exact UTF-8 bytes of
+the two bodies, without recipients, as files to save; `sha256` is their digest.
+A send that lacks the body answers HTTP 404. `/body` is the whole record as
+JSON, with Bcc; `input_sha256` is the digest of `input.json`, which no route
+serves byte for byte.
 
-Top-level coverage gains `sent_operations`, counted over the sends:
+The [coverage counts](content-search.md#coverage-counts) include the searched
+sends. `coverage.sent_operations` says whether this search read them:
+`{ "searched": true, "states": ["accepted", "unknown"] }` or
+`{ "searched": false }`.
 
-```json
-"sent_operations": {
-  "searched": true,
-  "states": ["accepted", "unknown"],
-  "indexed": 412,
-  "pending": 3,
-  "unavailable": 1,
-  "html_only": 2
-}
-```
-
-or `{ "searched": false }` with `in:inbox`. `pending` counts searchable
-operations with `body_search_json` still `NULL`, so a caller can tell that a
-send from the last few minutes may not be found yet. `html_only` counts indexed
-operations without a text part, so it is part of `indexed`. The archive's
-existing global counts are unchanged and never include sent mail.
-
-### Semantic search
-
-`search_mail_semantic` stays archive-only, and its `filters` keep rejecting
-`in:` (question 1).
-
-Managed AI Search cannot be isolated per principal within fumi's design:
-
-- An operator provisions one instance and binds it as `MANAGED_MAIL_SEARCH`.
-  Principals come from the `MAIL_GRANTS` secret at runtime, and the Worker never
-  creates or changes instances, so one instance per principal is not possible.
-- Putting sent bodies into the shared instance would leave isolation to a
-  provider-side filter over a shared index, which fumi's adapter does not use
-  today. Without one, the adapter takes at most 30 ranked candidates and filters
-  them locally: another principal's sent bodies would take candidate places and
-  show up in `omitted_candidates`.
-- Local invalidation does not delete remote items
-  ([managed retrieval](managed-mail-search.md)),
-  so sent bodies uploaded once would stay with the provider until a cleanup
-  decision exists.
-- Uploads are paid and count against the configured budgets.
-
-A dedicated second instance limited to one principal named in operator
-configuration would avoid the first two points, at the cost of another
-provisioned instance and the same remote retention question. It is not proposed
-now.
-
-## Cost and limits
-
-Estimates, except where [measurements](#measurements) give a number.
-
-- **Bound parameters.** The sent statement binds the phrase, the cursor and the
-  limit, plus at most two values for each of up to 33 operators: 69 of D1's 100.
-  `MAX_SEARCH_FILTERS` stays 33.
-- **D1 rows written.** At most 31 chunk rows per operation, each with the FTS5
-  rows its trigger writes, and one update. For example, 30 sends a day of about
-  3,000 UTF-16 units each add 30 chunk rows a day, about 11,000 a year.
-- **Storage.** Chunk text is at most 100,000 UTF-16 code units per operation
-  plus the 200-unit overlaps, and never more than the 256 KiB body limit plus
-  those overlaps: about 280 KB of UTF-8 at worst, for example for Japanese text.
-  A trigram index is larger than the text it indexes; the size ratio for fumi's
-  mail has not been measured.
-- **D1 rows read per search.** The sent walk reads two primary-key rows per
-  visited match. The coverage counts read every operation, so they grow with the
-  sends, as part 1's `metadata_unavailable` count does.
-- **Scheduled run.** One partial-index read of at most five rows, at most five
-  R2 reads and SHA-256 digests of up to 6 MiB each, and five D1 batches of at
-  most 33 statements.
-- **CPU.** Chunking and hashing at most 256 KiB of body text per operation; the
-  `input.json` digest dominates.
-
-## Security
-
-- **Untrusted content.** Sent bodies hold text written by agents and models, and
-  quoted or forwarded third-party mail. Excerpts are untrusted data, as archive
-  excerpts are, and nothing in them selects tools, recipients, credentials or
-  permissions. Indexing never fetches URLs from the text.
-- **Access.** `mail:read` finds every sent body, as it finds every archived one.
-  The archive's aggregate counts never include sent mail.
-- **Tokens.** A token holds the caller's query, filters, phase and the ID of the
-  last chunk. A forged `before` returns only other matches of the same search.
-- **Bcc.** Bcc addresses are never indexed or matched by `to:`, and the `/text`
-  download and citations contain no recipients. Text the author typed into the
-  body is indexed as written.
-- **Downloads.** `/text` is served with `Content-Disposition: attachment`,
-  `nosniff` and the sandbox CSP, as `/body` is. `/body` sets
-  `Cache-Control: private, no-store`, and `apiSecurityHeaders` in
-  `src/shared/http.ts` replaces it with `no-store` on every `/api/mail/`
-  response.
-
-## Deletion and retention
-
-Nothing deletes sent records today; retention and deletion are an open roadmap
-item
-([phase 2A](roadmap.md#phase-2a-historical-import-and-attachment-aware-retrieval)).
-The index is rebuildable from `input.json`. The `sent_search_operation_delete`
-trigger removes an operation's chunks when its row is deleted, so a future
-deletion of a sent record needs to delete the row and `input.json`; deleting
-only the R2 object would leave its chunks searchable. Archive
-content repeated in forwards and quotes is covered by the retention decision,
-not by this change.
-
-## Measurements
-
-Measured in workerd's local D1 with synthetic rows
-(`test/sent-body-search.test.ts`), on 2026-11-24; production D1 work was not
-measured.
-
-- The sent statement's query plan is a descending FTS5 rowid walk bounded by the
-  token, with no temporary sort, with and without filters.
-- 2,000 of the caller's own chunks match: each page of 20 reads fewer than 500
-  rows, as the archive search does.
-- While each principal found only its own sends: with 2,000 matching chunks of
-  another principal below 20 of the caller's, a page of 20 read 4,079 rows,
-  about two per visited match, because the walk
-  looks for a 21st match of the caller through all of them. This is the
-  response-time signal the owner accepted; with one principal today, no
-  principal-key column is added (question 6).
-- The trigram index size for real mail was not measured: repeated synthetic text
-  compresses unlike mail.
-
-## Production check
-
-Deployed 2026-11-24 03:02 UTC with
-[08504ec](https://github.com/risu729/fumi/commit/08504ec) (migration `0024`
-applied by the deploy job). Checked through the owner's MCP Portal with
-`search_mail_content` and `in:sent`:
-
-- 03:12 UTC: a `sent_` match of a reply returned with a `/text` citation, a
-  `sent-text-v1` coverage of `composed: "reply"` and a sent-phase continuation
-  token; `sent_operations` read 10 indexed, 81 pending, 0 unavailable.
-- 04:51 UTC: the backfill had finished: 91 indexed, 0 pending, 0 unavailable, 0
-  HTML-only.
-
-The searched content and IDs are kept out of this repository.
-
-## Tests
-
-`test/sent-body-search.test.ts`, all synthetic, covers:
-
-- Two principals sending the same phrase: each finds both sends, with matching
-  counts.
-- `in:sent`, `in:inbox`, `to:` with a Bcc-only address, `after:`/`before:`, and
-  every state: `prepared`, `rejected`, `accepted`, `unknown`, a surviving
-  `submitting`.
-- A traversal that crosses from the sent phase into the archive phase in one
-  page; sends indexed during a traversal; a token without `version`.
-- `input.json` missing, oversized, mismatched and malformed; a stage run racing
-  another; a running-Worker insert without the new column; operation deletion.
-- Japanese phrases, exact numbers, a phrase across a chunk boundary, and the
-  `/text` digest equal to the citation's `sha256`.
-- Query plans without a temporary sort, and rows read bounded like the archive
-  search.
-
-## Owner decisions
-
-On 2026-11-24 02:14 UTC the owner approved this design with the recommended
-answer to each question below, and with two further choices:
-
-- **Timing.** The response-time signal from other principals' matching chunks
-  ([security](#security)) is accepted. fumi has one principal today, so a
-  principal-key FTS5 column or per-principal indexes are not added for it;
-  question 6 still allows the column if measurements show other principals'
-  matches dominate the walk.
-- **Old tokens.** Continuation tokens issued before this change keep working as
-  archive-phase tokens instead of failing with `invalid_page_token`.
-
-## Questions answered by the owner
-
-The recommended answer of each question was approved on 2026-11-24.
-
-1. **Semantic search of sent mail.** Recommended: keep `search_mail_semantic`
-   archive-only and keep it rejecting `in:`. Alternative: accept `in:` there for
-   archived Gmail labels only and report
-   `sent_operations: { "searched": false }`, or provision a dedicated instance
-   for one principal later.
-2. **Forwarded originals.** Recommended: index the composed body as sent,
-   including the forwarded block, so it behaves like Gmail's Sent. Alternative:
-   index only the note above `---------- Forwarded message ---------`, found by
-   parsing fumi's own block, to avoid matching the original twice.
-3. **HTML-only sends.** Recommended: skip them, counted as `html_only`, as the
-   archive did then. Alternative: index `htmlToText` output
-   (already in `src/outbound/outbound-compose.ts`) labeled `html_to_text`, with
-   `/text` serving that derived text.
-4. **Attachments.** Recommended: not in this change. Alternative: index uploaded
-   UTF-8 `text/plain` attachments with the archive's caps, which needs a sent
-   attachment download for citations.
-5. **Indexing latency.** Recommended: scheduled only, up to about five minutes
-   after a send, with `pending` in coverage. Alternative: also index right after
-   provider acceptance with `waitUntil`, never failing the send.
-6. **Principal filter in FTS5.** Recommended: filter by joining
-   `outbound_operations`, and measure; add a principal-key FTS5 column only if
-   measurements show other principals' matches dominate the walk.
-7. **Sent first in a traversal.** Recommended: sent matches before archive
-   matches. Alternative: archive first, which keeps the first archive page
-   identical to today's.
-8. **New `/text` route for `sent_` IDs.** Recommended: add it for byte-exact
-   citations. Alternative: cite `/body` with `input_sha256` only, which a client
-   cannot check against downloaded bytes.
+Sent bodies hold text written by agents, and quoted mail of others. Excerpts are
+untrusted data, like those of received mail.

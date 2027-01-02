@@ -120,7 +120,7 @@ Agent API and outbound mail:
 
 - [Agent mail API](agent-mail.md)
 - [Outbound email through MCP](outbound-mcp.md)
-- [Sent mail body search](sent-body-search.md)
+- [Sent mail in the content search](sent-body-search.md)
 - [Mail state](mail-state.md)
 
 Web client:

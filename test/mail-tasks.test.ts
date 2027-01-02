@@ -65,7 +65,7 @@ const read = (id: string, column: string) =>
     .bind(id)
     .first(column);
 const indexed = () =>
-  env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM sent_search_chunks").first("n");
+  env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_search_chunks").first("n");
 const set = (id: string, assignments: string) =>
   env.MAIL_CATALOG.prepare(`UPDATE outbound_operations SET ${assignments} WHERE operation_id=?`)
     .bind(id)
@@ -255,8 +255,8 @@ describe("settling a send", () => {
     const id = await interrupted("receipt");
     provider.mockClear();
     await env.MAIL_CATALOG.batch([
-      env.MAIL_CATALOG.prepare("UPDATE outbound_operations SET body_search_json=NULL"),
-      env.MAIL_CATALOG.prepare("DELETE FROM sent_search_chunks"),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_search_chunks"),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_search_documents"),
     ]);
     expect(await settleSend(ctx, id)).toBeNull();
     expect(await read(id, "state")).toBe("accepted");
@@ -331,11 +331,8 @@ describe("the hourly sweep", () => {
     const id = await interrupted("lost");
     await hourly();
     expect(await read(id, "state")).toBe("accepted");
-    expect(events(logged).slice(0, 3)).toEqual([
-      "outbound_reconcile",
-      "send_failure_push",
-      "sent_body_search",
-    ]);
+    expect(events(logged).slice(0, 2)).toEqual(["outbound_reconcile", "send_failure_push"]);
+    expect(events(logged)).toContain("content_search");
   });
 
   it("fails the run after every stage had its turn", async () => {
@@ -344,7 +341,7 @@ describe("the hourly sweep", () => {
     });
     await expect(hourly()).rejects.toThrow(`The cron ${HOURLY_CRON} did not complete`);
     expect(events(failed)).toEqual(
-      expect.arrayContaining(["outbound_reconcile", "send_failure_push", "sent_body_search"]),
+      expect.arrayContaining(["outbound_reconcile", "send_failure_push", "content_search"]),
     );
   });
 });

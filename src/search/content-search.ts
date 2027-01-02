@@ -4,6 +4,9 @@ import { freshMailListItems } from "../mail/mail-list-items.ts";
 import { parseContentSearch } from "./query-parser.ts";
 import {
   CURRENT_EXTRACTION_SQL,
+  SENT_MANIFEST,
+  SENT_STATES,
+  SENT_STATES_SQL,
   SMS_MANIFEST,
   type MailReadEnvironment,
 } from "../shared/mail-record.ts";
@@ -21,22 +24,18 @@ import {
   bodyChunks,
   chunks,
   HTML_TEXT,
-  insertChunk,
+  INDEX_VERSION,
   InvalidSearchSource,
+  OUTDATED_SQL,
+  publishEntry,
   UnsupportedEncoding,
   verifiedText,
   type Chunk,
 } from "./search-text.ts";
 import { CURRENT_IDENTITY_SQL } from "../catalog/mail-identity.ts";
 import { closeScan, FULL_SCAN, openScan } from "../shared/scan-schedule.ts";
-import { searchSentBodies, sentBodyCoverage, type SentChunkRow } from "./sent-body-search.ts";
+import { repairSentBodies } from "./sent-body-search.ts";
 
-/**
- * What the index holds of a message, and how. A new version rebuilds the entry of every
- * message (`repairContentSearch`); until then the old entry is searched.
- * text-v3: HTML bodies, and chunk IDs by time (#802).
- */
-const VERSION = "text-v3";
 interface Extraction {
   raw_key: string;
   received_at: string | null;
@@ -249,34 +248,25 @@ export async function indexMailContent(
     source.raw_key,
     downloadSnapshot,
   ];
-  const coverage = JSON.stringify({
-    version: VERSION,
-    omitted,
-    chunks: entries.length,
-    conversions: conversions.map((c) => ({
-      part: conversionPartId(c.part_index),
-      state: c.state,
-      failure_code: c.failure_code,
-      representation: c.representation,
-    })),
-  });
-  // Every mutation uses the same extraction fence. D1 batches commit atomically.
-  const results = await db.batch([
-    db
-      .prepare(`DELETE FROM mail_search_chunks WHERE raw_key=? AND ${guard}`)
-      .bind(source.raw_key, ...guardValues),
-    ...entries.map((entry) =>
-      insertChunk(db, source.raw_key, Date.parse(source.received_at ?? ""), entry, {
-        sql: guard,
-        values: guardValues,
-      }),
-    ),
-    db
-      .prepare(`INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json,next_attempt_at) SELECT ?,?,'ready',?,0 WHERE ${guard}
-      ON CONFLICT(raw_key) DO UPDATE SET manifest_key=excluded.manifest_key,status='ready',coverage_json=excluded.coverage_json,next_attempt_at=0`)
-      .bind(source.raw_key, source.manifest_key, coverage, ...guardValues),
-  ]);
-  return (results.at(-1)?.meta.changes ?? 0) > 0;
+  return await publishEntry(
+    db,
+    {
+      rawKey: source.raw_key,
+      time: Date.parse(source.received_at ?? ""),
+      manifestKey: source.manifest_key,
+    },
+    entries,
+    {
+      omitted,
+      conversions: conversions.map((c) => ({
+        part: conversionPartId(c.part_index),
+        state: c.state,
+        failure_code: c.failure_code,
+        representation: c.representation,
+      })),
+    },
+    { sql: guard, values: guardValues },
+  );
 }
 
 const PROJECTION_COLUMNS =
@@ -290,10 +280,6 @@ function processingFence(expectedInstanceId?: string) {
         bindings: [expectedInstanceId, expectedInstanceId],
       };
 }
-
-/** A searched entry `d` that an older version wrote. */
-const OUTDATED_SQL = (d: string) =>
-  `(${d}.status='ready' AND json_extract(${d}.coverage_json,'$.version') IS NOT '${VERSION}')`;
 
 /** Has the mail tried again in five minutes. An entry of an older version stays searched. */
 async function deferContentIndex(
@@ -363,7 +349,8 @@ const SEARCHED_SQL = "COALESCE(d.status='ready' AND d.manifest_key=e.manifest_ke
 const PROJECTION_ORDER = `ORDER BY ${SEARCHED_SQL},CASE s.source_kind WHEN 'email_routing' THEN 0 ELSE 1 END,COALESCE(d.next_attempt_at,0),s.received_at DESC,e.raw_key LIMIT ?`;
 
 /**
- * The MIME Workflow indexes each message itself; this pass repairs what it missed. A
+ * The MIME Workflow indexes each message itself, and a send its own; this pass repairs what
+ * they missed. Sends go first: they are few, and a query of their own finds them all. A
  * scheduled run reads the messages whose projection a trigger removed
  * (`mail_search_pending`) and the retries that are due; a full pass (scan-schedule.ts)
  * first looks for messages without a projection across the whole catalog.
@@ -372,13 +359,16 @@ export async function repairContentSearch(
   env: MailReadEnvironment,
   now = Date.now(),
   scheduled = false,
-  limit = REPAIR_LIMIT,
+  most = REPAIR_LIMIT,
 ) {
   const db = env.MAIL_CATALOG;
+  const sends = await repairSentBodies(env, most);
+  // None are left for mail when the sends fill the run; its full pass then stays open.
+  const limit = most - sends.indexed - sends.deferred;
   let rows: Extraction[];
   // Whether this run reads all that its full pass found, and there was no more to find.
   let complete = true;
-  const window = scheduled ? await openScan(db, "content_search", VERSION, now) : FULL_SCAN;
+  const window = scheduled ? await openScan(db, "content_search", INDEX_VERSION, now) : FULL_SCAN;
   if (!scheduled) {
     rows = (
       await db
@@ -430,8 +420,7 @@ export async function repairContentSearch(
       complete &&= older.length === outdated.length;
     }
   }
-  let indexed = 0;
-  let deferred = 0;
+  let { indexed, deferred } = sends;
   for (const row of rows) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- Bound decoded mail memory to one message.
@@ -462,7 +451,7 @@ export async function repairContentSearch(
       LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key
       WHERE e.raw_key=mail_search_pending.raw_key AND ${CURRENT_EXTRACTION_SQL}
       AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key))`).run();
-    if (window.full && complete) await closeScan(db, "content_search", VERSION, window, now);
+    if (window.full && complete) await closeScan(db, "content_search", INDEX_VERSION, window, now);
   }
   await repairSearchCoverage(db, now, scheduled);
   return { indexed, deferred };
@@ -513,48 +502,29 @@ function excerpt(text: string, query: string, fallback: string) {
   return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
 /**
- * A continuation token. Sent and archive chunk IDs are separate sequences, so a
- * traversal returns every sent match, newest chunk first, then every archive match;
- * `before` is the chunk ID in the index of `phase`. Tokens without `version` were issued
- * before sent mail joined content search and continue as archive-phase tokens (owner
- * decision, 2026-11-24).
+ * A continuation token: every match below this chunk ID is still to come. Before version 3, sent
+ * mail had an index and a phase of its own, so those tokens do not continue.
  */
-const tokenFields = {
+const pageTokenSchema = v.strictObject({
+  version: v.literal(3),
   before: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   query: v.string(),
   filter: v.string(),
-};
-const pageTokenSchema = v.union([
-  v.strictObject({
-    version: v.literal(2),
-    phase: v.picklist(["sent", "archive"]),
-    ...tokenFields,
-  }),
-  v.pipe(
-    v.strictObject(tokenFields),
-    v.transform((token) => ({ ...token, version: 2 as const, phase: "archive" as const })),
-  ),
-]);
+});
 type PageToken = v.InferOutput<typeof pageTokenSchema>;
-const FIRST = Number.MAX_SAFE_INTEGER;
-function readPageToken(token: string, query: string, filter: string, sent: boolean) {
+function readPageToken(token: string, query: string, filter: string) {
   const value = token.length > 8192 ? null : decodePageToken(token, pageTokenSchema);
-  if (
-    !value ||
-    (value.phase === "sent" && !sent) ||
-    value.query !== query ||
-    value.filter !== filter
-  )
+  if (!value || value.query !== query || value.filter !== filter)
     throw new MailReadError("invalid_page_token");
-  return { phase: value.phase, before: value.before };
+  return value.before;
 }
-function writePageToken(token: Omit<PageToken, "version">) {
-  return encodePageToken({ version: 2, ...token } satisfies PageToken);
-}
-interface ArchiveChunkRow {
+interface ChunkRow {
   id: number;
-  source_kind: string;
-  external_id: string;
+  /** Null for a send, which has these instead. */
+  source_kind: string | null;
+  external_id: string | null;
+  operation_id: string | null;
+  input_hash: string | null;
   part: string;
   ordinal: number;
   sha256: string;
@@ -566,9 +536,37 @@ interface ArchiveChunkRow {
   coverage_json: string;
   group_id: string | null;
 }
-function archiveMatch(row: ArchiveChunkRow, query: string, base: string) {
+/** What a citation links to: one file of a message, by its public ID. */
+const fileUri = (base: string, messageId: string, path: string) =>
+  new URL(`/api/mail/${encodeURIComponent(messageId)}/${path}`, base).href;
+/** The body that a chunk was read from, whose bytes its hash is of. */
+const bodyFile = (row: ChunkRow) => (row.representation === HTML_TEXT ? "html" : "text");
+
+function match(row: ChunkRow, query: string, base: string) {
   const coverage = JSON.parse(row.coverage_json) as Record<string, unknown>;
   const found = excerpt(row.text, query, row.excerpt);
+  if (row.operation_id !== null) {
+    const id = `sent_${row.operation_id}`;
+    const body = fileUri(base, id, bodyFile(row));
+    return {
+      message_id: id,
+      // A sent record is never grouped with archived copies (ADR 0004).
+      group_id: null,
+      excerpt: found,
+      citation: {
+        part: row.part,
+        chunk: row.ordinal,
+        sha256: row.sha256,
+        representation: row.representation ?? "original_text",
+        original_sha256: row.sha256,
+        file_uri: body,
+        original_file_uri: body,
+        input_sha256: row.input_hash,
+        record_uri: fileUri(base, id, "body"),
+      },
+      coverage,
+    };
+  }
   if (row.source_kind === "sms")
     return {
       message_id: `sms_${row.external_id}`,
@@ -583,12 +581,11 @@ function archiveMatch(row: ArchiveChunkRow, query: string, base: string) {
       },
       coverage,
     };
-  const file = (path: string) =>
-    new URL(`/api/mail/mail_${encodeURIComponent(row.external_id)}/${path}`, base).href;
-  // What the chunk was read from, whose bytes its hash is of.
-  const body = row.representation === HTML_TEXT ? "html" : "text";
+  const id = `mail_${row.external_id}`;
+  const file = (path: string) => fileUri(base, id, path);
+  const body = bodyFile(row);
   return {
-    message_id: `mail_${row.external_id}`,
+    message_id: id,
     group_id: row.group_id,
     excerpt: found,
     citation: {
@@ -627,114 +624,76 @@ export async function searchMailContent(
   const limit = input.max_results ?? 20;
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
   const filter = input.filters ?? "";
-  const parsed = parseContentSearch(filter);
-  const sentFilter = options.sent === false ? null : parsed.sent;
+  const before = input.next_page_token
+    ? readPageToken(input.next_page_token, query, filter)
+    : Number.MAX_SAFE_INTEGER;
+  // ?1 is the phrase, ?2 the chunk ID that the page starts below, then the filters, the limit.
+  const parsed = parseContentSearch(filter, 3);
+  const sent = options.sent === false ? null : parsed.sent;
   const sms = options.sms !== false;
-  const position = input.next_page_token
-    ? readPageToken(input.next_page_token, query, filter, sentFilter !== null)
-    : { phase: sentFilter ? "sent" : "archive", before: FIRST };
-  const phrase = `"${query.replaceAll('"', '""')}"`;
-  let next: Omit<PageToken, "version" | "query" | "filter"> | null = null;
-  let sent: SentChunkRow[] = [];
-  if (position.phase === "sent") {
-    const rows = await searchSentBodies(
-      env.MAIL_CATALOG,
-      phrase,
-      sentFilter!,
-      position.before,
-      limit + 1,
-    );
-    sent = rows.slice(0, limit);
-    if (rows.length > limit) next = { phase: "sent", before: sent.at(-1)!.id };
-  }
-  // The rest of the page comes from the archive, from its first match once the sent
-  // phase is done. A page full of sent matches still asks for one archive match, so a
-  // token is issued only while matches remain.
-  let archived: ArchiveChunkRow[] = [];
-  if (!next) {
-    const remaining = limit - sent.length;
-    const before = position.phase === "archive" ? position.before : FIRST;
-    if (parsed.archive.items) await freshMailListItems(env);
-    // The FTS rowid is the chunk ID (content_rowid='id', set by the insert trigger). Ordering
-    // and bounding on it lets FTS5 return matches in descending order and stop at LIMIT,
-    // instead of sorting every match; results and cursors are those of the chunk ID.
-    // Mail is searched through its current extraction. An SMS has none: triggers keep its
-    // entry with its `sms_messages` row (migration 0090).
-    const indexed = sms
-      ? [
-          `(e.raw_key IS NOT NULL OR (s.source_kind='sms' AND s.raw_state='present' AND d.manifest_key='${SMS_MANIFEST}'))`,
-        ]
-      : [];
-    const rows = (
-      await env.MAIL_CATALOG.prepare(`SELECT c.id,s.source_kind,s.external_id,c.part,c.ordinal,c.sha256,c.text,c.original_sha256,c.representation,c.source_part,
+  if (parsed.items) await freshMailListItems(env);
+  // Mail is searched through its current extraction. An SMS has none: triggers keep its
+  // entry with its `sms_messages` row (migration 0090). A send has its operation.
+  const received = `e.raw_key IS NOT NULL${sms ? ` OR (s.source_kind='sms' AND s.raw_state='present' AND d.manifest_key='${SMS_MANIFEST}')` : ""}`;
+  const kinds = [
+    [`(${received})`, ...parsed.archive],
+    ...(sent ? [[SENT_STATES_SQL, ...sent]] : []),
+  ];
+  // The FTS rowid is the chunk ID (content_rowid='id', set by the insert trigger). Ordering
+  // and bounding on it lets FTS5 return matches in descending order and stop at LIMIT,
+  // instead of sorting every match; results and cursors are those of the chunk ID.
+  const rows = (
+    await env.MAIL_CATALOG.prepare(`SELECT c.id,s.source_kind,s.external_id,${sent ? "o.operation_id,o.input_hash" : "NULL AS operation_id,NULL AS input_hash"},
+    c.part,c.ordinal,c.sha256,c.text,c.original_sha256,c.representation,c.source_part,
     snippet(mail_search_fts,0,'','','…',48) AS excerpt,d.coverage_json,i.group_id
     FROM mail_search_fts JOIN mail_search_chunks c ON c.id=mail_search_fts.rowid
     JOIN mail_search_documents d ON d.raw_key=c.raw_key AND d.status='ready'
-    JOIN archive_sources s ON s.raw_key=c.raw_key
-    ${sms ? "LEFT " : ""}JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=d.manifest_key
+    ${sent ? `LEFT JOIN outbound_operations o ON o.input_key=c.raw_key AND d.manifest_key='${SENT_MANIFEST}'` : ""}
+    LEFT JOIN archive_sources s ON s.raw_key=c.raw_key
+    LEFT JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL} AND e.manifest_key=d.manifest_key
     LEFT JOIN gmail_messages g ON g.raw_key=s.raw_key AND s.source_kind='gmail'
     LEFT JOIN mail_identity i ON i.raw_key=c.raw_key AND ${CURRENT_IDENTITY_SQL} AND i.status='complete' AND i.raw_sha256=s.raw_sha256
-    WHERE mail_search_fts MATCH ? AND mail_search_fts.rowid<?${[...indexed, ...parsed.archive.clauses].map((clause) => ` AND ${clause}`).join("")}
-    ORDER BY mail_search_fts.rowid DESC LIMIT ?`)
-        .bind(phrase, before, ...parsed.archive.values, remaining + 1)
-        .all<ArchiveChunkRow>()
-    ).results;
-    archived = rows.slice(0, remaining);
-    if (rows.length > remaining) next = { phase: "archive", before: archived.at(-1)?.id ?? FIRST };
-  }
+    WHERE mail_search_fts MATCH ?1 AND mail_search_fts.rowid<?2
+    AND (${kinds.map((clauses) => `(${clauses.join(" AND ")})`).join(" OR ")})
+    ORDER BY mail_search_fts.rowid DESC LIMIT ?${parsed.values.length + 3}`)
+      .bind(`"${query.replaceAll('"', '""')}"`, before, ...parsed.values, limit + 1)
+      .all<ChunkRow>()
+  ).results;
+  const page = rows.slice(0, limit);
   // Copies of one message index the same chunks. Within this page only, keep the first
   // match of each chunk per copy group (ADR 0004); later pages are not deduplicated.
   const seen = new Set<string>();
-  const shown = archived.filter((row) => {
+  const shown = page.filter((row) => {
     if (input.expand_copies || row.group_id === null) return true;
     const key = JSON.stringify([row.group_id, row.part, row.ordinal, row.sha256]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  const [coverage, sentCoverage] = await Promise.all([
-    env.MAIL_CATALOG.prepare(
-      "SELECT extracted AS extracted_messages,indexed AS indexed_messages FROM mail_search_coverage_totals WHERE id=1",
-    ).first(),
-    sentFilter ? sentBodyCoverage(env.MAIL_CATALOG) : { searched: false },
-  ]);
+  const coverage = await env.MAIL_CATALOG.prepare(
+    "SELECT extracted AS extracted_messages,indexed AS indexed_messages FROM mail_search_coverage_totals WHERE id=1",
+  ).first();
   return {
-    matches: [
-      ...sent.map((row) => {
-        const id = `sent_${encodeURIComponent(row.operation_id)}`;
-        const text = new URL(`/api/mail/${id}/text`, base).href;
-        return {
-          message_id: `sent_${row.operation_id}`,
-          // A sent record is never grouped with archived copies (ADR 0004).
-          group_id: null,
-          excerpt: excerpt(row.text, query, row.excerpt),
-          citation: {
-            part: row.part,
-            chunk: row.ordinal,
-            sha256: row.sha256,
-            representation: "original_text",
-            original_sha256: row.sha256,
-            file_uri: text,
-            original_file_uri: text,
-            input_sha256: row.input_hash,
-            record_uri: new URL(`/api/mail/${id}/body`, base).href,
-          },
-          coverage: JSON.parse(row.body_search_json) as Record<string, unknown>,
-        };
-      }),
-      ...shown.map((row) => archiveMatch(row, query, base)),
-    ],
-    next_page_token: next ? writePageToken({ ...next, query, filter }) : null,
+    matches: shown.map((row) => match(row, query, base)),
+    next_page_token:
+      rows.length > limit
+        ? encodePageToken({
+            version: 3,
+            before: page.at(-1)!.id,
+            query,
+            filter,
+          } satisfies PageToken)
+        : null,
     coverage: {
-      version: VERSION,
+      version: INDEX_VERSION,
       ...coverage,
       searches: "bounded_body_text_utf8_attachments_and_completed_derivatives",
-      // The counts above are of mail; every stored SMS is indexed.
+      // The counts above are of mail, received and sent; every stored SMS is indexed.
       sms_searched: sms,
       pending_and_unsupported_content_excluded: true,
       semantic_search: false,
-      duplicate_copies_omitted: archived.length - shown.length,
-      sent_operations: sentCoverage,
+      duplicate_copies_omitted: page.length - shown.length,
+      sent_operations: sent ? { searched: true, states: SENT_STATES } : { searched: false },
     },
   };
 }

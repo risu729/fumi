@@ -19,8 +19,7 @@ const D1_BOUND_PARAMETERS = 100;
  * lists, three for the cursor, three for the walk's last row, limit), 28 in its archive
  * walk (snapshot, archive source twice, 20 for labels, four for the cursor, limit) and 6
  * in its sent statement (snapshot, four for the cursor, limit), and
- * search_mail_content 3 in its sent statement (phrase, cursor, limit) and 3 in
- * its archive statement. Kept at 33 so `MAX_SEARCH_FILTERS` stays 33.
+ * search_mail_content 3 (phrase, cursor, limit). Kept at 33 so `MAX_SEARCH_FILTERS` stays 33.
  */
 const CALLER_BOUND_PARAMETERS = 33;
 
@@ -301,7 +300,9 @@ export function archiveFilterSql(filters: SearchFilter[]) {
 /**
  * Clauses over outbound_operations `o`, or null when the filters exclude fumi-sent mail.
  * to: matches To and Cc recipients; Bcc is never searched. An operation whose subject
- * and attachment count are not projected yet matches no subject: or has:attachment.
+ * and attachment count are not projected yet matches no subject: or has:attachment. It
+ * binds the values that archiveFilterSql binds, in the same order: search_mail_content gives
+ * them once for both.
  */
 export function sentFilterSql(filters: SearchFilter[]) {
   const clauses: string[] = [];
@@ -312,14 +313,19 @@ export function sentFilterSql(filters: SearchFilter[]) {
     } else if (filter.kind === "spam") {
       // Sent mail is never spam: is:spam excludes it, -is:spam keeps it.
       if (filter.value) return null;
-    } else if (filter.kind === "state" || filter.kind === "outcome" || filter.kind === "message_id")
-      // Sent records have no mail state or routing outcome, and their Message-ID is not
-      // stored.
+    } else if (filter.kind === "state" || filter.kind === "outcome")
+      // Sent records have no mail state or routing outcome.
       return null;
-    else if (filter.kind === "attachment") clauses.push("o.attachment_count>0");
+    else if (filter.kind === "message_id") {
+      // The Message-ID that the provider gave the send; it has an index.
+      clauses.push("o.provider_message_id IN (?,?)");
+      values.push(...filter.ids);
+    } else if (filter.kind === "attachment") clauses.push("o.attachment_count>0");
     else if (filter.kind === "date") {
-      clauses.push(`o.created_at ${filter.operator === "after" ? ">=" : "<"} ?`);
-      values.push(Date.parse(`${filter.value}T00:00:00.000Z`));
+      clauses.push(
+        `o.created_at ${filter.operator === "after" ? ">=" : "<"} CAST(strftime('%s',?) AS INTEGER)*1000`,
+      );
+      values.push(`${filter.value}T00:00:00.000Z`);
     } else {
       clauses.push(
         filter.field === "from"
@@ -335,10 +341,22 @@ export function sentFilterSql(filters: SearchFilter[]) {
 }
 
 /**
- * Search filters of search_mail_content: clauses over the archive, and over sent
- * operations `o`, or null when the filters exclude fumi-sent mail (in:inbox).
+ * Search filters of search_mail_content, which reads both in one statement: clauses over the
+ * archive, and over sent operations `o`, or null when the filters exclude fumi-sent mail
+ * (in:inbox). Their parameters are numbered from `first`, and `values` holds them once.
  */
-export function parseContentSearch(query: string) {
+export function parseContentSearch(query: string, first: number) {
   const filters = parseSearchFilters(query, true);
-  return { archive: archiveFilterSql(filters), sent: sentFilterSql(filters) };
+  const numbered = (clauses: string[]) => {
+    let next = first;
+    return clauses.map((clause) => clause.replaceAll("?", () => `?${next++}`));
+  };
+  const archive = archiveFilterSql(filters);
+  const sent = sentFilterSql(filters);
+  return {
+    archive: numbered(archive.clauses),
+    sent: sent && numbered(sent.clauses),
+    values: archive.values,
+    items: archive.items,
+  };
 }

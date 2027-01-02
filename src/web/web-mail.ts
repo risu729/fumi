@@ -783,7 +783,7 @@ function delivery(state: string, recipients: string[]): SentDelivery {
 
 /**
  * Delivery states and first body characters of sends, by operation ID.
- * The preview is the first chunk of the sent body index (docs/sent-body-search.md).
+ * The preview is the first chunk of the send in the content index (docs/sent-body-search.md).
  */
 async function sentDetails(
   env: MailReadEnvironment,
@@ -796,9 +796,9 @@ async function sentDetails(
   const ids = JSON.stringify(operations);
   const statements = [
     env.MAIL_CATALOG.prepare(
-      `SELECT c.operation_id,c.text FROM sent_search_chunks c
-       JOIN outbound_operations o ON o.operation_id=c.operation_id
-       WHERE c.part='body' AND c.ordinal=0 AND c.operation_id IN (SELECT value FROM json_each(?))`,
+      `SELECT o.operation_id,c.text FROM outbound_operations o
+       JOIN mail_search_chunks c ON c.raw_key=o.input_key AND c.part='body' AND c.ordinal=0
+       WHERE o.operation_id IN (SELECT value FROM json_each(?))`,
     ).bind(ids),
   ];
   // Delivery is read only under the scope that shows it, and only where it is shown.

@@ -6,7 +6,6 @@ import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound
 import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
 import { repairMailListItems } from "./mail/mail-list-items.ts";
-import { indexSentBodies } from "./search/sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
 import { startSmsProcessing } from "./processing/sms-processing.ts";
@@ -74,11 +73,6 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
   [HOURLY_CRON]: [
     stage("outbound_reconcile", reconcileProviderEvents),
     stage("send_failure_push", pushFailedSends),
-    stage(
-      "sent_body_search",
-      (env) => indexSentBodies(env),
-      ({ deferred }) => deferred > 0,
-    ),
     // Only while an import is configured (docs/bulk-imports.md).
     resumeBulkImports,
     // Each goes on in tasks when it leaves work (src/processing/mail-stages.ts).

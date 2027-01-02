@@ -108,17 +108,18 @@ export async function sentEnvelope(
 }
 
 /**
- * The UTF-8 bytes of a sent record's plain-text body (payload.text), which sent body
- * search citations hash. It holds no recipients. An HTML-only send has none.
+ * The UTF-8 bytes of one body of a sent record (payload.text or payload.html), which the
+ * citations of search_mail_content hash. It holds no recipients. A send can lack either.
  */
-async function getSentTextImpl(
+async function getSentBodyImpl(
   ctx: OutboundContext,
   principal: MailPrincipal,
   operationId: string,
+  kind: "text" | "html",
 ) {
   scope(principal, "mail:read");
   const operation = await operationFor(ctx, operationId);
-  const body = (await sentInput(ctx, operation)).payload.text;
+  const body = (await sentInput(ctx, operation)).payload[kind];
   if (body === undefined) fail("send_content_unavailable");
   return encoder.encode(body);
 }
@@ -166,6 +167,6 @@ export const getSentMail = withOutboundErrors(getSentMailImpl);
 
 export const sentRecord = withOutboundErrors(sentRecordImpl);
 
-export const getSentText = withOutboundErrors(getSentTextImpl);
+export const getSentBody = withOutboundErrors(getSentBodyImpl);
 
 export const listSentMail = withOutboundErrors(listSentMailImpl);

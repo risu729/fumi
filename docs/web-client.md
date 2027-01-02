@@ -900,8 +900,8 @@ available):
   ([one mailbox](outbound-mcp.md#one-mailbox-each-principals-own-grant)), as
   `sent_<operation id>`: a To address (the first in address order, as the
   search's recipients come) and how many more, subject, and the first characters
-  of the first body chunk of the sent body index
-  ([sent body search](sent-body-search.md)) once it is indexed;
+  of the first body chunk of the [content index](sent-body-search.md) once it is
+  indexed;
 - imported sent mail (Gmail `SENT`, Takeout `Sent`, PST `Sent Items`), as its
   `mail_<id>`, with the "Imported" icon, one row per copy group, opening the
   [mail page](#mail-page).
@@ -2231,8 +2231,7 @@ paths at those sizes; nothing in the build generates them.
   refused positions (another search's, a headers search's position for words,
   too long), the one read of the rows' fields (two sources sharing an ID, an
   unknown ID), the scope and a failed read. `test/sent-body-search.test.ts`
-  checks that `sent: false` leaves sent mail out and refuses a token of the sent
-  phase.
+  checks that `sent: false` leaves sent mail out on every page.
 - `test/web-write.test.ts` checks whom an answer goes to and from which address,
   the answer that was begun, a save whose answer was lost against a real
   conflict, the files, a send that waits, is taken back or goes out, the list of

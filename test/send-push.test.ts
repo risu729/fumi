@@ -76,8 +76,8 @@ async function send(
     env.MAIL_CATALOG.prepare(
       `INSERT INTO outbound_operations(operation_id,principal_id,idempotency_key,input_hash,request_hash,
         from_address,input_key,receipt_key,state,provider_message_id,created_at,updated_at,subject)
-      VALUES(?,?,?,'synthetic','synthetic','sender@example.invalid','synthetic','synthetic',?,?,0,0,'Synthetic subject')`,
-    ).bind(id, sender, id, state, `<${id}@provider.invalid>`),
+      VALUES(?,?,?,'synthetic','synthetic','sender@example.invalid',?,'synthetic',?,?,0,0,'Synthetic subject')`,
+    ).bind(id, sender, id, `outbound/sent/${id}/input.json`, state, `<${id}@provider.invalid>`),
     ...Object.entries(recipients).map(([address, delivery]) =>
       env.MAIL_CATALOG.prepare(
         "INSERT INTO outbound_recipients(operation_id,address,kind,state) VALUES(?,?,'to',?)",
