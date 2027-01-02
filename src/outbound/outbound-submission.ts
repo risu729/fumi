@@ -24,8 +24,8 @@ import { sha256Hex } from "../shared/sha256.ts";
 /** How long a send waits to index its body before answering (ADR 0022). */
 const SEND_INDEX_TIMEOUT_MS = 5000;
 
-/** How long after its claim a send is looked at again (src/outbound/outbound-settle.ts): after
- * the provider's 15 seconds and the indexing. */
+/** How long after it is handed over a send is looked at again (src/outbound/outbound-settle.ts):
+ * after the provider's 15 seconds and the indexing. */
 export const SEND_SETTLE_MS = 60_000;
 
 /** What fumi writes to R2 when Cloudflare accepted a send. */
@@ -510,6 +510,22 @@ export async function deliverClaimed(
   // Beside the call, which does not wait for it: a Worker that stops from here on leaves a send
   // that only its receipt can settle.
   const settling = queueMailTask(ctx, { task: "settle_send", operationId }, SEND_SETTLE_MS);
+  try {
+    await handOver(ctx, session, operationId, message, hash, receiptKey);
+  } finally {
+    await settling;
+  }
+  return getSendStatus(ctx, principal, operationId);
+}
+
+async function handOver(
+  ctx: OutboundContext,
+  session: D1DatabaseSession,
+  operationId: string,
+  message: EmailMessageBuilder,
+  hash: string,
+  receiptKey: string,
+): Promise<void> {
   let providerId: string;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -549,8 +565,7 @@ export async function deliverClaimed(
           ]
         : []),
     ]);
-    await settling;
-    return getSendStatus(ctx, principal, operationId);
+    return;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -604,8 +619,6 @@ export async function deliverClaimed(
   clearTimeout(indexTimer);
   if (indexed === "deferred" || indexed === "timeout")
     console.error(JSON.stringify({ event: "sent_body_search", status: indexed }));
-  await settling;
-  return getSendStatus(ctx, principal, operationId);
 }
 
 /** Recover acceptance receipts without ever resubmitting a claimed operation. */

@@ -91,8 +91,8 @@ export async function indexSentBodies(ctx: Catalog) {
 
 /**
  * Index one operation's body right after its send settles (ADR 0022), so it is
- * searchable without waiting for the scheduled run. An operation already indexed, or
- * one the run would not index, is left alone; a failure leaves it for that run.
+ * searchable at once, and again a minute later in the send's task. An operation already
+ * indexed, or one the repair would not index, is left alone.
  */
 export async function indexSentBody(ctx: Catalog, operationId: string) {
   const db = ctx.MAIL_CATALOG.withSession("first-primary");

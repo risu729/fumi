@@ -16,7 +16,7 @@ import { reconcileSms } from "./sms/sms-ingest.ts";
 import { repairContentSearch } from "./search/content-search.ts";
 import { repairPluginDeliveries } from "./plugins/post-routing.ts";
 import { repairMailPreviews } from "./processing/mail-preview.ts";
-import { handleMailTasks, retryDelay } from "./processing/mail-tasks.ts";
+import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
 import { repairAttachmentConversions } from "./extraction/attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./extraction/attachment-passwords.ts";
@@ -27,7 +27,6 @@ import { resumeImports } from "./importers/imports.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
-import { queueMailTask } from "./shared/mail-tasks.ts";
 import {
   DAILY_CRON,
   DELIVERY_EVENTS_QUEUE,
@@ -108,14 +107,8 @@ export default {
       }
     }
     if (!stored) return;
-    try {
-      const failures = await pushFailedSends(env);
-      if (failures.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
-    } catch (error) {
-      // The events are stored, so a task of its own finds the failure again.
-      logStageError("send_failure_push", "deferred", error);
-      await queueMailTask(env, { task: "push_failed_sends" }, 60_000);
-    }
+    const failures = await pushFailedSendsOrQueue(env);
+    if (failures?.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
   },
   async scheduled(controller, env): Promise<void> {
     if (controller.cron === DAILY_CRON) return sweepDaily(env);

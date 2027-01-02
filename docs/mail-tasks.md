@@ -32,7 +32,7 @@ delivers at least once and keeps no order.
 | Task                | Sent                                                                                                                                         | What it does                                                                                                                                                                                                                     |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `settle_send`       | When a send is handed to Cloudflare, for 60 seconds later                                                                                    | Stores the acceptance from its receipt in R2, gives it delivery events that came before its provider ID was stored, indexes its body, and pushes if it was refused. While its result is unknown it looks again at 5 and 30 minutes |
-| `push_failed_sends` | When a scheduled send is held, when the push after a batch of delivery events failed, and by a pass that left work or must wait five minutes | [Pushes about mail that could not be delivered](web-client.md#notifications)                                                                                                                                                     |
+| `push_failed_sends` | When a scheduled send is held, also by an edit of its draft; when the push after a send or a batch of delivery events failed; and by a pass that left work or must wait five minutes | [Pushes about mail that could not be delivered](web-client.md#notifications)                                                                                                                                                     |
 
 `settle_send` never sends mail. It is queued beside the call to Cloudflare, not
 after it, so a request that stops right after the call has its task.
@@ -49,7 +49,8 @@ after it, so a request that stops right after the call has its task.
   ([ADR 0025](adr/0025-schedule-outbound-mail.md#amendment-2027-01-01-send-at-the-time-by-an-alarm)).
 - D1 and the Queue share no transaction, so a message can be lost: the send to
   the Queue fails, or the Worker stops between the two. `queueMailTask` logs
-  `mail_task_send` and never fails the work it belongs to.
+  `mail_task_send`, waits at most 5 seconds for the Queue and never fails the
+  work it belongs to.
 - Logs have the name of the task and the error's name and stack: `mail_task` for
   one that failed, `mail_task_send` for one that was not queued.
 

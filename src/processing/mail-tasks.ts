@@ -4,6 +4,18 @@ import { pushFailedSends } from "../push/send-push.ts";
 import { logStageError } from "../shared/error-summary.ts";
 import { parseMailTask, queueMailTask, type MailTask } from "../shared/mail-tasks.ts";
 
+/** Pushes about what failed. When that fails, it becomes a task of its own with its own tries,
+ * so that the work it follows is not done again for it. */
+export async function pushFailedSendsOrQueue(env: Env) {
+  try {
+    return await pushFailedSends(env);
+  } catch (error) {
+    logStageError("send_failure_push", "deferred", error);
+    await queueMailTask(env, { task: "push_failed_sends" }, 60_000);
+    return null;
+  }
+}
+
 /** Does one task, and answers in how many milliseconds it is to be done again, or null. It
  * throws when it could not be done: Queues then brings the message again. */
 async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
@@ -11,7 +23,7 @@ async function runMailTask(env: Env, task: MailTask): Promise<number | null> {
     case "settle_send": {
       const again = await settleSend(env, task.operationId);
       // One that was refused, which no delivery event tells of.
-      await pushFailedSends(env);
+      await pushFailedSendsOrQueue(env);
       return again;
     }
     case "push_failed_sends":

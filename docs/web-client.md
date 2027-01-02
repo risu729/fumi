@@ -905,8 +905,7 @@ available):
   `sent_<operation id>`: a To address (the first in address order, as the
   search's recipients come) and how many more, subject, and the first characters
   of the first body chunk of the sent body index
-  ([sent body search](sent-body-search.md)) once the scheduled stage has indexed
-  it;
+  ([sent body search](sent-body-search.md)) once it is indexed;
 - imported sent mail (Gmail `SENT`, Takeout `Sent`, PST `Sent Items`), as its
   `mail_<id>`, with the "Imported" icon, one row per copy group, opening the
   [mail page](#mail-page).

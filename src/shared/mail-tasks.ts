@@ -6,6 +6,7 @@
  * own (src/outbound/outbound-events.ts), and nothing from outside fumi is sent here.
  */
 import * as v from "valibot";
+import { withFallbackTimeout } from "./bounded-io.ts";
 import { logStageError } from "./error-summary.ts";
 
 const mailTaskSchema = v.variant("task", [
@@ -26,6 +27,8 @@ export interface MailTaskEnvironment {
 
 /** The longest delay that Queues takes. */
 const MOST_DELAY_SECONDS = 24 * 60 * 60;
+/** How long a Queue that does not answer may hold up what queues the task. */
+const SEND_TIMEOUT_MS = 5000;
 
 export function parseMailTask(value: unknown): MailTask | null {
   const task = v.safeParse(mailTaskSchema, value);
@@ -33,9 +36,9 @@ export function parseMailTask(value: unknown): MailTask | null {
 }
 
 /**
- * Has a task done after `delayMs`. Never throws: D1 and the Queue share no transaction, so what
- * a lost message leaves undone is found by the hourly sweep in any case. False when it was not
- * sent.
+ * Has a task done after `delayMs`. Never throws and takes a few seconds at most: D1 and the
+ * Queue share no transaction, so what a lost message leaves undone is found by the hourly sweep
+ * in any case. False when it is not known to be sent.
  */
 export async function queueMailTask(
   env: MailTaskEnvironment,
@@ -46,8 +49,9 @@ export async function queueMailTask(
   // Rounded up: a task that comes before its row is due finds nothing to do.
   const delaySeconds = Math.min(Math.max(Math.ceil(delayMs / 1000), 0), MOST_DELAY_SECONDS);
   try {
-    await env.MAIL_TASKS.send(task, { delaySeconds });
-    return true;
+    const sent = env.MAIL_TASKS.send(task, { delaySeconds }).then(() => true);
+    if (await withFallbackTimeout(sent, SEND_TIMEOUT_MS, () => false)) return true;
+    throw new Error("The Queue did not answer in time");
   } catch (error) {
     logStageError("mail_task_send", "deferred", error, { task: task.task });
     return false;

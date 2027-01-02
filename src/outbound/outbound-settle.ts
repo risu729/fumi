@@ -6,8 +6,8 @@ import { db, type OutboundContext } from "./outbound-input.ts";
 import type { Operation } from "./outbound-sent.ts";
 import { reconcileOutboundReceipts, SEND_SETTLE_MS } from "./outbound-submission.ts";
 
-/** The ages at which a send without a known result is looked at. The hourly sweep looks at it
- * after the last one. */
+/** The ages, since the send was made, at which one without a known result is looked at. The
+ * hourly sweep looks at it after the last one. */
 const LOOKS_MS = [SEND_SETTLE_MS, 5 * 60_000, 30 * 60_000];
 
 const readSend = (ctx: OutboundContext, operationId: string) =>

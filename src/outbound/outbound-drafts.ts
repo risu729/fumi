@@ -13,6 +13,7 @@ import {
 import { forwarded, sentParent } from "./outbound-message.ts";
 import { pageCursor, pageLimit, pageState } from "./outbound-page.ts";
 import { SENT_ID } from "../shared/mail-record.ts";
+import { queueMailTask } from "../shared/mail-tasks.ts";
 import type { MailPrincipal } from "../shared/principal.ts";
 
 /** A draft is saved while it is still incomplete: sending checks it whole. */
@@ -137,13 +138,22 @@ async function updateDraftImpl(
   const saved = await draftInput(ctx, principal, input);
   const original = await loadDraft(ctx, draftId);
   const now = Date.now();
-  const result = await db(ctx)
-    .prepare(
-      "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ?, updated_by_principal_id = ? WHERE draft_id = ? AND revision = ?",
-    )
-    .bind(JSON.stringify(saved), now, principal.id, draftId, expectedRevision)
-    .run();
-  if (!result.meta.changes) fail("draft_conflict");
+  const session = db(ctx);
+  const [result, held] = await session.batch([
+    session
+      .prepare(
+        "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ?, updated_by_principal_id = ? WHERE draft_id = ? AND revision = ?",
+      )
+      .bind(JSON.stringify(saved), now, principal.id, draftId, expectedRevision),
+    // The edit holds a send of it that was still to go (migration 0067).
+    session
+      .prepare(
+        "SELECT 1 FROM outbound_schedules WHERE state='needs_review' AND draft_id=? AND draft_revision=?",
+      )
+      .bind(draftId, expectedRevision),
+  ]);
+  if (!result?.meta.changes) fail("draft_conflict");
+  if (held?.results.length) await queueMailTask(ctx, { task: "push_failed_sends" });
   return {
     draft_id: draftId,
     revision: expectedRevision + 1,
@@ -160,7 +170,7 @@ async function updateDraftImpl(
 async function deleteDraftImpl(ctx: OutboundContext, principal: MailPrincipal, draftId: string) {
   scope(principal, "mail:draft");
   const session = db(ctx);
-  const [, deleted] = await session.batch([
+  const [stopped, deleted] = await session.batch([
     session
       .prepare(
         `UPDATE outbound_schedules
@@ -171,6 +181,7 @@ async function deleteDraftImpl(ctx: OutboundContext, principal: MailPrincipal, d
     session.prepare("DELETE FROM outbound_drafts WHERE draft_id=?").bind(draftId),
   ]);
   if (!deleted?.meta.changes) fail("draft_not_found");
+  if (stopped?.meta.changes) await queueMailTask(ctx, { task: "push_failed_sends" });
 }
 
 async function listDraftsImpl(

@@ -15,6 +15,7 @@ import { applyProviderEvent } from "../src/outbound/outbound-events.ts";
 import type { MailInput, OutboundContext } from "../src/outbound/outbound-input.ts";
 import { settleSend } from "../src/outbound/outbound-settle.ts";
 import { sendMail } from "../src/outbound/outbound-submission.ts";
+import * as sendPush from "../src/push/send-push.ts";
 import { parseMailTask, queueMailTask, type MailTask } from "../src/shared/mail-tasks.ts";
 import { HOURLY_CRON, MAIL_TASKS_QUEUE } from "../worker-runtime.ts";
 
@@ -144,6 +145,18 @@ describe("the messages", () => {
     ]);
   });
 
+  it("do not hold their sender up when the Queue does not answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      queue.send.mockReturnValueOnce(new Promise(() => undefined));
+      const queued = queueMailTask(ctx, { task: "push_failed_sends" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await queued).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("do not fail their sender when the Queue does", async () => {
     queue.send.mockRejectedValueOnce(new Error("synthetic Queue outage"));
     const sent = await sendMail(ctx, owner, mail, "queue-outage");
@@ -244,6 +257,23 @@ describe("settling a send", () => {
     expect(recipient).toBe("delivered");
   });
 
+  it("gives a push that fails a task of its own, and still queues its next look", async () => {
+    const id = await interrupted("refused", MINUTE, false);
+    const pushes = vi.spyOn(sendPush, "pushFailedSends");
+    pushes.mockRejectedValue(new Error("synthetic push outage"));
+    const task = message({ task: "settle_send", operationId: id });
+    await deliver([task]);
+    expect(pushes).toHaveBeenCalledOnce();
+    expect(task.ack).toHaveBeenCalledOnce();
+    expect(queue.send.mock.calls.map(([sent]) => sent.task)).toEqual([
+      "push_failed_sends",
+      "settle_send",
+    ]);
+    const push = message({ task: "push_failed_sends" });
+    await deliver([push]);
+    expect(push.retry).toHaveBeenCalledOnce();
+  });
+
   it("looks again after 5 and 30 minutes, then leaves it to the hourly sweep", async () => {
     const id = await interrupted("unknown", 0, false);
     const created = Number(await read(id, "created_at"));
@@ -271,7 +301,7 @@ describe("the hourly sweep", () => {
     });
     await expect(hourly()).rejects.toThrow("The hourly sweep did not complete");
     expect(events(failed)).toEqual(
-      expect.arrayContaining(["outbound_reconcile", "send_failure_push"]),
+      expect.arrayContaining(["outbound_reconcile", "send_failure_push", "sent_body_search"]),
     );
   });
 });
