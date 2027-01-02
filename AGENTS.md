@@ -327,8 +327,8 @@ agents
   against historical fixtures instead
   ([#795](https://github.com/risu729/fumi/issues/795)).
 - External owners and observers use Service Binding RPC only, and notifications
-  go to tayori as a Standard Webhook; connect external
-  non-Cloudflare hosts via Standard Webhooks or a thin Bridge Worker rather than
+  go to tayori over its Service Binding; connect external
+  non-Cloudflare hosts through tayori or a thin Bridge Worker rather than
   adding custom HTTP offer adapters to fumi
   ([#799](https://github.com/risu729/fumi/issues/799)).
 - A Service Binding decides which Worker fumi calls, so fumi trusts the owner

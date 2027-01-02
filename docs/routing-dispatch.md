@@ -770,19 +770,17 @@ pin/adopt an owner manifest, activate private policy or perform a real
 OTP/provider operation; each remains a separate operator step.
 
 An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`.
-The receiver of notifications is always a Standard Webhook (below). Other
-adapters for it (`rpc`, `https`, `service`) and their `offerFields` were retired
-in [#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
-receives notifications as a webhook, and one that should be an owner sits behind
-a small bridge Worker with the RPC entrypoint. Webhook signing secrets are
-resolved from the private optional `ROUTING_DISPATCH_AUTH` secret map. Bound RPC
-services use trusted capability mappings, never mail-selected bindings. A
-reference resolves only to an entry that the secret map or capability mapping
-defines itself. Any other name, including an inherited object member such as
-`constructor`, is unmapped, like a missing reference: an owner's offer is held
-before an outbox row exists, and a notification waits unsent
-([notifications](#notifications)). No optional secret/service is declared
-required by deployment.
+The receiver of notifications is always the relay tayori, over its own Service
+Binding ([notifications](#notifications)). Other adapters for it (`rpc`,
+`https`, `service`) and their `offerFields` were retired in
+[#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
+receives notifications through tayori, and one that should be an owner sits
+behind a small bridge Worker with the RPC entrypoint. Bound RPC services use
+trusted capability mappings, never mail-selected bindings. A reference resolves
+only to an entry that the capability mapping defines itself. Any other name,
+including an inherited object member such as `constructor`, is unmapped, like a
+missing reference: an owner's offer is held before an outbox row exists. No
+optional service is declared required by deployment.
 
 RPC owners are named in the repository variable `FUMI_ROUTING_RPC_OWNERS`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), a JSON list
@@ -832,8 +830,7 @@ changed RPC identity under the same reference cannot query an old operation's
 status or reoffer it (`credentials_changed`). Keep separate immutable references
 for old/new endpoints until all old uncertainty is resolved; do not repurpose an
 active reference. Replacing one requires an explicit new revision and
-generation. A webhook signing secret is read at each try and is in no
-fingerprint, so its rotation needs neither.
+generation.
 Private RPC binding targets are opaque capabilities and must retain their
 operator-verified identity per reference; replacing their endpoint/owner
 identity requires the same deliberate generation handoff.
@@ -865,28 +862,33 @@ receiver changes the outcome or the mail's state.
   code: `owner_handled`, `received_before_cutoff`, `copy_handled` or
   `copy_notified`, after which its source is decided again, or `source_changed`,
   which leaves nothing to decide.
-- **Retry.** A non-2xx response, a timeout, a transport failure or an
-  interrupted try resends the same body with the same `webhook-id`, after 1, 4,
+- **Retry.** Any answer but `true`, a timeout, a failed call or an interrupted
+  try repeats the same call with the same ID and body, after 1, 4,
   16 and then 60 minutes (the scheduled pass runs every five minutes, up to five
   notifications each time, whatever routing has to do). After five tries the
   delivery ends `dead` with `retry_exhausted`. It does not grow too old: one
-  that waits while dispatch is paused is sent afterwards. Receivers must
-  deduplicate by `webhook-id` for at least 24 hours.
-- **Acceptance.** HTTP 2xx records `handled`, meaning HTTP acceptance only; it
-  does not establish delivery, reading or durable downstream processing.
+  that waits while dispatch is paused is sent afterwards. The receiver must
+  deduplicate by the ID for at least 24 hours.
+- **Acceptance.** `true` records `handled`: tayori forwarded the notification
+  to its active target, now or at an earlier call with the same ID. It does not
+  establish reading or durable downstream processing.
 - **Logs.** One `plugin_delivery` line for each try ([plugins:
   deliveries](plugins.md#deliveries)).
-- **Receiver.** tayori, `https://tayori.takuk.me/in/fumi` with the auth ref
-  `tayori-fumi` and 5 seconds for an answer: `NOTIFICATION_RECEIVER` in
-  `src/routing/builtin-plugins.ts`. It is part of the code, so another receiver
-  is a pull request.
-- **Signing.** `authRef` resolves to a `whsec_` secret (24 to 64 random bytes).
-  Each POST carries Standard Webhooks headers: `webhook-id` (the stable
-  `operationId`), `webhook-timestamp` and `webhook-signature` over the exact
-  frozen body. There is no bearer header. Under a reference whose value is not a
-  valid `whsec_` secret nothing is sent, and the delivery waits. It waits in the
-  same way while notifications are off, and is sent once they are on again,
-  unless the cutoff then excludes it.
+- **Receiver.** The method `notify(webhookId, body)` of the entrypoint
+  `FumiNotification` of the Worker tayori, which `cloudflare.config.ts` binds as
+  `TAYORI`, with 5 seconds for an answer. `webhookId` is the stable
+  `operationId`, and `body` the exact frozen body. It is part of the code, so
+  another receiver is a pull request. tayori's contract is in its
+  [design](https://github.com/risu729/tayori/blob/main/docs/design.md),
+  "Notifications over a Service Binding".
+- **No signature.** Only a Worker of the same Cloudflare account can bind the
+  entrypoint, and it answers with no secret, so the call carries neither a
+  signature nor a token
+  ([ADR 0003](adr/0003-signed-notification-webhooks.md), amendment of
+  2027-01-02).
+- **Waiting.** Without the binding nothing is sent and no try is used up: the
+  delivery waits. It waits in the same way while notifications are off, and is
+  sent once they are on again, unless the cutoff then excludes it.
 - **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
   `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
   the classification, with `input: {}`. The receiver reads mail through fumi's
@@ -909,8 +911,8 @@ choice: Techo is a notes repository without a runtime. An A/B switch inside the
 proxy does not touch fumi configuration.
 
 Amended (owner, 2026-11-20 17:13 UTC): the proxy is a Worker built by this
-project's agents, because the Grok Bot side has no runtime. The signed, retrying
-`webhook` adapter above implements
+project's agents, because the Grok Bot side has no runtime. The retrying
+notification above implements
 [ADR 0003](adr/0003-signed-notification-webhooks.md).
 
 Decision (owner, 2026-11-21 17:18 UTC to 2026-11-22 14:23 UTC): the receiver is
@@ -918,11 +920,11 @@ a generic webhook relay. It is a Worker in its own repository,
 [risu729/tayori](https://github.com/risu729/tayori), built by this project's
 agents.
 
-- **Sources and routes.** A source, such as fumi, POSTs to `/in/<source>` with
-  Standard Webhooks signing. Its route lists targets, for example
-  `fumi → [grok-a, grok-b]`, and sends to one active target. The route shape
-  allows a "send to all" mode later, but that is not built until a second real
-  destination exists.
+- **Sources and routes.** A source POSTs to `/in/<source>` with Standard
+  Webhooks signing; fumi did so until 2027-01-02. Its route lists targets, for
+  example `fumi → [grok-a, grok-b]`, and sends to one active target. The route
+  shape allows a "send to all" mode later, but that is not built until a second
+  real destination exists.
 - **Active target.** The relay never reads git. While a Grok account holds the
   lease, its scheduled runs call the relay's MCP tool `set_active` with that
   account's lease time. The relay refuses an older lease time. A daily agent
@@ -934,9 +936,8 @@ agents.
   its URL or key, so the owner copies them from the routine panel into the
   relay's Worker secrets. Neither value is kept in a repository.
 - **Routine input.** The routine reads only `kind` and `messageId` from the body
-  and reads the mail through `fumi_read_email`. A forged body therefore carries
-  only an id.
-- **Deduplication.** The relay deduplicates on (`source`, `webhook-id`) for 7
+  and reads the mail through `fumi_read_email`.
+- **Deduplication.** The relay deduplicates on (`source`, webhook ID) for 7
   days. When Grok does not answer in time, fumi's next attempt resends, which
   may cause a duplicate run. The routine checks existing drafts and replies for
   the `messageId` before acting.
@@ -951,9 +952,11 @@ The relay sends Muse a fixed sentence with the `messageId`, not the body; see
 tayori's
 [Muse document](https://github.com/risu729/tayori/blob/main/docs/muse.md#fumi-notifications).
 
-Transport, since 2026-12-25: `cloudflare.config.ts` binds the relay's Worker as
-`TAYORI`, and the webhook goes through that service binding with the same URL,
-headers and body. Without the binding it is fetched.
+Transport: from 2026-12-25 the signed webhook went through the Service Binding
+`TAYORI`. Since 2027-01-02
+([#814](https://github.com/risu729/fumi/issues/814)) fumi calls a method over
+that binding and signs nothing; the body, the ID and tayori's deduplication are
+the same.
 
 ## Decided mail under a new revision
 
@@ -1130,7 +1133,7 @@ MIME outcome, success or failure, and a failure is always notified.
   failed job and no complete extraction has appeared, so a retry that completes
   first wins.
 - **A later success.** A failure notification that was sent at least once is the
-  source's notification: it keeps retrying its frozen body and `webhook-id`
+  source's notification: it keeps retrying its frozen body and ID
   before any owner or rule runs, also when an ingress owner's answer never came;
   an owner found handled still ends it. One never sent goes, and the completed
   extraction is routed as usual. While an operator retry runs, the source is not
@@ -1451,7 +1454,7 @@ for the receipt of an unknown result before that time has passed
 (`attempt_expires_at`). An offer can still arrive, or its claim be committed,
 after that. The owner's atomic claim by `operationId` keeps this safe: when fumi
 was told `not_found` and sends the body again, the owner answers with the result
-it stored. A generic webhook does not claim this stronger receipt contract
+it stored. A notification does not claim this stronger receipt contract
 ([notifications](#notifications)).
 
 A receipt has `schemaVersion: 1`, `operationId` and `result`; fumi ignores any
@@ -1558,7 +1561,7 @@ real provider notification delivery or production Kogane acceptance.
 `test/routing-dispatch-exploration.test.ts` checks that a notification is
 neither sent twice nor lost, by running the real dispatch code against the local
 D1 with one disturbance at every step it takes. A step is one D1 round trip, one
-webhook request, one owner call or one classifier call. At each step of a pass
+notification, one owner call or one classifier call. At each step of a pass
 the test in turn:
 
 - stops the Worker for good, or makes the step fail before or after it took
@@ -1569,11 +1572,11 @@ the test in turn:
 
 Undisturbed scheduled passes then run until the source is decided and its
 notification ended, and the test
-checks what the receiver got: one `webhook-id`, one body and one accepted
+checks what the receiver got: one ID, one body and one accepted
 delivery. A source
 may end without one only when the rules in force before its first attempt do not
 notify it. A resend with the same ID and body
-is allowed, since the receiver deduplicates by `webhook-id`.
+is allowed, since the receiver deduplicates by ID.
 
 It covers one disturbance per run, not combinations, and not what is lost by
 design: a receiver that refuses every attempt (`retry_exhausted`), and Web Push,

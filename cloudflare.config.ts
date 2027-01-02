@@ -85,8 +85,8 @@ export default defineConfig({
           bindings.oidcToken({ audience: offerAudience(worker) }),
         ]),
       ),
-      // The relay that receives the notification webhook (docs/routing-dispatch.md).
-      TAYORI: bindings.worker({ worker: "tayori" }),
+      // The relay that receives the notifications (docs/routing-dispatch.md).
+      TAYORI: bindings.worker({ worker: "tayori", exportName: "FumiNotification" }),
       ...(pdfParser ? { PDF_LOADER: bindings.workerLoader() } : {}),
       ...(documents ? { AI: bindings.ai() } : {}),
       ...(ocrInstance ? { ATTACHMENT_OCR: bindings.aiSearch({ name: ocrInstance }) } : {}),

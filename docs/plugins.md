@@ -107,7 +107,7 @@ manifest requests, inside the fixed list fumi allows any owner.
 | Result                                      | Meaning                                                           | fumi action                                                                    |
 | ------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `handled`                                   | Owner durably accepted responsibility and can deduplicate retries | Record receipt, stop this exclusive routing lane                               |
-| `not_applicable`                            | No side effect and no claim was made                              | Try the next plugin, then normal rules/model/webhook processing                |
+| `not_applicable`                            | No side effect and no claim was made                              | Try the next plugin, then normal rules/model/notification processing                |
 | `retryable_error`                           | Owner guarantees no side effect or durable claim was made         | Retry the same key with a bounded policy                                       |
 | `rejected`                                  | Known permanent failure, such as unsupported contract             | Record failure and follow explicit operator policy                             |
 | timeout / connection loss / malformed reply | Result may already have committed                                 | Mark uncertain; query receipt or retry idempotently; do not treat as unmatched |
@@ -129,10 +129,11 @@ ownership of normal fallback; plugins do not recursively forward mail back to
 fumi. Revoking an adoption immediately blocks further data disclosure.
 
 Gmail forwarding and archival are independent delivery lanes. A plugin's
-`handled` result suppresses the ordinary action webhook for that lane; it does
-not suppress Gmail forwarding or raw archival during the initial phase.
-Gmail forwarding is temporary; after retirement, plugin handling preserves raw
-archival and normal webhook fallback without requiring a Gmail delivery lane.
+`handled` result suppresses the ordinary notification for that lane; it does not
+suppress Gmail forwarding or raw archival during the initial phase. Gmail
+forwarding is temporary; after retirement, plugin handling preserves raw
+archival and normal notification fallback without requiring a Gmail delivery
+lane.
 
 ## Kogane implementation and adoption status
 

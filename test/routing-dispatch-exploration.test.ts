@@ -27,7 +27,6 @@ import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 const START = Date.parse("2026-12-20T00:00:00.000Z");
 const CRON_MS = 5 * 60_000;
 const SHA = "a".repeat(64);
-const SECRET = `whsec_${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
 const TABLES = [
   "plugin_deliveries",
   "routing_dispatch_outbox",
@@ -41,8 +40,8 @@ const TABLES = [
 let clock = START;
 
 type Basis = "extracted" | "failed";
-/** What the webhook receiver does: accepts, answers 503, or accepts and the answer is lost. */
-type Reply = "accepts" | "answers 503" | "loses its answer";
+/** What the webhook receiver does: accepts, answers false, or accepts and the answer is lost. */
+type Reply = "accepts" | "answers false" | "loses its answer";
 type Rule = "classifier" | "notify" | "notify, other category" | "ignore" | "leave";
 type Fault =
   | { at: number; kind: "stop" | "fail before" | "fail after" }
@@ -159,20 +158,16 @@ function runtime(steps: Steps, reply: Reply): RoutingDispatchRuntime {
       })),
     notification: tayoriNotifications,
     transport: {
-      auth: { "tayori-fumi": SECRET },
       rpcServices: { silent: silentOwner(steps) },
       rpcIdentities: { silent: "synthetic-silent" },
-      fetch: (input, init) =>
-        steps.take("webhook", async () => {
-          const request = new Request(input, init);
-          deliveries.push({
-            id: request.headers.get("webhook-id"),
-            body: await request.text(),
-            accepted: reply !== "answers 503",
-          });
-          if (reply === "loses its answer") throw new Error("Connection lost");
-          return new Response(null, { status: reply === "accepts" ? 202 : 503 });
-        }),
+      notifications: {
+        notify: (id, body) =>
+          steps.take("webhook", async () => {
+            deliveries.push({ id, body, accepted: reply !== "answers false" });
+            if (reply === "loses its answer") throw new Error("Connection lost");
+            return reply === "accepts";
+          }),
+      },
     },
   };
 }
@@ -397,7 +392,7 @@ describe("a disturbance at every step of a dispatch pass", () => {
     {
       name: "the first attempt, refused",
       kind: "hook",
-      reply: "answers 503",
+      reply: "answers false",
       before: [],
       from: "webhook",
     },

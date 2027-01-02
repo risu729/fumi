@@ -306,7 +306,6 @@ jobs:
           GMAIL_TAKEOUT_CONFIG: ${{ secrets.GMAIL_TAKEOUT_CONFIG }}
           MAIL_GRANTS: ${{ secrets.MAIL_GRANTS }}
           PST_IMPORT_CONFIG: ${{ secrets.PST_IMPORT_CONFIG }}
-          ROUTING_DISPATCH_AUTH: ${{ secrets.ROUTING_DISPATCH_AUTH }}
           SMS_INGEST_CONFIG: ${{ secrets.SMS_INGEST_CONFIG }}
           SMS_SIGNING_KEY: ${{ secrets.SMS_SIGNING_KEY }}
           SMS_SIGNING_KEY_PREVIOUS: ${{ secrets.SMS_SIGNING_KEY_PREVIOUS }}
@@ -317,7 +316,6 @@ jobs:
                 ATTACHMENT_CONVERSION_CONFIG, ATTACHMENT_PASSWORDS,
                 FORWARD_TO, GMAIL_TAKEOUT_CONFIG,
                 MAIL_GRANTS, PST_IMPORT_CONFIG,
-                ROUTING_DISPATCH_AUTH,
                 SMS_INGEST_CONFIG, SMS_SIGNING_KEY,
                 SMS_SIGNING_KEY_PREVIOUS, WEB_PUSH_VAPID
               }

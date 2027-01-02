@@ -1,6 +1,5 @@
 import * as v from "valibot";
-import { BoundedReadError, cancelStream, readStreamBytes } from "../shared/bounded-io.ts";
-import { standardWebhookHeaders, validSigningSecret } from "./webhook-signature.ts";
+import { BoundedReadError, readStreamBytes } from "../shared/bounded-io.ts";
 
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 export const adapterSchema = v.strictObject({
@@ -9,13 +8,6 @@ export const adapterSchema = v.strictObject({
   timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
 });
 export type PluginAdapter = v.InferOutput<typeof adapterSchema>;
-/** A receiver of signed webhooks. */
-export interface WebhookAdapter {
-  url: string;
-  /** The name of its signing secret. */
-  authRef: string;
-  timeoutMs: number;
-}
 export type OfferResult =
   | "handled"
   | "not_applicable"
@@ -37,14 +29,18 @@ const receiptSchema = v.object({
   ]),
 });
 export type OfferReceipt = v.InferOutput<typeof receiptSchema>;
+/** tayori's entrypoint for fumi's notifications (its docs/design.md, "Notifications over a
+ * Service Binding"). */
+export interface NotificationReceiver {
+  /** True once the notification is forwarded, by this call or an earlier one with the same
+   * `webhookId`; otherwise the same call is repeated later. */
+  notify(webhookId: string, body: string): Promise<boolean>;
+}
 export interface OfferTransport {
-  auth: Readonly<Record<string, string>>;
   rpcServices?: Readonly<Record<string, RoutingOfferService>>;
   rpcIdentities?: Readonly<Record<string, string>>;
-  /** Workers bound to this one, by the origin they serve: a webhook to one of these
-   * origins goes through the binding, one to any other origin through `fetch`. */
-  webhookServices?: Readonly<Record<string, Pick<Fetcher, "fetch">>>;
-  fetch?: typeof fetch;
+  /** Without it, notifications wait. */
+  notifications?: NotificationReceiver;
 }
 /** Resolve a configured reference to an entry the trusted map defines itself. A
  * reference such as `constructor` matches the ID syntax but names an inherited
@@ -120,49 +116,6 @@ export async function dispatchDigest(value: string): Promise<string> {
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
     (byte) => byte.toString(16).padStart(2, "0"),
   ).join("");
-}
-
-/** Generic webhooks are signed with Standard Webhooks and acknowledge only HTTP
- * acceptance. `webhook-id` is the stable operation ID and the body is the frozen
- * payload, so a resend is byte-identical and receivers deduplicate on the ID
- * (ADR 0003). Anything but a 2xx, including a timeout, is a retry. */
-export async function exchangeWebhook(
-  adapter: WebhookAdapter,
-  transport: OfferTransport,
-  operationId: string,
-  payload: string,
-): Promise<"accepted" | "retry"> {
-  const secret = mappedEntry(transport.auth, adapter.authRef);
-  if (!validSigningSecret(secret)) return "retry";
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error("Webhook deadline"));
-    }, adapter.timeoutMs);
-  });
-  try {
-    const headers = await standardWebhookHeaders(secret, operationId, payload, Date.now());
-    const init = {
-      method: "POST",
-      redirect: "manual",
-      signal: controller.signal,
-      headers,
-      body: payload,
-    } as const;
-    const service = mappedEntry(transport.webhookServices, new URL(adapter.url).origin);
-    const response = await Promise.race([
-      service ? service.fetch(adapter.url, init) : (transport.fetch ?? fetch)(adapter.url, init),
-      deadline,
-    ]);
-    await cancelStream(response.body);
-    return response.status >= 200 && response.status < 300 ? "accepted" : "retry";
-  } catch {
-    return "retry";
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
 }
 
 const DEADLINE = "Adapter deadline";
