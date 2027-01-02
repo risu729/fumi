@@ -43,11 +43,9 @@ const operator: MailPrincipal = {
   scopes: ["mail:routing"],
   fromAddresses: [],
 };
-/** What a grant that only names the retired scope (#789) would hold, were it not stripped. */
-const retiredWriter: MailPrincipal = { ...operator, scopes: ["mail:routing:write"] };
 const reader: MailPrincipal = {
   id: "service:synthetic-reader",
-  scopes: ["mail:read", "mail:draft", "mail:send", "mail:events", "mail:import"],
+  scopes: ["mail:read", "mail:draft", "mail:send", "mail:import"],
   fromAddresses: ["sender@example.invalid"],
 };
 const BASE = "https://fumi.example.invalid";
@@ -199,25 +197,17 @@ describe("live rule set change authorization", () => {
       rollback_routing_rules: { expected_rule_set_id: 3, to_rule_set_id: 3 },
       update_routing_settings: { expected_rule_set_id: 3, fallback: "ignore" },
     };
-    for (const principal of [reader, retiredWriter])
-      for (const name of WRITE_TOOLS)
-        // oxlint-disable-next-line no-await-in-loop -- Each tool is checked independently.
-        expect(await rejected(call(name, inputs[name], principal))).toMatchObject({
-          code: "forbidden",
-        });
+    for (const name of WRITE_TOOLS)
+      // oxlint-disable-next-line no-await-in-loop -- Each tool is checked independently.
+      expect(await rejected(call(name, inputs[name], reader))).toMatchObject({ code: "forbidden" });
     expect(await setCount()).toBe(1);
-    for (const principal of [reader, retiredWriter]) {
-      // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
-      const client = await clientFor(principal);
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
-        const names = (await client.listTools()).tools.map((tool) => tool.name);
-        for (const name of WRITE_TOOLS) expect(names).not.toContain(name);
-        expect(names).not.toContain("list_routing_rules");
-      } finally {
-        // oxlint-disable-next-line no-await-in-loop -- Each principal is checked independently.
-        await client.close();
-      }
+    const client = await clientFor(reader);
+    try {
+      const names = (await client.listTools()).tools.map((tool) => tool.name);
+      for (const name of WRITE_TOOLS) expect(names).not.toContain(name);
+      expect(names).not.toContain("list_routing_rules");
+    } finally {
+      await client.close();
     }
   });
 

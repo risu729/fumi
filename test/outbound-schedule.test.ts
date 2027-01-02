@@ -352,7 +352,7 @@ describe("scheduled submission in workerd", () => {
             : grants({
                 ...owner,
                 fromAddresses: change === "sender" ? [] : owner.fromAddresses,
-                scopes: [...owner.scopes, "mail:events"],
+                scopes: [...owner.scopes, "mail:import"],
               });
         return object;
       });
