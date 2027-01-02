@@ -129,7 +129,7 @@ export async function recordDecision(
     {
       sql: `${fence.sql} AND (SELECT max(id) FROM routing_rule_sets)=?
         AND NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox o
-          WHERE o.raw_key=? AND o.lane!='action' AND o.state='handled')
+          WHERE o.raw_key=? AND o.state='handled')
         ${copies ? `AND NOT ${copies.sql}` : ""}`,
       binds: [
         ...fence.binds(),

@@ -16,7 +16,7 @@ interface RuleSetFixture {
   generation: number;
   enabled: boolean;
   routing: { configJson: string; manifests: { json: string }[] };
-  destination: StoredRuleSet["destination"];
+  /** Without it, nothing is notified. */
   notifyReceivedAfter?: string | undefined;
 }
 
@@ -48,8 +48,6 @@ export function fixtureRuleSet(
     generation: fixture.generation,
     fallback: config.fallback,
     notifyReceivedAfter: fixture.notifyReceivedAfter ?? null,
-    // A copy: the compiled configuration freezes what it is given.
-    destination: structuredClone(fixture.destination),
     rules: config.rules
       .map(({ expiresAt, ...rule }) => ({
         ...(rule as Omit<StoredRule, "addedAt" | "changedAt">),

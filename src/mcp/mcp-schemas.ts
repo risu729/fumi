@@ -249,7 +249,7 @@ export const toolSchemas = {
     // A UTC instant in toISOString form, the form of received_at; the writer also checks
     // that it is a real date.
     notify_received_after: v.optional(
-      v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
+      v.nullable(v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/))),
     ),
   }),
   get_routing_policy: v.strictObject({ policy_id: v.optional(ruleSetId) }),
@@ -457,7 +457,6 @@ const ruleSetOutput = v.strictObject({
   enabled: v.nullable(v.boolean()),
   activated: v.nullable(v.boolean()),
   notify_received_after: v.nullable(isoTime),
-  destination_id: v.nullable(v.string()),
   configuration_sha256: v.nullable(sha256),
   fallback: v.nullable(ruleOutcomeSchema),
   fallback_suppresses_push_only_rules: v.nullable(v.boolean()),
@@ -502,7 +501,7 @@ const ruleChangeOutput = v.strictObject({
   changed_by: v.string(),
   changed_at: isoTime,
   rule_count: count,
-  dispatch: v.picklist(["active", "draining", "paused", "stale", "disabled", "unknown"]),
+  dispatch: v.picklist(["active", "paused", "stale", "disabled", "unknown"]),
 });
 const ruleEditOutput = v.strictObject({
   ...ruleChangeOutput.entries,

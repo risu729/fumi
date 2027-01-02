@@ -14,10 +14,7 @@ import {
   RuleSetTooLargeError,
 } from "./routing-dispatch-config.ts";
 import { observeRoutingDispatch } from "./routing-dispatch-control.ts";
-import type {
-  RoutingDispatchEnvironment,
-  RoutingDispatchRuntime,
-} from "./routing-dispatch-transport.ts";
+import type { RoutingDispatchEnvironment } from "./routing-dispatch-transport.ts";
 import { checkRule, normalized, RuleChangeError } from "./routing-rule-changes.ts";
 
 /**
@@ -25,9 +22,8 @@ import { checkRule, normalized, RuleChangeError } from "./routing-rule-changes.t
  * the newest rule set, builds the whole next one with the change applied, checks it with
  * the dispatch loader, and inserts it as id `expected + 1` in one D1 batch; another
  * writer that came first makes the batch fail and nothing is written. Dispatch then
- * moves to the new set by the same observation step a dispatch pass runs, at once: no
- * change here touches the destination or its generation, so none has to wait for rows in
- * flight or unknown. Rules, expressions and destinations are never logged.
+ * moves to the new set by the same observation step a dispatch pass runs, at once. Rules
+ * and expressions are never logged.
  */
 type RuleFields = Omit<RoutingRule, "id">;
 export type RuleSetChange =
@@ -40,7 +36,7 @@ export type RuleSetChange =
       expectedRuleSetId: number;
       enabled?: boolean | undefined;
       fallback?: StoredRuleSet["fallback"] | undefined;
-      notifyReceivedAfter?: string | undefined;
+      notifyReceivedAfter?: string | null | undefined;
     };
 
 function stored(rule: RoutingRule, addedAt: number | null, changedAt: number | null): StoredRule {
@@ -151,7 +147,7 @@ async function buildRuleSet(
         throw new RuleChangeError("configuration_unavailable");
       }
       if (!target) throw new RuleChangeError("rule_set_not_found", "to_rule_set_id");
-      // Rules and fallback come back; owners, destination, cutoff and generation stay.
+      // Rules and fallback come back; owners, cutoff and generation stay.
       if (
         JSON.stringify([target.rules.map(publicRule), target.fallback]) ===
         JSON.stringify([current.rules.map(publicRule), current.fallback])
@@ -173,12 +169,19 @@ async function buildRuleSet(
       };
     }
     case "settings": {
-      if (change.notifyReceivedAfter !== undefined && !v.is(instant, change.notifyReceivedAfter))
+      if (
+        change.notifyReceivedAfter !== undefined &&
+        !v.is(v.nullable(instant), change.notifyReceivedAfter)
+      )
         throw new RuleChangeError("invalid_arguments", "notify_received_after");
       const settings = {
         enabled: change.enabled ?? current.enabled,
         fallback: change.fallback ?? current.fallback,
-        notifyReceivedAfter: change.notifyReceivedAfter ?? current.notifyReceivedAfter,
+        // null turns notifications off.
+        notifyReceivedAfter:
+          change.notifyReceivedAfter === undefined
+            ? current.notifyReceivedAfter
+            : change.notifyReceivedAfter,
       };
       if (
         settings.enabled === current.enabled &&
@@ -226,7 +229,6 @@ export async function changeRuleSet(
   principal: MailPrincipal,
   change: RuleSetChange,
   now = Date.now(),
-  runtime: RoutingDispatchRuntime = {},
 ) {
   let current;
   try {
@@ -260,7 +262,7 @@ export async function changeRuleSet(
   }
   let dispatch: Awaited<ReturnType<typeof observeRoutingDispatch>> | "unknown";
   try {
-    dispatch = await observeRoutingDispatch(env, runtime);
+    dispatch = await observeRoutingDispatch(env);
   } catch {
     // The set is stored; the next dispatch pass moves to it.
     dispatch = "unknown";

@@ -789,7 +789,6 @@ describe("web mail list", () => {
         generation: 1,
         enabled: true,
         routing: { configJson, manifests: [] },
-        destination: null,
       });
     await storeRuleSet(artifact(JSON.stringify(config)));
     try {

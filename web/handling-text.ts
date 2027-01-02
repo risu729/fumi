@@ -125,7 +125,7 @@ const reasons = new Map([
   ["processing_unavailable", "fumi could not finish processing this message."],
   ["extraction_failed", "fumi could not extract the message."],
   ["received_before_cutoff", "The receipt time was missing or before the alert cutoff."],
-  ["notification_not_configured", "No notification destination was set."],
+  ["notification_not_configured", "Notifications were turned off."],
   ["notification_pending", "fumi has no confirmation that the request was accepted."],
   ["http_acceptance_only", "HTTP acceptance does not confirm delivery to the bot."],
   ["retryable_error", "The notification service did not confirm acceptance."],

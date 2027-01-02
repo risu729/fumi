@@ -183,14 +183,13 @@ so), and `received_at` at or after the start time. So it never overrides an
 agent's or the owner's mark, and nothing is written while the start time is
 unset. The principal is `fumi:routing`, the note is empty except for the
 classifier's sender note or `spam`, and `mail_state_changes` gets the matching
-row. A `leave` rule, a notification, any other classifier answer, the cutoff,
-an `ignore` fallback and dead jobs write nothing, so the
-mail stays `new`; after an [owner failure](routing-dispatch.md#owner-failures)
-the rules decide as usual. Rules run only when a notification destination is
-configured, so without one an
-`ignore` rule closes nothing either. A `handled` answer that arrives after the
-job has already ended (for example after the owner's 15 minutes passed and the
-mail was notified) closes nothing; an agent or the owner closes such mail.
+row. A `leave` rule, a notification, any other classifier answer, the cutoff, an
+`ignore` fallback and dead jobs write nothing, so the mail stays `new`; after an
+[owner failure](routing-dispatch.md#owner-failures) the rules decide as usual.
+Rules run only while notifications are on, so without them an `ignore` rule
+closes nothing either. A `handled` answer that arrives after the job has already
+ended (for example after the owner's 15 minutes passed and the mail was
+notified) closes nothing; an agent or the owner closes such mail.
 
 ## Reading it
 

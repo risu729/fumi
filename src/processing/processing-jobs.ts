@@ -497,7 +497,7 @@ export async function retryFailedProcessing(
 const ROUTING_AT_REST_SQL = `NOT EXISTS (SELECT 1 FROM routing_dispatch_jobs r
     WHERE r.raw_key = ? AND (r.state NOT IN ('complete', 'ignored', 'dead') OR r.lease_until > ?))
   AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o
-    WHERE o.raw_key = ? AND o.lane != 'action' AND o.state IN ('ready', 'sending', 'retry', 'uncertain'))`;
+    WHERE o.raw_key = ? AND o.state IN ('ready', 'sending', 'retry', 'uncertain'))`;
 
 /**
  * Internal operator primitive (docs/processing-workflows.md#operator-re-extraction);

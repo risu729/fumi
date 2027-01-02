@@ -284,8 +284,10 @@ alone do not establish production delivery.
       ([ADR 0032](adr/0032-give-side-effects-one-plugin-registry.md),
       [#806](https://github.com/risu729/fumi/issues/806)). Done: the registry,
       `plugin_deliveries`, Web Push, the external observers, and the
-      notification webhook as the built-in `tayori-webhook`. Next: dropping the
-      destination columns and what `plugin_deliveries` replaced.
+      notification webhook as the built-in `tayori-webhook`, without a
+      destination in the rule set. Next: dropping the columns and tables that
+      only an older Worker reads
+      ([#902](https://github.com/risu729/fumi/issues/902)).
 - [x] Deterministic rules first, optional bounded Claude structured
       classification for unresolved cases, then one administrator-configured
       generic webhook. Actual classifier credentials and webhook receiver are
@@ -313,7 +315,8 @@ alone do not establish production delivery.
       [failed MIME processing](routing-dispatch.md#failed-mime-processing).
 - [x] Fence the active generic destination by generation, drain old uncertainty
       before activation, and preserve stable operation identity across
-      revisions.
+      revisions. Without a configurable destination the generation fence went
+      ([#806](https://github.com/risu729/fumi/issues/806)).
 - [x] Implement authenticated dispatch, stable idempotency keys, an outbox,
       bounded retries, a dead-letter path and status reconciliation for
       ambiguity.

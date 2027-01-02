@@ -11,13 +11,13 @@
  * out about the message itself goes back to routing: an owner or a copy settled it
  * meanwhile, or the cutoff moved past it.
  */
-import { TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
+import { NOTIFICATION_RECEIVER, TAYORI_WEBHOOK_PLUGIN } from "../routing/builtin-plugins.ts";
 import { canonicalOfferJson, dispatchDigest, exchangeWebhook } from "../routing/plugin-offer.ts";
 import { copyRoutedSql, copySettledSql } from "../routing/routing-copies.ts";
 import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
 import { OWNER_SETTLE_MS, routingOperationId } from "../routing/routing-dispatch-outbox.ts";
 import { LIVE_SOURCE_SQL } from "../routing/routing-dispatch-source.ts";
-import { ready, transportFor } from "../routing/routing-dispatch-transport.ts";
+import { canSign, transportFor } from "../routing/routing-dispatch-transport.ts";
 import { beforeNotifyCutoff, type NotificationSink } from "../routing/routing-notification.ts";
 import {
   COPY_HANDLED_EVIDENCE,
@@ -25,7 +25,7 @@ import {
   EXTRACTION_FAILED_EVIDENCE,
 } from "../routing/routing-outcome.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
-import type { OfferTransport, WebhookAdapter } from "../routing/plugin-offer.ts";
+import type { OfferTransport } from "../routing/plugin-offer.ts";
 import type {
   RoutingDispatchEnvironment,
   RoutingDispatchRuntime,
@@ -47,7 +47,6 @@ type Runtime = Pick<RoutingDispatchRuntime, "transport" | "now">;
 type Session = D1DatabaseSession;
 
 interface WebhookContext {
-  adapter: WebhookAdapter;
   transport: OfferTransport;
   delivery: PluginDelivery;
 }
@@ -61,9 +60,9 @@ export const tayoriWebhookPlugin: RoutingPlugin<WebhookContext> = {
   wants: ({ notify }) => notify,
   /** Anything but a 2xx, a timeout included, is a retry: `webhook-id` and the body are the
    * same for each, so tayori drops one it already has. */
-  async deliver({ adapter, transport, delivery }) {
+  async deliver({ transport, delivery }) {
     const answer = await exchangeWebhook(
-      adapter,
+      NOTIFICATION_RECEIVER,
       transport,
       delivery.operation_id,
       delivery.payload_json!,
@@ -149,7 +148,7 @@ const SOURCE_SQL = `(EXISTS(SELECT 1 FROM archive_sources s WHERE s.raw_key=plug
     OR EXISTS(SELECT 1 FROM sms_messages m WHERE m.raw_key=plugin_deliveries.raw_key
       AND m.raw_sha256=plugin_deliveries.raw_sha256))`;
 const OWNER_HANDLED_SQL = `EXISTS(SELECT 1 FROM routing_dispatch_outbox o
-    WHERE o.raw_key=plugin_deliveries.raw_key AND o.lane!='action' AND o.state='handled')`;
+    WHERE o.raw_key=plugin_deliveries.raw_key AND o.state='handled')`;
 /** A failure notification (ADR 0007) says nothing about the message, so its copies do not
  * matter. */
 const COPIES_COUNT_SQL = `json_extract(plugin_deliveries.result_json,'$.evidenceCode')!='${EXTRACTION_FAILED_EVIDENCE}'`;
@@ -162,9 +161,9 @@ async function tryNotification(
   delivery: PluginDelivery,
   runtime: Runtime,
 ): Promise<boolean> {
-  const { destination } = config.stored;
   const transport = transportFor(env, runtime);
-  if (!destination || !ready(destination.adapter, transport)) return false;
+  if (config.stored.notifyReceivedAfter === null || !canSign(NOTIFICATION_RECEIVER, transport))
+    return false;
   const now = clock(runtime);
   const { receivedAt } = (
     JSON.parse(delivery.payload_json!) as { source: { receivedAt: string | null } }
@@ -195,7 +194,6 @@ async function tryNotification(
     return false;
   }
   const { result } = await tayoriWebhookPlugin.deliver({
-    adapter: destination.adapter,
     transport,
     delivery,
   });

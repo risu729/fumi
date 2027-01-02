@@ -27,7 +27,7 @@ const SAME_SENDER_SQL = `EXISTS(SELECT 1 FROM routing_auth_domains ia JOIN routi
   WHERE ia.raw_key=i.raw_key AND ca.raw_key=c.raw_key AND ia.auth_domain!='')`;
 /** An offer `o` of a copy to an owner, and the delivery `d` of its notification. A failure
  * notification (ADR 0007) says nothing about the message itself, so it does not count. */
-const OFFER_SQL = `o.lane!='action' AND o.manifest_key!='${FAILED_MANIFEST}'`;
+const OFFER_SQL = `o.manifest_key!='${FAILED_MANIFEST}'`;
 const NOTIFICATION_SQL = `d.plugin_id='${TAYORI_WEBHOOK_PLUGIN}'
     AND json_extract(d.result_json,'$.evidenceCode')!='${EXTRACTION_FAILED_EVIDENCE}'`;
 /** An offer or a notification that settles the message: an owner handled the copy, or its

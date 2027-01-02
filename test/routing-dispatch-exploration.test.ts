@@ -20,7 +20,7 @@ import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
  * A step is one D1 round trip, one webhook request, one owner call or one classifier
  * call. At each step of a pass the test, in turn, stops the Worker for good, makes the
  * step fail before or after it took effect, or lets something else happen first: another
- * pass, a pass after this one's leases expired, a rule change, a new destination or a
+ * pass, a pass after this one's leases expired, a rule change or a
  * rewritten extraction. Then undisturbed scheduled passes run until nothing changes.
  */
 
@@ -51,7 +51,6 @@ type Fault =
 interface Delivery {
   id: string | null;
   body: string;
-  url: string;
   accepted: boolean;
 }
 let deliveries: Delivery[] = [];
@@ -160,7 +159,7 @@ function runtime(steps: Steps, reply: Reply): RoutingDispatchRuntime {
       })),
     notification: tayoriNotifications,
     transport: {
-      auth: { synthetic: SECRET },
+      auth: { "tayori-fumi": SECRET },
       rpcServices: { silent: silentOwner(steps) },
       rpcIdentities: { silent: "synthetic-silent" },
       fetch: (input, init) =>
@@ -169,7 +168,6 @@ function runtime(steps: Steps, reply: Reply): RoutingDispatchRuntime {
           deliveries.push({
             id: request.headers.get("webhook-id"),
             body: await request.text(),
-            url: request.url,
             accepted: reply !== "answers 503",
           });
           if (reply === "loses its answer") throw new Error("Connection lost");
@@ -202,11 +200,11 @@ async function invoke(
 }
 
 let owned = false;
-async function configure(revision: number, rule: Rule, generation = 1) {
+async function configure(revision: number, rule: Rule) {
   const classifier = rule === "classifier";
   await storeRuleSet({
     revision,
-    generation,
+    generation: 1,
     enabled: true,
     routing: {
       configJson: JSON.stringify({
@@ -244,26 +242,17 @@ async function configure(revision: number, rule: Rule, generation = 1) {
           ]
         : [],
     },
-    destination: {
-      id: "synthetic-receiver",
-      adapter: {
-        kind: "webhook",
-        url: `https://receiver-${generation}.example.com/in`,
-        authRef: "synthetic",
-        timeoutMs: 1000,
-      },
-    },
     notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
   });
 }
 /** A rule change as the MCP tools make one: a new rule set, then the observation step. */
-async function change(rule: Rule, generation = 1) {
+async function change(rule: Rule) {
   const newest = await env.MAIL_CATALOG.prepare(
     "SELECT max(id) AS id FROM routing_rule_sets",
   ).first<{ id: number }>();
-  await configure(newest!.id + 1, rule, generation);
+  await configure(newest!.id + 1, rule);
   const steps = new Steps();
-  await observeRoutingDispatch(environment(steps), runtime(steps, "accepts"));
+  await observeRoutingDispatch(environment(steps));
 }
 
 const rawKey = (index: number) => `ingest/2026-12-20/synthetic-${index}/raw.eml`;
@@ -353,13 +342,11 @@ async function settle(index = 1, limit = 8) {
 
 /** What is wrong with a mail that settled after `event`, or null. */
 function problem(settled: Settled, event = ""): string | null {
-  const distinct = (field: "id" | "body" | "url") =>
+  const distinct = (field: "id" | "body") =>
     new Set(deliveries.map((delivery) => delivery[field])).size;
   // The receiver deduplicates by `webhook-id`, so a resend is no second notification as
-  // long as it repeats the same ID and body, to the same receiver. A retry goes to the
-  // destination that is configured by then, which has its own view of what is a repeat.
+  // long as it repeats the same ID and body.
   if (distinct("id") > 1 || distinct("body") > 1) return "sent as two notifications";
-  if (distinct("url") > 1 && event !== "a new destination") return "sent to two receivers";
   const accepted = deliveries.findIndex((delivery) => delivery.accepted);
   if (settled.job === "complete" && settled.delivery === "handled" && accepted !== -1) return null;
   // Never attempted, so the rules in force by then decide.
@@ -379,7 +366,6 @@ const EVENTS: Record<string, () => Promise<unknown>> = {
   "a rule that notifies with another category": () => change("notify, other category"),
   "a rule that ignores": () => change("ignore"),
   "a rule that leaves": () => change("leave"),
-  "a new destination": () => change("notify", 2),
   "the extraction written again": async () => {
     clock += 1;
     await extraction(1).run();

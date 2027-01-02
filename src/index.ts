@@ -178,7 +178,7 @@ export default {
     }
     try {
       const routing = await repairRoutingDispatch(env, routingRuntime(env), undefined, true);
-      if (["invalid_config", "stale", "draining"].includes(routing.status)) failed = true;
+      if (["invalid_config", "stale"].includes(routing.status)) failed = true;
       console.log(JSON.stringify({ event: "routing_dispatch", ...routing }));
     } catch (error) {
       logStageError("routing_dispatch", "deferred", error);

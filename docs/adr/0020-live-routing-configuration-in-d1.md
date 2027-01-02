@@ -434,6 +434,19 @@ row was `uncertain`, a rule from when such a row kept dispatch closed.
 - Unchanged: once a newer set is stored, no claim is made under the older one. A
   mail whose offer loaded the older set just before is offered by the next pass.
 
+## Amendment 2027-01-02: no destination, and no closing by a generation
+
+Accepted by the owner in [#806](https://github.com/risu729/fumi/issues/806), and
+decided in [ADR 0032](0032-give-side-effects-one-plugin-registry.md), decision
+14. A rule set no longer holds where notifications go, only
+`notify_received_after`; null turns them off, which `update_routing_settings`
+can now do. A newer rule set becomes active at once whatever its generation, and
+dispatch is fenced by the ID of the rule set, which never changes once stored.
+`generation` stays because owners are still sent it
+([#814](https://github.com/risu729/fumi/issues/814)) and because it is how an
+operator lets an offer be repeated under a new binding identity. The unread
+columns go with [#902](https://github.com/risu729/fumi/issues/902).
+
 ## Amendment 2027-01-02: one routing scope
 
 Owner, 2027-01-02 04:46 UTC, on a decision card: retire `mail:routing:write`

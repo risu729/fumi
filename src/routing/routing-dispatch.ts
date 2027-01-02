@@ -12,12 +12,7 @@ import {
 import { MAX_ATTEMPTS, dueRetry, expireSignInRows } from "./routing-dispatch-outbox.ts";
 import { dueSources, namedSource, sweepSources } from "./routing-dispatch-selection.ts";
 import { source } from "./routing-dispatch-source.ts";
-import {
-  bindDestinationIdentity,
-  sleep,
-  snapshotRuntime,
-  transportFor,
-} from "./routing-dispatch-transport.ts";
+import { sleep, snapshotRuntime } from "./routing-dispatch-transport.ts";
 import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 import type { RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { SelectedRow, Selection } from "./routing-dispatch-selection.ts";
@@ -65,20 +60,19 @@ export async function repairRoutingDispatch(
       /* Retried by the next scheduled pass. */
     }
   };
-  let loaded: DispatchConfiguration | null;
+  let config: DispatchConfiguration | null;
   try {
-    loaded = await loadDispatchConfiguration(env);
+    config = await loadDispatchConfiguration(env);
   } catch {
     await expire();
     return { status: "invalid_config", processed: 0 };
   }
-  if (!loaded) {
+  if (!config) {
     await expire();
     return { status: "disabled", processed: 0 };
   }
-  const config = await bindDestinationIdentity(loaded, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  // Sources that arrive while dispatch is paused, draining, stale or disabled get no job
+  // Sources that arrive while dispatch is paused, stale or disabled get no job
   // row, from the Workflow hook or from Cron; the first scheduled run after it becomes
   // active again looks for them across the whole catalog. Without a configuration object
   // the stage touches D1 only to expire sign-in offers.
@@ -92,8 +86,7 @@ export async function repairRoutingDispatch(
     return inactive({ status: "disabled", processed: 0 });
   }
   await reconcileRoutingDispatch(env, runtime, rawKey);
-  const active = state === "draining" ? await observe(db, config) : state;
-  if (active !== "active") return inactive({ status: active, processed: 0 });
+  if (state !== "active") return inactive({ status: state, processed: 0 });
   const now = runtime.now?.() ?? Date.now();
   let processed = 0;
   const budget = { remaining: PASS_LIMIT };

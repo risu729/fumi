@@ -85,7 +85,7 @@ async function readPrior({ db, item, now, received }: Round) {
     // longer holds it.
     sentNotification(db, item.rawKey),
     db
-      .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+      .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=?
     AND (state='handled' OR (state IN ('sending','uncertain')
         AND COALESCE(failure_code,'')!='reconciliation_exhausted'
         AND ?<MAX(created_at,?)+?))
@@ -215,7 +215,7 @@ async function offerToOwners(
 /** A removed matcher cannot bypass an old handled or active in-flight claim. */
 async function blockingClaim({ db, item, now, received }: Round): Promise<JobDecision | null> {
   const blocking = await db
-    .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+    .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=?
     AND (state='handled'
       OR (state IN ('sending','uncertain')
         AND COALESCE(failure_code,'')!='reconciliation_exhausted'
@@ -232,7 +232,7 @@ async function blockingClaim({ db, item, now, received }: Round): Promise<JobDec
 }
 
 /** Whether the source was received before the configured cutoff, and so is never notified: a
- * new destination does not notify the backlog held while there was none. Owners and the
+ * new cutoff does not notify the backlog held while there was none. Owners and the
  * rules come first, so an ignore rule still decides such mail (ADR 0017 item 17); any
  * other decision, a rule's notify included, and a hold that only a notification or
  * a rule would wait out, is left for the sweep and never closed, with no classifier
@@ -246,7 +246,7 @@ const BEFORE_CUTOFF: JobDecision = {
 };
 
 /** Decides again with `authDomain` and `dmarc` when a rule names them (ADR 0017 item 9).
- * They are read only after the owners and the destination checks, so an unreadable original
+ * They are read only after the owners and the cutoff checks, so an unreadable original
  * holds only the rules' decision. An SMS has none. */
 async function decideWithSignals(
   { env, config, item, now }: Round,
@@ -377,9 +377,9 @@ async function decideUnsent(round: Round, ownerTimedOut: boolean): Promise<JobDe
         : matched.candidates;
   const claimed = (await offerToOwners(round, candidates)) ?? (await blockingClaim(round));
   if (claimed) return claimed;
-  // Owners remain independent of notifications. Without a destination, unmatched mail is
+  // Owners remain independent of notifications. Without a cutoff, unmatched mail is
   // held before classification.
-  if (!config.stored.destination || !runtime.notification)
+  if (config.stored.notifyReceivedAfter === null || !runtime.notification)
     return { state: "held", reason: "notification_not_configured" };
   const beforeCutoff = isBeforeCutoff(round);
   let resolution: RoutingFallback;

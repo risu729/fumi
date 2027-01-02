@@ -41,7 +41,6 @@ type Hold = "not_active" | "in_flight" | "conflict" | null;
 
 interface Control {
   revision: number;
-  configuration_sha256: string;
   accepting: number;
   paused: number;
 }
@@ -276,22 +275,19 @@ async function refusal(
 /** Writing now could cut an attempt short or clear a deliberate pause. */
 async function holdReason(db: D1DatabaseSession, config: DispatchConfiguration): Promise<Hold> {
   const control = await db
-    .prepare(
-      "SELECT revision,configuration_sha256,accepting,paused FROM routing_dispatch_control WHERE id=1",
-    )
+    .prepare("SELECT revision,accepting,paused FROM routing_dispatch_control WHERE id=1")
     .first<Control>();
   if (
     !config.stored.enabled ||
     !control ||
     control.revision !== config.stored.id ||
-    control.configuration_sha256 !== config.configurationSha256 ||
     control.accepting !== 1 ||
     control.paused !== 0
   )
     return "not_active";
   const busy = await db
     .prepare(
-      "SELECT 1 AS busy FROM routing_dispatch_outbox WHERE lane!='action' AND state IN ('sending','uncertain') LIMIT 1",
+      "SELECT 1 AS busy FROM routing_dispatch_outbox WHERE state IN ('sending','uncertain') LIMIT 1",
     )
     .first<{ busy: number }>();
   return busy ? "in_flight" : null;

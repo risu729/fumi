@@ -61,7 +61,6 @@ async function activate(revision: number, config: unknown = rules) {
     generation: 1,
     enabled: true,
     routing: { configJson: JSON.stringify(config), manifests: [] },
-    destination: null,
   });
 }
 

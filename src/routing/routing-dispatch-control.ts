@@ -2,7 +2,7 @@
 // lookup of offers without a known outcome.
 import * as v from "valibot";
 import { requestFullScan } from "../shared/scan-schedule.ts";
-import { adapterSchema, dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
+import { adapterSchema, exchangeOffer } from "./plugin-offer.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import {
   logExpiredSignInRows,
@@ -11,7 +11,6 @@ import {
   signInExpiry,
 } from "./routing-dispatch-outbox.ts";
 import {
-  bindDestinationIdentity,
   credentialIdentity,
   ready,
   snapshotRuntime,
@@ -28,8 +27,6 @@ import type {
 interface Control {
   revision: number;
   generation: number;
-  configuration_sha256: string;
-  destination_sha256: string;
   accepting: number;
   paused: number;
 }
@@ -40,41 +37,26 @@ export const PASS_LIMIT = 3;
 
 const MAX_RECONCILIATIONS = 5;
 
-/** Lower revisions, generation rollback, changed bytes under one revision and a
- * destination change without a generation advance cannot replace `row`. */
-function staleAgainst(config: DispatchConfiguration, row: Control): boolean {
-  const set = config.stored;
-  return (
-    set.id < row.revision ||
-    set.generation < row.generation ||
-    (set.id === row.revision && config.configurationSha256 !== row.configuration_sha256) ||
-    (set.generation === row.generation && config.destinationSha256 !== row.destination_sha256)
-  );
-}
-
-/** A newer desired revision revokes what no attempt has claimed and becomes active at
- * once, never closing offers, when it keeps the generation, and so the destination: a row
- * still in flight or unknown keeps its operation and holds only its own source. A new generation closes
- * offers and cannot activate until all such outcomes have durable receipt reconciliation. */
+/**
+ * Moves dispatch to the rule set of `config` when it is newer than the one in force, and
+ * tells whether this Worker may act. The newer set revokes what no attempt has claimed and
+ * is active at once: an offer still in flight or unknown keeps its operation, and holds only
+ * its own source. A rule set never changes once stored, so its ID names it.
+ */
 export async function observe(
   db: D1DatabaseSession,
   config: DispatchConfiguration,
-): Promise<"active" | "draining" | "paused" | "stale"> {
+): Promise<"active" | "paused" | "stale"> {
   const set = config.stored;
   const [, seeded] = await db.batch<Control>([
+    // `destination_sha256` has no reader left (https://github.com/risu729/fumi/issues/902).
     db
       .prepare(`INSERT OR IGNORE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting)
-    VALUES(1,?,?,?,?,?)`)
-      .bind(
-        set.id,
-        set.generation,
-        config.configurationSha256,
-        config.destinationSha256,
-        set.enabled ? 1 : 0,
-      ),
+    VALUES(1,?,?,?,'',?)`)
+      .bind(set.id, set.generation, config.configurationSha256, set.enabled ? 1 : 0),
     db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
   ]);
-  const current = seeded?.results[0];
+  let current = seeded?.results[0];
   if (!current) throw new Error("Dispatch control unavailable");
   if (!set.enabled) {
     // Fenced on the revision: a pass that loaded an older disabled set must not close a
@@ -85,72 +67,38 @@ export async function observe(
       .run();
     return "paused";
   }
-  if (staleAgainst(config, current)) return "stale";
-  const now = Date.now();
-  const statements: D1PreparedStatement[] = [];
   if (set.id > current.revision) {
-    // Every control statement fences itself: another Worker may have activated a
-    // different rule set since `current` was read.
-    const replaceable = "revision<? AND (generation<? OR (generation=? AND destination_sha256=?))";
-    statements.push(
-      // Only a new generation closes acceptance, and keeps it closed while the activation
-      // below waits for rows in flight. Within a generation no statement does, so an offer
-      // made during a rule change never finds dispatch closed.
-      db
-        .prepare(
-          "UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<? AND generation<?",
-        )
-        .bind(set.id, set.generation),
+    // One transaction: nobody sees dispatch between two of these statements. No statement
+    // closes acceptance, so an offer made during a rule change never finds it closed.
+    const moved = await db.batch<Control>([
       db
         .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='configuration_revoked',updated_at=?
-        WHERE state IN ('ready','retry') AND revision<? AND lane!='action'`)
-        .bind(now, set.id),
+        WHERE state IN ('ready','retry') AND revision<?`)
+        .bind(Date.now(), set.id),
+      // Fenced: another Worker may have activated a newer set since `current` was read.
       db
-        .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,destination_sha256=?,accepting=1
-        WHERE id=1 AND ${replaceable} AND (generation=? OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
-          WHERE state IN ('sending','uncertain') AND lane!='action'))`)
-        .bind(
-          set.id,
-          set.generation,
-          config.configurationSha256,
-          config.destinationSha256,
-          set.id,
-          set.generation,
-          set.generation,
-          config.destinationSha256,
-          set.generation,
-        ),
-    );
+        .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,accepting=1
+        WHERE id=1 AND revision<?`)
+        .bind(set.id, set.generation, config.configurationSha256, set.id),
+      db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
+    ]);
+    current = moved.at(-1)?.results[0];
+    if (!current) throw new Error("Dispatch control unavailable");
   }
-  statements.push(db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"));
-  // One transaction: nobody sees dispatch between two of these statements.
-  const observed = (await db.batch<Control>(statements)).at(-1);
-  const active = observed?.results[0];
-  if (active && staleAgainst(config, active)) return "stale";
-  if (active?.paused) return "paused";
-  return active?.configuration_sha256 === config.configurationSha256 &&
-    active.accepting &&
-    set.enabled
-    ? "active"
-    : "draining";
+  if (current.revision !== set.id) return "stale";
+  return current.accepting && !current.paused ? "active" : "paused";
 }
 
 /**
  * The observation step of a dispatch pass alone, for a writer of a new rule set (ADR
- * 0020): it moves dispatch to the newest set as a pass would, which waits for rows in
- * flight only when the generation changes, and never clears an operator's drain or pause
- * (the activation route does).
+ * 0020): it moves dispatch to the newest set as a pass would, and never clears an
+ * operator's pause (the activation route does).
  */
 export async function observeRoutingDispatch(
   env: RoutingDispatchEnvironment,
-  runtime: RoutingDispatchRuntime = {},
-): Promise<"active" | "draining" | "paused" | "stale" | "disabled"> {
-  const loaded = await loadDispatchConfiguration(env);
-  if (!loaded) return "disabled";
-  const config = await bindDestinationIdentity(
-    loaded,
-    transportFor(env, snapshotRuntime(env, runtime)),
-  );
+): Promise<"active" | "paused" | "stale" | "disabled"> {
+  const config = await loadDispatchConfiguration(env);
+  if (!config) return "disabled";
   const state = await observe(env.MAIL_CATALOG.withSession("first-primary"), config);
   // A disabled set closes acceptance; that is not an operator's pause.
   return config.stored.enabled ? state : "disabled";
@@ -163,21 +111,16 @@ export async function drainRoutingDispatch(database: D1Database): Promise<void> 
     .run();
 }
 
-export async function activateRoutingDispatch(
-  env: RoutingDispatchEnvironment,
-  runtime: RoutingDispatchRuntime = {},
-): Promise<string> {
-  const loaded = await loadDispatchConfiguration(env);
-  if (!loaded?.stored.enabled) return "disabled";
-  const config = await bindDestinationIdentity(loaded, transportFor(env, runtime));
+export async function activateRoutingDispatch(env: RoutingDispatchEnvironment): Promise<string> {
+  const config = await loadDispatchConfiguration(env);
+  if (!config?.stored.enabled) return "disabled";
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const state = await observe(db, config);
-  if (state === "draining" || state === "stale") return state;
+  if ((await observe(db, config)) === "stale") return "stale";
   const update = await db
-    .prepare(`UPDATE routing_dispatch_control SET accepting=1,paused=0 WHERE id=1 AND configuration_sha256=?
+    .prepare(`UPDATE routing_dispatch_control SET accepting=1,paused=0 WHERE id=1 AND revision=?
     AND NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
-      WHERE state IN ('sending','uncertain') AND lane!='action')`)
-    .bind(config.configurationSha256)
+      WHERE state IN ('sending','uncertain'))`)
+    .bind(config.stored.id)
     .run();
   if (update.meta.changes === 0) return "draining";
   // Sources that arrived while dispatch was inactive have no job row.
@@ -193,9 +136,7 @@ export async function recordRoutingDispatchReceipt(
 ): Promise<void> {
   const db = database.withSession("first-primary");
   const row = await db
-    .prepare(
-      "SELECT * FROM routing_dispatch_outbox WHERE operation_id=? AND state='uncertain' AND lane!='action'",
-    )
+    .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=? AND state='uncertain'")
     .bind(receipt.operationId)
     .first<Outbox>();
   if (
@@ -213,38 +154,21 @@ export async function recordRoutingDispatchReceipt(
 
 export async function routingDispatchStatus(database: D1Database) {
   const db = database.withSession("first-primary");
-  const observed = await db
-    .prepare(
-      "SELECT revision,generation,accepting,paused,destination_sha256 FROM routing_dispatch_control WHERE id=1",
-    )
-    .first<{
-      revision: number;
-      generation: number;
-      accepting: number;
-      paused: number;
-      destination_sha256: string;
-    }>();
-  const mode = !observed
-    ? "unobserved"
-    : observed.destination_sha256 === (await dispatchDigest("null"))
-      ? "owner_only"
-      : "configured_destination";
-  const control = observed
-    ? {
-        revision: observed.revision,
-        generation: observed.generation,
-        accepting: observed.accepting,
-        paused: observed.paused,
-      }
-    : null;
+  const [controls, sets] = await db.batch<Record<string, unknown>>([
+    db.prepare(
+      "SELECT revision,generation,accepting,paused FROM routing_dispatch_control WHERE id=1",
+    ),
+    db.prepare("SELECT notify_received_after FROM routing_rule_sets ORDER BY id DESC LIMIT 1"),
+  ]);
+  const control = (controls?.results[0] ?? null) as Control | null;
+  const notifies = typeof sets?.results[0]?.["notify_received_after"] === "string";
+  const mode = !control ? "unobserved" : notifies ? "notifying" : "owner_only";
   const counts = await db
-    .prepare(
-      "SELECT state,COUNT(*) AS count FROM routing_dispatch_outbox WHERE lane!='action' GROUP BY state",
-    )
+    .prepare("SELECT state,COUNT(*) AS count FROM routing_dispatch_outbox GROUP BY state")
     .all<{ state: string; count: number }>();
   const held = await db
     .prepare(`SELECT operation_id,request_sha256,lane,generation,state,failure_code FROM routing_dispatch_outbox
-    WHERE state IN ('dead','rejected','uncertain') AND lane!='action' ORDER BY updated_at,operation_id LIMIT 20`)
+    WHERE state IN ('dead','rejected','uncertain') ORDER BY updated_at,operation_id LIMIT 20`)
     .all();
   const deliveries = await db
     .prepare(
@@ -285,13 +209,13 @@ export async function reconcileRoutingDispatch(
     db
       .prepare(`UPDATE routing_dispatch_outbox SET state='uncertain',failure_code='interrupted_attempt',lease_token=NULL,
     lease_until=0 WHERE operation_id IN (SELECT operation_id FROM routing_dispatch_outbox
-      WHERE state='sending' AND lane!='action' AND lease_until<=? AND (? IS NULL OR raw_key=?) ORDER BY lease_until,operation_id LIMIT ?)
+      WHERE state='sending' AND lease_until<=? AND (? IS NULL OR raw_key=?) ORDER BY lease_until,operation_id LIMIT ?)
     RETURNING raw_key,lane,target_id,attempts`)
       .bind(now, rawKey ?? null, rawKey ?? null, PASS_LIMIT),
     // After the interrupted attempts above became `uncertain`, so they are scrubbed now.
     ...signInExpiry(db, now),
     db
-      .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lane!='action' AND lease_until<=?
+      .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lease_until<=?
     AND next_attempt_at<=? AND attempt_expires_at<=? AND reconciliation_attempts<? AND (? IS NULL OR raw_key=?)
     ORDER BY next_attempt_at,operation_id LIMIT ?`)
       .bind(now, now, now, MAX_RECONCILIATIONS, rawKey ?? null, rawKey ?? null, PASS_LIMIT),

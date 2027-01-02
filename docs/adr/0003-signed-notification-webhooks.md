@@ -200,7 +200,7 @@ are unchanged ([notifications](../routing-dispatch.md#notifications)).
 
 This replaces the amendment of 2026-11-20: an attempted notification is no
 longer bound to a destination generation and no longer ends
-`destination_changed`. A retry goes to the destination that is configured by
-then. There has been one receiver since the webhook was first configured, and it
-deduplicates by `webhook-id`; a change of receiver between two tries may notify
-once on each.
+`destination_changed`. The receiver is part of the code instead of the rule set;
+there has been one since the webhook was first configured, and it deduplicates
+by `webhook-id`. Should the code name another one between two tries, each may
+notify once.

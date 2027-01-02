@@ -29,14 +29,14 @@ The code is in [`src/routing/`](../src/routing), by what each file does
 | `routing-dispatch-selection.ts` | which sources a pass routes: those without a current job, and due retries |
 | `routing-dispatch-engine.ts` | one source: its prior outcomes, its owners, the rules and the classifier, as one decision |
 | `routing-notification.ts` | the transaction that writes the decision, and with `notify` the delivery of its [notification](#notifications) |
-| `routing-dispatch-control.ts` | the configuration in force, drain and activation, the status, and the lookup of offers without a known outcome |
+| `routing-dispatch-control.ts` | the configuration in force, its activation and the pause, the status, and the lookup of offers without a known outcome |
 | `routing-dispatch-ingress.ts` | offers to exclusive owners at receipt, for mail and SMS |
 | `routing-dispatch-delivery.ts` | one offer: whether it may be sent, its row, the claim that lets one worker send it, and its answer |
 | `routing-dispatch-source.ts` | a mail, a failed mail or an SMS as routing reads it, and the condition that it is still current |
 | `routing-dispatch-input.ts` | the granted fields of an offer |
 | `routing-dispatch-outbox.ts` | the rows of `routing_dispatch_outbox`: receipts, retries and how a lane ends |
 | `routing-dispatch-job.ts` | the rows of `routing_dispatch_jobs`, and the mail state written with them |
-| `routing-dispatch-transport.ts` | the bindings, the callbacks and the credentials that reach an owner or a destination |
+| `routing-dispatch-transport.ts` | the bindings, the callbacks and the credentials that reach an owner or the receiver of notifications |
 | `routing-dispatch-config.ts` | the configuration read from D1 |
 
 `dispatchRoutingSource(env, rawKey, runtime)` is the immediate post-MIME hook.
@@ -292,7 +292,7 @@ Each source ends in one of four outcomes
 | `notify` | `complete` | a `notify` rule, the classifier or a [failure](#failed-mime-processing) decided it; its [notification](#notifications) is added in the same transaction |
 | `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), or a [copy](#copies-of-one-message) that already notified (`copy_notified`) |
 | `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`), or a [copy](#copies-of-one-message) an owner handled (`copy_handled`) |
-| `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
+| `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, notifications off, a source not readable yet |
 
 A job whose notification left fumi keeps `notify`, with no code: what becomes of
 the notification is on its delivery, and changes nothing here. A job an owner
@@ -406,27 +406,20 @@ holds:
   ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)) with its
   pinned manifest: the bytes exactly as the owner's binding returned them. The
   binding authenticates the owner; a manifest carries no origin.
-- `destination: {id, adapter}` or `null`: one configured webhook, or owner-only
-  dispatch without ordinary notifications.
 - There is no owner list. fumi derives each enabled owner's adapter from its
   adoption: `{kind: "rpc", serviceRef: ref, timeoutMs: 5000}`, offered the
   fields its pinned manifest requests (`offerInputFields`, else `inputFields`)
   in the manifest's order. A disabled owner gets no adapter.
 - `notifyReceivedAfter`: a UTC instant in `toISOString` form, for example
-  `"2026-11-29T00:00:00.000Z"`. It is required whenever `destination` is not
-  `null` and optional with `destination: null`. See
-  [notification cutoff](#notification-cutoff).
+  `"2026-11-29T00:00:00.000Z"`, or null: nothing is notified. See
+  [notification cutoff](#notification-cutoff). Where notifications go is not in
+  the rule set ([notifications](#notifications)).
 
 The configuration is bounded to 256 KiB, its rules to 128 KiB. A revision is
-immutable: a change is a new rule set with a larger revision. A destination
-change requires a larger generation as well. Lower/stale revisions, generation
-rollback and same-generation destination changes are rejected. The D1 statement
-that activates a revision repeats the revision, generation and destination check
-against the stored control row, and the one that closes acceptance before it
-touches only a lower generation. Two
-Workers holding different rule sets cannot both activate one generation with
-different destinations, and a Worker that finds the row already at its revision
-or replaced by a competing activation leaves that row's acceptance open.
+immutable: a change is a new rule set with a larger revision, so a revision
+names one configuration and the stored control row is compared by it alone. The
+D1 statement that activates a revision applies only over a lower one, and a
+Worker that finds a higher one there is `stale` and sends nothing.
 Missing, disabled, invalid or uncredentialed configuration cannot send. Keep
 private rule sets, real endpoint details and credentials outside Git.
 
@@ -444,10 +437,11 @@ removed with the R2 readers afterwards.
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`,
   `retire`, `rollback`, `settings` or `manifest`), `rule_id`, `rolled_back_to`,
-  `enabled`, `generation`, `fallback`, `notify_received_after` and the
-  destination as columns (`destination_id`, `destination_kind`,
-  `destination_url`, `destination_auth_ref`, `destination_timeout_ms`).
-  The columns and the table of the destination adapters retired in
+  `enabled`, `generation`, `fallback` and `notify_received_after`. The five
+  `destination_*` columns are no longer read; each new row still gets the fixed
+  receiver there, for a rollback to the Worker that read them, until
+  [#902](https://github.com/risu729/fumi/issues/902) drops them. The columns and
+  the table of the destination adapters retired in
   [#799](https://github.com/risu729/fumi/issues/799) were dropped by migration
   0082, so a rollback cannot go past
   [#862](https://github.com/risu729/fumi/pull/862).
@@ -458,7 +452,7 @@ removed with the R2 readers afterwards.
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`,
   `ref`, `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes,
-  fallback, destination kind, priorities, labels, policy ranges) are
+  fallback, priorities, labels, policy ranges) are
   checked by the same validator as the R2 objects were, whenever they are read,
   so renaming a value later needs no table rebuild. `operation` and the times
   are records only and decide nothing.
@@ -484,10 +478,12 @@ removed with the R2 readers afterwards.
   show are one query of their own and compile nothing.
 - **The digests.** `digestInput` builds the text whose SHA-256 is the
   configuration's in `routing_dispatch_control`. It keeps the shape of the R2
-  object of before 2026-12-12, because another digest for the set in force stops
-  dispatch as `stale` until the next rule change. A test holds known digests. A
-  new column adds to that text only when it is set. The claim itself checks that
-  the control row still has that hash and accepts, and that no newer set exists.
+  object of before 2026-12-12. This Worker compares the ID of the set instead;
+  the one before [#806](https://github.com/risu729/fumi/issues/806) ended stops
+  as `stale` on another digest for the set in force, so after a rollback it
+  must find the one it knows. A test holds known digests. The claim itself
+  checks that the control row still has that revision and accepts, and that no
+  newer set exists.
   A notification is added, and each of its tries claimed, only under the same
   condition on the newest set. `list_routing_rules` shows any stored set by id
   ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
@@ -508,8 +504,8 @@ each change is a new rule set whose principal and time are kept.
 | `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label`, `push`, `spam` and `expires_at` |
 | `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push`, `spam` and `expires_at` of `rule_id`; omitted `category`, `urgent`, `label`, `push`, `spam` and `expires_at` are removed; an omitted `outcome` makes it push-only |
 | `retire_routing_rule` | Remove `rule_id` |
-| `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
-| `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after`; omitted fields stay |
+| `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, cutoff, `enabled` and generation stay |
+| `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after` (null turns notifications off); omitted fields stay |
 
 - **Input and conflict check.** Every tool takes `expected_rule_set_id`, the
   newest id the caller read (`list_routing_rules` `rule_set.id` without
@@ -527,12 +523,9 @@ each change is a new rule set whose principal and time are kept.
   `{"error": {"code", "path"}}` with an input key path such as `rule.match`,
   never a value; for a key the caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a
-  dispatch pass (`dispatch` in the result): with the same generation and
-  destination it moves dispatch to the new set at once (`active`), also while a
-  row is `sending`: that row was built for the same destination and keeps its
-  operation ID ([handoff](#handoff-revocation-and-recovery)). Only a new
-  generation closes acceptance until no row is in flight (`draining`), and no
-  tool writes one. It never
+  dispatch pass (`dispatch` in the result): it moves dispatch to the new set at
+  once (`active`), also while a row is `sending`, which keeps its operation ID
+  ([handoff](#handoff-revocation-and-recovery)). It never
   calls the activation route, so an operator's drain stays
   (`paused`); a set with `enabled: false` closes acceptance (`disabled`), fenced
   so that a pass holding an older disabled set cannot close a newer enabled one.
@@ -542,14 +535,10 @@ each change is a new rule set whose principal and time are kept.
   that is still `held` or `waiting` be notified when it is routed again. Mail
   already decided is not routed again
   ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
-- **While a row is `uncertain`** every change works as usual. No tool changes
-  the destination or the generation, so none has to wait for that row's receipt,
-  unless a hand-written new generation is already waiting for it (`draining`).
-  Until 2027-01-01 every change was refused with `dispatch_uncertain`
-  ([#785](https://github.com/risu729/fumi/issues/785)).
-- **Not yet.** The destination is not changed by a tool (a generation change
-  keeps the administrator's steps), and a rollback does not route again the mail
-  ignored in between.
+- **While a row is `uncertain`** every change works as usual and none waits for
+  that row's receipt. Until 2027-01-01 every change was refused with
+  `dispatch_uncertain` ([#785](https://github.com/risu729/fumi/issues/785)).
+- **Not yet.** A rollback does not route again the mail ignored in between.
 - **Authorization** is `mail:routing`, as for the read tools and the HTTP admin
   routes; the tools are hidden from and refused for any other principal. Until
   2027-01-02 they also needed `mail:routing:write`
@@ -760,9 +749,8 @@ pass at once and returns the same object; it counts as one of the two reads.
 An administrator who changes the configuration by hand inserts the next rule set
 with SQL, as a copy of the newest with the change, behind the same condition on
 the newest `id`; the next pass takes it up. Never change the rows of a
-stored set: an isolate that compiled it keeps the old rules, and one that reads
-the new rows reports `stale` and sends nothing until a larger revision is
-written. Going back to an
+stored set: an isolate that compiled it keeps the old rules, and another one
+runs the new ones. Going back to an
 owner's older manifest (after the owner rolls back) is such a hand-written
 revision with the older bytes; until then the pass reports `refused_version` for
 them.
@@ -776,29 +764,25 @@ without one. Every other write of a
 job's outcome clears the job's `rule_id`. The web client's list reads these
 ([web client: outcome](web-client.md#outcome)).
 
-With `destination: null`, adopted owners still receive only their granted
-inputs. An owner claim remains exclusive; declined or unmatched mail is durably
-held with `notification_not_configured`, also when it was received before an
-optional [notification cutoff](#notification-cutoff), which applies once a
-destination is set. No classifier or notification webhook is called. This
-permits owner adoption while a receiver remains deferred, without inventing an
-endpoint or forwarding unmatched mail to the owner. Activation and status
-responses expose the observed `mode`: `owner_only`, `configured_destination`, or
-`unobserved` before a control row exists. This is configuration evidence, not
-proof of delivery or owner readiness.
+Without `notifyReceivedAfter`, notifications are off. Adopted owners still
+receive only their granted inputs, and an owner claim remains exclusive;
+declined or unmatched mail is durably held with `notification_not_configured`.
+No classifier or notification webhook is called. Activation and status
+responses expose the `mode`: `owner_only`, `notifying`, or `unobserved` before a
+control row exists. This is configuration evidence, not proof of delivery or
+owner readiness.
 
-Adding or removing a destination still requires a newer revision and generation.
-Prior accepted/handled and uncertain operations retain their original
-identities; handoff waits for reconciliation and never re-offers a handled
-source. Existing archive and Gmail-forwarding lanes are unchanged. Deploying
-this support does not create a Service Binding, pin/adopt an owner manifest,
-activate private policy or perform a real OTP/provider operation; each remains a
-separate operator step.
+Turning notifications on or off is a new revision as any other. Prior
+accepted/handled and uncertain operations retain their original identities, and
+a handled source is never re-offered. Existing archive and Gmail-forwarding
+lanes are unchanged. Deploying this support does not create a Service Binding,
+pin/adopt an owner manifest, activate private policy or perform a real
+OTP/provider operation; each remains a separate operator step.
 
 An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`.
-A destination adapter is always a Standard Webhook (below). Other destination
-adapters (`rpc`, `https`, `service`) and their `offerFields` were retired in
-[#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
+The receiver of notifications is always a Standard Webhook (below). Other
+adapters for it (`rpc`, `https`, `service`) and their `offerFields` were retired
+in [#799](https://github.com/risu729/fumi/issues/799); a host outside Cloudflare
 receives notifications as a webhook, and one that should be an owner sits behind
 a small bridge Worker with the RPC entrypoint. Webhook signing secrets are
 resolved from the private optional `ROUTING_DISPATCH_AUTH` secret map. Bound RPC
@@ -848,20 +832,18 @@ Worker share the audience.
 
 Before owner activation, verify the target deployment and named entrypoint, read
 its manifest through the binding (below) and pin those exact bytes in a reviewed
-revision with the owner's `{pluginId, ref, priority, enabled}`, and
-`destination: null` or the existing destination with a reviewed generation. The
+revision with the owner's `{pluginId, ref, priority, enabled}`. The
 native artifact test can bind a synthetic local named export to prove opt-in
 serialization/RPC wiring; it does not exercise a production owner.
 
-Webhook signing secrets and RPC binding identities are fingerprinted privately
-without persisting their values. The fingerprint participates in active
-destination generation identity, and an owner's is frozen with its outbox
-operation. A
+RPC binding identities are fingerprinted privately without persisting their
+values, and an owner's is frozen with its outbox operation. A
 changed RPC identity under the same reference cannot query an old operation's
-status or reoffer it (`credentials_changed`), and rotating a webhook signing
-secret likewise changes `destination_sha256`. Keep separate immutable references
+status or reoffer it (`credentials_changed`). Keep separate immutable references
 for old/new endpoints until all old uncertainty is resolved; do not repurpose an
-active reference. Rotations require an explicit new revision and generation.
+active reference. Replacing one requires an explicit new revision and
+generation. A webhook signing secret is read at each try and is in no
+fingerprint, so its rotation needs neither.
 Private RPC binding targets are opaque capabilities and must retain their
 operator-verified identity per reference; replacing their endpoint/owner
 identity requires the same deliberate generation handoff.
@@ -904,27 +886,28 @@ receiver changes the outcome or the mail's state.
   does not establish delivery, reading or durable downstream processing.
 - **Logs.** One `plugin_delivery` line for each try ([plugins:
   deliveries](plugins.md#deliveries)).
-- **Destination.** `{kind: "webhook", url, authRef, timeoutMs}` of the newest
-  rule set, read at each try. A webhook is the only kind
-  ([ADR 0003](adr/0003-signed-notification-webhooks.md)).
+- **Receiver.** tayori, `https://tayori.takuk.me/in/fumi` with the auth ref
+  `tayori-fumi` and 5 seconds for an answer: `NOTIFICATION_RECEIVER` in
+  `src/routing/builtin-plugins.ts`. It is part of the code, so another receiver
+  is a pull request.
 - **Signing.** `authRef` resolves to a `whsec_` secret (24 to 64 random bytes).
   Each POST carries Standard Webhooks headers: `webhook-id` (the stable
   `operationId`), `webhook-timestamp` and `webhook-signature` over the exact
   frozen body. There is no bearer header. Under a reference whose value is not a
   valid `whsec_` secret nothing is sent, and the delivery waits. It waits in the
-  same way while the newest rule set has `destination: null`, and is sent once
-  there is a destination again, unless the cutoff then excludes it.
+  same way while notifications are off, and is sent once they are on again,
+  unless the cutoff then excludes it.
 - **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
   `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the source identity and
-  the classification, with `input: {}`. A destination with `offerFields` is
-  invalid. The receiver reads mail through fumi's MCP tools.
+  the classification, with `input: {}`. The receiver reads mail through fumi's
+  MCP tools.
 
 Until migration 0086 (2027-01) a notification was the `routing_dispatch_outbox`
-row with the lane `action`. Its rows are only read by the trigger that copies
-what an older Worker still writes, and go with the last step of
-[#806](https://github.com/risu729/fumi/issues/806). An attempted one was bound
-to its destination generation then, and ended `destination_changed` under a
-newer one; now a retry goes to the destination in force.
+row with the lane `action`, and its receiver was the `destination` of the rule
+set, which the decisions below name. Migration 0087 deleted those rows
+([#806](https://github.com/risu729/fumi/issues/806)). An attempted one was bound
+to its destination generation, and ended `destination_changed` under a newer
+one.
 
 Decision (owner, 2026-11-12 22:50 UTC): the receiver for Grok Bot notifications
 is a webhook proxy that the Grok Bot side builds and operates. The proxy, not
@@ -932,9 +915,8 @@ fumi, chooses the active Grok Bot account (A or B) and holds the per-account
 webhook URLs and secrets. Fumi configures the proxy as its single generic
 `webhook` destination and has no account selection, account-switch API or
 per-account targets. This replaces the earlier note that Techo owns the account
-choice: Techo is a notes repository without a runtime. A proxy URL or credential
-change still uses the revision, generation and drain handoff above; an A/B
-switch inside the proxy does not touch fumi configuration.
+choice: Techo is a notes repository without a runtime. An A/B switch inside the
+proxy does not touch fumi configuration.
 
 Amended (owner, 2026-11-20 17:13 UTC): the proxy is a Worker built by this
 project's agents, because the Grok Bot side has no runtime. The signed, retrying
@@ -969,8 +951,6 @@ agents.
   may cause a duplicate run. The routine checks existing drafts and replies for
   the `messageId` before acting.
 - **No fallback.** The relay never falls back to the inactive account.
-- **The relay URL** is the `destination.adapter.url` in fumi's private routing
-  configuration.
 
 Amended (owner, 2026-12-24 14:44 UTC, "are fumi's notifications going to Muse
 now? If not, make them"): the active target for `fumi` is Muse since 2026-12-24
@@ -982,10 +962,8 @@ tayori's
 [Muse document](https://github.com/risu729/tayori/blob/main/docs/muse.md#fumi-notifications).
 
 Transport, since 2026-12-25: `cloudflare.config.ts` binds the relay's Worker as
-`TAYORI`. A webhook whose URL has the origin `https://tayori.takuk.me` goes
-through that service binding with the same URL, headers and body; a webhook to
-any other origin is fetched. The binding is not part of the destination's
-identity, so it needs no new revision or generation.
+`TAYORI`, and the webhook goes through that service binding with the same URL,
+headers and body. Without the binding it is fetched.
 
 ## Decided mail under a new revision
 
@@ -1048,10 +1026,8 @@ hours, with a classifier call for each unresolved one.
   `received_before_cutoff`; only a targeted retry would. Until 2026-12-12 a
   revision re-evaluated every job, `ignored` ones included, and moving the
   cutoff earlier notified the mail it uncovered.
-- **Required with a destination.** A rule set with a destination and no cutoff
-  is invalid and cannot send. Set it to the time the destination is configured,
-  for example the moment fumi's destination is pointed at the relay, so only
-  mail received from then on is notified.
+- **Turning notifications on.** Without a cutoff they are off. Set it to the
+  time they are turned on, so only mail received from then on is notified.
 
 ## Production notification policy
 
@@ -1149,8 +1125,8 @@ MIME outcome, success or failure, and a failure is always notified.
 - **Always notified.** No CEL rule, owner or classifier runs. The classification
   is
   `{outcome: "review", category: null, urgent: false, evidenceCode: "extraction_failed"}`.
-  Its notification has no input fields, as any other. The cutoff and a `null`
-  destination still apply.
+  Its notification has no input fields, as any other. The cutoff still applies,
+  and so do notifications that are off.
 - **Triggers.** The MIME Workflow dispatches the source right after it records
   the failure (step `dispatch-routing-failure-v1`; a superseded or completed
   attempt does not). Every scheduled pass also selects failed sources without a
@@ -1186,7 +1162,7 @@ Decision (owner, 2026-12-10 13:55 UTC:
 treat it basically like mail";
 [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS
 from the owner's phone goes through the same rules, classifier, cutoff and
-destination as live mail.
+notification as live mail.
 
 - **Source.** A row of `sms_messages` (its R2 key `sms/<day>/<uuid>/raw.json` is
   the routing key). The router sees `subject: ""`, `from` = the sender as the
@@ -1211,7 +1187,7 @@ destination as live mail.
   SMS whose line number is unknown is offered to no owner. Owners come first in
   priority order, as for mail; a `not_applicable`, `rejected`, or `dead` owner
   lets the SMS continue to the next exclusive owner and then to rules, the
-  classifier and the destination, while a timed-out `uncertain` owner
+  classifier and the notification, while a timed-out `uncertain` owner
   skips subsequent exclusive owners and still falls through to ordinary rules
   and the classifier ([owner failures](#owner-failures)).
 - **Owners at once.** After the ingest endpoint answers `stored`, the same
@@ -1221,7 +1197,7 @@ destination as live mail.
   starts no round later than 20 seconds after receipt. It runs only the owner
   lanes: a declined or failed SMS keeps its job `waiting` and due
   (`owner_declined`, `owner_failed`), and the next scheduled pass picks it up
-  with the new SMS and routes it to rules, the classifier and the destination.
+  with the new SMS and routes it to rules, the classifier and the notification.
   The scheduled pass also offers owners an SMS the request did not finish. It
   logs
   `{"event":"sms_owner","smsId":...,"status":...,"result":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
@@ -1260,7 +1236,7 @@ offer fields are `subject`, `from`, `to`, `hasAttachments`, `channel`,
 ([sign-in offers](#sign-in-offers)); at most nine. An owner is offered exactly
 what its pinned manifest requests
 ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)); no second
-list grants it. A notification destination is granted no field. No arbitrary
+list grants it. A notification carries none. No arbitrary
 JavaScript or private archive credential is supplied to an owner.
 
 For mail, envelope fields come from a validated SMTP receipt tied to the exact
@@ -1347,7 +1323,7 @@ such mail the text a reader of its HTML sees, as the
 `src/routing/routing-dispatch-input.ts` (the fields), and
 `src/routing/routing-dispatch-delivery.ts` and
 `src/routing/routing-dispatch-outbox.ts` (their 15 minutes). Two offer fields
-that a notification destination is never granted, and an [observer](#observers)
+that a notification never carries, and an [observer](#observers)
 only `authenticatedDomain`:
 
 ```json
@@ -1473,7 +1449,7 @@ Every strict-protocol receiver must enforce attempt expiry immediately before
 its atomic durable claim, rejecting an expired new attempt without an effect.
 The host stamps expiry before the D1 sending claim and delays unknown-result
 reconciliation until expiry has passed. This prevents a paused old Worker from
-later committing an old-target request after a generation switch. An existing
+later committing an old request. An existing
 durable receipt may be returned regardless of attempt expiry. A generic webhook
 does not claim this stronger receipt contract
 ([notifications](#notifications)).
@@ -1500,36 +1476,35 @@ consumption.
 ## Handoff, revocation and recovery
 
 Observing a new desired revision is one D1 batch, so nobody sees dispatch
-halfway. Ready/retry offers from the old revision are revoked without action. A
-revision with the same generation and
-destination becomes active in that batch, whatever is in flight, and acceptance
+halfway. Ready/retry offers from the old revision are revoked without action.
+The new one becomes active in that batch, whatever is in flight, and acceptance
 never closes: an operation that is `sending` or `uncertain` keeps its lane, so
 the source it belongs to is neither offered nor notified past it, and its
 receipt is still reconciled. Until 2026-12-24 it waited for such rows, and one
 owner answer that never came kept dispatch closed for all later mail. A new
-generation closes new claims first and cannot activate while any previous
-operation is sending or uncertain. Both activation and claim conditions are
-enforced in D1 statements. The source, extraction revision, manifest, live
-provenance, active config and exact source lease are checked again after
-asynchronous policy work. New configuration is reloaded just before the final
-claim. The destination never comes from a payload or classifier result.
+generation did so until the receiver of notifications left the rule set
+([#806](https://github.com/risu729/fumi/issues/806)). Both activation and claim
+conditions are enforced in D1 statements. The source, extraction revision,
+manifest, live provenance, active config and exact source lease are checked
+again after asynchronous policy work. New configuration is reloaded just before
+the final claim. Where a notification goes never comes from a payload or
+classifier result.
 
 Already transmitted actions cannot be recalled. Revocation stops new offers,
 while minimal identity/hash status queries may reconcile a previous uncertain
 action using its previously adopted endpoint. Removing its credential or all
-configuration also stops those calls and leaves uncertainty held. Handoff is
-blocked rather than guessing that a timeout means nothing happened.
+configuration also stops those calls and leaves uncertainty held, rather than
+guessing that a timeout means nothing happened.
 
 Known no-effect failures use at most five offers with bounded exponential
 backoff. Unknown outcomes receive at most five automatic status queries, then
-remain quarantined with `reconciliation_exhausted`; they still block a handoff
-to a new generation. Permanent or retry-exhausted operations remain visible as
-dead letters. Source jobs preserve fixed failure codes without logging mail,
-endpoint details, credentials or raw adapter error text. Invalid-source jobs
-yield to later sources. Such a job records the source SHA, extraction time and
-configuration revision it was checked against, so a re-extracted source that is
-still invalid waits for the held retry time instead of being selected as changed
-on every pass.
+remain quarantined with `reconciliation_exhausted`. Permanent or retry-exhausted
+operations remain visible as dead letters. Source jobs preserve fixed failure
+codes without logging mail, endpoint details, credentials or raw adapter error
+text. Invalid-source jobs yield to later sources. Such a job records the source
+SHA, extraction time and configuration revision it was checked against, so a
+re-extracted source that is still invalid waits for the held retry time instead
+of being selected as changed on every pass.
 
 Administrative functions are intended only for root wiring behind
 `mail:routing`: `activateRoutingDispatch`, `drainRoutingDispatch`,
@@ -1556,7 +1531,7 @@ classification status route is documented in
 [private policy](routing-policy.md).
 
 Synthetic tests cover owner fallthrough/claims/timeouts, expiry, concurrent
-repairs, generation drain, upgrades, revocation, source and body integrity,
+repairs, upgrades, revocation, source and body integrity,
 input grants, historical suppression, retries, dead letters, status
 reconciliation and admin controls. They establish local runtime behavior, not
 real provider notification delivery or production Kogane acceptance.
@@ -1572,13 +1547,13 @@ the test in turn:
 - stops the Worker for good, or makes the step fail before or after it took
   effect;
 - lets something else happen first: another pass, a pass after this one's leases
-  expired, a rule set that ignores, leaves or notifies with another category, a
-  new destination generation, or the extraction written again.
+  expired, a rule set that ignores, leaves or notifies with another category, or
+  the extraction written again.
 
 Undisturbed scheduled passes then run until the source is decided and its
 notification ended, and the test
-checks what the receiver got: one `webhook-id`, one body, one receiver (two when
-the destination changed between two tries), and one accepted delivery. A source
+checks what the receiver got: one `webhook-id`, one body and one accepted
+delivery. A source
 may end without one only when the rules in force before its first attempt do not
 notify it. A resend with the same ID and body
 is allowed, since the receiver deduplicates by `webhook-id`.

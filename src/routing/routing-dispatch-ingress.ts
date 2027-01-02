@@ -18,12 +18,7 @@ import {
   smsSource,
   trustedEnvelope,
 } from "./routing-dispatch-source.ts";
-import {
-  bindDestinationIdentity,
-  sleep,
-  snapshotRuntime,
-  transportFor,
-} from "./routing-dispatch-transport.ts";
+import { sleep, snapshotRuntime } from "./routing-dispatch-transport.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
 import type { LaneState, RoutingTurn } from "./routing-dispatch-delivery.ts";
 import type { Outbox } from "./routing-dispatch-outbox.ts";
@@ -115,7 +110,7 @@ async function ingressRound(
     ...leaseStatements(turn, item, now, INGRESS_LEASE),
     // An outcome another pass already recorded for this source stands, as in `routeSource`.
     db
-      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?1 AND lane!='action'
+      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?1
       AND state IN ('handled','sending','uncertain')
       UNION ALL SELECT 'held' FROM plugin_deliveries
       WHERE raw_key=?1 AND plugin_id=?2 AND attempts>0 LIMIT 1`)
@@ -185,7 +180,7 @@ export async function offerOwnerAtIngress(
   runtime = snapshotRuntime(env, runtime);
   const matches = ingressOwnerMatches(input.config, input.metadata);
   if (!matches.length) return { status: "no_owner" };
-  const config = await bindDestinationIdentity(input.config, transportFor(env, runtime));
+  const { config } = input;
   const db = env.MAIL_CATALOG.withSession("first-primary");
   // Observing dispatch needs no source, so it does not wait for the catalog commit.
   const [state] = await Promise.all([observe(db, config), input.catalogued]);
@@ -313,12 +308,11 @@ export async function offerSmsOwners(
   if (!item?.envelope || !item.receivedAt) return { status: "no_owner" };
   const matches = ingressOwnerMatches(loaded, item.metadata);
   if (!matches.length) return { status: "no_owner" };
-  const config = await bindDestinationIdentity(loaded, transportFor(env, runtime));
-  if ((await observe(db, config)) !== "active") return { status: "inactive" };
+  if ((await observe(db, loaded)) !== "active") return { status: "inactive" };
   return offerOwnersInOrder(
     env,
     db,
-    config,
+    loaded,
     item,
     matches,
     Date.parse(item.receivedAt) + SMS_OWNER_WINDOW,

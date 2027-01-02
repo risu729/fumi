@@ -365,9 +365,8 @@ try {
   await catalog
     .prepare(
       `INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback,
-       notify_received_after,destination_id,destination_kind,destination_url,destination_auth_ref,destination_timeout_ms)
-       VALUES(1,0,'synthetic','import',0,1,'unresolved','2026-01-01T00:00:00.000Z','synthetic','webhook',
-       'https://destination.example.com/notify','synthetic',5000)`,
+       notify_received_after)
+       VALUES(1,0,'synthetic','import',0,1,'unresolved','2026-01-01T00:00:00.000Z')`,
     )
     .run();
   assert.equal(
