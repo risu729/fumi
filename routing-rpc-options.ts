@@ -3,9 +3,6 @@ import {
   ROUTING_RPC_OWNER_REF,
 } from "./src/routing/routing-rpc-owners.ts";
 
-/** The audience of the token that names fumi to an offer receiver (docs/routing-dispatch.md). */
-export const offerAudience = (worker: string) => `${worker}/fumi-offer-v1`;
-
 const workerName = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const exportName = /^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/;
 

@@ -211,3 +211,20 @@ offer on the way:
 Kept: one atomic claim for each `operationId`, the schema checks on both sides,
 the 32 KiB bound and the deadline of each call. The OIDC token of each call
 stays until the next amendment.
+
+## Amendment 2027-01-02: a call has no token
+
+Approved by the owner on 2027-01-01 at 17:53 UTC
+([#814](https://github.com/risu729/fumi/issues/814)), and again on 2027-01-02 at
+05:27 UTC for Pateat and 05:28 UTC for infra's `aikagi`. Since 05:31 UTC that
+day the handbook's
+[rule on callers](https://github.com/risu729/handbook/blob/main/development/worker-callers.md)
+asks only a Worker that returns secrets to check who calls. An owner takes
+offers in and returns none. Kogane never read the token.
+
+- fumi no longer asks for an OIDC token before each offer and status request,
+  and passes none. The bindings `ROUTING_OWNER_RPC_TOKEN_<i>` are gone, and so
+  is the failure where an offer waits because no token was issued.
+- An owner can no longer tell fumi from another Worker of the account that is
+  bound to the same entrypoint. The owner of the account accepts this, because
+  every Worker in it is their own.
