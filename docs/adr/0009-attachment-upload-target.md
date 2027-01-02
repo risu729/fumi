@@ -4,13 +4,13 @@ Status: accepted by the owner on 2026-12-09. The owner asked for option B of the
 attachment proposal if the Claude app still offered no file references for fumi
 (06:03 UTC: "check whether format: byte is still unsupported, and if so
 implement option B"), and chose an Access Bypass for `/api/uploads/` only, with
-a WAF rate limit, at 06:09 UTC. Implemented. Amended by
-[ADR 0010](0010-sms-from-the-owners-phone.md) on 2026-12-10, which adds
-`/api/sms/ingest` as a second path without Access, and by
-[ADR 0028](0028-attachment-download-target.md) on 2026-12-23, which adds
-`/api/downloads/` as a third. Amends the 2026-11-18 decision in
-[MCP file transfer](../mcp-file-transfer.md#implications-for-fumi) not to build
-an upload endpoint.
+a WAF rate limit, at 06:09 UTC. Implemented. Two more paths without Access came
+later; [paths without Access](../agent-mail.md#paths-without-access) lists all
+of them.
+[Amended on 2027-01-02](#amendment-2027-01-02-clean-up-at-the-next-upload):
+expired uploads are deleted when the next one is created. Amends the 2026-11-18
+decision in [MCP file transfer](../mcp-file-transfer.md#implications-for-fumi)
+not to build an upload endpoint.
 
 Date: 2026-12-09
 
@@ -159,3 +159,29 @@ limit ruleset) were applied:
   before asking for approval to send, and what to do when the PUT cannot
   connect: rejected by the owner (2026-12-24 14:14 UTC) as not the MCP server's
   job.
+
+## Amendment (2027-01-02): clean up at the next upload
+
+The owner chose option B of
+[#784](https://github.com/risu729/fumi/issues/784) on 2027-01-01 at 18:00 UTC
+("B"), after both options were explained.
+
+- `create_attachment_upload` itself deletes uploads that expired more than 15
+  minutes ago, with any R2 object they left, as `create_attachment_download`
+  does for its rows ([ADR 0028](0028-attachment-download-target.md)). A daily
+  sweep deletes those that no later call did. This replaces the stage of the
+  five-minute schedule in [Consequences](#consequences).
+- The bytes still go to `outbound/attachments/<attachment_id>` directly, where
+  the stored attachment stays. An R2 lifecycle rule there would delete stored
+  attachments, so none may cover that prefix.
+- Option A, not chosen: write to a prefix of its own with a one-day lifecycle
+  rule, and copy the object when the upload completes. It needs no cleanup code
+  for R2, but copies every file through the Worker.
+- Upload and download share one module for their tokens, the checks before
+  storage and the second check of the grant. What differs on purpose stays
+  apart: an upload survives up to five refused PUTs in 15 minutes and needs
+  `mail:draft` or `mail:send`; a download lasts 5 minutes, is used up by its
+  first GET and needs `mail:read` and an unchanged file.
+- The paths without Access are described in one place,
+  [paths without Access](../agent-mail.md#paths-without-access), instead of each
+  ADR amending the others.

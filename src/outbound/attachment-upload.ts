@@ -2,12 +2,18 @@
 // name, type, size and SHA-256 and returns a single-use PUT target; the PUT handler
 // streams the bytes to R2, which refuses a body with another digest, and only then
 // turns the pending row into an ordinary staged attachment.
-import { resolveGrant } from "../shared/auth.ts";
+import { HttpError } from "../shared/auth.ts";
+import { logStageError } from "../shared/error-summary.ts";
 import { attachmentName } from "./outbound-attachments.ts";
 import { OUTBOUND_LIMITS } from "./outbound-input.ts";
-import { sha256Hex } from "../shared/sha256.ts";
 import { OutboundError } from "./outbound-error.ts";
-import type { MailPrincipal } from "../shared/principal.ts";
+import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import {
+  issueTransfer,
+  transferGrant,
+  type TransferKind,
+  type TransferRequest,
+} from "../shared/transfer-target.ts";
 
 export const UPLOAD_LIMITS = {
   /** Unexpired pending uploads per principal. */
@@ -18,13 +24,20 @@ export const UPLOAD_LIMITS = {
   failures: 5,
   /** Cleanup waits this long after expiry, so it never races a PUT still in flight. */
   cleanupGraceMs: 15 * 60 * 1000,
-  /** Expired uploads deleted per scheduled run. */
+  /** Expired uploads deleted per cleanup. */
   cleanupBatch: 100,
 } as const;
 
-export const UPLOAD_PATH_PREFIX = "/api/uploads/";
-export const UPLOAD_TOKEN_HEADER = "X-Fumi-Upload-Token";
-const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+export const UPLOAD: TransferKind = {
+  method: "PUT",
+  path: "/api/uploads/",
+  idPrefix: "att_",
+  tokenHeader: "X-Fumi-Upload-Token",
+  ttlMs: UPLOAD_LIMITS.ttlMs,
+  notFound: "upload_not_found",
+};
+/** An upload needs one of these, when it is created and again at the PUT. */
+const STAGE_SCOPES = ["mail:draft", "mail:send"];
 const digestPattern = /^[a-f0-9]{64}$/;
 
 export interface UploadContext {
@@ -52,10 +65,6 @@ function db(ctx: UploadContext) {
   return ctx.MAIL_CATALOG.withSession("first-primary");
 }
 
-function canStage(principal: Pick<MailPrincipal, "scopes">) {
-  return principal.scopes.includes("mail:draft") || principal.scopes.includes("mail:send");
-}
-
 /** Declare one attachment and return the target its bytes are PUT to. */
 export async function createAttachmentUpload(
   ctx: UploadContext,
@@ -64,7 +73,8 @@ export async function createAttachmentUpload(
   input: { filename: string; content_type: string; size: number; sha256: string },
   now = Date.now(),
 ) {
-  if (!principal.id || !canStage(principal)) throw new OutboundError("forbidden");
+  if (!principal.id || !STAGE_SCOPES.some((scope) => hasScope(principal, scope)))
+    throw new OutboundError("forbidden");
   const { filename, contentType } = attachmentName(input.filename, input.content_type);
   if (!digestPattern.test(input.sha256)) throw new OutboundError("invalid_attachment");
   if (
@@ -74,12 +84,7 @@ export async function createAttachmentUpload(
   )
     throw new OutboundError("attachment_limit");
   try {
-    const attachmentId = `att_${crypto.randomUUID()}`;
-    const token = crypto.getRandomValues(new Uint8Array(32)).toBase64({
-      alphabet: "base64url",
-      omitPadding: true,
-    });
-    const expiresAt = now + UPLOAD_LIMITS.ttlMs;
+    const issued = await issueTransfer(UPLOAD, origin, now);
     // One statement checks the pending count and inserts, so concurrent calls cannot
     // pass the limit together.
     const inserted = await db(ctx)
@@ -89,36 +94,34 @@ export async function createAttachmentUpload(
         WHERE (SELECT COUNT(*) FROM outbound_uploads WHERE principal_id = ? AND expires_at > ?) < ?`,
       )
       .bind(
-        attachmentId,
+        issued.id,
         principal.id,
-        `outbound/attachments/${attachmentId}`,
-        await sha256Hex(token),
+        `outbound/attachments/${issued.id}`,
+        issued.tokenSha256,
         input.sha256,
         input.size,
         filename,
         contentType,
         now,
-        expiresAt,
+        issued.expiresAt,
         principal.id,
         now,
         UPLOAD_LIMITS.pending,
       )
       .run();
     if (!inserted.meta.changes) throw new OutboundError("upload_limit");
-    const expires = new Date(expiresAt).toISOString();
+    // A failure here does not stop the new upload: the next one, or the daily sweep, tries again.
+    await cleanupAttachmentUploads(ctx, now).catch((error: unknown) =>
+      logStageError("attachment_upload_cleanup", "deferred", error),
+    );
     return {
-      attachment_id: attachmentId,
+      attachment_id: issued.id,
       sha256: input.sha256,
       size: input.size,
       filename,
       content_type: contentType,
       status: "pending_upload",
-      upload: {
-        url: new URL(`${UPLOAD_PATH_PREFIX}${attachmentId}`, origin).href,
-        method: "PUT",
-        headers: { [UPLOAD_TOKEN_HEADER]: token },
-        expires_at: expires,
-      },
+      upload: issued.target,
     };
   } catch (error) {
     if (error instanceof OutboundError) throw error;
@@ -126,65 +129,46 @@ export async function createAttachmentUpload(
   }
 }
 
-function refuse(status: number, code: string, body?: ReadableStream | null) {
-  void body?.cancel().catch(() => undefined);
-  return Response.json({ error: { code } }, { status });
-}
-
 function hex(buffer: ArrayBuffer | undefined) {
   return buffer ? new Uint8Array(buffer).toHex() : undefined;
 }
 
 /**
- * PUT /api/uploads/<attachment_id>. Access does not front this path (ADR 0009): the
- * single-use token is the credential, so every check that needs no storage runs first,
- * and an unknown, expired, exhausted or wrong-token upload looks the same (404).
+ * PUT /api/uploads/<attachment_id>, behind `transferRequest(UPLOAD)`. An unknown, expired,
+ * exhausted or wrong-token upload looks the same (404). A refused PUT leaves the token
+ * usable, up to `UPLOAD_LIMITS.failures` times.
  */
 export async function handleAttachmentUpload(
   request: Request,
   env: UploadEnvironment,
-  attachmentId: string,
+  { id, tokenSha256 }: TransferRequest,
   now = () => Date.now(),
 ): Promise<Response> {
-  if (new URL(request.url).search) return refuse(404, "not_found", request.body);
-  if (request.method !== "PUT") {
-    void request.body?.cancel().catch(() => undefined);
-    return Response.json(
-      { error: { code: "method_not_allowed" } },
-      { status: 405, headers: { Allow: "PUT" } },
-    );
-  }
   if (request.headers.has("content-encoding"))
-    return refuse(415, "content_encoding_not_allowed", request.body);
+    throw new HttpError(415, "content_encoding_not_allowed");
   const length = request.headers.get("content-length");
-  if (length === null || !/^\d{1,9}$/.test(length))
-    return refuse(411, "length_required", request.body);
+  if (length === null || !/^\d{1,9}$/.test(length)) throw new HttpError(411, "length_required");
   const size = Number(length);
   if (size < 1 || size > OUTBOUND_LIMITS.attachmentBytes || !request.body)
-    return refuse(413, "attachment_limit", request.body);
-  const token = request.headers.get(UPLOAD_TOKEN_HEADER);
-  if (!token || !tokenPattern.test(token)) return refuse(404, "upload_not_found", request.body);
+    throw new HttpError(413, "attachment_limit");
 
   const catalog = db(env);
   const row = await catalog
     .prepare("SELECT * FROM outbound_uploads WHERE attachment_id = ?")
-    .bind(attachmentId)
+    .bind(id)
     .first<PendingUpload>();
   if (!row || row.expires_at <= now() || row.failures >= UPLOAD_LIMITS.failures)
-    return refuse(404, "upload_not_found", request.body);
+    throw new HttpError(404, UPLOAD.notFound);
   const failed = async (status: number, code: string) => {
-    void request.body?.cancel().catch(() => undefined);
     await catalog
       .prepare("UPDATE outbound_uploads SET failures = failures + 1 WHERE attachment_id = ?")
-      .bind(attachmentId)
+      .bind(id)
       .run();
-    return Response.json({ error: { code } }, { status });
+    return new HttpError(status, code);
   };
-  if ((await sha256Hex(token)) !== row.token_sha256) return failed(404, "upload_not_found");
-  if (size !== row.size) return failed(409, "size_mismatch");
-  // Re-resolve the grant: one revoked after the upload was created takes effect.
-  const grant = resolveGrant(env.MAIL_GRANTS, row.principal_id);
-  if (!grant || !canStage(grant)) return refuse(403, "grant_required", request.body);
+  if (tokenSha256 !== row.token_sha256) throw await failed(404, UPLOAD.notFound);
+  if (size !== row.size) throw await failed(409, "size_mismatch");
+  transferGrant(env, row.principal_id, ...STAGE_SCOPES);
 
   const expected = row.sha256;
   const verified = (object: R2Object | null) =>
@@ -209,21 +193,21 @@ export async function handleAttachmentUpload(
       error instanceof Error &&
       /\(10037\)|checksum you specified did not match/i.test(error.message)
     )
-      return failed(422, "content_mismatch");
+      throw await failed(422, "content_mismatch");
     throw error;
   }
   if (written === null) {
     // An earlier PUT wrote the object, then failed before D1: finalize it if it matches.
     if (!verified(await env.MAIL_ARCHIVE.head(row.object_key)))
-      return failed(409, "upload_conflict");
+      throw await failed(409, "upload_conflict");
   } else if (!verified(written)) {
     await env.MAIL_ARCHIVE.delete(row.object_key);
-    return failed(422, "content_mismatch");
+    throw await failed(422, "content_mismatch");
   }
 
   const current = now();
   const condition = "attachment_id = ? AND token_sha256 = ? AND expires_at > ? AND failures < ?";
-  const bind = [attachmentId, row.token_sha256, current, UPLOAD_LIMITS.failures];
+  const bind = [id, row.token_sha256, current, UPLOAD_LIMITS.failures];
   const [inserted] = await catalog.batch([
     catalog
       .prepare(
@@ -236,16 +220,16 @@ export async function handleAttachmentUpload(
   if (!inserted?.meta.changes) {
     const done = await catalog
       .prepare("SELECT 1 FROM outbound_attachments WHERE attachment_id = ?")
-      .bind(attachmentId)
+      .bind(id)
       .first();
     // A concurrent PUT finalized the same bytes; otherwise the upload expired meanwhile.
     if (!done) {
       await env.MAIL_ARCHIVE.delete(row.object_key);
-      return refuse(404, "upload_not_found");
+      throw new HttpError(404, UPLOAD.notFound);
     }
   }
   return Response.json({
-    attachment_id: attachmentId,
+    attachment_id: id,
     sha256: expected,
     size: row.size,
     filename: row.filename,
@@ -264,7 +248,7 @@ export async function cleanupAttachmentUploads(ctx: UploadContext, now = Date.no
     .bind(now - UPLOAD_LIMITS.cleanupGraceMs, UPLOAD_LIMITS.cleanupBatch)
     .all<{ attachment_id: string; object_key: string }>();
   if (!results.length) return { expired: 0 };
-  // Rows are deleted only after their objects, so a failed delete is retried next run.
+  // Rows are deleted only after their objects, so a failed delete is retried next time.
   await ctx.MAIL_ARCHIVE.delete(results.map((row) => row.object_key));
   await catalog.batch(
     results.map((row) =>

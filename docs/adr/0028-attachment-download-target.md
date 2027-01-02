@@ -4,10 +4,9 @@ Status: accepted by the owner at 2026-12-23 20:29 UTC, who chose
 "build only stage 2" over also returning the bytes inside the MCP result and
 over not building it. The choice said that `/api/downloads/` answers without a
 login and that a leaked token can expose that one file. Implemented and
-[checked in production](#verification). Amends
-[ADR 0009](0009-attachment-upload-target.md) and
-[ADR 0010](0010-sms-from-the-owners-phone.md), which name the only paths without
-Access, by adding a third. The details below that the owner's choice does not
+[checked in production](#verification). Its path is one of the
+[paths without Access](../agent-mail.md#paths-without-access), which are listed
+there since 2027-01-02. The details below that the owner's choice does not
 name are an agent's.
 
 Date: 2026-12-23

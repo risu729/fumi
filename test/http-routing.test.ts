@@ -206,8 +206,8 @@ describe("HTTP routing", () => {
     // Each handler's own 405 names the method it accepts; the Allow header reaches the caller.
     const upload = "/api/uploads/att_00000000-0000-4000-8000-000000000000";
     await expectError([upload], [{}, { method: "HEAD" }], 405, "method_not_allowed", "PUT");
-    // A PUT without a body gets the handler's answer, not a 401.
-    await expectError([upload], [{ method: "PUT" }], 411, "length_required");
+    // A PUT without the upload's token gets the handler's answer, not a 401.
+    await expectError([upload], [{ method: "PUT" }], 404, "upload_not_found");
     const download = "/api/downloads/dl_00000000-0000-4000-8000-000000000000";
     await expectError(
       [download],

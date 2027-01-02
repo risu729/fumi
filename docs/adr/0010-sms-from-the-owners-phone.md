@@ -8,9 +8,9 @@ wanted the relay app on the owner's Pixel and only one Japanese number captured
 approved the design below at 11:31 UTC ("go ahead with this plan").
 The design was reviewed by an independent subagent against the code and the
 relay app's source before it went to the owner. Implemented and in production
-since 2026-12-10 13:43 UTC; see [SMS](../sms.md#production). Amended by
-[ADR 0028](0028-attachment-download-target.md) on 2026-12-23, which adds
-`/api/downloads/` as a third path without Access. Amended on 2026-12-10: fumi
+since 2026-12-10 13:43 UTC; see [SMS](../sms.md#production). Its path is one of
+the [paths without Access](../agent-mail.md#paths-without-access), which are
+listed there since 2027-01-02. Amended on 2026-12-10: fumi
 keeps every SMS the phone forwards, on any line, instead of only the Japanese
 line (owner, 13:20 UTC: "keeping all of them is fine"; see the decision below).
 Amended again at 13:54 UTC: fumi records the owner's number of the line each SMS
@@ -22,9 +22,7 @@ webhook as mail ("SMS the same way; treat it basically like mail"); see
 UTC: the scope `sms:read` is retired and `mail:read` reads SMS too (owner,
 recorded in [#787](https://github.com/risu729/fumi/issues/787); see
 [Reading](#decision) below), and SMS originals move into the source catalog
-beside mail (see [Storage](#decision)). Amends
-[ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/`
-the only path without Cloudflare Access.
+beside mail (see [Storage](#decision)).
 
 Date: 2026-12-10
 

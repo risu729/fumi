@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations } from "cloudflare:test";
+import { applyD1Migrations, createScheduledController } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import worker from "../src/index.ts";
 import {
   cleanupAttachmentUploads,
   createAttachmentUpload,
@@ -12,6 +13,7 @@ import { handleMcp } from "../src/mcp/mcp.ts";
 import type { OutboundContext } from "../src/outbound/outbound-input.ts";
 import { previewMail } from "../src/outbound/outbound-message.ts";
 import type { MailPrincipal } from "../src/shared/principal.ts";
+import { DAILY_CRON } from "../worker-runtime.ts";
 
 const origin = "https://mail.example.invalid";
 const owner: MailPrincipal = {
@@ -69,6 +71,17 @@ async function pendingRow(id: string) {
   return env.MAIL_CATALOG.prepare("SELECT * FROM outbound_uploads WHERE attachment_id = ?")
     .bind(id)
     .first<{ failures: number }>();
+}
+
+/** An upload past its grace period that left bytes in R2, and its key there. */
+async function abandoned() {
+  const bytes = encoder.encode("synthetic abandoned bytes");
+  const past = Date.now() - UPLOAD_LIMITS.ttlMs - UPLOAD_LIMITS.cleanupGraceMs - 1000;
+  const target = await declare(bytes, owner, past);
+  const key = `outbound/attachments/${target.attachment_id}`;
+  expect((await put(target, bytes)).status).toBe(404);
+  await env.MAIL_ARCHIVE.put(key, bytes);
+  return { id: target.attachment_id, key };
 }
 
 beforeAll(async () => {
@@ -220,18 +233,67 @@ describe("out-of-band attachment upload", () => {
     expect(await kept!.text()).toBe("something else");
   });
 
-  it("expires targets, caps pending uploads and cleans up after the grace period", async () => {
+  it("clears expired uploads when another is created, after the grace period only", async () => {
     const bytes = encoder.encode("synthetic");
-    const past = Date.now() - UPLOAD_LIMITS.ttlMs - UPLOAD_LIMITS.cleanupGraceMs - 1000;
-    const expired = await declare(bytes, owner, past);
-    const key = `outbound/attachments/${expired.attachment_id}`;
-    expect((await put(expired, bytes)).status).toBe(404);
-    await env.MAIL_ARCHIVE.put(key, bytes);
-    const result = await cleanupAttachmentUploads(ctx);
-    expect(result.expired).toBeGreaterThanOrEqual(1);
-    expect(await pendingRow(expired.attachment_id)).toBeNull();
-    expect(await env.MAIL_ARCHIVE.head(key)).toBeNull();
+    const stored = await declare(bytes);
+    expect((await put(stored, bytes)).status).toBe(200);
+    const expired = await abandoned();
+    const inGrace = await declare(bytes, owner, Date.now() - UPLOAD_LIMITS.ttlMs - 1000);
+    const waiting = await declare(bytes);
+    expect(await pendingRow(expired.id)).toBeNull();
+    expect(await env.MAIL_ARCHIVE.head(expired.key)).toBeNull();
+    expect(await pendingRow(inGrace.attachment_id)).not.toBeNull();
+    expect((await put(waiting, bytes)).status).toBe(200);
+    // A stored attachment has the same kind of key, and stays.
+    expect(
+      await env.MAIL_ARCHIVE.head(`outbound/attachments/${stored.attachment_id}`),
+    ).not.toBeNull();
+  });
 
+  it("creates an upload although the cleanup fails, and keeps the rows for the next", async () => {
+    const expired = await abandoned();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const remove = vi
+      .spyOn(env.MAIL_ARCHIVE, "delete")
+      .mockRejectedValue(new Error("private storage diagnostic"));
+    try {
+      const bytes = encoder.encode("synthetic");
+      const target = await declare(bytes);
+      expect((await put(target, bytes)).status).toBe(200);
+      expect(await pendingRow(expired.id)).not.toBeNull();
+      expect(error).toHaveBeenCalledOnce();
+      expect(String(error.mock.calls[0]?.[0])).toContain('"event":"attachment_upload_cleanup"');
+      expect(String(error.mock.calls[0]?.[0])).not.toContain("private storage diagnostic");
+
+      const daily = createScheduledController({ cron: DAILY_CRON });
+      await expect(worker.scheduled(daily, env)).rejects.toThrow(
+        "The daily sweep did not complete",
+      );
+    } finally {
+      remove.mockRestore();
+      error.mockRestore();
+    }
+    expect((await cleanupAttachmentUploads(ctx)).expired).toBeGreaterThanOrEqual(1);
+    expect(await pendingRow(expired.id)).toBeNull();
+  });
+
+  it("sweeps expired uploads once a day, and nothing else then", async () => {
+    const expired = await abandoned();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await worker.scheduled(createScheduledController({ cron: DAILY_CRON }), env);
+      expect(log.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+        { event: "attachment_upload_cleanup", expired: 1 },
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+    expect(await pendingRow(expired.id)).toBeNull();
+    expect(await env.MAIL_ARCHIVE.head(expired.key)).toBeNull();
+  });
+
+  it("caps pending uploads and refuses what the principal or the file may not", async () => {
+    const bytes = encoder.encode("synthetic");
     const busy = { ...owner, id: "user:synthetic-busy" };
     await Promise.all(
       Array.from({ length: UPLOAD_LIMITS.pending }, async () => declare(bytes, busy)),

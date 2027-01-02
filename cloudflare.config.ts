@@ -1,7 +1,7 @@
 import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
-import { compatibilityDate } from "./worker-runtime.ts";
+import { compatibilityDate, DAILY_CRON } from "./worker-runtime.ts";
 import { offerAudience, routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
 
@@ -130,6 +130,7 @@ export default defineConfig({
     previewUrls: false,
     triggers: [
       triggers.scheduled({ schedule: "*/5 * * * *" }),
+      triggers.scheduled({ schedule: DAILY_CRON }),
       triggers.queue({
         name: "fumi-delivery-events",
         deadLetterQueue: "fumi-delivery-events-dlq",
