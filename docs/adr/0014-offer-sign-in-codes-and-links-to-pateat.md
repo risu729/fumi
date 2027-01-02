@@ -548,3 +548,5 @@ Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809).
   owner whose own `match` names one of these fields is offered fresh mail
   without a code or a link too, with empty lists. fumi's decline (`no_sign_in`)
   is for owners that cannot say this themselves.
+- **Observers** may ask for `signIn` too, after the owners and under the same
+  limits ([ADR 0031](0031-give-observers-a-copy-of-mail.md), last amendment).

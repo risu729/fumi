@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { withFallbackTimeout } from "../shared/bounded-io.ts";
 import {
   compileShadowRouter,
+  type RetryPolicy,
   type RoutingAdoption,
   ROUTING_LIMITS,
   routingLabelSchema,
@@ -218,6 +219,8 @@ export async function compileRuleSet(stored: StoredRuleSet): Promise<DispatchCon
               },
               offerFields: [...adoption.offerInputFields],
               choosesSignIn: fieldNeeds(adoption.inputFields).signIn,
+              readsSms: adoption.inputFields.includes("channel"),
+              retry: adoption.retry,
             },
           ]
         : [],
@@ -238,6 +241,9 @@ export interface DispatchOwner {
   /** Its manifest reads `hasCode` or a field like it, so it says itself which messages
    * without a code or link it wants: with `signIn` it is offered those too. */
   choosesSignIn: boolean;
+  /** Its manifest reads `channel`, so it is evaluated for an SMS too. */
+  readsSms: boolean;
+  retry: RetryPolicy;
 }
 /** A rule set as dispatch runs it. */
 export interface DispatchConfiguration {

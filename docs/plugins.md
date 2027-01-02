@@ -61,11 +61,10 @@ also read `receivedAt`
 ([time of day](routing-dispatch.md#matching-the-time-of-day)).
 
 A plugin may ask in `offerInputFields` for any of these, and for `envelope`,
-`text`, `signIn` (the code and the links) and `authenticatedDomain` (`null`
-when there is none) ([input
-disclosure](routing-dispatch.md#input-disclosure-and-source-integrity)). One
-limit by mode is left until the rest of #809 is done: an observer may not read
-`channel` or ask for `signIn`.
+`text`, `signIn` (the code and the links) and `authenticatedDomain` (`null` when
+there is none)
+([input disclosure](routing-dispatch.md#input-disclosure-and-source-integrity)).
+An observer may ask for the same fields as an owner.
 
 **One reading.** `readSignIn`
 ([`src/extraction/sign-in-reading.ts`](../src/extraction/sign-in-reading.ts)) is
@@ -101,6 +100,7 @@ rolling back past the change that added it.
 | `inputFields` | the fields that `match` reads |
 | `match` | a [CEL expression](routing-shadow.md#cel-implementation-and-bounds) over them |
 | `offerInputFields` | the fields it is offered; `inputFields` when left out |
+| `retry` | `none`, `short` or `long` ([retries](#retries)); when left out, `short` for an owner and `long` for an observer |
 | `capabilities` | `["offer"]` |
 
 - A manifest that reads `channel` must also be offered it, so that the plugin
@@ -110,6 +110,29 @@ rolling back past the change that added it.
   without a code or a link, with empty lists. One that names none of them is
   offered only a message that has one
   ([sign-in offers](routing-dispatch.md#sign-in-offers)).
+- fumi has to know a key or field before a manifest uses it: an older Worker
+  does not pin such a manifest, and routes nothing once one is pinned.
+
+### Retries
+
+`retry` says how often a try is made again after an answer that leaves the
+message with fumi. The waits and their ends are fumi's:
+
+| `retry` | `exclusive`: after `retryable_error` | `observer`: after `retryable_error` or no readable answer |
+| --- | --- | --- |
+| `none` | never; the next owner or the rules take the message | never |
+| `short` | 1 s, 2 s, 4 s and 1 minute | 1, 4, 16 and 60 minutes |
+| `long` | 1 s, 10 s, 2 minutes and 8 minutes | 1, 5, 15 and 60 minutes, then every 3 hours, for 24 hours |
+
+- The rules, the classifier and the notification wait for an owner, so even
+  `long` ends within the 15 minutes after which an open owner is an
+  [owner failure](routing-dispatch.md#owner-failures). A wait under half a
+  minute can take that long when it falls to a
+  [look](mail-tasks.md#a-look-at-one-message).
+- An owner whose answer was lost is asked for it with `receipt()`, whatever its
+  `retry`. `not_found` then counts as `retryable_error`.
+- Nothing granted `signIn` is sent later than 15 minutes after its row was
+  made.
 
 ## Deliveries
 
@@ -117,11 +140,10 @@ Every observer, built in or external, has one row per message in D1
 `plugin_deliveries` (migration 0085): `pending`, then `handled`,
 `not_applicable`, `rejected` or `dead` with a `failure_code`.
 
-- **Retries.** `none`: the insert is the claim of the only try, and the next
-  sweep or look records one that has not ended after 5 minutes as `dead`
-  (`outcome_uncertain`). `short`: after 1, 4, 16 and 60 minutes, then
-  `retry_exhausted`. `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour and
-  then every 3 hours, for 24 hours (`retry_expired`).
+- **Retries** as the plugin's [`retry`](#retries) says. With `none`, the next
+  sweep or look records a try that has not ended after 5 minutes as `dead`
+  (`outcome_uncertain`). `short` ends as `retry_exhausted` and `long` as
+  `retry_expired`.
   [A look at the message](mail-tasks.md#a-look-at-one-message) makes each retry
   when it is due; the [sweep of messages](mail-tasks.md#the-sweep-of-messages)
   makes those that no look was queued for.

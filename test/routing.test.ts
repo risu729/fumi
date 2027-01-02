@@ -749,7 +749,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     ).toEqual({ state: "awaiting_claim", pluginId: "second-owner" });
   });
 
-  it("adopts an observer of mail, without codes or sign-in links (ADR 0031)", async () => {
+  it("adopts an observer, which may ask for whatever an owner may (ADR 0031)", async () => {
     const router = await (await adopted({}, { mode: "observer" })).router();
     expect(router.adoptions[0]?.mode).toBe("observer");
     const decision = router.evaluate(mail, "live", null);
@@ -758,16 +758,28 @@ describe("bounded shadow CEL routing in workerd", () => {
     ]);
     // It has no claim on the mail: the rules decide.
     expect(shadowClaimState(decision, []).state).not.toBe("awaiting_claim");
-    const refused = [
-      { inputFields: ["subject", "channel"], offerInputFields: ["subject", "channel"] },
-      { offerInputFields: ["subject", "signIn"] },
-    ];
-    await Promise.all(
-      refused.map(async (fields) => {
-        const setup = await adopted({}, { mode: "observer", ...fields });
-        await expect(setup.router()).rejects.toThrow(RoutingConfigError);
-      }),
+    const reads = { inputFields: ["subject", "channel"] };
+    const all = await adopted(
+      {},
+      { mode: "observer", ...reads, offerInputFields: ["subject", "channel", "signIn"] },
     );
+    expect((await all.router()).adoptions[0]?.offerInputFields).toContain("signIn");
+    // As for an owner: a plugin that is given SMS is told which channel each is from.
+    const untold = await adopted(
+      {},
+      { mode: "observer", ...reads, offerInputFields: ["subject", "signIn"] },
+    );
+    await expect(untold.router()).rejects.toThrow(RoutingConfigError);
+  });
+
+  it("takes the retries from the manifest, or the usual ones of its mode (#809)", async () => {
+    const retryOf = async (changes: Record<string, unknown>) =>
+      (await (await adopted({}, changes)).router()).adoptions[0]?.retry;
+    expect(await retryOf({})).toBe("short");
+    expect(await retryOf({ mode: "observer" })).toBe("long");
+    expect(await retryOf({ retry: "none" })).toBe("none");
+    expect(await retryOf({ mode: "observer", retry: "short" })).toBe("short");
+    await expect(retryOf({ retry: "forever" })).rejects.toThrow(RoutingConfigError);
   });
 
   it("suppresses historical mail before exposing candidates or fallback rules", async () => {
@@ -840,6 +852,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         pluginId: manifest.pluginId,
         enabled: true,
         priority: 1,
+        retry: "short",
         ref: "owner",
         mode: "exclusive",
         version: "1.0.0",

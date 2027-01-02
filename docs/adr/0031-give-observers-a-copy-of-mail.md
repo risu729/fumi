@@ -107,12 +107,22 @@ Added by an agent and not confirmed by the owner:
   the same credential.
 - **A lane in the owners' outbox.** See decision 9.
 
-## Amendment 2027-01-02: an observer's match reads what every match reads
+## Amendment 2027-01-02: an observer may ask for what an owner may (owner)
 
 Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809). The
 `match` of an observer may read every field of the
 [one catalog](../plugins.md#fields), such as `authDomain` and `hasCode`. A mail
 whose fields cannot be read yet is looked at again later, as one whose text
-cannot be read is. The owner also approved ending decision 8 (no `channel`, no
-`signIn`) and letting a manifest choose its retries; those are separate changes
-of the same issue.
+cannot be read is.
+
+- **Decision 8 ends**, and with it "not copied: SMS" in decision 4. A manifest
+  that reads `channel` is given SMS too, and one may ask for `signIn`. An
+  observer could already ask for the whole `text`, which holds any code.
+- **A code stays with the owners first.** An observer is still given a message
+  only once no owner can take it, so a code that an owner handled never reaches
+  one. What [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md) says of
+  an owner's `signIn` holds for its copy: only in the first 15 minutes after
+  receipt, and out of D1 15 minutes after the copy was made (agent).
+- **Decision 10** is now the policy `long`, which an observer has unless its
+  manifest says `retry: "none"` or `"short"`
+  ([retries](../plugins.md#retries)).

@@ -5,7 +5,7 @@ import { dispatchDigest } from "./plugin-offer.ts";
 import { INGRESS_MANIFEST } from "./routing-dispatch-source.ts";
 import type { OfferReceipt } from "./plugin-offer.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
-import type { ShadowCandidate } from "./routing.ts";
+import type { RetryPolicy, ShadowCandidate } from "./routing.ts";
 
 export interface Outbox {
   operation_id: string;
@@ -40,19 +40,28 @@ export interface Outbox {
   receipt_json: string | null;
   failure_code: string | null;
   created_at: number;
+  /** The owner's policy at the last attempt. NULL, as in a row from before migration 0096,
+   * is `short`. */
+  retry: RetryPolicy | null;
 }
 
-/** Delays before the second to fifth offer of an owner after a guaranteed no-effect
- * answer such as Kogane's `retryable_error` while its code request is in flight. The
- * second to fourth offers go out within 7 seconds, inside the owner's sixty-second code
- * window. The last one waits a minute, past that window, so an owner that stays busy
- * answers it with a durable decline rather than exhausting its retries and logging an
- * owner error before ordinary routing proceeds. */
-const OWNER_RETRY_DELAYS = [1000, 2000, 4000, 60_000] as const;
+/** The waits before an owner is offered a source again after an answer that guarantees it had
+ * no effect, such as `retryable_error` while its code request is in flight. */
+const OWNER_RETRIES = {
+  none: [],
+  /** The second to fourth offers go out within 7 seconds, inside an owner's sixty-second code
+   * window. The last one waits a minute, past that window, so an owner that stays busy
+   * answers it with a durable decline rather than exhausting its retries and logging an
+   * owner error before ordinary routing proceeds. */
+  short: [1000, 2000, 4000, 60_000],
+  /** For an owner that may be away for minutes, such as during its deployment. The rules wait
+   * for it, so the last offer is still within `OWNER_SETTLE_MS`. */
+  long: [1000, 10_000, 2 * 60_000, 8 * 60_000],
+} as const satisfies Record<RetryPolicy, readonly number[]>;
 
-function ownerRetryDelay(attempts: number) {
-  return OWNER_RETRY_DELAYS[Math.min(Math.max(attempts, 1), OWNER_RETRY_DELAYS.length) - 1]!;
-}
+/** Milliseconds to the next offer after this many, or null when there is none. */
+export const ownerRetryDelay = ({ retry, attempts }: Pick<Outbox, "retry" | "attempts">) =>
+  (OWNER_RETRIES[retry ?? "short"] as readonly number[])[Math.max(attempts, 1) - 1] ?? null;
 
 /** An exclusive owner lane not settled this long after receipt times out and falls through
  * to ordinary routing (ADR 0014 amendment). */
@@ -95,6 +104,7 @@ export function grantsSignIn(row: Pick<Outbox, "grant_fields_json">) {
   return (JSON.parse(row.grant_fields_json) as string[]).includes("signIn");
 }
 
+/** The most offers any policy of `OWNER_RETRIES` makes. */
 export const MAX_ATTEMPTS = 5;
 
 export async function routingOperationId(rawKey: string, lane: string): Promise<string> {
@@ -113,7 +123,8 @@ export async function saveReceipt(
     receipt.result === "not_found" || receipt.result === "retryable_error"
       ? "retry"
       : receipt.result;
-  if (state === "retry" && row.attempts >= MAX_ATTEMPTS) state = "dead";
+  const delay = ownerRetryDelay(row);
+  if (state === "retry" && delay === null) state = "dead";
   // A row granted `signIn` is not sent again once 15 minutes old (ADR 0014 decision 9).
   const signIn = grantsSignIn(row);
   const expired = signIn && state === "retry" && now >= row.created_at + SIGN_IN_KEEP_MS;
@@ -145,7 +156,7 @@ export async function saveReceipt(
       state === "uncertain"
         ? Math.max(row.attempt_expires_at + 1, now + Math.min(3_600_000, 1000 * 2 ** row.attempts))
         : state === "retry"
-          ? now + ownerRetryDelay(row.attempts)
+          ? now + delay!
           : now + Math.min(3_600_000, 1000 * 2 ** row.attempts),
       now,
       scrub ? 1 : 0,

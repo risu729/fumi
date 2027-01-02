@@ -57,6 +57,11 @@ export const routingInstantSchema = v.pipe(
  */
 export const ruleOutcomeSchema = v.picklist(["notify", "leave", "ignore", "unresolved"]);
 export type RuleOutcome = v.InferOutput<typeof ruleOutcomeSchema>;
+/** How often a try without a final answer is made again. The waits of each are fumi's own, by
+ * the plugin's role: `OWNER_RETRIES` and `PLUGIN_RETRIES`. */
+export const RETRY_POLICIES = ["none", "short", "long"] as const;
+export type RetryPolicy = (typeof RETRY_POLICIES)[number];
+
 const manifestSchema = v.strictObject({
   schemaVersion: v.literal(1),
   pluginId: idSchema,
@@ -65,6 +70,7 @@ const manifestSchema = v.strictObject({
   mode: v.picklist(["exclusive", "observer"]),
   inputFields: fieldsSchema,
   offerInputFields: v.optional(offerFieldsSchema),
+  retry: v.optional(v.picklist(RETRY_POLICIES)),
   capabilities: v.tuple([v.literal("offer")]),
   match: matchSchema,
 });
@@ -91,6 +97,8 @@ export interface RoutingAdoption {
   manifestSha256: string;
   inputFields: MatchField[];
   offerInputFields: OfferField[];
+  /** The manifest's, or `short` for an exclusive owner and `long` for an observer. */
+  retry: RetryPolicy;
 }
 /** A notification category that a rule or the classifier may set. */
 export const routingCategorySchema = v.pipe(
@@ -303,13 +311,6 @@ function adopt(
     // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
     if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
       throw new RoutingConfigError();
-    // Observers are not given copies of an SMS or of a code yet
-    // (https://github.com/risu729/fumi/issues/809).
-    if (
-      manifest.mode === "observer" &&
-      (manifest.inputFields.includes("channel") || requestedOffer.includes("signIn"))
-    )
-      throw new RoutingConfigError();
     adoptions.push({
       pluginId: adoption.pluginId,
       enabled: adoption.enabled,
@@ -320,6 +321,7 @@ function adopt(
       manifestSha256: bundle.sha256,
       inputFields: manifest.inputFields,
       offerInputFields: requestedOffer,
+      retry: manifest.retry ?? (manifest.mode === "exclusive" ? "short" : "long"),
     });
     if (!adoption.enabled) continue;
     const used = new Set<RuleField>();

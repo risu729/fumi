@@ -439,7 +439,6 @@ async function deliver(
     from && (pushCode || pushLink) && (await authenticatedSender(env, db, rawKey, from, authDomain))
       ? `from:${clip(from.toLowerCase(), MAIL_PUSH.tagCharacters)}`
       : null;
-  // Claimed before sending: a retry after a failure in between does not push twice.
   const operationId = await routingOperationId(rawKey, `observer:${webPushPlugin.id}`);
   const [claimed, recipients] = await Promise.all([
     insertDelivery(db, webPushPlugin, {
@@ -449,6 +448,8 @@ async function deliver(
       ruleSetId: ruleSetId ?? null,
       dedupeKey: messageKey,
       facts: { reason },
+      // A retry after a failure in between does not push twice.
+      claimed: true,
       now,
     }).run(),
     known ?? readRecipients(env, db),

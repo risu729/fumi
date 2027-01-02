@@ -227,7 +227,9 @@ forcing synthetic notifications.
 
 Decision ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner,
 2026-12-25): a plugin adopted with `mode: "observer"` in its manifest is given a
-copy of each new mail it matches, and decides nothing.
+copy of each new mail it matches, and decides nothing. Since
+[#809](https://github.com/risu729/fumi/issues/809) that includes SMS, when its
+manifest reads `channel`.
 An observer is an external [plugin](plugins.md) of the stage `post-routing`:
 `src/plugins/post-routing.ts` reads the owner lanes and the outcome, and keeps
 its rows apart from the executor above.
@@ -236,15 +238,17 @@ its rows apart from the executor above.
   complete (`copy-observers-v1-<n>`). While an exclusive owner may still take
   the mail, the step asks again after the waits of the
   [push](verification-codes.md#push) (3, 5, 10, 15 and 30 seconds), then leaves
-  the mail to [a look](mail-tasks.md#a-look-at-one-message).
+  the mail to [a look](mail-tasks.md#a-look-at-one-message). An SMS is given
+  once after its routing, and then by a look
+  ([its Workflow](processing-workflows.md#sms)).
 - **Which mail.** Live mail (`email_routing`, `notify_events=1`) with a complete
   extraction, received less than 24 hours ago and after the observer was
   adopted: the time of the oldest rule set since which it has been enabled
-  without a break. Never SMS, imported mail, mail whose MIME processing failed,
-  or mail an exclusive owner handled. Mail an owner declined, rejected or could
-  not be offered is copied; mail whose owner's answer was lost for good
-  (`uncertain`, `reconciliation_exhausted`) is not, because the owner may have
-  handled it.
+  without a break. Never imported mail, mail whose MIME processing failed, an
+  SMS whose line is unknown, or mail an exclusive owner handled. Mail an owner
+  declined, rejected or could not be offered is copied; mail whose owner's
+  answer was lost for good (`uncertain`, `reconciliation_exhausted`) is not,
+  because the owner may have handled it.
 - **What is sent.** The body of an owner's offer
   ([input disclosure](#input-disclosure-and-source-integrity)): `kind: "owner"`,
   the fields the manifest's `offerInputFields` name, and an operation ID made
@@ -252,14 +256,17 @@ its rows apart from the executor above.
   is `null` only when the original was read and says so; an original that cannot
   be read is read again later. The binding must have `offer()` and `receipt()`,
   as an owner's, but `receipt()` is never called.
-- **Refused by the loader:** an observer that reads `channel` or is offered
-  `signIn`.
+- **Codes and links.** An observer offered `signIn` gets a code or a link only
+  after every owner that matches has declined it, and only in the first 15
+  minutes. The body leaves D1 15 minutes after the copy was made
+  (`sign_in_expired`). A message without one ends as `not_applicable` with
+  `no_sign_in`, unless the observer's match names `hasCode` or a field like it
+  ([sign-in offers](#sign-in-offers)).
 - **Answers.** `handled`, `not_applicable` and `rejected` end the copy. After
   `retryable_error`, a timeout, a lost connection or an unreadable answer, the
-  same body is sent again with the same operation ID after 1 minute, 5 minutes,
-  15 minutes, 1 hour and then every 3 hours, by
-  [a look at the mail](mail-tasks.md#a-look-at-one-message). A copy is given up
-  24 hours after it was made (`retry_expired`).
+  same body is sent again with the same operation ID as the manifest's
+  [`retry`](plugins.md#retries) says, by
+  [a look at the mail](mail-tasks.md#a-look-at-one-message).
 - **Turned off.** Each try is claimed only while dispatch runs exactly the
   newest rule set and is not paused, so a paused dispatch or a disabled adoption
   sends nothing more. An owner that handles the mail in the meantime ends its
@@ -1316,8 +1323,8 @@ such mail the text a reader of its HTML sees, as the
 `src/routing/routing-dispatch-input.ts` (the fields), and
 `src/routing/routing-dispatch-delivery.ts` and
 `src/routing/routing-dispatch-outbox.ts` (their 15 minutes). Two offer fields
-that a notification never carries, and an [observer](#observers)
-only `authenticatedDomain`:
+that a notification never carries. An [observer](#observers) that asks for
+`signIn` follows the same rules:
 
 ```json
 {

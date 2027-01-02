@@ -5,7 +5,7 @@
  * each was given (src/plugins/deliveries.ts).
  */
 import type { OfferResult } from "../routing/plugin-offer.ts";
-import type { ShadowCandidate } from "../routing/routing.ts";
+import type { RetryPolicy, ShadowCandidate } from "../routing/routing.ts";
 import type { SafeErrorSummary } from "../shared/error-summary.ts";
 
 /** When a try without a final answer is made again: the wait after each. A look at
@@ -19,14 +19,14 @@ export const PLUGIN_RETRIES = {
   short: [60_000, 4 * 60_000, 16 * 60_000, 60 * 60_000],
   /** The last wait repeats until the delivery is a day old (`DELIVERIES.keepMs`). */
   long: [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000],
-} as const satisfies Record<string, readonly number[]>;
+} as const satisfies Record<RetryPolicy, readonly number[]>;
 
 /** The tries a delivery gets, the first one included. */
 export const PLUGIN_TRIES = {
   none: 1,
   short: PLUGIN_RETRIES.short.length + 1,
   long: Number.POSITIVE_INFINITY,
-} as const satisfies Record<keyof typeof PLUGIN_RETRIES, number>;
+} as const satisfies Record<RetryPolicy, number>;
 
 /** What routing knows of a message when a plugin may want it. */
 export interface PluginTrigger {
@@ -62,7 +62,7 @@ export interface RoutingPlugin<Context = never> {
   readonly stage: "fast" | "post-routing";
   /** In this Worker, or another one over a Service Binding. */
   readonly source: "builtin" | "rpc";
-  readonly retry: keyof typeof PLUGIN_RETRIES;
+  readonly retry: RetryPolicy;
   /** The trigger. Reads and writes nothing. */
   wants(trigger: PluginTrigger): boolean;
   /** One try of a delivery that this Worker has claimed. */

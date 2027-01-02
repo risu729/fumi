@@ -14,6 +14,7 @@ import {
   logPluginError,
   outboxRow,
   routingOperationId,
+  ownerRetryDelay,
   saveReceipt,
 } from "./routing-dispatch-outbox.ts";
 import { INGRESS_MANIFEST, sourceFence } from "./routing-dispatch-source.ts";
@@ -27,7 +28,7 @@ import type {
   RoutingDispatchEnvironment,
   RoutingDispatchRuntime,
 } from "./routing-dispatch-transport.ts";
-import type { ShadowCandidate } from "./routing.ts";
+import type { RetryPolicy, ShadowCandidate } from "./routing.ts";
 
 /** One source's turn in a pass, under the lease of its job row. */
 export interface RoutingTurn {
@@ -50,6 +51,7 @@ export interface RoutingOffer {
   /** The fields its receiver was granted. */
   fields: OfferField[];
   choosesSignIn: boolean;
+  retry: RetryPolicy;
   payloadExtra: Record<string, unknown>;
   /** The lane's row, when the caller read it (null for none) under the turn's lease. */
   known?: Outbox | null;
@@ -69,6 +71,7 @@ export function ownerOffer(
     adapter: owner.adapter,
     fields: owner.offerFields,
     choosesSignIn: owner.choosesSignIn,
+    retry: owner.retry,
     payloadExtra: { pluginId, manifestVersion },
   };
 }
@@ -364,7 +367,7 @@ function claimStatement(
   const expiresAt = Date.now() + adapter.timeoutMs;
   const statement = turn.db
     .prepare(`UPDATE routing_dispatch_outbox SET state='sending',lease_token=?,lease_until=?,attempts=attempts+1,attempt_expires_at=?,
-    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND payload_json=?
+    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,retry=?,updated_at=? WHERE operation_id=? AND payload_json=?
     AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
     AND state IN ('ready','retry','revoked') AND attempts<?
     AND NOT (${SIGN_IN_ROW_SQL} AND created_at<=?) AND ${fence.sql}
@@ -378,6 +381,7 @@ function claimStatement(
       offer.targetId,
       JSON.stringify(adapter),
       attempt.fingerprint,
+      offer.retry,
       now,
       attempt.operationId,
       sent.payload_json,
@@ -481,21 +485,21 @@ async function buildRow(
  * sending row uncertain. */
 async function sendToOwner(
   { db }: RoutingTurn,
-  adapter: PluginAdapter,
-  row: Outbox,
+  { adapter, retry }: RoutingOffer,
+  claimed: Outbox,
   { operationId, transport, token, now }: Attempt,
   expiresAt: number,
 ): Promise<LaneState> {
-  const receipt = await exchangeOffer(adapter, transport, operationId, row.payload_json);
-  await saveReceipt(
-    db,
-    { ...row, attempts: row.attempts + 1, attempt_expires_at: expiresAt },
-    receipt,
-    now,
-    token,
-  );
+  const receipt = await exchangeOffer(adapter, transport, operationId, claimed.payload_json);
+  const row = {
+    ...claimed,
+    attempts: claimed.attempts + 1,
+    attempt_expires_at: expiresAt,
+    retry,
+  };
+  await saveReceipt(db, row, receipt, now, token);
   return receipt.result === "retryable_error"
-    ? row.attempts + 1 >= MAX_ATTEMPTS
+    ? ownerRetryDelay(row) === null
       ? "dead"
       : "retry"
     : receipt.result === "not_found"
@@ -588,5 +592,5 @@ export async function attemptOffer(turn: RoutingTurn, offered: RoutingOffer): Pr
   }
   if (!claim.won) return "held";
   budget.remaining--;
-  return sendToOwner(turn, adapter, row, attempt, claim.expiresAt);
+  return sendToOwner(turn, offer, row, attempt, claim.expiresAt);
 }
