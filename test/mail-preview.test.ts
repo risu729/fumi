@@ -3,11 +3,14 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   buildMailPreview,
-  previewText,
+  PREVIEW_CHARACTERS,
   repairMailPreviews,
 } from "../src/processing/mail-preview.ts";
+import { VERIFICATION_CODE_VERSION } from "../src/extraction/verification-code.ts";
 import { objectPrefix } from "../src/shared/object-prefix.ts";
+import { previewText } from "../src/shared/preview-text.ts";
 import { FULL_SCAN_INTERVAL } from "../src/shared/scan-schedule.ts";
+import { insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic live mail only.
 async function object(text: string, kind: string) {
@@ -71,7 +74,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM mail_previews; DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM catalog_scans;",
+    "DELETE FROM mail_previews; DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM sms_messages; DELETE FROM catalog_scans;",
   );
 });
 
@@ -275,6 +278,79 @@ describe("mail previews", () => {
     expect(await row(older)).toMatchObject({ extractor_version: 2 });
   });
 
+  it("fills the rows of stored SMS, and rebuilds those of older patterns for the last 7 days", async () => {
+    const now = Date.parse("2026-12-11T04:00:00.000Z");
+    const digits = "07".repeat(3);
+    const body = `Synthetic 認証コード：${digits}\n有効期限は10分です`;
+    const [recent, older] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2026-12-05T00:00:00.000Z", body },
+      { at: "2026-12-01T00:00:00.000Z", body: "あ".repeat(400) },
+    ]);
+    const mail = await insert("beside", { subject: "Hello", text: "Mail text" });
+    expect(await repairMailPreviews(env, now, true)).toMatchObject({ built: 1, sms: 2 });
+    expect(await row(mail)).toMatchObject({ preview: "Mail text" });
+    expect(await row(recent!.rawKey)).toEqual({
+      manifest_key: "sms-v1",
+      extractor_version: VERIFICATION_CODE_VERSION,
+      preview: `Synthetic 認証コード：${digits} 有効期限は10分です`,
+      code_value: digits,
+      code_display: digits,
+      code_expires_at: Date.parse("2026-12-05T00:10:00.000Z"),
+      code_lifetime_stated: 1,
+    });
+    // An SMS's row shows two lines, more than a mail's.
+    expect(await row(older!.rawKey)).toMatchObject({ preview: "あ".repeat(300), code_value: null });
+    // The rows are current, so neither kind of pass writes them again.
+    for (const at of [now + 1, now + FULL_SCAN_INTERVAL + 2])
+      // oxlint-disable-next-line no-await-in-loop -- One pass after the other.
+      expect(await repairMailPreviews(env, at, true)).toMatchObject({ built: 0, sms: 0 });
+    await env.MAIL_CATALOG.exec(
+      "UPDATE mail_previews SET extractor_version=2,preview='Synthetic old'; UPDATE catalog_scans SET fingerprint='v2' WHERE name='mail_previews';",
+    );
+    expect(await repairMailPreviews(env, now + 2, true)).toMatchObject({ sms: 1 });
+    expect(await row(recent!.rawKey)).toMatchObject({ code_value: digits });
+    expect(await row(older!.rawKey)).toMatchObject({ preview: "Synthetic old" });
+    // One that an older Worker stores between full passes is found by the next pass.
+    const [later] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2026-12-11T03:59:00.000Z", body: "Synthetic later" },
+    ]);
+    expect(await repairMailPreviews(env, now + 3, true)).toMatchObject({ sms: 1, full: false });
+    expect(await row(later!.rawKey)).toMatchObject({ preview: "Synthetic later" });
+  });
+
+  it("reads the sources of one kind in a full pass, and only the new ones between", async () => {
+    await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-05T00:00:00.000Z" }]);
+    await insert("imported", { subject: "Hello", text: "Text", sourceKind: "gmail" });
+    const plans = async (now: number) => {
+      const made: string[][] = [];
+      const catalog: D1Database = Object.assign(Object.create(env.MAIL_CATALOG) as D1Database, {
+        batch: (statements: D1PreparedStatement[]) => env.MAIL_CATALOG.batch(statements),
+        withSession: (...args: []) => env.MAIL_CATALOG.withSession(...args),
+        prepare(sql: string): unknown {
+          const statement: D1PreparedStatement = env.MAIL_CATALOG.prepare(sql);
+          if (!/^SELECT[^]*INDEXED BY|^SELECT[^]*\+s\.source_kind/.test(sql)) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              all: async () => {
+                const { results } = await env.MAIL_CATALOG.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+                  .bind(...values)
+                  .all<{ detail: string }>();
+                made.push(results.map(({ detail }) => detail));
+                return statement.bind(...values).all();
+              },
+            }),
+          };
+        },
+      });
+      await repairMailPreviews({ ...env, MAIL_CATALOG: catalog }, now, true);
+      return made.map((details) => details.find((detail) => / s /.test(`${detail} `)));
+    };
+    const index = expect.stringContaining("USING INDEX archive_sources_search_kind_order");
+    expect(await plans(1)).toEqual([index, index]);
+    const window = expect.stringContaining("USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)");
+    expect(await plans(2)).toEqual([window, window]);
+  });
+
   it("skips extractions that are not current", async () => {
     const missingRaw = await insert("raw-missing", { subject: "Hello", text: "Text" });
     const otherDigest = await insert("raw-changed", { subject: "Hello", text: "Text" });
@@ -341,7 +417,7 @@ describe("mail previews", () => {
   });
 
   it("cuts the preview by characters, not UTF-16 units", () => {
-    expect(previewText(`${"😀".repeat(200)}`)).toBe("😀".repeat(160));
-    expect(previewText("  a\n\n b\t c ")).toBe("a b c");
+    expect(previewText("😀".repeat(200), PREVIEW_CHARACTERS)).toBe("😀".repeat(160));
+    expect(previewText("  a\n\n b\t c ", PREVIEW_CHARACTERS)).toBe("a b c");
   });
 });

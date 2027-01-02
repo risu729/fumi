@@ -30,7 +30,9 @@ import {
   readSentConversation,
   sentSummaries,
 } from "../mail/mail-conversation.ts";
-import { previewText } from "../processing/mail-preview.ts";
+import { PREVIEW_CHARACTERS } from "../processing/mail-preview.ts";
+import { previewText } from "../shared/preview-text.ts";
+import { SMS_PREVIEW_CHARACTERS } from "../sms/sms-preview.ts";
 import type { NormalizedMail } from "../outbound/outbound-input.ts";
 import { sentMessageId, sentRecord } from "../outbound/outbound-sent.ts";
 import { OutboundError } from "../outbound/outbound-error.ts";
@@ -245,21 +247,15 @@ function smsCode(body: string, receivedAt: string, now: number) {
     ),
   );
 }
-/** Characters of an SMS's text a row shows; it holds two lines. */
-const SMS_PREVIEW_CHARACTERS = 300;
 /** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
 function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): MailListRow {
-  // By code points, so that no surrogate pair is cut in half.
-  const preview = Array.from(sms.text.replace(/\s+/g, " ").trim())
-    .slice(0, SMS_PREVIEW_CHARACTERS)
-    .join("");
   return {
     id: sms.id,
     receivedAt: sms.received_at,
     from: sms.sender,
     to: null,
     subject: null,
-    preview,
+    preview: previewText(sms.text, SMS_PREVIEW_CHARACTERS),
     code: smsCode(sms.text, sms.received_at, at),
     signInLink: null,
     outcome: labelled(sms.outcome, labels),
@@ -868,7 +864,7 @@ async function sentDetails(
   const previews = new Map(
     (chunks!.results as { operation_id: string; text: string }[]).map((row) => [
       row.operation_id,
-      previewText(row.text),
+      previewText(row.text, PREVIEW_CHARACTERS),
     ]),
   );
   const deliveries = new Map(
