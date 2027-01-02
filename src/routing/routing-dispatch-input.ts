@@ -8,7 +8,7 @@ import type { MatchField, OfferField } from "./routing-fields.ts";
 import { routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { RoutingDispatchSource } from "./routing-dispatch-source.ts";
 import type { RoutingDispatchEnvironment } from "./routing-dispatch-transport.ts";
-import type { SignInSource } from "./sign-in-offer.ts";
+import type { SignInGrants, SignInSource } from "./sign-in-offer.ts";
 
 const encoder = new TextEncoder();
 /** The most text an owner granted `text` receives, for mail and SMS alike. */
@@ -62,8 +62,7 @@ export async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
   fields: readonly OfferField[],
-  /** The plugin's match reads `hasCode` or a field like it (`SignInGrants`). */
-  choosesSignIn = false,
+  { chosen = false, mustReadSender = false }: Pick<SignInGrants, "chosen" | "mustReadSender"> = {},
 ): Promise<Record<string, unknown> | null> {
   const metadata = await neededMetadata(env, item, fieldNeeds(fields));
   const input: Record<string, unknown> = {};
@@ -80,7 +79,8 @@ export async function projectedInput(
     const granted = {
       signIn: fields.includes("signIn"),
       authenticatedDomain: fields.includes("authenticatedDomain"),
-      chosen: choosesSignIn,
+      chosen,
+      mustReadSender,
     };
     const signIn = material
       ? await signInFields(material, granted)

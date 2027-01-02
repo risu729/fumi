@@ -4,7 +4,6 @@
  * exclusive owner, over the same kind of binding, but its answer decides nothing.
  */
 import { dispatchDigest, exchangeOffer } from "../routing/plugin-offer.ts";
-import { routingSignals } from "../routing/routing-auth.ts";
 import type { DispatchOwner } from "../routing/routing-dispatch-config.ts";
 import { GrantUnavailableError, projectedInput } from "../routing/routing-dispatch-input.ts";
 import { transportFor } from "../routing/routing-dispatch-transport.ts";
@@ -88,20 +87,10 @@ async function grantedInput(
   { offerFields, choosesSignIn }: DispatchOwner,
 ): Promise<Record<string, unknown> | NoPayload> {
   try {
-    // Read as rules read it: an original that cannot be read throws, where an owner's
-    // offer would say `null`, which an observer takes for an unauthenticated sender.
-    const sender =
-      offerFields.includes("authenticatedDomain") && item.basis !== "sms"
-        ? await routingSignals(env, item.rawKey, item.rawSha256)
-        : null;
-    // The links of `signIn` need the original itself (`signInFields`).
-    const fields =
-      sender && !offerFields.includes("signIn")
-        ? offerFields.filter((field) => field !== "authenticatedDomain")
-        : offerFields;
-    const input = await projectedInput(env, item, fields, choosesSignIn);
-    if (!input) return "no_sign_in";
-    return sender ? { ...input, authenticatedDomain: sender.authDomain || null } : input;
+    // An owner's offer says `null` for an original that cannot be read, which an observer
+    // would take for an unauthenticated sender.
+    const options = { chosen: choosesSignIn, mustReadSender: true };
+    return (await projectedInput(env, item, offerFields, options)) ?? "no_sign_in";
   } catch (error) {
     if (error instanceof GrantUnavailableError) return "input_unavailable";
     throw error;

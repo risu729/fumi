@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELIVERIES, insertDelivery } from "../src/plugins/deliveries.ts";
+import { DELIVERIES, expireSignInDeliveries, insertDelivery } from "../src/plugins/deliveries.ts";
 import { PLUGIN_RETRIES } from "../src/plugins/plugin.ts";
 import {
   givePostRouting,
@@ -664,6 +664,50 @@ describe("an observer of SMS and codes (#809)", () => {
         failure_code: "sign_in_expired",
         payload_json: null,
       }),
+    ]);
+  });
+
+  it("records the answer to a try under way when its code turns 15 minutes old", async () => {
+    await adopt([CODES]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [CODES.pluginId]: observer });
+    const rawKey = await sms("Your verification code is 482913");
+    await givePostRouting(env, rawKey, run);
+    clock += 15 * MINUTE - 1;
+    const db = env.MAIL_CATALOG.withSession("first-primary");
+    const { offer } = observer.binding;
+    observer.binding.offer = async (request) => {
+      expect(await expireSignInDeliveries(db, clock + 1)).toBe(0);
+      observer.answer = "handled";
+      return offer(request);
+    };
+    await repairPluginDeliveries(env, run, rawKey);
+    expect(observer.requests).toHaveLength(2);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "handled", failure_code: null, payload_json: null }),
+    ]);
+  });
+
+  it("gives a code later when the original cannot be read for its sender", async () => {
+    await adopt([CODES]);
+    const observer = plugin();
+    const run = runtime({ [CODES.pluginId]: observer });
+    const { rawKey } = await mail({ text: "Your verification code is 482913" });
+    const get = env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE);
+    // Routing has read and stored the sender, so that only the offer reads the original.
+    await dispatchRoutingSource(env, rawKey, run);
+    const reading = vi
+      .spyOn(env.MAIL_ARCHIVE, "get")
+      .mockImplementation(((key: string, options?: R2GetOptions) =>
+        key === rawKey
+          ? Promise.reject(new Error("Synthetic outage"))
+          : get(key, options)) as never);
+    await givePostRouting(env, rawKey, run).catch(() => undefined);
+    expect(await copies()).toEqual([]);
+    reading.mockRestore();
+    expect(await givePostRouting(env, rawKey, run)).toEqual({ status: "given" });
+    expect(observer.requests.map(({ input }) => input["authenticatedDomain"])).toEqual([
+      "example.com",
     ]);
   });
 

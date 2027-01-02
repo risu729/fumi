@@ -258,9 +258,10 @@ its rows apart from the executor above.
   as an owner's, but `receipt()` is never called.
 - **Codes and links.** An observer offered `signIn` gets a code or a link only
   after every owner that matches has declined it, and only in the first 15
-  minutes. The body leaves D1 15 minutes after the copy was made
-  (`sign_in_expired`). A message without one ends as `not_applicable` with
-  `no_sign_in`, unless the observer's match names `hasCode` or a field like it
+  minutes. The body leaves D1 at the first pass 15 minutes after the copy was
+  made (`sign_in_expired`), or after the answer to a try under way then. A
+  message without one ends as `not_applicable` with `no_sign_in`, unless the
+  observer's match names `hasCode` or a field like it
   ([sign-in offers](#sign-in-offers)).
 - **Answers.** `handled`, `not_applicable` and `rejected` end the copy. After
   `retryable_error`, a timeout, a lost connection or an unreadable answer, the
@@ -291,7 +292,10 @@ its rows apart from the executor above.
   and `not_applicable` is logged as an error. Nothing is notified.
 - **Rolling back.** A Worker from before ADR 0031 refuses a rule set that adopts
   an observer, disabled or not, and routes nothing. Store a rule set without the
-  adoption first.
+  adoption first. One from before
+  [#809](https://github.com/risu729/fumi/issues/809) does the same for an
+  observer that reads `channel` or is offered `signIn`, and keeps the codes and
+  links of a copy not yet sent for up to a day.
 
 ### Outcomes
 

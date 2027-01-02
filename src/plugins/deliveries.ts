@@ -10,6 +10,8 @@ export const DELIVERIES = {
   keepMs: 24 * 60 * 60_000,
   /** A try that is never repeated counts as lost when it has not ended after this. */
   lostMs: 5 * 60_000,
+  /** A try under way keeps its body this long: an answer takes seconds. */
+  tryMs: 60_000,
 } as const;
 
 /** A delivery that may still be sent although its code and links are to leave D1 by now
@@ -40,9 +42,9 @@ interface NewDelivery {
   payload?: string | null;
   dedupeKey?: string | null;
   facts?: PluginAnswer["facts"];
-  /** Why there is nothing to deliver; the row then only records that. */
   /** With its first try claimed, so that whoever inserts the row makes it. */
   claimed?: boolean;
+  /** Why there is nothing to deliver; the row then only records that. */
   ended?: { state: "dead" | "not_applicable"; failureCode: string } | undefined;
   now: number;
   /** Inserts only while this holds too. */
@@ -157,13 +159,14 @@ export async function recordAnswer(
 }
 
 /** Ends the deliveries whose codes and links are 15 minutes old, as `signInExpiry` does an
- * owner's offers. */
+ * owner's offers. One whose try is under way is left to its answer, and to the next pass. */
 export async function expireSignInDeliveries(db: Session, now: number): Promise<number> {
   const { results } = await db
     .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code='sign_in_expired',
       payload_json=NULL,updated_at=? WHERE state='pending' AND ${STALE_SIGN_IN_SQL}
+        AND NOT (attempts>0 AND failure_code IS NULL AND updated_at>?)
       RETURNING raw_key,plugin_id,attempts`)
-    .bind(now, now - SIGN_IN_KEEP_MS)
+    .bind(now, now - SIGN_IN_KEEP_MS, now - DELIVERIES.tryMs)
     .all<Pick<PluginDelivery, "raw_key" | "plugin_id" | "attempts">>();
   for (const row of results)
     logDelivery(row.raw_key, row.plugin_id, "sign_in_expired", row.attempts);

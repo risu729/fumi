@@ -10,6 +10,7 @@ import {
   senderNoteFields,
 } from "../routing/routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "../routing/routing-rules.ts";
+import { MATCH_FIELDS } from "../routing/routing-fields.ts";
 import { ruleOutcomeSchema, routingRuleSchema } from "../routing/routing.ts";
 
 import { LINE_NUMBER } from "../sms/sms-ingest.ts";
@@ -486,7 +487,7 @@ const ruleSetOutput = v.strictObject({
       manifest_sha256: sha256,
       enabled: v.boolean(),
       priority: count,
-      input_fields: v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel"])),
+      input_fields: v.array(v.picklist(MATCH_FIELDS)),
     }),
   ),
 });

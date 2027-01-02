@@ -14,8 +14,8 @@ import type { SafeErrorSummary } from "../shared/error-summary.ts";
 export const PLUGIN_RETRIES = {
   /** Never: what is late is worthless, or cannot be given twice. */
   none: [],
-  /** Four times, and then it is given up. It is not given up sooner however old it is, such
-   * as after a pause. */
+  /** Four times, and then it is given up. A built-in plugin's is not given up sooner however
+   * old it is, such as after a pause. */
   short: [60_000, 4 * 60_000, 16 * 60_000, 60 * 60_000],
   /** The last wait repeats until the delivery is a day old (`DELIVERIES.keepMs`). */
   long: [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000],

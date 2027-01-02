@@ -111,7 +111,9 @@ rolling back past the change that added it.
   offered only a message that has one
   ([sign-in offers](routing-dispatch.md#sign-in-offers)).
 - fumi has to know a key or field before a manifest uses it: an older Worker
-  does not pin such a manifest, and routes nothing once one is pinned.
+  does not pin such a manifest, and routes nothing once one is pinned. The same
+  goes for an observer that reads `channel` or is offered `signIn`, which a
+  Worker from before [#809](https://github.com/risu729/fumi/issues/809) refuses.
 
 ### Retries
 
@@ -131,6 +133,8 @@ message with fumi. The waits and their ends are fumi's:
   [look](mail-tasks.md#a-look-at-one-message).
 - An owner whose answer was lost is asked for it with `receipt()`, whatever its
   `retry`. `not_found` then counts as `retryable_error`.
+- A new rule set makes an offer that waits for its retry due at once, so an
+  owner whose new manifest says `none` is asked once more.
 - Nothing granted `signIn` is sent later than 15 minutes after its row was
   made.
 
@@ -143,7 +147,8 @@ Every observer, built in or external, has one row per message in D1
 - **Retries** as the plugin's [`retry`](#retries) says. With `none`, the next
   sweep or look records a try that has not ended after 5 minutes as `dead`
   (`outcome_uncertain`). `short` ends as `retry_exhausted` and `long` as
-  `retry_expired`.
+  `retry_expired`, as does an external plugin's `short` that could not be tried
+  for a day.
   [A look at the message](mail-tasks.md#a-look-at-one-message) makes each retry
   when it is due; the [sweep of messages](mail-tasks.md#the-sweep-of-messages)
   makes those that no look was queued for.

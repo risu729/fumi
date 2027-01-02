@@ -283,7 +283,7 @@ async function offerInput(
   now: number,
 ) {
   try {
-    return await projectedInput(env, item, fields, choosesSignIn);
+    return await projectedInput(env, item, fields, { chosen: choosesSignIn });
   } catch (error) {
     const unreadable =
       error instanceof AuthDomainUnavailableError && now >= receivedTime(item) + OWNER_SETTLE_MS;
