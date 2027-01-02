@@ -742,18 +742,18 @@ the address says what is shown, and the MCP tools take the same query
   live and imported mail; a group address or a value that is not an address (no
   `@`, a space) is left out. Cc is not read, as `to:` does not search it. The
   mail processing Workflow reads each new mail in a step after its reply links
-  (`list-correspondents-v1`); a scheduled pass reads at most 1,000 mails, oldest
-  source first, between full passes only new sources, and a new extraction is
-  read again (`mail_correspondent_sources`). The box reads the 1,000 senders
-  with the most mails once it opens, and the recipients once To is chosen
-  (`getCorrespondents`, under `mail:read`; `web/people.ts`), keeps them for five
-  minutes, and filters them in the browser as it is typed in, so a key asks the
-  Worker nothing. Each read counts every row of its field, about one per mail. A
-  name is the latest-sorting one an address was given. Header values are claims
-  by the sender: a suggestion only says what mail named. An address that holds a
-  quote, a tab or a line break is left out, so that a picked one is one token of
-  the search. Rows of a mail whose original is no longer present stay until it
-  is extracted again.
+  (`list-correspondents-v1`); the hourly sweep reads at most 1,000 mails a run,
+  oldest source first, between full passes only new sources, and a new
+  extraction is read again (`mail_correspondent_sources`). The box reads the
+  1,000 senders with the most mails once it opens, and the recipients once To is
+  chosen (`getCorrespondents`, under `mail:read`; `web/people.ts`), keeps them
+  for five minutes, and filters them in the browser as it is typed in, so a key
+  asks the Worker nothing. Each read counts every row of its field, about one
+  per mail. A name is the latest-sorting one an address was given. Header values
+  are claims by the sender: a suggestion only says what mail named. An address
+  that holds a quote, a tab or a line break is left out, so that a picked one is
+  one token of the search. Rows of a mail whose original is no longer present
+  stay until it is extracted again.
 - **Type.** Mail and SMS, Mail, or SMS (`/mail?type=mail`, `/mail?type=sms`),
   kept beside `q` and not an operator, as [SMS](#sms) describes. With SMS, the
   What, State and Handling lines stay. It keeps repeated state and outcome
@@ -1866,12 +1866,13 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   them from either parent. `mail_reply_link_sources` keeps the extraction each
   mail was parsed from, also for mail that names nothing.
 - The mail processing Workflow parses each new mail in a step after its preview
-  (`link-replies-v1`). A scheduled pass parses at most 500 mails, oldest source
-  first; between full passes (hourly) it reads only sources added since the last
-  clean pass, and a new extraction is parsed again. A write is kept only while
-  its extraction is still current. Rows stay when a source goes missing or is
-  extracted again: a reader uses a mail's links only while
-  `mail_reply_link_sources.manifest_key` names its current extraction.
+  (`link-replies-v1`). The [hourly sweep](mail-tasks.md#the-hourly-sweep) parses
+  at most 500 mails a run, oldest source first; between full passes it reads
+  only sources added since the last clean pass, and a new extraction is parsed
+  again. A write is kept only while its extraction is still current. Rows stay
+  when a source goes missing or is extracted again: a reader uses a mail's links
+  only while `mail_reply_link_sources.manifest_key` names its current
+  extraction.
 - `outbound_operations.reply_parent_message_id`: the In-Reply-To of a fumi-sent
   reply, `''` for any other send, written with each new send; a scheduled step
   projects rows stored without it (20 a run) from the verified `input.json`, and

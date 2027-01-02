@@ -3,6 +3,7 @@
 
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
+import { repairMailIdentity } from "../catalog/mail-identity.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import { ImportError } from "./archive-original.ts";
 import {
@@ -54,7 +55,7 @@ export async function driveImport<Config extends ImportConfig>(
   step: WorkflowStep,
 ) {
   const { runId } = event.payload;
-  const logFailure = (part: "step" | "workflow", error: unknown) =>
+  const logFailure = (part: "step" | "workflow" | "identity", error: unknown) =>
     console.error(
       JSON.stringify({
         event: `${importer.event}_${part}`,
@@ -91,6 +92,21 @@ export async function driveImport<Config extends ImportConfig>(
       );
       throw new Error(failureCode(importer, code), { cause: error });
     }
+    // The copies that the mail of this chunk belongs to (ADR 0022). What fails is left to the
+    // hourly sweep.
+    if (result.processed > 0)
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- In the order of the import.
+        await step.do(`index-identity-${chunk}`, retry, async () => {
+          for (;;) {
+            // oxlint-disable-next-line no-await-in-loop -- One batch after the other.
+            const done = await repairMailIdentity(env, undefined, undefined, true);
+            if (!done.more || done.indexed + done.blocked === 0) return;
+          }
+        });
+      } catch (error) {
+        logFailure("identity", error);
+      }
     if (result.status === "busy")
       // oxlint-disable-next-line no-await-in-loop -- Another runner holds the lease; wait for it.
       await step.sleep(`busy-${chunk}`, "2 minutes");

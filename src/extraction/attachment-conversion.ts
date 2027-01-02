@@ -924,14 +924,39 @@ async function processRow(
     );
   }
 }
+const policyHash = (cfg: Config) => digest(new TextEncoder().encode(JSON.stringify(cfg)));
+/** The parts that a run may take once they are due. */
+const OPEN_SQL = `(state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked'))))`;
+/** The parts that one run of the scheduled repair takes. */
+export const CONVERSION_REPAIR_LIMIT = 2;
+/** The parts that one try of a mail takes outside its Workflow. */
+export const CONVERSION_RETRY_LIMIT = 4;
+
+/** When a part of the mail may be tried again; null when none is open. What the provider still
+ * works on may be collected at any time. */
+export async function conversionRetryAt(
+  env: AttachmentConversionEnvironment,
+  rawKey: string,
+): Promise<number | null> {
+  const cfg = config(env);
+  if (!cfg) return null;
+  return env.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      `SELECT MIN(CASE state WHEN 'submitted' THEN 0 ELSE next_attempt_at END) AS due
+        FROM attachment_conversions WHERE raw_key=? AND policy_hash=? AND ${OPEN_SQL}`,
+    )
+    .bind(rawKey, await policyHash(cfg))
+    .first<number>("due");
+}
+
 /** Bounded scheduled repair; the caller must provide private opt-in before any provider calls. */
 export async function repairAttachmentConversions(
   env: AttachmentConversionEnvironment,
   now = Date.now(),
 ) {
-  const result = await run(env, now, { limit: 2 });
+  const result = await run(env, now, { limit: CONVERSION_REPAIR_LIMIT });
   return result.enabled
-    ? { enabled: true, processed: result.processed }
+    ? { enabled: true, processed: result.processed, ...(result.busy && { busy: true }) }
     : { enabled: false, processed: 0 };
 }
 
@@ -945,13 +970,14 @@ export class ConversionBusy extends Error {
 /**
  * Convert one new live mail's attachments and downloaded files in its enrichment workflow
  * (ADR 0022, ADR 0023): discover its parts, convert the due ones and collect finished
- * OCR items without waiting for their five-minute poll. `submitted` counts OCR items still processing, for the
- * workflow to collect later. Throws ConversionBusy while another run holds the lease.
+ * OCR items whenever it is asked. `submitted` counts OCR items still processing, for a
+ * task to collect later. Throws ConversionBusy while another run holds the lease.
  */
 export async function convertMailAttachments(
   env: AttachmentConversionEnvironment,
   rawKey: string,
   now = Date.now(),
+  limit = 32,
 ) {
   // Only a live mail with attachments or fetched downloads takes the shared lease.
   const live = await env.MAIL_CATALOG.withSession("first-primary")
@@ -961,7 +987,7 @@ export async function convertMailAttachments(
     .bind(rawKey)
     .first();
   if (!live) return { enabled: false, processed: 0, submitted: 0 };
-  const result = await run(env, now, { limit: 32, rawKey });
+  const result = await run(env, now, { limit, rawKey });
   if (result.busy) throw new ConversionBusy();
   if (!result.enabled) return { enabled: false, processed: 0, submitted: 0 };
   const submitted = await env.MAIL_CATALOG.withSession("first-primary")
@@ -985,7 +1011,7 @@ async function run(
   if (!cfg) return { enabled: false, busy: false, processed: 0 };
   // Receipt recovery requires no provider binding. Per-part gates still prohibit paid calls.
   const token = crypto.randomUUID();
-  const policy = await digest(new TextEncoder().encode(JSON.stringify(cfg)));
+  const policy = await policyHash(cfg);
   // Renewed before each part, so a run of many parts keeps it while it works.
   const lease = await env.MAIL_CATALOG.prepare(
     `INSERT INTO attachment_conversion_control(id,token,lease_until) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,lease_until=excluded.lease_until WHERE attachment_conversion_control.lease_until<=?`,
@@ -1011,7 +1037,7 @@ async function run(
     const only = options.rawKey === undefined ? [] : [options.rawKey];
     const rows = (
       await env.MAIL_CATALOG.prepare(
-        `SELECT attachment_conversions.*,CASE WHEN part_index<${DOWNLOAD_PART_BASE} THEN (SELECT json_extract(p.value,'$.filename') FROM mail_extractions e,json_each(e.attachments_json) p WHERE e.raw_key=attachment_conversions.raw_key AND e.extractor_version='mime-v1' AND e.manifest_key=attachment_conversions.manifest_key AND json_extract(p.value,'$.index')=attachment_conversions.part_index LIMIT 1) ELSE (SELECT filename FROM mail_link_downloads d WHERE d.raw_key=attachment_conversions.raw_key AND d.link_index=attachment_conversions.part_index-${DOWNLOAD_PART_BASE} LIMIT 1) END AS source_filename FROM attachment_conversions WHERE policy_hash=?${one} AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part_index LIMIT ?`,
+        `SELECT attachment_conversions.*,CASE WHEN part_index<${DOWNLOAD_PART_BASE} THEN (SELECT json_extract(p.value,'$.filename') FROM mail_extractions e,json_each(e.attachments_json) p WHERE e.raw_key=attachment_conversions.raw_key AND e.extractor_version='mime-v1' AND e.manifest_key=attachment_conversions.manifest_key AND json_extract(p.value,'$.index')=attachment_conversions.part_index LIMIT 1) ELSE (SELECT filename FROM mail_link_downloads d WHERE d.raw_key=attachment_conversions.raw_key AND d.link_index=attachment_conversions.part_index-${DOWNLOAD_PART_BASE} LIMIT 1) END AS source_filename FROM attachment_conversions WHERE policy_hash=?${one} AND ${OPEN_SQL} AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part_index LIMIT ?`,
       )
         .bind(policy, ...only, now, now, ...scope.values, options.limit)
         .all<Row>()
@@ -1029,7 +1055,7 @@ async function run(
       if (!renewed.meta.changes) break;
       // oxlint-disable-next-line no-await-in-loop -- One part at a time, never concurrent attachment buffers/RPCs.
       const claim = await env.MAIL_CATALOG.prepare(
-        `UPDATE attachment_conversions SET lease_token=?,lease_until=? WHERE raw_key=? AND part_index=? AND policy_hash=? AND state=? AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} AND EXISTS(SELECT 1 FROM attachment_conversion_control WHERE id=1 AND token=? AND lease_until>?)`,
+        `UPDATE attachment_conversions SET lease_token=?,lease_until=? WHERE raw_key=? AND part_index=? AND policy_hash=? AND state=? AND ${OPEN_SQL} AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} AND EXISTS(SELECT 1 FROM attachment_conversion_control WHERE id=1 AND token=? AND lease_until>?)`,
       )
         .bind(
           partToken,

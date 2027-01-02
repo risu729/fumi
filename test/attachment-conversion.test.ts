@@ -26,6 +26,7 @@ import type { MailPrincipal } from "../src/shared/principal.ts";
 import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
 import { indexArchiveSource } from "../src/catalog/reconcile.ts";
 import { encryptedPdf, ownerOnlyPdf, syntheticPdfPassword } from "./fixtures/encrypted-pdf.ts";
+import { retryStage } from "../src/processing/mail-stages.ts";
 import { resolveAttachmentPasswords } from "../src/extraction/attachment-passwords.ts";
 import zipPackage from "@zip.js/zip.js/package.json" with { type: "json" };
 
@@ -1041,6 +1042,59 @@ describe("private bounded attachment conversion", () => {
       page_numbers_available: false,
       chunks: [{ id: "chunk-a", start_byte: 0, end_byte: 26 }],
     });
+  });
+  it("collects an OCR item in a task, and waits for another run (#776)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const original = await source("application/pdf", encode("%PDF-1.7 synthetic scan"));
+    const key = `fumi-${original.sha256}.pdf`;
+    let status = "running";
+    const upload = vi.fn(async () => ({ id: "synthetic-item", key }));
+    const ocr = {
+      info: async () => ({ indexing_options: { use_ocr: true } }),
+      items: {
+        upload,
+        get: () => ({
+          info: async () => ({ id: "synthetic-item", key, status, chunks_count: 1 }),
+          chunks: async () => ({
+            result: [{ id: "chunk-a", text: "Scanned receipt", start_byte: 0, end_byte: 15 }],
+            result_info: { count: 1, total: 1, offset: 0, limit: 32 },
+          }),
+        }),
+      },
+    };
+    const bindings = { ...env, ...runtime({ ATTACHMENT_OCR: ocr }) } as unknown as Env;
+    const since = Date.now();
+    const look = () =>
+      retryStage(bindings, {
+        task: "retry_stage",
+        stage: "attachment_conversion",
+        rawKey: original.raw,
+        since,
+      });
+    // The upload, then an item that the provider still works on.
+    for (let round = 0; round < 2; round++) {
+      // oxlint-disable-next-line no-await-in-loop -- One look after the other.
+      expect(await look()).toBe(60_000);
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      expect(await row()).toMatchObject({ state: "submitted" });
+    }
+    status = "completed";
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO attachment_conversion_control(id,token,lease_until) VALUES(1,'other',?)",
+    )
+      .bind(Date.now() + 60_000)
+      .run();
+    const busy = await look();
+    expect(busy).toBeGreaterThanOrEqual(60_000);
+    expect(busy).toBeLessThanOrEqual(120_000);
+    await env.MAIL_CATALOG.prepare("DELETE FROM attachment_conversion_control").run();
+    expect(await look()).toBeNull();
+    expect(await row()).toMatchObject({ state: "complete" });
+    expect(upload).toHaveBeenCalledOnce();
+    // The task indexed the mail again.
+    expect(
+      (await searchMailContent(env, reader, { query: "Scanned receipt" }, base)).matches,
+    ).toHaveLength(1);
   });
   it("requires OCR enabled and never changes instance configuration", async () => {
     await source("application/pdf", encode("%PDF synthetic"));

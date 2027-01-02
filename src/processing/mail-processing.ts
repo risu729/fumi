@@ -24,10 +24,12 @@ import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare
 import type { ProcessingParams } from "./processing-jobs.ts";
 import { indexReadings } from "./archive-indexing.ts";
 import { startEnrichment } from "./enrichment-start.ts";
+import { stagesStep } from "./mail-stages.ts";
 import { logDeferred, previewRetry, redacted, retry, shown } from "./mail-steps.ts";
 import { parseSmsParams, processSms, smsInstanceId } from "./sms-processing.ts";
 import type { SmsProcessingParams } from "./sms-processing.ts";
 import { formatSafeError, safeErrorSummary, safeRawKeyContext } from "../shared/error-summary.ts";
+import type { MailStage } from "../shared/mail-tasks.ts";
 
 /** Tries of the catalog commit within one attempt of its step: the head start (ADR 0029)
  * may commit the same source at that moment. */
@@ -122,7 +124,12 @@ export class MailProcessing extends WorkflowEntrypoint<
 
   /** Hands the mail to the enrichment Workflow, which this one does not wait for. What a
    * failure leaves undone is listed in docs/processing-workflows.md#enrichment. */
-  private async enrichSteps(step: WorkflowStep, params: ProcessingParams, imported: boolean) {
+  private async enrichSteps(
+    step: WorkflowStep,
+    params: ProcessingParams,
+    imported: boolean,
+    failed: Set<MailStage>,
+  ) {
     const { rawKey, attempt } = params;
     try {
       await step.do("start-enrichment-v1", retry, () =>
@@ -132,33 +139,59 @@ export class MailProcessing extends WorkflowEntrypoint<
       );
     } catch (error) {
       logDeferred("mail_enrichment", rawKey, error);
+      failed.add("mail_smime");
+      if (!imported) failed.add("mail_bimi").add("attachment_conversion");
     }
   }
 
   /**
    * What a re-extraction rebuilds from the new extraction, as the steps of a new mail do:
    * the preview and code, reply links, correspondents and the lexical index. Each failure
-   * is repaired by Cron, as for a new mail. Nothing that routes, offers, pushes or fetches
+   * is tried again by a task, as for a new mail. Nothing that routes, offers, pushes or fetches
    * runs: the mail is not new.
    */
-  private async rebuildReadings(step: WorkflowStep, rawKey: string, instanceId: string) {
-    const steps: [string, WorkflowStepConfig, () => Promise<unknown>][] = [
-      ["extract-preview-v1", previewRetry, () => buildMailPreview(this.env, rawKey)],
-      ["link-replies-v1", previewRetry, () => buildMailReplyLinks(this.env, rawKey)],
-      ["list-correspondents-v1", previewRetry, () => buildMailCorrespondents(this.env, rawKey)],
+  private async rebuildReadings(
+    step: WorkflowStep,
+    rawKey: string,
+    instanceId: string,
+    imported: boolean,
+  ) {
+    // A new extraction drops the conversions, which a task makes again.
+    const failed = new Set<MailStage>(imported ? [] : ["attachment_conversion"]);
+    const steps: [MailStage, string, WorkflowStepConfig, () => Promise<unknown>][] = [
       [
+        "mail_preview",
+        "extract-preview-v1",
+        previewRetry,
+        () => buildMailPreview(this.env, rawKey),
+      ],
+      [
+        "mail_reply_links",
+        "link-replies-v1",
+        previewRetry,
+        () => buildMailReplyLinks(this.env, rawKey),
+      ],
+      [
+        "mail_correspondents",
+        "list-correspondents-v1",
+        previewRetry,
+        () => buildMailCorrespondents(this.env, rawKey),
+      ],
+      [
+        "content_search",
         "index-content-search-v1",
         retry,
         () => indexContentSearchSource(this.env, rawKey, instanceId),
       ],
     ];
-    for (const [name, config, build] of steps) {
+    for (const [stage, name, config, build] of steps) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- Steps run in order, as for a new mail.
         await step.do(name, config, () =>
           shown(this.env, name, rawKey, async () => (await build()) as Rpc.Serializable<unknown>),
         );
       } catch (error) {
+        failed.add(stage);
         console.error(
           JSON.stringify({
             event: "mail_reextraction",
@@ -170,6 +203,7 @@ export class MailProcessing extends WorkflowEntrypoint<
         );
       }
     }
+    await stagesStep(this.env, step, rawKey, failed);
   }
 
   override async run(
@@ -285,13 +319,15 @@ export class MailProcessing extends WorkflowEntrypoint<
       );
     }
     if (attempt.keepRouting) {
-      await this.rebuildReadings(step, params.rawKey, event.instanceId);
+      await this.rebuildReadings(step, params.rawKey, event.instanceId, attempt.imported);
       return extracted;
     }
+    const failed = new Set<MailStage>();
     if (attempt.imported) {
-      // Its header identity is left to the scheduled repair's ordered batches (ADR 0022).
-      await indexReadings(this.env, step, params.rawKey, event.instanceId);
-      await this.enrichSteps(step, params, true);
+      // Its header identity is left to the import, in ordered batches (ADR 0022).
+      await indexReadings(this.env, step, params.rawKey, event.instanceId, failed);
+      await this.enrichSteps(step, params, true, failed);
+      await stagesStep(this.env, step, params.rawKey, failed);
       return extracted;
     }
     // Everything below this is for mail that has just arrived.
@@ -308,6 +344,7 @@ export class MailProcessing extends WorkflowEntrypoint<
         ),
       )
       .catch((error) => {
+        failed.add("mail_preview");
         logDeferred("mail_preview", params.rawKey, error);
       });
     // The sign-in link the web client shows (docs/sign-in-links.md#in-the-web-client).
@@ -347,8 +384,7 @@ export class MailProcessing extends WorkflowEntrypoint<
     });
     // The header identity and copy group (ADR 0004), now rather than at the next
     // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing,
-    // which writes the same row itself when it needs it first. A failure is repaired by
-    // Cron.
+    // which writes the same row itself when it needs it first.
     const identityStep = `index-${IDENTITY_VERSION}`;
     const identity = step
       .do(identityStep, previewRetry, () =>
@@ -358,13 +394,15 @@ export class MailProcessing extends WorkflowEntrypoint<
         }),
       )
       .catch((error) => {
+        failed.add("mail_identity");
         logDeferred("mail_identity", params.rawKey, error);
       });
     await Promise.all([routing, preview, signIn, identity]);
-    await indexReadings(this.env, step, params.rawKey, event.instanceId);
+    await indexReadings(this.env, step, params.rawKey, event.instanceId, failed);
     // After routing, whose decision the images and links need, and the lexical index, which
     // a converted attachment writes again.
-    await this.enrichSteps(step, params, false);
+    await this.enrichSteps(step, params, false, failed);
+    await stagesStep(this.env, step, params.rawKey, failed);
     await Promise.all([pushing, observing]);
     return extracted;
   }

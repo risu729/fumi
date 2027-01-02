@@ -115,3 +115,19 @@ agents.
 - **When the start fails** after its retries, the scheduled passes check BIMI
   and S/MIME and convert the attachments as before. Images are then fetched when
   the mail is opened, and linked files are not downloaded.
+
+## Amendment (2027-01-02)
+
+Accepted by the owner at 2027-01-01 16:42 UTC
+([#776](https://github.com/risu729/fumi/issues/776)). Agents chose the
+intervals.
+
+- **Repairs are tasks.** A stage that failed, an OCR item that the provider
+  still works on and a check that could not reach a host are tried again by a
+  delayed message of the Queue `fumi-mail-tasks`
+  ([mail tasks](../mail-tasks.md#a-stage-of-a-mail)), no longer by the
+  five-minute pass of decision 3. The Workflow queues it in its last step and no
+  longer waits for OCR itself.
+- **An hourly pass** does the same stages for what no message was sent for.
+- **Imported mail's identity** is indexed by the import after each chunk, in the
+  ordered batches of the repair.

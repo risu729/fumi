@@ -317,7 +317,8 @@ async function deferContentIndex(
 export async function indexContentSearchSource(
   env: MailReadEnvironment,
   rawKey: string,
-  expectedInstanceId: string,
+  /** The processing attempt whose extraction it is; without one, the current extraction's. */
+  expectedInstanceId?: string,
   now = Date.now(),
 ) {
   const attempt = processingFence(expectedInstanceId);
@@ -336,7 +337,7 @@ export async function indexContentSearchSource(
     };
   } catch (error) {
     await deferContentIndex(env, source, now, expectedInstanceId);
-    // The scheduled repair keeps the deferred row; Workflow retries of the same object cannot help.
+    // The deferred row is kept; Workflow retries of the same object cannot help.
     if (error instanceof InvalidSearchSource)
       throw new NonRetryableError("Content indexing unavailable");
     // oxlint-disable-next-line preserve-caught-error -- Causes can contain mail and SQL parameters.
@@ -344,7 +345,8 @@ export async function indexContentSearchSource(
   }
 }
 
-const REPAIR_LIMIT = 3;
+/** The messages that one run of the repair reads. */
+export const REPAIR_LIMIT = 3;
 /** Messages without a current projection. */
 const MISSING_PROJECTION_SQL = `${CURRENT_EXTRACTION_SQL} AND (d.raw_key IS NULL OR d.manifest_key!=e.manifest_key)`;
 /** Messages without a current projection or with a projection retry due. */

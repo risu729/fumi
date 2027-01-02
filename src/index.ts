@@ -5,22 +5,18 @@ import { handleHttp } from "./http/http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound/outbound-events.ts";
 import { repairScheduledSends } from "./outbound/outbound-scheduler.ts";
 import { pushFailedSends } from "./push/send-push.ts";
-import { repairMailReplyLinks } from "./mail/mail-reply-links.ts";
 import { repairMailListItems } from "./mail/mail-list-items.ts";
-import { repairMailCorrespondents } from "./mail/mail-correspondents.ts";
 import { indexSentBodies } from "./search/sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./outbound/attachment-upload.ts";
 import { reconcileSms } from "./sms/sms-ingest.ts";
 import { startSmsProcessing } from "./processing/sms-processing.ts";
-import { repairContentSearch } from "./search/content-search.ts";
 import { repairPluginDeliveries } from "./plugins/post-routing.ts";
-import { repairMailPreviews } from "./processing/mail-preview.ts";
+import { fillStage } from "./processing/mail-stages.ts";
 import { handleMailTasks, pushFailedSendsOrQueue, retryDelay } from "./processing/mail-tasks.ts";
 import { scrubMailSignInLinks } from "./processing/mail-sign-in-link.ts";
 import { repairRoutingDispatch } from "./routing/routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing/routing-owner-repin.ts";
 import { routingRuntime } from "./plugins/routing-runtime.ts";
-import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
 import {
@@ -85,6 +81,17 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
     ),
     // Only while an import is configured (docs/bulk-imports.md).
     resumeBulkImports,
+    // Each goes on in tasks when it leaves work (src/processing/mail-stages.ts).
+    stage("mail_identity", (env) => fillStage(env, "mail_identity")),
+    stage("mail_preview", (env) => fillStage(env, "mail_preview")),
+    stage("mail_reply_links", (env) => fillStage(env, "mail_reply_links")),
+    stage("mail_correspondents", (env) => fillStage(env, "mail_correspondents")),
+    stage("attachment_conversion", (env) => fillStage(env, "attachment_conversion")),
+    // After the conversions, which change what is searched.
+    stage("content_search", (env) => fillStage(env, "content_search")),
+    // Last: these two fetch from other hosts.
+    stage("mail_bimi", (env) => fillStage(env, "mail_bimi")),
+    stage("mail_smime", (env) => fillStage(env, "mail_smime")),
   ],
   [REPAIR_CRON]: [
     // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
@@ -97,24 +104,7 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
     stage("processing_repair", (env) =>
       repairProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, Date.now(), true),
     ),
-    stage("mail_identity", (env) => repairMailIdentity(env, undefined, undefined, true)),
-    // A stage imports its heavy modules itself, so that a cold start for mail or a request
-    // evaluates none of them (#768).
-    stage("attachment_conversion_repair", async (env) => {
-      const [{ repairAttachmentConversions }, { resolveAttachmentPasswords }] = await Promise.all([
-        import("./extraction/attachment-conversion.ts"),
-        import("./extraction/attachment-passwords.ts"),
-      ]);
-      return repairAttachmentConversions({
-        ...env,
-        resolveAttachmentPasswords: (input) => resolveAttachmentPasswords(env, input),
-      });
-    }),
-    stage("mail_preview_repair", (env) => repairMailPreviews(env, Date.now(), true)),
     stage("mail_sign_in_links", (env) => scrubMailSignInLinks(env)),
-    stage("mail_reply_links", (env) => repairMailReplyLinks(env, Date.now(), true)),
-    stage("mail_correspondents", (env) => repairMailCorrespondents(env, Date.now(), true)),
-    stage("content_search_repair", (env) => repairContentSearch(env, Date.now(), true)),
     // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
     repinOwners,
     stage(
@@ -138,16 +128,6 @@ const CRON_STAGES: Record<string, readonly Stage[]> = {
     // After the dispatch repair and everything else but the senders' checks: a plugin that
     // does not answer holds nothing up (ADR 0031).
     stage("plugin_deliveries", (env) => repairPluginDeliveries(env)),
-    // Last: it fetches from senders' hosts and draws logos, the slowest stage here.
-    stage("mail_bimi", async (env) => {
-      const { repairMailBimi } = await import("./security/bimi.ts");
-      return repairMailBimi(env);
-    }),
-    // S/MIME signatures (ADR 0024): retries and mail archived before the check started.
-    stage("mail_smime", async (env) => {
-      const { repairMailSmime } = await import("./security/smime-check.ts");
-      return repairMailSmime(env);
-    }),
   ],
 };
 

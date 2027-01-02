@@ -5,26 +5,27 @@
 // enrichment-workflow.ts imports this file only when an instance runs (#768).
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { convertMailAttachments } from "../extraction/attachment-conversion.ts";
-import { resolveAttachmentPasswords } from "../extraction/attachment-passwords.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
 import { checkMailBimi } from "../security/bimi.ts";
 import { checkMailSmime } from "../security/smime-check.ts";
+import type { MailStage } from "../shared/mail-tasks.ts";
 import { indexContent } from "./archive-indexing.ts";
 import type { EnrichmentParams } from "./enrichment-start.ts";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
+import { conversionEnvironment, stagesStep } from "./mail-stages.ts";
 import { logDeferred, previewRetry, redacted, shown } from "./mail-steps.ts";
 import { processingInstanceId } from "./processing-jobs.ts";
 
-// The BIMI check (ADR 0018) records a temporary failure itself and the scheduled pass
-// retries it, so the step retries only briefly.
+// The BIMI check (ADR 0018) records a temporary failure itself and is tried again by a task
+// (mail-stages.ts), so the step retries only briefly.
 const bimiRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
 // Conversion of a mail's attachments (ADR 0022): up to 32 parts, each with provider calls
 // of up to 30 s, so a long timeout; a busy lease or a failed call is retried with backoff,
-// and the scheduled repair converts what this leaves.
+// and a task converts what this leaves (mail-stages.ts).
 const conversionRetry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
   timeout: "10 minutes",
@@ -41,8 +42,6 @@ const linkDownloadRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "1 minute", backoff: "constant" },
   timeout: "3 minutes",
 };
-/** Collections of an OCR item still processing, one minute apart. */
-const OCR_COLLECTIONS = 10;
 // The S/MIME check (ADR 0024) also records a temporary failure itself, but a path may name
 // several CRLs of up to 15 s each and a large list is written in one batch.
 const smimeRetry: WorkflowStepConfig = {
@@ -106,8 +105,13 @@ async function linkSteps(env: Env, step: WorkflowStep, rawKey: string): Promise<
   return fetchedLinks;
 }
 
-/** The sender's BIMI logo (ADR 0018). A failure is retried by Cron. */
-async function bimiStep(env: Env, step: WorkflowStep, rawKey: string): Promise<void> {
+/** The sender's BIMI logo (ADR 0018). */
+async function bimiStep(
+  env: Env,
+  step: WorkflowStep,
+  rawKey: string,
+  failed: Set<MailStage>,
+): Promise<void> {
   try {
     await step.do("check-bimi-v1", bimiRetry, () =>
       shown(env, "check-bimi-v1", rawKey, async () => ({
@@ -115,13 +119,14 @@ async function bimiStep(env: Env, step: WorkflowStep, rawKey: string): Promise<v
       })),
     );
   } catch (error) {
+    failed.add("mail_bimi");
     logDeferred("mail_bimi", rawKey, error);
   }
 }
 
 /** The S/MIME signature (ADR 0024), only for mail with a PKCS #7 signature part. It may
- * fetch CRLs. A failure is retried by Cron. */
-async function signatureStep(env: Env, step: WorkflowStep, rawKey: string) {
+ * fetch CRLs. */
+async function signatureStep(env: Env, step: WorkflowStep, rawKey: string, failed: Set<MailStage>) {
   try {
     await step.do("check-smime-v1", smimeRetry, () =>
       redacted("check-smime-v1", rawKey, async () => {
@@ -130,49 +135,39 @@ async function signatureStep(env: Env, step: WorkflowStep, rawKey: string) {
       }),
     );
   } catch (error) {
+    failed.add("mail_smime");
     logDeferred("mail_smime", rawKey, error);
   }
 }
 
-/** Attachment text for search, converted now rather than by the scheduled repair (ADR
- * 0022). A conversion's change drops the mail's search document, so it is indexed again after
- * each step that converted something. OCR items finish on the provider's side and are
- * collected once a minute for a while; the repair collects what is still processing. */
+/** Attachment text for search (ADR 0022). A conversion's change drops the mail's search
+ * document, so it is indexed again after a step that converted something. OCR items finish on
+ * the provider's side: `stagesStep` queues their collection. */
 async function conversionSteps(
   env: Env,
   step: WorkflowStep,
   rawKey: string,
   instanceId: string,
   fetchedLinks: boolean,
+  failed: Set<MailStage>,
 ): Promise<void> {
-  // The related-mail password search, as the scheduled repair supplies it.
-  const conversionEnv = {
-    ...env,
-    resolveAttachmentPasswords: (input: Parameters<typeof resolveAttachmentPasswords>[1]) =>
-      resolveAttachmentPasswords(env, input),
-  };
-  const reindex = (name: string) => indexContent(env, step, rawKey, instanceId, name);
   try {
-    let conversion = await step.do("convert-attachments-v1", conversionRetry, () =>
-      redacted("convert-attachments-v1", rawKey, () =>
-        convertMailAttachments(conversionEnv, rawKey),
+    const conversion = await step.do("convert-attachments-v1", conversionRetry, () =>
+      redacted("convert-attachments-v1", rawKey, async () =>
+        convertMailAttachments(await conversionEnvironment(env), rawKey),
       ),
     );
     if (conversion.processed > 0 || fetchedLinks)
-      await reindex("index-content-search-v1-converted-0");
-    for (let round = 1; round <= OCR_COLLECTIONS && conversion.submitted > 0; round++) {
-      // oxlint-disable-next-line no-await-in-loop -- Collections are sequential by design.
-      await step.sleep(`wait-attachment-ocr-v1-${round}`, "1 minute");
-      const collectStep = `collect-attachments-v1-${round}`;
-      // oxlint-disable-next-line no-await-in-loop -- See above.
-      conversion = await step.do(collectStep, conversionRetry, () =>
-        redacted(collectStep, rawKey, () => convertMailAttachments(conversionEnv, rawKey)),
+      await indexContent(
+        env,
+        step,
+        rawKey,
+        instanceId,
+        failed,
+        "index-content-search-v1-converted-0",
       );
-      if (conversion.processed > 0)
-        // oxlint-disable-next-line no-await-in-loop -- See above.
-        await reindex(`index-content-search-v1-converted-${round}`);
-    }
   } catch (error) {
+    failed.add("attachment_conversion");
     logDeferred("attachment_conversion", rawKey, error);
   }
 }
@@ -184,15 +179,19 @@ export async function enrichMail(
   { rawKey, attempt, imported }: EnrichmentParams,
 ): Promise<void> {
   // Every stage also refuses imported mail itself, but for the signature.
+  const failed = new Set<MailStage>();
   if (imported) {
-    await signatureStep(env, step, rawKey);
+    await signatureStep(env, step, rawKey, failed);
+    await stagesStep(env, step, rawKey, failed, ["mail_smime"]);
     return;
   }
   // In this order: what the owner sees when opening the mail first, and the conversions,
   // whose OCR can take minutes, last.
   await imageSteps(env, step, rawKey);
   const fetchedLinks = await linkSteps(env, step, rawKey);
-  await bimiStep(env, step, rawKey);
-  await signatureStep(env, step, rawKey);
-  await conversionSteps(env, step, rawKey, processingInstanceId(rawKey, attempt), fetchedLinks);
+  await bimiStep(env, step, rawKey, failed);
+  await signatureStep(env, step, rawKey, failed);
+  const instanceId = processingInstanceId(rawKey, attempt);
+  await conversionSteps(env, step, rawKey, instanceId, fetchedLinks, failed);
+  await stagesStep(env, step, rawKey, failed, ["mail_bimi", "mail_smime", "attachment_conversion"]);
 }
