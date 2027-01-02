@@ -111,6 +111,11 @@ const heavyChain = (from: string) => chainTo(from, isHeavy);
 const LIVE_ONLY =
   /^src\/(?:push\/.+|(?:.+\/)?(?:routing-dispatch(?:-(?!config)\w+)?|mail-observers|owner-ingress|mail-preview|mail-sign-in-link|mail-image-prefetch|mail-link-downloads|bimi)\.ts)$/;
 
+/** What only MailEnrichment does (#773): it fetches from other hosts, converts attachments
+ * or calls AI for more than routing. */
+const ENRICHMENT =
+  /^src\/(?:processing\/(?:mail-enrichment|mail-image-prefetch|mail-link-downloads|link-selection)|security\/(?:bimi|smime-check)|extraction\/(?:attachment-conversion(?:-backends)?|attachment-passwords|link-fetch))\.ts$/;
+
 describe("source layout (#762)", () => {
   it("reads the imports it checks", () => {
     expect(
@@ -194,6 +199,13 @@ const k = () => import("./k.ts");
     const live = (target: string) => LIVE_ONLY.test(target);
     expect(chainTo("src/processing/archive-indexing.ts", live)).toBeNull();
     expect(chainTo("src/processing/mail-processing.ts", live)).not.toBeNull();
+  });
+
+  it("keeps enrichment out of what a notification waits for (#773)", () => {
+    const enriches = (target: string) => ENRICHMENT.test(target);
+    for (const path of ["src/processing/mail-processing.ts", "src/ingress/receipt-runner.ts"])
+      expect(chainTo(path, enriches)).toBeNull();
+    expect(chainTo("src/processing/mail-enrichment.ts", enriches)).not.toBeNull();
   });
 
   it("keeps heavy modules out of the web client, MCP, ingress and views", () => {

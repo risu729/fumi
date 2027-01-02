@@ -28,8 +28,10 @@ private. The service does not require converting each original into a custom
 `.txt` before managed ingestion.
 
 Since ADR 0022 (owner decision 2026-12-12), every new live mail's attachments
-are converted by its receipt Workflow, with no paid-call cap; imported mail is
-not converted. The scheduled pass remains only as the repair.
+are converted at receipt, since 2027-01-01 by the
+[enrichment Workflow](processing-workflows.md#enrichment), with no paid-call
+cap; imported mail is not converted. The scheduled pass remains only as the
+repair.
 
 Files downloaded from a live mail's links ([link downloads](link-downloads.md),
 ADR 0023) are converted the same way, in the same step and under the same
@@ -99,9 +101,9 @@ References:
 
 ## Private activation
 
-Apply migration `0011_attachment_conversion.sql`. A new live mail's receipt
-Workflow (`src/processing/mail-processing.ts`) runs
-`convertMailAttachments(env, rawKey)` as its last steps, after BIMI:
+Apply migration `0011_attachment_conversion.sql`. A new live mail's enrichment
+Workflow (`src/processing/mail-enrichment.ts`) runs
+`convertMailAttachments(env, rawKey)` as its last steps, after BIMI and S/MIME:
 
 1. `convert-attachments-v1` discovers the mail's parts and converts up to 32 of
    them, one at a time, with the same related-mail password resolver as the
