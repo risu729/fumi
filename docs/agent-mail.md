@@ -19,22 +19,42 @@ verifies the RS256 assertion signature, issuer, application audience and expiry;
 it never accepts an identity from mail or request arguments. Configure Access
 Managed OAuth separately for clients that need OAuth discovery and login.
 
-Three paths are exceptions, and Access bypasses exactly these:
+Three paths are exceptions ([paths without Access](#paths-without-access)).
 
-- `PUT /api/uploads/<attachment_id>`
-  ([uploading attachment bytes](#uploading-attachment-bytes),
-  [ADR 0009](adr/0009-attachment-upload-target.md)): a single-use token from
-  `create_attachment_upload` is its only credential.
-- `GET /api/downloads/<download_id>`
-  ([downloading attachment bytes](#downloading-attachment-bytes),
-  [ADR 0028](adr/0028-attachment-download-target.md)): a single-use token from
-  `create_attachment_download` is its only credential.
-- `POST /api/sms/ingest` ([SMS](sms.md),
-  [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): the HMAC signature from
-  the owner's phone is its only credential.
+### Paths without Access
 
-The Worker answers these three paths without the Access assertion and nothing
-else; every other path still verifies it.
+Access bypasses exactly these paths, and the Worker answers them, and nothing
+else, without the Access assertion. This section is the one list of them; the
+ADRs hold why each exists.
+
+| Path | Only credential | What it gives | Decided in |
+| --- | --- | --- | --- |
+| `PUT /api/uploads/<attachment_id>` | `X-Fumi-Upload-Token` from `create_attachment_upload`: 15 minutes, one stored file, ended by 5 counted failures | Stages one file with the size and SHA-256 declared before ([details](#uploading-attachment-bytes)) | [ADR 0009](adr/0009-attachment-upload-target.md) |
+| `GET /api/downloads/<download_id>` | `X-Fumi-Download-Token` from `create_attachment_download`: 5 minutes, one GET, no retry | Reads one file of a mail ([details](#downloading-attachment-bytes)) | [ADR 0028](adr/0028-attachment-download-target.md) |
+| `POST /api/sms/ingest` | `X-Signature`, the phone's HMAC-SHA256 over the body and `X-Timestamp`, within 5 minutes of the Worker's clock | Adds one SMS, from a listed device ([details](sms.md#ingest-contract)) | [ADR 0010](adr/0010-sms-from-the-owners-phone.md) |
+
+- **Access.**
+  [`access-fumi.tf`](https://github.com/risu729/infra/blob/main/cloudflare/access-fumi.tf)
+  in risu729/infra has one Access application with a Bypass policy for each
+  path. It covers the path's subpaths too, which the Worker answers with 404.
+- **Rate limit.** One rule of the zone,
+  [`rules-takuk-me-rate-limit.tf`](https://github.com/risu729/infra/blob/main/cloudflare/rules-takuk-me-rate-limit.tf),
+  covers all three together: it blocks an IP address for 10 seconds after 10
+  requests in 10 seconds, counted per Cloudflare data center. The zone's plan
+  allows only one such rule, so a new path goes into its expression.
+- **Worker.** The request must target `API_ORIGIN` without a foreign `Origin`
+  header. Every check that needs no storage comes before the first read of D1 or
+  R2. A refused token does not say why: an unknown, expired or used target and a
+  wrong token all get the same 404. The two file transfers share these checks in
+  [`src/shared/transfer-target.ts`](../src/shared/transfer-target.ts), which
+  also checks the grant of the principal that created the target again.
+- **A new path** needs, before it is merged: the owner's approval, recorded in
+  an ADR; a credential that is checked before any storage is read and that gives
+  one narrow thing; its row in this table; its entry in `WITHOUT_JWT` in
+  [`test/http-architecture.test.ts`](../test/http-architecture.test.ts), which
+  fails for any other route without the sign-in; a review of its security by an
+  independent subagent; and the Bypass application and the rate limit in
+  risu729/infra, for that path only.
 
 ### MCP version
 
@@ -594,15 +614,16 @@ The PUT handler:
 - requires `Content-Length` (411 without it, so no chunked body) of 1 byte to 10
   MiB (413), and refuses any `Content-Encoding` (415); the request's
   `Content-Type` is ignored;
-- checks method, path, length, encoding and token format before reading D1, then
+- checks path, method, token format, encoding and length before reading D1, then
   answers 404 `upload_not_found` alike for an unknown, expired, already stored
   or exhausted upload and for a wrong token. A repeated PUT after a 200
   therefore gets 404; after a 5xx, check whether the attachment is stored with
   `preview_email` before creating a new upload;
 - counts a wrong token, a length other than the declared size (409
-  `size_mismatch`) and bytes with another SHA-256 (422 `content_mismatch`) as
-  failures; five end the upload. A failure does not consume the token. A storage
-  error or a dropped connection is a 500 and is not counted;
+  `size_mismatch`), bytes with another SHA-256 (422 `content_mismatch`) and 409
+  `upload_conflict` as failures; five end the upload. A failure does not consume
+  the token. A storage error or a dropped connection is a 500 and is not
+  counted;
 - re-resolves the creating principal's grant (403 `grant_required` if it no
   longer has `mail:draft` or `mail:send`);
 - streams the body to R2 `outbound/attachments/<attachment_id>` with the
@@ -617,8 +638,12 @@ The PUT handler:
 D1 table `outbound_uploads` (migration `0029`) keeps the pending rows with the
 token's SHA-256, never the token. A principal may have 16 unexpired uploads
 (`upload_limit`); `get_profile` reports `pending_uploads` and
-`upload_ttl_seconds`. The five-minute schedule deletes uploads 15 minutes after
-they expired, with any R2 object they left.
+`upload_ttl_seconds`. Each upload created deletes up to 100 uploads that expired
+more than 15 minutes ago, with any R2 object they left, and a daily sweep at
+03:17 UTC deletes those that no later upload did. If that fails, the new upload
+is created all the same, and the next one or the sweep tries again. An object of
+a pending upload has the same key as a stored attachment, so never put an R2
+lifecycle rule on `outbound/attachments/`.
 
 ## Downloading attachment bytes
 

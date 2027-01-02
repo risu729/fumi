@@ -27,12 +27,25 @@ import { resumeImports } from "./importers/imports.ts";
 import { repairMailIdentity } from "./catalog/mail-identity.ts";
 import { receiveEmail } from "./ingress/email.ts";
 import { logStageError } from "./shared/error-summary.ts";
+import { DAILY_CRON } from "../worker-runtime.ts";
 
 export { MailLive } from "./mail/mail-live.ts";
 export { OutboundScheduler } from "./outbound/outbound-scheduler.ts";
 export { MailProcessing } from "./processing/mail-processing.ts";
 export { ReceiptRunner } from "./ingress/receipt-runner.ts";
 export { PstImport, TakeoutImport } from "./importers/imports.ts";
+
+/** What only needs to run once a day. */
+async function sweepDaily(env: Env): Promise<void> {
+  try {
+    // A new upload clears the expired ones too; this covers the last ones before a pause.
+    const uploads = await cleanupAttachmentUploads(env);
+    console.log(JSON.stringify({ event: "attachment_upload_cleanup", ...uploads }));
+  } catch (error) {
+    logStageError("attachment_upload_cleanup", "deferred", error);
+    throw new Error("The daily sweep did not complete", { cause: error });
+  }
+}
 
 export default {
   fetch: handleHttp,
@@ -62,7 +75,8 @@ export default {
       logStageError("send_failure_push", "deferred", error);
     }
   },
-  async scheduled(_controller, env): Promise<void> {
+  async scheduled(controller, env): Promise<void> {
+    if (controller.cron === DAILY_CRON) return sweepDaily(env);
     let failed = false;
     // First: a send whose alarm was lost has 15 minutes, and the other stages take their time.
     try {
@@ -204,13 +218,6 @@ export default {
       console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
     } catch (error) {
       logStageError("send_failure_push", "deferred", error);
-      failed = true;
-    }
-    try {
-      const uploads = await cleanupAttachmentUploads(env);
-      console.log(JSON.stringify({ event: "attachment_upload_cleanup", ...uploads }));
-    } catch (error) {
-      logStageError("attachment_upload_cleanup", "deferred", error);
       failed = true;
     }
     try {

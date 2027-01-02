@@ -140,7 +140,7 @@ describe("archive and forward ingress in workerd", () => {
     await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(
       "Archive reconciliation did not complete",
     );
-    expect(error).toHaveBeenCalledTimes(20);
+    expect(error).toHaveBeenCalledTimes(19);
     const parsed = error.mock.calls.map(
       (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
@@ -162,7 +162,6 @@ describe("archive and forward ingress in workerd", () => {
       { event: "sent_search_projection", status: "deferred" },
       { event: "sent_reply_projection", status: "deferred" },
       { event: "send_failure_push", status: "deferred" },
-      { event: "attachment_upload_cleanup", status: "deferred" },
       { event: "sent_body_search", status: "deferred" },
       { event: "mail_observers", status: "deferred" },
       { event: "mail_bimi", status: "deferred" },
