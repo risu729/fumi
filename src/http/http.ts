@@ -1,13 +1,13 @@
 import type { Context } from "hono";
 import { handleMcp } from "../mcp/mcp.ts";
-import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "../mail/attachment-download.ts";
+import { DOWNLOAD, handleAttachmentDownload } from "../mail/attachment-download.ts";
 import {
   MAIL_LIVE_PATH,
   notifyMailLive,
   notifyMailLiveLater,
   openMailLive,
 } from "../mail/mail-live.ts";
-import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "../outbound/attachment-upload.ts";
+import { handleAttachmentUpload, UPLOAD } from "../outbound/attachment-upload.ts";
 import {
   accessJwt,
   allowMethods,
@@ -18,6 +18,7 @@ import {
   REST,
   sameOrigin,
 } from "../shared/http.ts";
+import { transferPath, transferRequest } from "../shared/transfer-target.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "../sms/sms-ingest.ts";
 import { offerStoredSms } from "../sms/sms-owner.ts";
 import { archiveRepairRoutes } from "./archive-repair-http.ts";
@@ -60,18 +61,16 @@ app.all(`/api/web/${REST}`, origin, accessJwt, webClient);
 const API_PATHS = ["/mcp/*", "/api/*", `/.well-known/${REST}`];
 for (const path of API_PATHS) app.use(path, apiSecurityHeaders);
 
-// The three routes without an Access JWT. Access bypasses these paths (and their
-// subpaths) in risu729/infra; none answers a CORS preflight.
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-// ADR 0009: the single-use upload token is the credential.
-app.use(UPLOAD_PATH_PREFIX + REST, origin);
-app.all(`${UPLOAD_PATH_PREFIX}:id{att_${UUID}}`, (c) =>
-  handleAttachmentUpload(c.req.raw, c.env, c.req.param("id")),
+// The three routes without an Access JWT (docs/agent-mail.md#paths-without-access). Access
+// bypasses these paths (and their subpaths) in risu729/infra; none answers a CORS preflight.
+// ADR 0009 and ADR 0028: the single-use token is the credential.
+app.use(UPLOAD.path + REST, origin);
+app.all(transferPath(UPLOAD), transferRequest(UPLOAD), (c) =>
+  handleAttachmentUpload(c.req.raw, c.env, c.var.transfer),
 );
-// ADR 0028: the single-use download token is the credential.
-app.use(DOWNLOAD_PATH_PREFIX + REST, origin);
-app.all(`${DOWNLOAD_PATH_PREFIX}:id{dl_${UUID}}`, (c) =>
-  handleAttachmentDownload(c.req.raw, c.env, c.req.param("id")),
+app.use(DOWNLOAD.path + REST, origin);
+app.all(transferPath(DOWNLOAD), transferRequest(DOWNLOAD), (c) =>
+  handleAttachmentDownload(c.env, c.var.transfer),
 );
 // ADR 0010: the HMAC signature from the owner's phone is the credential.
 // A newly stored SMS is offered to owners after the answer, in waitUntil (ADR 0014).

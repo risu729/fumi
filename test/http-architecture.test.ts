@@ -34,7 +34,7 @@ const filesWhere = (matches: (text: string) => boolean) =>
   Object.keys(sources).filter((path) => matches(sources[path]!));
 
 /** The three routes whose credential is their own: a single-use token, or the phone's
- * signature. */
+ * signature. What a fourth one needs: docs/agent-mail.md#paths-without-access. */
 const WITHOUT_JWT = [
   /^\/api\/uploads\/:id\{att_[^/]+\}$/,
   /^\/api\/downloads\/:id\{dl_[^/]+\}$/,

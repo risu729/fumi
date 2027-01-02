@@ -1,12 +1,17 @@
 // Out-of-band attachment download (ADR 0028), the reverse of attachment-upload.ts.
 // create_attachment_download returns a single-use GET target for one stored file, for a
 // client that can run a command but holds no Access credential for fumi's own host.
-import { resolveGrant } from "../shared/auth.ts";
+import { HttpError } from "../shared/auth.ts";
 import { DOWNLOAD_HEADERS, readAttachmentFile } from "./mail-resources.ts";
 import { MailReadError } from "../shared/mail-read-error.ts";
 import type { MailReadEnvironment } from "../shared/mail-record.ts";
-import { sha256Hex } from "../shared/sha256.ts";
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
+import type { MailPrincipal } from "../shared/principal.ts";
+import {
+  issueTransfer,
+  transferGrant,
+  type TransferKind,
+  type TransferRequest,
+} from "../shared/transfer-target.ts";
 
 export const DOWNLOAD_LIMITS = {
   /** Unused, unexpired downloads per principal. */
@@ -15,9 +20,14 @@ export const DOWNLOAD_LIMITS = {
   ttlMs: 5 * 60 * 1000,
 } as const;
 
-export const DOWNLOAD_PATH_PREFIX = "/api/downloads/";
-export const DOWNLOAD_TOKEN_HEADER = "X-Fumi-Download-Token";
-const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+export const DOWNLOAD: TransferKind = {
+  method: "GET",
+  path: "/api/downloads/",
+  idPrefix: "dl_",
+  tokenHeader: "X-Fumi-Download-Token",
+  ttlMs: DOWNLOAD_LIMITS.ttlMs,
+  notFound: "download_not_found",
+};
 
 interface PendingDownload {
   principal_id: string;
@@ -36,12 +46,7 @@ export async function createAttachmentDownload(
 ) {
   // Refuses a principal without mail:read and a mail whose extraction is not current.
   const file = await readAttachmentFile(env, principal, input.message_id, input.attachment_id);
-  const downloadId = `dl_${crypto.randomUUID()}`;
-  const token = crypto.getRandomValues(new Uint8Array(32)).toBase64({
-    alphabet: "base64url",
-    omitPadding: true,
-  });
-  const expiresAt = now + DOWNLOAD_LIMITS.ttlMs;
+  const issued = await issueTransfer(DOWNLOAD, origin, now);
   const catalog = env.MAIL_CATALOG.withSession("first-primary");
   // One statement checks the count and inserts, so concurrent calls cannot pass the limit
   // together.
@@ -54,13 +59,13 @@ export async function createAttachmentDownload(
         WHERE (SELECT COUNT(*) FROM attachment_downloads WHERE principal_id = ?) < ?`,
       )
       .bind(
-        downloadId,
+        issued.id,
         principal.id,
-        await sha256Hex(token),
+        issued.tokenSha256,
         input.message_id,
         input.attachment_id,
         file.sha256,
-        expiresAt,
+        issued.expiresAt,
         principal.id,
         DOWNLOAD_LIMITS.pending,
       ),
@@ -73,36 +78,21 @@ export async function createAttachmentDownload(
     mime_type: file.mimeType,
     size: file.size,
     sha256: file.sha256,
-    download: {
-      url: new URL(`${DOWNLOAD_PATH_PREFIX}${downloadId}`, origin).href,
-      method: "GET",
-      headers: { [DOWNLOAD_TOKEN_HEADER]: token },
-      expires_at: new Date(expiresAt).toISOString(),
-    },
+    download: issued.target,
   };
 }
 
-const refuse = (status: number, code: string, headers: Record<string, string> = {}) =>
-  Response.json({ error: { code } }, { status, headers });
+const unavailable = () => new HttpError(404, "attachment_unavailable");
 
 /**
- * GET /api/downloads/<download_id>. Access does not front this path (ADR 0028): the
- * single-use token is the credential, so every check that needs no storage runs first,
- * and an unknown, expired or used download and a wrong token look the same (404).
+ * GET /api/downloads/<download_id>, behind `transferRequest(DOWNLOAD)`: the first GET with
+ * the right token uses the download up, whatever it answers.
  */
 export async function handleAttachmentDownload(
-  request: Request,
   env: MailReadEnvironment & { MAIL_GRANTS: string },
-  downloadId: string,
+  { id, tokenSha256 }: TransferRequest,
   now = Date.now(),
 ): Promise<Response> {
-  void request.body?.cancel().catch(() => undefined);
-  if (new URL(request.url).search) return refuse(404, "not_found");
-  // Not HEAD either: a download answers once, and that answer is the file.
-  if (request.method !== "GET") return refuse(405, "method_not_allowed", { Allow: "GET" });
-  const token = request.headers.get(DOWNLOAD_TOKEN_HEADER);
-  if (!token || !tokenPattern.test(token)) return refuse(404, "download_not_found");
-
   // Deleting the row is what uses the download up, so of two requests at once only one
   // gets the file. A wrong token deletes nothing.
   const row = await env.MAIL_CATALOG.withSession("first-primary")
@@ -110,25 +100,23 @@ export async function handleAttachmentDownload(
       `DELETE FROM attachment_downloads WHERE download_id = ? AND token_sha256 = ? AND expires_at > ?
       RETURNING principal_id, message_id, attachment_id, sha256`,
     )
-    .bind(downloadId, await sha256Hex(token), now)
+    .bind(id, tokenSha256, now)
     .first<PendingDownload>();
-  if (!row) return refuse(404, "download_not_found");
-  // Re-resolve the grant: one revoked after the download was created takes effect.
-  const grant = resolveGrant(env.MAIL_GRANTS, row.principal_id);
-  if (!grant || !hasScope(grant, "mail:read")) return refuse(403, "grant_required");
+  if (!row) throw new HttpError(404, DOWNLOAD.notFound);
+  const grant = transferGrant(env, row.principal_id, "mail:read");
   let file;
   try {
     file = await readAttachmentFile(env, grant, row.message_id, row.attachment_id);
   } catch (error) {
-    if (error instanceof MailReadError) return refuse(404, "attachment_unavailable");
+    if (error instanceof MailReadError) throw unavailable();
     throw error;
   }
   // A new extraction can give the same part_N to another file.
-  if (file.sha256 !== row.sha256) return refuse(404, "attachment_unavailable");
+  if (file.sha256 !== row.sha256) throw unavailable();
   const object = await env.MAIL_ARCHIVE.get(file.key);
   if (!object || object.size !== file.size) {
     void object?.body.cancel().catch(() => undefined);
-    return refuse(404, "attachment_unavailable");
+    throw unavailable();
   }
   return new Response(object.body, {
     headers: {

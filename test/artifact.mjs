@@ -13,6 +13,11 @@ const { encryptedPdf, password: syntheticPdfPassword } = JSON.parse(
 const config = await readBuiltWorker();
 assert.equal(config.env.INGRESS_MODE, undefined);
 assert.equal(config.env.FORWARD_TO.type, "secret");
+// The five-minute pass and the daily sweep; the Worker tells them apart by the schedule.
+assert.deepEqual(
+  config.triggers.filter(({ type }) => type === "scheduled").map(({ schedule }) => schedule),
+  ["*/5 * * * *", "17 3 * * *"],
+);
 assert.deepEqual(config.exports.MailProcessing, {
   type: "workflow",
   name: "fumi-mail-processing",
