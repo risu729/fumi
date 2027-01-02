@@ -2,11 +2,13 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { dispatchDigest } from "../src/routing/plugin-offer.ts";
-import { handleRoutingAdmin } from "../src/http/routing-admin-http.ts";
+import { routingAdminRoutes } from "../src/http/routing-admin-http.ts";
 import { handleHttp } from "../src/http/http.ts";
 import { routingRuntime } from "../src/routing/routing-runtime.ts";
+import { mounted } from "./mounted-routes.ts";
 import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
+const handleRoutingAdmin = mounted("/api/admin/routing", routingAdminRoutes);
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
 });
@@ -28,6 +30,7 @@ describe("authenticated routing controls", () => {
       "retry/mail_synthetic",
       "owner-manifest",
       "owner-manifest/synthetic",
+      "policy/status",
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- Verify the authorization boundary for each independent control.
       expect((await handleRoutingAdmin(request(action), env, reader)).status).toBe(403);

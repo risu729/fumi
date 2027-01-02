@@ -2,14 +2,16 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleProcessingRetry } from "../src/http/processing-retry-http.ts";
+import { processingRetryRoutes } from "../src/http/processing-retry-http.ts";
 import { handleHttp } from "../src/http/http.ts";
 import {
   completeProcessing,
   processingInstanceId,
   readProcessingJob,
 } from "../src/processing/processing-jobs.ts";
+import { mounted } from "./mounted-routes.ts";
 
+const handleProcessingRetry = mounted("/api/admin/archive", processingRetryRoutes);
 const origin = "https://mail.example.invalid";
 const id = "00000000-0000-4000-8000-000000000001";
 const rawKey = `ingest/2026-11-10/${id}/raw.eml`;

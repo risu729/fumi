@@ -3,14 +3,6 @@
 import { HttpError } from "../shared/auth.ts";
 import { truncateBytes } from "../shared/plain-text.ts";
 
-/** `/api/web/mail/mail_<id>/attachment/<index>`: one attachment, by its part index. */
-export const MAIL_ATTACHMENT_ROUTE =
-  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/attachment\/(0|[1-9]\d{0,3})$/;
-
-/** `/api/web/mail/mail_<id>/pdf/<index>`: one PDF attachment, for PDF.js in the page. */
-export const MAIL_PDF_ROUTE =
-  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/pdf\/(0|[1-9]\d{0,3})$/;
-
 /** At most this many UTF-8 bytes, which file systems take (most allow 255). */
 const MAX_NAME_BYTES = 200;
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength;

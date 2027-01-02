@@ -17,8 +17,6 @@ export const DOWNLOAD_LIMITS = {
 
 export const DOWNLOAD_PATH_PREFIX = "/api/downloads/";
 export const DOWNLOAD_TOKEN_HEADER = "X-Fumi-Download-Token";
-const pathPattern =
-  /^\/api\/downloads\/(dl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
 interface PendingDownload {
@@ -95,12 +93,11 @@ const refuse = (status: number, code: string, headers: Record<string, string> = 
 export async function handleAttachmentDownload(
   request: Request,
   env: MailReadEnvironment & { MAIL_GRANTS: string },
+  downloadId: string,
   now = Date.now(),
 ): Promise<Response> {
   void request.body?.cancel().catch(() => undefined);
-  const url = new URL(request.url);
-  const match = pathPattern.exec(url.pathname);
-  if (!match || url.search) return refuse(404, "not_found");
+  if (new URL(request.url).search) return refuse(404, "not_found");
   // Not HEAD either: a download answers once, and that answer is the file.
   if (request.method !== "GET") return refuse(405, "method_not_allowed", { Allow: "GET" });
   const token = request.headers.get(DOWNLOAD_TOKEN_HEADER);
@@ -113,7 +110,7 @@ export async function handleAttachmentDownload(
       `DELETE FROM attachment_downloads WHERE download_id = ? AND token_sha256 = ? AND expires_at > ?
       RETURNING principal_id, message_id, attachment_id, sha256`,
     )
-    .bind(match[1]!, await sha256Hex(token), now)
+    .bind(downloadId, await sha256Hex(token), now)
     .first<PendingDownload>();
   if (!row) return refuse(404, "download_not_found");
   // Re-resolve the grant: one revoked after the download was created takes effect.

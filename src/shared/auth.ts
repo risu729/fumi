@@ -11,8 +11,8 @@ export interface AuthEnvironment {
 export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
-    super(code);
+  constructor(status: number, code: string, options?: ErrorOptions) {
+    super(code, options);
     this.status = status;
     this.code = code;
   }

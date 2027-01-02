@@ -5,7 +5,6 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cleanupAttachmentUploads,
   createAttachmentUpload,
-  handleAttachmentUpload,
   UPLOAD_LIMITS,
 } from "../src/outbound/attachment-upload.ts";
 import { handleHttp } from "../src/http/http.ts";
@@ -139,7 +138,7 @@ describe("out-of-band attachment upload", () => {
     const first = vi.spyOn(env.MAIL_CATALOG, "withSession");
     try {
       const call = (init: RequestInit, url = target.upload.url) =>
-        handleAttachmentUpload(new Request(url, init), uploadEnv);
+        handleHttp(new Request(url, init), uploadEnv);
       const options = await call({ method: "OPTIONS" });
       expect(options.status).toBe(405);
       expect(options.headers.get("access-control-allow-origin")).toBeNull();
@@ -154,7 +153,7 @@ describe("out-of-band attachment upload", () => {
         (await call({ method: "PUT", headers: target.upload.headers, body: stream })).status,
       ).toBe(411);
       const send = (headers: Record<string, string>, body: Uint8Array, url = target.upload.url) =>
-        handleAttachmentUpload(upload(url, headers, body), uploadEnv);
+        handleHttp(upload(url, headers, body), uploadEnv);
       expect(
         (await send({ ...target.upload.headers, "content-encoding": "gzip" }, bytes)).status,
       ).toBe(415);

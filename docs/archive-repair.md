@@ -1,10 +1,10 @@
 # Bounded operator archive repair
 
 `POST /api/admin/archive/repair` runs one normal repair pass without waiting for
-the five-minute Cron interval. Mount
-`handleArchiveRepair(request, env, principal)` only after the existing
-same-origin and Access/JWT authentication. The handler also requires the
-separate `mail:import` grant; `mail:read` alone does not authorize it.
+the five-minute Cron interval. `src/http/http.ts` mounts `archiveRepairRoutes`
+(`src/http/archive-repair-http.ts`) behind the same-origin and Access JWT
+checks. The route also requires the separate `mail:import` grant; `mail:read`
+alone does not authorize it.
 
 The route accepts no query parameters or payload. An actual empty HTTP POST
 stream is accepted, as is a null body. The first input byte is rejected. Reading

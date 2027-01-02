@@ -375,8 +375,7 @@ export async function handleSmsIngest(
   /** Called once this request stored a new SMS, with its raw key and receipt time. */
   onStored?: (rawKey: string, receivedAt: string) => void,
 ): Promise<Response> {
-  const url = new URL(request.url);
-  if (url.pathname !== SMS_INGEST_PATH || url.search) return refuse(request, 404, "not_found");
+  if (new URL(request.url).search) return refuse(request, 404, "not_found");
   if (request.method !== "POST")
     return refuse(request, 405, "method_not_allowed", { headers: { Allow: "POST" } });
   if (request.headers.has("content-encoding"))

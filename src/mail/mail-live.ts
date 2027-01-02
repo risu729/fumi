@@ -5,7 +5,6 @@ import { DurableObject, waitUntil } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { HttpError } from "../shared/auth.ts";
 import { withTimeout } from "../shared/bounded-io.ts";
-import { hasScope, type MailPrincipal } from "../shared/principal.ts";
 
 export const MAIL_LIVE_PATH = "/api/web/live";
 /** The only message the object sends besides the answer to a ping. */
@@ -98,18 +97,14 @@ function lists(namespace: DurableObjectNamespace) {
 }
 
 /**
- * Opens a page's connection. The caller has checked the origin and the Access JWT. The
- * browser applies no same-origin policy to a WebSocket, so the Origin header must be there
- * too, unlike for other requests (ADR 0008).
+ * Opens a page's connection. The route has checked the method, the origin, the Access JWT and
+ * `mail:read`; the Origin header must be there too, unlike for other requests, because the
+ * browser applies no same-origin policy to a WebSocket (ADR 0008).
  */
 export async function openMailLive(
   request: Request,
   env: Required<MailLiveEnvironment>,
-  principal: MailPrincipal,
 ): Promise<Response> {
-  if (request.method !== "GET") throw new HttpError(405, "method_not_allowed");
-  if (!request.headers.has("origin")) throw new HttpError(403, "origin_not_allowed");
-  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
     throw new HttpError(426, "websocket_required");
   // Verified by the caller, which requires `exp`.

@@ -2,11 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createAttachmentDownload,
-  DOWNLOAD_LIMITS,
-  handleAttachmentDownload,
-} from "../src/mail/attachment-download.ts";
+import { createAttachmentDownload, DOWNLOAD_LIMITS } from "../src/mail/attachment-download.ts";
 import { handleHttp } from "../src/http/http.ts";
 import { handleMcp } from "../src/mcp/mcp.ts";
 import type { McpEnvironment } from "../src/mcp/mcp-tool.ts";
@@ -157,10 +153,7 @@ describe("out-of-band attachment download", () => {
     const first = vi.spyOn(env.MAIL_CATALOG, "withSession");
     try {
       const call = (init: RequestInit, url = target.download.url) =>
-        handleAttachmentDownload(
-          new Request(url, { headers: target.download.headers, ...init }),
-          settings,
-        );
+        handleHttp(new Request(url, { headers: target.download.headers, ...init }), settings);
       for (const method of ["HEAD", "OPTIONS", "POST"]) {
         // oxlint-disable-next-line no-await-in-loop -- Small synthetic rejection checks.
         const response = await call({ method });

@@ -5,7 +5,6 @@ import {
   cleanFileName,
   downloadName,
   downloadRequestRefusal,
-  MAIL_ATTACHMENT_ROUTE,
 } from "../src/web/mail-download.ts";
 
 // Invisible characters are written by code point: in the source they would hide.
@@ -90,22 +89,5 @@ describe("attachment downloads", () => {
       "x-content-type-options": "nosniff",
     });
     expect(await response.text()).toBe("<b>");
-  });
-
-  it("takes the part's index from the path in one spelling only", () => {
-    expect(MAIL_ATTACHMENT_ROUTE.exec("/api/web/mail/mail_a-1/attachment/12")?.slice(1)).toEqual([
-      "mail_a-1",
-      "12",
-    ]);
-    for (const path of [
-      "/api/web/mail/mail_a/attachment/01",
-      "/api/web/mail/mail_a/attachment/10000",
-      "/api/web/mail/mail_a/attachment/-1",
-      "/api/web/mail/mail_a/attachment/part_1",
-      "/api/web/mail/mail_a/attachment/1/",
-      "/api/web/mail/mail_a%2Fb/attachment/1",
-      "/api/web/mail/other/attachment/1",
-    ])
-      expect(MAIL_ATTACHMENT_ROUTE.test(path), path).toBe(false);
   });
 });
