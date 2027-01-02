@@ -107,9 +107,14 @@ Added by an agent and not confirmed by the owner:
   sends none that still waits for a try, and ends those as `retry_expired` a day
   after they were made. After a rollback, go forward again within a day, or
   notify the owner of what is pending in another way.
-- Migration 0087 deletes the notifications' old outbox rows. New rule sets still
+- Migration 0087 deletes the notifications' old outbox rows. It may apply only
+  once the Worker of migration 0086 is deployed, not in the same run: an older
+  one still sends from those rows. New rule sets still
   carry the receiver and the digest that the Worker before it checks, so a
-  rollback by one version finds its configuration valid
+  rollback by one version finds its configuration valid. That Worker is `stale`,
+  and sends and offers nothing, in two cases: notifications were turned off
+  since (turn them on before the rollback), or the signing secret was replaced
+  since (insert a rule set with a higher generation)
   ([#902](https://github.com/risu729/fumi/issues/902) ends that).
 - `explain_routing` and `routing_rule_usage` show what plugins were given apart
   from the owners' offers.

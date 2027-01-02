@@ -478,10 +478,12 @@ removed with the R2 readers afterwards.
   show are one query of their own and compile nothing.
 - **The digests.** `digestInput` builds the text whose SHA-256 is the
   configuration's in `routing_dispatch_control`. It keeps the shape of the R2
-  object of before 2026-12-12, because another digest for the set in force stops
-  dispatch as `stale` until the next rule change. A test holds known digests. A
-  new column adds to that text only when it is set. The claim itself checks that
-  the control row still has that hash and accepts, and that no newer set exists.
+  object of before 2026-12-12. This Worker compares the ID of the set instead;
+  the one before [#806](https://github.com/risu729/fumi/issues/806) ended stops
+  as `stale` on another digest for the set in force, so after a rollback it
+  must find the one it knows. A test holds known digests. The claim itself
+  checks that the control row still has that revision and accepts, and that no
+  newer set exists.
   A notification is added, and each of its tries claimed, only under the same
   condition on the newest set. `list_routing_rules` shows any stored set by id
   ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).

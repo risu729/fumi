@@ -860,7 +860,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(0);
     expect(await rows()).toEqual([]);
   });
-  it("handles an adopted owner with no destination and never re-offers its durable claim", async () => {
+  it("handles an adopted owner with notifications off and never re-offers its durable claim", async () => {
     const config: Artifact = await withOwner(artifact());
     delete config.notifyReceivedAfter;
     await configure(config);
@@ -1142,7 +1142,7 @@ describe("durable routing dispatch in workerd", () => {
       rule_id: "synthetic-notify",
     });
 
-    // Without a destination nothing is routed: a hold before the rules has no rule.
+    // With notifications off nothing is routed: a hold before the rules has no rule.
     delete config.notifyReceivedAfter;
     config.revision = 3;
     config.generation = 2;
@@ -1751,7 +1751,7 @@ describe("durable routing dispatch in workerd", () => {
       },
     );
   });
-  it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
+  it("ignores the held backlog once notifications are on with a cutoff, but notifies newer mail", async () => {
     const config: Artifact = await withOwner(artifact());
     delete config.notifyReceivedAfter;
     // No static rule matches, so newer mail needs the classifier.
@@ -3153,7 +3153,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(new Set(owner.requests.map((request) => request.operationId)).size).toBe(1);
     expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
     expect((await rows())[0]?.state).toBe("dead");
-    // Its owner failure notification (ADR 0014) waits for a destination.
+    // Its owner failure notification (ADR 0014) waits until notifications are on.
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).held).toHaveLength(1);
   });
   it("quarantines repeated unknown status and allows verified administrative receipt reconciliation", async () => {
@@ -5229,7 +5229,7 @@ describe("owner failures fall through to ordinary routing and log Workers errors
         .filter((entry) => entry["failureCode"] === "owner_unavailable_timeout");
       expect(unavailableLogs).toHaveLength(1);
 
-      // Uncertain owner past 15 minutes while destination is unconfigured: logged once across passes,
+      // Uncertain owner past 15 minutes while notifications are off: logged once across passes,
       // and reconciliation polls do not repeat outcome_uncertain.
       errors.mockClear();
       await source(2, atClock());

@@ -150,9 +150,9 @@ describe("rule sets in D1", () => {
     expect(await readRuleLabels(env)).toEqual(new Map([["synthetic-secret", "Synthetic notice"]]));
   });
 
-  it("names the stored rows by the digests of the configuration object they replaced", async () => {
-    // Taken from the code that still built that object and parsed it again (fumi#771). The
-    // control row holds the first two: another value for the same rows would stop dispatch.
+  it("names the stored rows by the digest that a Worker of before checks", async () => {
+    // The first is the control row's, taken from the code that still read the receiver from
+    // the rule set (#806): that Worker stops on another value for the same rows.
     const golden = {
       ...artifact,
       routing: {

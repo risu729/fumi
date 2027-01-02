@@ -501,7 +501,7 @@ const ruleChangeOutput = v.strictObject({
   changed_by: v.string(),
   changed_at: isoTime,
   rule_count: count,
-  dispatch: v.picklist(["active", "draining", "paused", "stale", "disabled", "unknown"]),
+  dispatch: v.picklist(["active", "paused", "stale", "disabled", "unknown"]),
 });
 const ruleEditOutput = v.strictObject({
   ...ruleChangeOutput.entries,
