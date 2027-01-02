@@ -344,6 +344,38 @@ Completed decisions are reused only for the same source and MIME manifest.
 Concurrent policy revocation, source changes or lost leases invalidate the
 answer. Historical provenance is rejected before any provider request.
 
+## Replies to the owner's own mail
+
+Since policy 14 (2027-01-02, 10:46 UTC) the instructions use
+`fumiChecks.answersSentMail` ([ADR 0021](adr/0021-flag-and-close-spam.md),
+amendment of 2027-01-02): a mail that answers the owner's own message is not a
+security alert unless it reports a new problem, such as a sign-in, change, lock
+or fraud the owner had not asked about. Nothing else about that mail is judged
+differently.
+
+It was tried before it went live, without a call from production: one Haiku
+subagent per mail (`claude-haiku-5-5`, told to answer at once) read the whole
+prompt and the stored mail. Many mails in one request did not reproduce
+production's wrong alerts, so such a batch cannot show an improvement. Number of
+runs in which the mail was called a security alert or notified:
+
+| Mail | Policy 13 | Field only | Field and sentence |
+| --- | --- | --- | --- |
+| The 6 wrong security alerts | alert in 3 of 4 runs | alert in 4 of 6 | alert in 0 of 6 |
+| 4 synthetic real alerts inside a support thread | not run singly | not run singly | alert in 4 of 4 |
+| A synthetic request due the same day, in such a thread | not run singly | not run singly | notified, urgent, in 1 of 1 |
+| A support desk asking for details | notified in 3 of 8 | not run singly | notified in 2 of 8 |
+| A company proposing interview dates | notified in 4 of 5, urgent in 2 | not run singly | notified in 3 of 4, urgent in 0 |
+| The same company's second mail | notified in 1 of 1 | not run singly | notified in 2 of 2 |
+
+In three batch runs of 45 mails with the field only, all 8 spam mails stayed
+spam and every real alert stayed one.
+
+What this does not show: three replies that production had notified as
+`action_required` were left in every run, with policy 13 too, so the trial says
+nothing about them. The samples are small, and answers vary between runs.
+`rollback_routing_policy` to 13 takes the sentence out again.
+
 ## Sender notes
 
 A sender note is administrator text the classifier reads only for mail it
