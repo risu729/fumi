@@ -763,12 +763,13 @@ The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 pass at once and returns the same object.
 
 An administrator who changes the configuration by hand inserts the next rule set
-with SQL, as a copy of the newest with the change, behind the same condition on
-the newest `id`; the next mail or the hourly sweep takes it up. Until the
-clean-up of [#808](https://github.com/risu729/fumi/issues/808), the copy goes
-into the views `routing_rules` and `routing_owners`, whose triggers store only
-what differs. Never change the content of a stored row: an isolate that compiled
-it keeps the old rules, and another one runs the new ones.
+with SQL in one batch, behind the same condition on the newest `id`: first the
+row of `routing_rule_sets`. Then, for each rule or plugin that changes or goes
+away, the `id` of the set before goes into `last_rule_set_id` of its one row
+where that is NULL. Last comes a row that starts with the new set for each one
+that changes or is new. What stays needs nothing. The next mail or the hourly
+sweep takes the set up. Never change the content of a stored row: an isolate
+that compiled it keeps the old rules, and another one runs the new ones.
 
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID
 of the static rule that decided the ordinary routing (a `notify`, `leave` or

@@ -238,11 +238,6 @@ function versionStatements(
   return {
     started,
     statements: [
-      // The triggers of migration 0097, there for the Worker of before it, have just ended
-      // every row. Goes with them: https://github.com/risu729/fumi/issues/808.
-      database
-        .prepare(`UPDATE ${name} SET ${last}=NULL WHERE ${last}=? AND ${among}`)
-        .bind(id - 1, JSON.stringify([...kept])),
       database
         .prepare(`UPDATE ${name} SET ${last}=? WHERE ${last} IS NULL AND ${among}`)
         .bind(id - 1, JSON.stringify(ended)),

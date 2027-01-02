@@ -69,26 +69,25 @@ const ruleRows = () => rows("routing_rule_versions", "rule_id", "rule_set");
 const pluginRows = () => rows("routing_owner_versions", "plugin_id", "rule_set");
 const noteRows = () => rows("routing_sender_note_versions", "note_id", "policy");
 
-/** What a set holds, read by this Worker and, through the views, by the one before. */
+/** What a set holds, as this Worker reads it. */
 async function contents(id: number) {
   const set = (await readRuleSet(db, id))!;
-  const viewed = {
-    rules: await db
-      .prepare("SELECT rule_id,priority,label FROM routing_rules WHERE rule_set_id=? ORDER BY 1")
-      .bind(id)
-      .raw(),
-    plugins: await db
-      .prepare("SELECT plugin_id,manifest_json FROM routing_owners WHERE rule_set_id=? ORDER BY 1")
-      .bind(id)
-      .raw(),
-  };
-  const read = {
+  return {
     rules: set.rules.map((rule) => [rule.id, rule.priority, rule.label ?? null]).sort(),
     plugins: set.owners.map((owner) => [owner.pluginId, owner.manifestJson]).sort(),
   };
-  expect(read).toEqual(viewed);
-  return read;
 }
+/** The same through the views, as the Worker from before the migration reads it. */
+const viewed = async (id: number) => ({
+  rules: await db
+    .prepare("SELECT rule_id,priority,label FROM routing_rules WHERE rule_set_id=? ORDER BY 1")
+    .bind(id)
+    .raw(),
+  plugins: await db
+    .prepare("SELECT plugin_id,manifest_json FROM routing_owners WHERE rule_set_id=? ORDER BY 1")
+    .bind(id)
+    .raw(),
+});
 const expected = (rules: Rules, plugins: Plugins) => ({
   rules: Object.entries(rules)
     .map(([id, [priority, label]]) => [id, priority, label])
@@ -97,15 +96,19 @@ const expected = (rules: Rules, plugins: Plugins) => ({
 });
 async function notesOf(id: number): Promise<Notes> {
   const { senderNotes } = (await readPolicy(db, id))!;
-  const viewed = await db
-    .prepare(`SELECT n.note_id,(SELECT json_group_array(reason_code) FROM (SELECT reason_code
-        FROM routing_sender_note_ignores i WHERE i.policy_id=n.policy_id AND i.note_id=n.note_id
-        ORDER BY i.position)) FROM routing_sender_notes n WHERE n.policy_id=? ORDER BY n.position`)
-    .bind(id)
-    .raw();
-  expect(senderNotes.map((note) => [note.id, JSON.stringify(note.ignore)])).toEqual(viewed);
   return Object.fromEntries(senderNotes.map((note) => [note.id, [note.text, note.ignore]]));
 }
+const viewedNotes = async (id: number): Promise<Notes> =>
+  Object.fromEntries(
+    (
+      await db
+        .prepare(`SELECT n.note_id,n.text,(SELECT json_group_array(reason_code) FROM (SELECT reason_code
+          FROM routing_sender_note_ignores i WHERE i.policy_id=n.policy_id AND i.note_id=n.note_id
+          ORDER BY i.position)) FROM routing_sender_notes n WHERE n.policy_id=? ORDER BY n.position`)
+        .bind(id)
+        .raw<[string, string, string]>()
+    ).map(([note, text, codes]) => [note, [text, JSON.parse(codes) as string[]]]),
+  );
 
 it("stores each rule, plugin and note once per content, whoever writes", async () => {
   await applyD1Migrations(db, before);
@@ -162,7 +165,15 @@ it("stores each rule, plugin and note once per content, whoever writes", async (
   ]);
   expect((await ruleRows()).filter(([, , last]) => last === null)).toEqual([["alpha", 8, null]]);
 
-  // This Worker writes what it changes, and keeps the rest although the triggers ended it.
+  for (const [index, [rules, plugins]] of [...sets, copied].entries())
+    // oxlint-disable-next-line no-await-in-loop -- One set at a time.
+    expect(await viewed([...ids, 8][index]!)).toEqual(expected(rules, plugins));
+  for (const [index, note] of [...policies, { two: ["Two", ["z"]] }, {}].entries())
+    // oxlint-disable-next-line no-await-in-loop -- One policy at a time.
+    expect(await viewedNotes(index + 1)).toEqual(note);
+
+  // Without the views and triggers, this Worker writes only what it changes.
+  await applyD1Migrations(db, env.TEST_MIGRATIONS);
   const current = (await readRuleSet(db))!;
   const rule = { ...current.rules[0]!, id: "delta" };
   const next: StoredRuleSet = { ...current, id: 9, rules: [...current.rules, rule] };
@@ -206,21 +217,4 @@ it("stores each rule, plugin and note once per content, whoever writes", async (
     // oxlint-disable-next-line no-await-in-loop -- One policy at a time.
     expect(await notesOf(index + 1)).toEqual(note);
   expect(await db.prepare("PRAGMA foreign_key_check").raw()).toEqual([]);
-});
-
-it("keeps the same rows without the triggers", async () => {
-  await applyD1Migrations(db, through);
-  await db.batch([
-    db.prepare("DROP TRIGGER routing_rule_sets_end_versions"),
-    db.prepare("DROP TRIGGER routing_policies_end_versions"),
-  ]);
-  const current = (await readRuleSet(db))!;
-  const rules = current.rules.filter((rule) => rule.id !== "alpha");
-  await db.batch(ruleSetStatements(db, { ...current, id: 10, rules }, current));
-  expect((await ruleRows()).slice(-2)).toEqual([
-    ["delta", 9, null],
-    ["gamma", 4, 4],
-  ]);
-  expect((await readRuleSet(db, 9))!.rules).toEqual(current.rules);
-  expect((await readRuleSet(db, 10))!.rules).toEqual(rules);
 });
