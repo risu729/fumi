@@ -199,9 +199,9 @@ forcing synthetic notifications.
   `console.error` entry
   (`{"event":"plugin_error","mode":"exclusive","ingestId":...,"pluginId":...,"failureCode":...,"state":...}`)
   and observer failures emit
-  `{"event":"mail_observer","mode":"observer",...,"failureCode":...}` (never
+  `{"event":"plugin_delivery","mode":"observer",...,"failureCode":...}` (never
   mail content or tokens) for Cloudflare Workers Logs and Workers Issues, while
-  `routing_dispatch_outbox` / `mail_observer_copies` keep the failure state for
+  `routing_dispatch_outbox` / `plugin_deliveries` keep the failure state for
   `explain_routing`.
 - **A notification already sent.** Once a source's ordinary notification has
   been sent at least once, it is the source's one notification: it keeps
@@ -225,9 +225,9 @@ forcing synthetic notifications.
 Decision ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner,
 2026-12-25): a plugin adopted with `mode: "observer"` in its manifest is given a
 copy of each new mail it matches, and decides nothing.
-`src/routing/mail-observers.ts` does this apart from the executor above: it
-reads the owner lanes and the outcome, and keeps its rows in a table that no
-other part reads.
+An observer is an external [plugin](plugins.md) of the stage `post-routing`:
+`src/plugins/post-routing.ts` reads the owner lanes and the outcome, and keeps
+its rows apart from the executor above.
 
 - **When.** In the mail Workflow, beside routing, once the MIME extraction is
   complete (`copy-observers-v1-<n>`). While an exclusive owner may still take
@@ -264,20 +264,20 @@ other part reads.
   copy never tried is made again under a new rule set. Copies of an observer
   that is no longer adopted end as `observer_removed`, and one whose body has a
   field the manifest no longer asks for as `grant_changed`.
-- **The scheduled pass** (`repairMailObservers`) gives up old copies, retries up
-  to five due ones, and at each full
+- **The scheduled pass** (`repairPluginDeliveries`) gives up old copies, retries
+  up to five due ones, and at each full
   [scan](processing-workflows.md#scheduled-scan-cadence) copies up to five
   matching mails that have no copy, looking at 20 in full. A mail that cannot be
   read is looked at again in the next pass (`input_deferred` in the log); one
   whose Workflow step failed for another reason waits for the hourly pass.
-- **Stored** in D1 `mail_observer_copies` (migration 0069), one row per mail and
-  observer: `pending`, `handled`, `not_applicable`, `rejected` or `dead`. The
-  body is there only while the row is `pending`. Text that cannot be granted
-  ([grants a source cannot supply](#grants-a-source-cannot-supply)) or a body
-  over 32 KiB makes a `dead` row with `input_unavailable`.
-- **Logs.** One `mail_observer` line for each try: ingest ID, plugin ID, result,
-  number of tries and milliseconds since receipt. Anything but `handled` and
-  `not_applicable` is logged as an error. Nothing is notified.
+- **Stored** in D1 [`plugin_deliveries`](plugins.md#deliveries), one row per
+  mail and observer: `pending`, `handled`, `not_applicable`, `rejected` or
+  `dead`. The body is there only while the row is `pending`. Text that cannot be
+  granted ([grants a source cannot supply](#grants-a-source-cannot-supply)) or a
+  body over 32 KiB makes a `dead` row with `input_unavailable`.
+- **Logs.** One `plugin_delivery` line for each try: ingest ID, plugin ID,
+  result, number of tries and milliseconds since receipt. Anything but `handled`
+  and `not_applicable` is logged as an error. Nothing is notified.
 - **Rolling back.** A Worker from before ADR 0031 refuses a rule set that adopts
   an observer, disabled or not, and routes nothing. Store a rule set without the
   adoption first.

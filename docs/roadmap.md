@@ -280,6 +280,12 @@ alone do not establish production delivery.
       ([plugins](plugins.md#pateats-sign-in-notices), owner 2026-12-28 17:57
       UTC). In production since 2026-12-28, and confirmed on real notices on
       2026-12-29.
+- [ ] Give side effects one plugin registry
+      ([ADR 0032](adr/0032-give-side-effects-one-plugin-registry.md),
+      [#806](https://github.com/risu729/fumi/issues/806)). Done: the registry,
+      `plugin_deliveries`, Web Push and the external observers. Next: the
+      notification webhook as the built-in `tayori-webhook`, then dropping the
+      destination columns and the tables that `plugin_deliveries` replaced.
 - [x] Deterministic rules first, optional bounded Claude structured
       classification for unresolved cases, then one administrator-configured
       generic webhook. Actual classifier credentials and webhook receiver are

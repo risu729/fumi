@@ -7,6 +7,53 @@ configuration, specialist-owner activation and real acceptance remain separate.
 No plugin is called without explicit private configuration and capability
 grants.
 
+## Two roles
+
+Whatever acts on a message is a plugin
+([ADR 0032](adr/0032-give-side-effects-one-plugin-registry.md)):
+
+| Role | May end routing | Called by | Today |
+| --- | --- | --- | --- |
+| `exclusive` | Yes, with `handled` | routing, before the rules and the classifier | external owners |
+| `observer` | No: its failure changes neither the outcome nor the mail's state | `src/plugins/` | `web-push`, external observers |
+
+The notification webhook
+([routing dispatch](routing-dispatch.md#runtime-and-ownership)) is not one yet.
+
+## Built-in plugins
+
+A built-in plugin is a file in `src/plugins/` with an entry in
+`src/plugins/registry.ts`. It implements `RoutingPlugin`
+(`src/plugins/plugin.ts`): its `id`, which no manifest may use; its `stage`;
+its `retry`; `wants`, the trigger; and `deliver`, one try.
+
+- `web-push` (`fast`, `retry: "none"`): pushes a mail that a rule with `push`
+  asks for ([push](verification-codes.md#push)).
+
+A `fast` plugin may act before the classifier has answered; a `post-routing` one
+only once no exclusive owner can take the message. Both learn that from
+`src/routing/owner-standing.ts`.
+
+## Deliveries
+
+Every observer, built in or external, has one row per message in D1
+`plugin_deliveries` (migration 0085): `pending`, then `handled`,
+`not_applicable`, `rejected` or `dead` with a `failure_code`.
+
+- **Retries.** `none`: the insert is the claim of the only try, and the
+  scheduled pass records one that has not ended after 5 minutes as `dead`
+  (`outcome_uncertain`). `long`: after 1 minute, 5 minutes, 15 minutes, 1 hour
+  and then every 3 hours, for 24 hours (`retry_expired`).
+- **Body.** `payload_json` is there only while the same body may be sent again.
+  A plugin that is never retried stores none.
+- **Once for several messages.** `dedupe_key`, a hash, is unique for each
+  plugin.
+- **Logs.** One `plugin_delivery` line for each try, with the plugin's ID. Any
+  result but `handled` and `not_applicable` is an error with a `failureCode`.
+- **The old tables.** `mail_observer_copies` and `mail_pushes` are written by
+  triggers alone, so that the Worker before this one can be rolled back to. A
+  later migration drops them.
+
 ## Ownership and adoption
 
 An integration such as Kogane owns its match rules, handler, domain-specific

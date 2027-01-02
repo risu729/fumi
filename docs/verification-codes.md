@@ -214,8 +214,9 @@ set 11, added 12:48 UTC), not fixed code
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16 as
 amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions
 4 and 5; [web client: notifications](web-client.md#notifications)).
-`src/push/mail-push.ts`, D1 `mail_pushes` (migration `0046`). Without such a
-rule nothing pushes.
+It is the built-in plugin `web-push` ([plugins](plugins.md#built-in-plugins)):
+`src/plugins/web-push.ts`, D1 `plugin_deliveries`. Without such a rule nothing
+pushes.
 
 - **First try.** The [head start](processing-workflows.md#head-start) (ADR 0029)
   pushes most mail before the Workflow starts, under the rules below. It asks
@@ -236,31 +237,31 @@ rule nothing pushes.
   too) stops the push; an exclusive owner of the mail that has not answered yet
   (no lane, or `ready`, `sending`, `retry`, `uncertain` or `revoked`, which
   routing offers again) makes the step wait (3, 5, 10, 15 and 30 seconds) and
-  ask again while a rule would push, and after the last wait the rules decide as
-  if no owner held it; so does an offer still in flight to an owner the
-  configuration no longer names; an owner that answered `not_applicable` or
-  failed (`rejected` or `dead`,
-  [owner failures](routing-dispatch.md#owner-failures)) passes the mail on. Then
-  the deciding rule's `push`, or a matching push-only rule unless `ignore`
-  without `push` decided the mail, pushes. The classifier is never consulted or
-  waited for. Dispatch switched off routes nothing, so no owner holds the mail
-  and the rules still decide; a configuration, metadata or authenticated domain
-  that cannot be read or evaluated pushes nothing. Push never changes the mail's
-  state. The step starts only once the sign-in-link step has ended, so a link
-  step that keeps failing (up to about two and a half minutes of retries) delays
-  the push of a code too, and nothing else in the Workflow waits for the push
-  until its end.
-- **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason`
-  `code`, `sign_in_link` or `rule`, `created_at`) before sending, so a retry, a
-  later round or a new processing attempt never pushes it again; then it records
-  how many subscriptions it sent to (`devices`) and how many the push service
-  accepted (`accepted`). A copy of the same message (the same Message-ID with
-  the same code or link, for example one delivered to two addresses, or relayed
-  from Gmail) is pushed once: `message_key` is the SHA-256 of the Message-ID,
-  the kind (`code`, `sign_in_link` or `subject`) and the code, link or subject,
-  unique when present. The table holds no sender, and the code or link only
-  inside that hash (a code could be found from it by trying every value, as from
-  `mail_previews` directly).
+  ask again while a rule would push, unless routing has already decided the mail
+  without it, and after the last wait the rules decide as if no owner held it;
+  so does an offer still in flight to an owner the configuration no longer
+  names; an owner that answered `not_applicable` or failed (`rejected` or
+  `dead`, [owner failures](routing-dispatch.md#owner-failures)) passes the mail
+  on. Then the deciding rule's `push`, or a matching push-only rule unless
+  `ignore` without `push` decided the mail, pushes. The classifier is never
+  consulted or waited for. Dispatch switched off routes nothing, so no owner
+  holds the mail and the rules still decide; a configuration, metadata or
+  authenticated domain that cannot be read or evaluated pushes nothing. Push
+  never changes the mail's state. The step starts only once the sign-in-link
+  step has ended, so a link step that keeps failing (up to about two and a half
+  minutes of retries) delays the push of a code too, and nothing else in the
+  Workflow waits for the push until its end.
+- **Once.** The step claims the mail with its row in `plugin_deliveries` before
+  sending, so a retry, a later round or a new processing attempt never pushes it
+  again; then it records in `result_json` what it pushed (`reason`: `code`,
+  `sign_in_link` or `rule`), how many subscriptions it sent to (`devices`) and
+  how many the push service accepted (`accepted`). A copy of the same message
+  (the same Message-ID with the same code or link, for example one delivered to
+  two addresses, or relayed from Gmail) is pushed once: `dedupe_key` is the
+  SHA-256 of the Message-ID, the kind (`code`, `sign_in_link` or `subject`) and
+  the code, link or subject, unique when present. The table holds no sender, and
+  the code or link only inside that hash (a code could be found from it by
+  trying every value, as from `mail_previews` directly).
 - **Rules with `push`.** A rule with `push: true`
   ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the
   new mail it decides, with any outcome, `ignore` included, under the same

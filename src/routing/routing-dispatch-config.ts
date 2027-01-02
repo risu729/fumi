@@ -272,7 +272,7 @@ export interface DispatchConfiguration {
   readonly adoptions: readonly RoutingAdoption[];
   /** The enabled exclusive owners. */
   readonly owners: readonly DispatchOwner[];
-  /** The enabled observers, which routing never consults (src/routing/mail-observers.ts). */
+  /** The enabled observers, which routing never consults (src/plugins/post-routing.ts). */
   readonly observers: readonly DispatchOwner[];
   readonly configurationSha256: string;
   readonly destinationSha256: string;

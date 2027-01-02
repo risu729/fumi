@@ -18,8 +18,8 @@ import { resolveAttachmentPasswords } from "../extraction/attachment-passwords.t
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
-import { copyToObservers } from "../routing/mail-observers.ts";
-import { MAIL_PUSH, pushMail } from "../push/mail-push.ts";
+import { givePostRouting } from "../plugins/post-routing.ts";
+import { MAIL_PUSH, pushMail } from "../plugins/web-push.ts";
 import { buildMailReplyLinks } from "../mail/mail-reply-links.ts";
 import { buildMailCorrespondents } from "../mail/mail-correspondents.ts";
 import { IDENTITY_VERSION, indexMailIdentity } from "../catalog/mail-identity.ts";
@@ -154,7 +154,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       const stepName = `copy-observers-v1-${round}`;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
       const { status } = await step.do(stepName, observerRetry, () =>
-        redacted(stepName, rawKey, () => copyToObservers(this.env, rawKey)),
+        redacted(stepName, rawKey, () => givePostRouting(this.env, rawKey)),
       );
       const wait = MAIL_PUSH.ownerWaitsMs[round];
       if (status !== "owner_pending" || wait === undefined) return;

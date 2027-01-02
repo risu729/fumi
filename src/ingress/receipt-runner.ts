@@ -9,7 +9,7 @@ import { withTimeout } from "../shared/bounded-io.ts";
 import { indexMailIdentity } from "../catalog/mail-identity.ts";
 import { notifyMailLive } from "../mail/mail-live.ts";
 import { buildMailPreview } from "../processing/mail-preview.ts";
-import { pushMail } from "../push/mail-push.ts";
+import { pushMail } from "../plugins/web-push.ts";
 import { buildMailSignInLink } from "../processing/mail-sign-in-link.ts";
 import { extractArchiveMail, parseOnce } from "../extraction/mime-extraction.ts";
 import type { ParsedOnce } from "../extraction/mime-extraction.ts";

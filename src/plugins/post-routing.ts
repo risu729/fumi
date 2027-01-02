@@ -1,0 +1,390 @@
+/**
+ * Gives new live mail to the plugins that act on it once routing is done with its owners
+ * ([plugins](../../docs/plugins.md);
+ * [routing dispatch: observers](../../docs/routing-dispatch.md#observers)).
+ *
+ * This reads what routing wrote and keeps its own rows in `plugin_deliveries`, which
+ * routing and the mail state never read, so no answer changes either.
+ *
+ * Runs as a Workflow step beside routing. A mail an exclusive owner may still take is
+ * asked about again later, and one an owner handled is never given. The scheduled pass
+ * retries what is due and looks once an hour for mail the step left. Only fixed states,
+ * counts, IDs, and sanitized error summaries (`safeErrorSummary`) are logged.
+ */
+import { dispatchDigest } from "../routing/plugin-offer.ts";
+import { safeErrorSummary } from "../shared/error-summary.ts";
+import {
+  ownerLaneSql,
+  ownerStanding,
+  ownerStandingStatements,
+  TAKEN_SQL,
+} from "../routing/owner-standing.ts";
+import { loadDispatchConfiguration } from "../routing/routing-dispatch-config.ts";
+import type { DispatchConfiguration } from "../routing/routing-dispatch-config.ts";
+import { routingOperationId } from "../routing/routing-dispatch-outbox.ts";
+import {
+  LIVE_SOURCE_SQL,
+  liveMailSource,
+  routingMetadata,
+} from "../routing/routing-dispatch-source.ts";
+import { ready, transportFor } from "../routing/routing-dispatch-transport.ts";
+import type { RoutingDispatchSource } from "../routing/routing-dispatch-source.ts";
+import type {
+  RoutingDispatchEnvironment,
+  RoutingDispatchRuntime,
+} from "../routing/routing-dispatch-transport.ts";
+import type { RoutingMetadata, ShadowCandidate } from "../routing/routing.ts";
+import { closeScan, openScan, requestFullScan } from "../shared/scan-schedule.ts";
+import {
+  claimDelivery,
+  DELIVERIES,
+  DELIVERY_COLUMNS,
+  endDelivery,
+  expireDeliveries,
+  insertDelivery,
+  logDelivery,
+  recordAnswer,
+  type PluginDelivery,
+} from "./deliveries.ts";
+import { adoptedPlugins, BUILTIN_PLUGINS } from "./registry.ts";
+import { observerPayload, type RpcObserver } from "./rpc-observer.ts";
+
+export const POST_ROUTING = {
+  /** Deliveries one scheduled pass retries, and mails it gives for the first time. */
+  batch: 5,
+  /** Mails one scheduled pass looks at in full, each some ten D1 queries. */
+  lookLimit: 20,
+  /** Live mails the hourly look reads, newest first. */
+  scanRows: 1000,
+} as const;
+
+export type PostRoutingStatus =
+  /** Not a complete new live mail, or no plugin wants it. */
+  | "none"
+  /** Dispatch is off, paused or moving to a newer rule set: nothing leaves fumi. */
+  | "inactive"
+  /** An exclusive owner of the mail has not settled yet: ask again later. */
+  | "owner_pending"
+  /** An exclusive owner has the mail (src/routing/owner-standing.ts). */
+  | "owner_handled"
+  /** Every plugin that wants it has its row; one without an answer is retried by schedule. */
+  | "given";
+
+type Runtime = Pick<RoutingDispatchRuntime, "transport" | "now">;
+type Session = D1DatabaseSession;
+
+const clock = (runtime: Runtime) => runtime.now?.() ?? Date.now();
+
+/** The adopted plugins that want the mail. */
+function wanted(config: DispatchConfiguration, metadata: RoutingMetadata) {
+  // Only the candidates are read, and a manifest's match has no expiry.
+  const { candidates } = config.router.evaluate(metadata, "live", null);
+  const plugins = adoptedPlugins(config).filter((plugin) =>
+    plugin.wants({ candidates, push: false }),
+  );
+  return { candidates, plugins };
+}
+
+/** Whether dispatch runs exactly this rule set now; takes its ID and configuration hash. */
+const ACTIVE_SQL = `(SELECT max(id) FROM routing_rule_sets)=?
+  AND EXISTS(SELECT 1 FROM routing_dispatch_control c WHERE c.id=1 AND c.accepting=1
+    AND c.paused=0 AND c.configuration_sha256=?)`;
+
+/** When the plugin was adopted: the time of the oldest rule set since which every one
+ * has been enabled with the plugin enabled in it as an observer. Mail received before is
+ * past mail. */
+const ADOPTED_SINCE_SQL = `SELECT MIN(created_at) AS since FROM routing_rule_sets
+  WHERE id>COALESCE((SELECT MAX(s.id) FROM routing_rule_sets s WHERE s.enabled=0
+    OR NOT EXISTS(SELECT 1 FROM routing_owners o
+      WHERE o.rule_set_id=s.id AND o.plugin_id=? AND o.enabled=1
+      AND json_extract(o.manifest_json,'$.mode')='observer')),0)`;
+
+const adoptedSince = (row: Record<string, unknown> | undefined) =>
+  typeof row?.["since"] === "number" ? row["since"] : Number.POSITIVE_INFINITY;
+
+/** Gives one live mail to each plugin that wants it and has not got it yet. */
+export async function givePostRouting(
+  env: RoutingDispatchEnvironment,
+  rawKey: string,
+  runtime: Runtime = {},
+  /** The newest rule set, when the caller has read it. */
+  loaded?: DispatchConfiguration,
+): Promise<{ status: PostRoutingStatus }> {
+  const config = loaded ?? (await loadDispatchConfiguration(env));
+  if (!config?.stored.enabled || !config.observers.length) return { status: "none" };
+  const db = env.MAIL_CATALOG.withSession("first-primary");
+  const item = await liveMailSource(db, rawKey);
+  const received = item?.receivedAt ? Date.parse(item.receivedAt) : Number.NaN;
+  const now = clock(runtime);
+  if (!item || !(received > now - DELIVERIES.keepMs)) return { status: "none" };
+  const { candidates, plugins } = wanted(config, item.metadata);
+  if (!plugins.length) return { status: "none" };
+
+  const [active, lanes, jobs, ...adopted] = await db.batch<Record<string, unknown>>([
+    db.prepare(`SELECT ${ACTIVE_SQL} AS active`).bind(config.stored.id, config.configurationSha256),
+    ...ownerStandingStatements(db, rawKey),
+    ...plugins.map((plugin) => db.prepare(ADOPTED_SINCE_SQL).bind(plugin.id)),
+  ]);
+  const due = plugins.filter((_, index) => received >= adoptedSince(adopted[index]?.results[0]));
+  if (!due.length) return { status: "none" };
+
+  const standing = ownerStanding(config, candidates, [lanes!, jobs!]);
+  if (standing === "handled") return { status: "owner_handled" };
+  const isActive = active!.results[0]?.["active"] === 1;
+  if (!isActive || standing === "pending") {
+    await requestFullScan(db, "mail_observers");
+    return { status: isActive ? "owner_pending" : "inactive" };
+  }
+  await Promise.all(
+    due.map(async (plugin) => {
+      const candidate = candidates.find(({ pluginId }) => pluginId === plugin.id)!;
+      const delivery = await openDelivery(env, db, config, item, candidate, plugin, now);
+      if (delivery) await send(env, db, config, plugin, delivery, runtime);
+    }),
+  );
+  return { status: "given" };
+}
+
+/** Builds the delivery's row, or reads the one that is there; null when it needs no try
+ * now. */
+async function openDelivery(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  item: RoutingDispatchSource,
+  candidate: ShadowCandidate,
+  plugin: RpcObserver,
+  now: number,
+): Promise<PluginDelivery | null> {
+  const operationId = await routingOperationId(item.rawKey, `observer:${plugin.id}`);
+  const read = db
+    .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
+      WHERE operation_id=? AND state='pending' AND next_attempt_at<=?`)
+    .bind(operationId, now);
+  const known = await db
+    .prepare("SELECT 1 FROM plugin_deliveries WHERE operation_id=?")
+    .bind(operationId)
+    .first();
+  if (known) return read.first<PluginDelivery>();
+  let payload: string | null;
+  try {
+    payload = await observerPayload(env, item, candidate, plugin.observer, operationId);
+  } catch (error) {
+    // No row yet: the next pass looks again, for as long as the mail is new.
+    logDelivery(item.rawKey, plugin.id, "input_deferred", 0, undefined, safeErrorSummary(error));
+    await requestFullScan(db, "mail_observers");
+    throw error;
+  }
+  if (!payload) logDelivery(item.rawKey, plugin.id, "input_unavailable", 0);
+  const [, opened] = await db.batch<PluginDelivery>([
+    insertDelivery(db, plugin, {
+      operationId,
+      rawKey: item.rawKey,
+      rawSha256: item.rawSha256,
+      ruleSetId: config.stored.id,
+      grantFields: plugin.observer.offerFields,
+      payload,
+      requestSha256: payload && (await dispatchDigest(payload)),
+      deadCode: payload ? undefined : "input_unavailable",
+      now,
+    }),
+    read,
+  ]);
+  return opened?.results[0] ?? null;
+}
+
+/** One try of a delivery that is due; false when none was made. An unknown result (a
+ * timeout, a lost connection, an unreadable answer) is retried with the same body, like
+ * `retryable_error`. */
+async function send(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  plugin: RpcObserver,
+  delivery: PluginDelivery,
+  runtime: Runtime,
+): Promise<boolean> {
+  // The body never changes, so one with a field no longer granted cannot be sent again.
+  const fields = JSON.parse(delivery.grant_fields_json!) as string[];
+  if (!fields.every((field) => (plugin.observer.offerFields as string[]).includes(field))) {
+    await endDelivery(db, delivery, "dead", "grant_changed", clock(runtime));
+    return true;
+  }
+  if (!ready(plugin.observer.adapter, transportFor(env, runtime))) return false;
+  // Nothing leaves once the plugin is turned off, dispatch is paused, or an exclusive
+  // owner took the mail or may be taking it.
+  const claimed = await claimDelivery(db, plugin, delivery, clock(runtime), {
+    sql: `${ACTIVE_SQL} AND EXISTS(SELECT 1 FROM archive_sources s
+        WHERE s.raw_key=plugin_deliveries.raw_key AND ${LIVE_SOURCE_SQL}
+        AND s.raw_sha256=plugin_deliveries.raw_sha256)
+      AND NOT ${ownerLaneSql("plugin_deliveries.raw_key", `(${TAKEN_SQL} OR o.state IN ('sending','uncertain'))`)}`,
+    values: [config.stored.id, config.configurationSha256],
+  });
+  if (!claimed) return false;
+  const answer = await plugin.deliver({ env, runtime, config, delivery });
+  const { receivedAt } = (JSON.parse(delivery.payload_json!) as { source: { receivedAt: string } })
+    .source;
+  const now = clock(runtime);
+  logDelivery(
+    delivery.raw_key,
+    plugin.id,
+    answer.result,
+    delivery.attempts + 1,
+    now - Date.parse(receivedAt),
+  );
+  await recordAnswer(db, plugin, delivery, { result: answer.result }, now);
+  return true;
+}
+
+/**
+ * The scheduled pass: ends deliveries that are too old, whose plugin is no longer adopted
+ * or whose mail an exclusive owner took, retries the due ones, and once an hour (or at once
+ * after a new rule set, a pause or an unsettled owner) looks for mail of the last day that a
+ * plugin wants and has not got.
+ */
+export async function repairPluginDeliveries(
+  env: RoutingDispatchEnvironment,
+  runtime: Runtime = {},
+) {
+  const now = clock(runtime);
+  const db = env.MAIL_CATALOG.withSession("first-primary");
+  const end = (failureCode: string, condition: string, ...values: unknown[]) =>
+    db
+      .prepare(`UPDATE plugin_deliveries SET state='dead',failure_code=?,payload_json=NULL,
+        updated_at=? WHERE state='pending' AND ${condition}`)
+      .bind(failureCode, now, ...values)
+      .run();
+  const builtin = BUILTIN_PLUGINS.map((plugin) => plugin.id);
+  const onceOnly = BUILTIN_PLUGINS.filter((plugin) => plugin.retry === "none");
+  const counts = {
+    expired: await expireDeliveries(
+      db,
+      onceOnly.map((plugin) => plugin.id),
+      now,
+    ),
+    retried: 0,
+    given: 0,
+  };
+  let config: DispatchConfiguration | null;
+  try {
+    config = await loadDispatchConfiguration(env);
+  } catch {
+    return { status: "invalid_config", ...counts };
+  }
+  if (!config?.stored.enabled) return { status: "disabled", ...counts };
+  const adopted = new Map(adoptedPlugins(config).map((plugin) => [plugin.id, plugin]));
+  await end(
+    "observer_removed",
+    "plugin_id NOT IN (SELECT value FROM json_each(?))",
+    JSON.stringify([...builtin, ...adopted.keys()]),
+  );
+  if (!adopted.size) return { status: "no_observer", ...counts };
+  const external = "plugin_id IN (SELECT value FROM json_each(?))";
+  const ids = JSON.stringify([...adopted.keys()]);
+  await end(
+    "owner_handled",
+    `${external} AND ${ownerLaneSql("plugin_deliveries.raw_key", TAKEN_SQL)}`,
+    ids,
+  );
+  const active = await db
+    .prepare(`SELECT ${ACTIVE_SQL} AS active`)
+    .bind(config.stored.id, config.configurationSha256)
+    .first("active");
+  if (active !== 1) {
+    await requestFullScan(db, "mail_observers");
+    return { status: "inactive", ...counts };
+  }
+  // A delivery that never left is made again from the manifest that is pinned now, by the
+  // full look that a new rule set brings.
+  await db
+    .prepare(`DELETE FROM plugin_deliveries
+      WHERE state='pending' AND attempts=0 AND rule_set_id<? AND ${external}`)
+    .bind(config.stored.id, ids)
+    .run();
+
+  const transport = transportFor(env, runtime);
+  const bound = [...adopted.values()].filter(({ observer }) => ready(observer.adapter, transport));
+  const due = await db
+    .prepare(`SELECT ${DELIVERY_COLUMNS} FROM plugin_deliveries
+      WHERE state='pending' AND next_attempt_at<=? AND ${external}
+      ORDER BY next_attempt_at LIMIT ?`)
+    .bind(now, JSON.stringify(bound.map((plugin) => plugin.id)), POST_ROUTING.batch)
+    .all<PluginDelivery>();
+  // At once, so that plugins that do not answer cost the pass one timeout, not five.
+  const results = await Promise.all(
+    due.results.map((delivery) =>
+      send(env, db, config, adopted.get(delivery.plugin_id)!, delivery, runtime),
+    ),
+  );
+  counts.retried = results.filter(Boolean).length;
+
+  const fingerprint = String(config.stored.id);
+  const window = await openScan(db, "mail_observers", fingerprint, now);
+  if (!window.full) return { status: "complete", ...counts };
+  const mails = await ungiven(db, config, now);
+  let left = mails.length > POST_ROUTING.lookLimit;
+  for (const rawKey of mails.slice(0, POST_ROUTING.lookLimit)) {
+    if (counts.given >= POST_ROUTING.batch) {
+      left = true;
+      break;
+    }
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- At most five mails with an offer each.
+      const { status } = await givePostRouting(env, rawKey, runtime, config);
+      if (status === "given") counts.given++;
+      else if (status === "owner_pending" || status === "inactive") left = true;
+    } catch {
+      // One mail that cannot be read does not hold the others.
+      left = true;
+    }
+  }
+  if (!left) await closeScan(db, "mail_observers", fingerprint, window, now);
+  return { status: "complete", ...counts };
+}
+
+/** Live mail of the last day that a plugin adopted by then wants and has not got, and that
+ * no exclusive owner took, newest first. */
+async function ungiven(db: Session, config: DispatchConfiguration, now: number) {
+  const since = new Date(now - DELIVERIES.keepMs).toISOString();
+  // Keys are `ingest/<UTC day>/<uuid>/raw.eml`; '0' follows '/'.
+  const range = [`ingest/${since.slice(0, 10)}/`, "ingest0"];
+  const [mails, deliveries, ...adopted] = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(`SELECT s.raw_key,s.received_at,e.metadata_json,e.attachment_count
+        FROM archive_sources s
+        JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
+        WHERE s.raw_key>=? AND s.raw_key<? AND +s.source_kind='email_routing' AND s.notify_events=1
+        AND s.raw_state='present' AND s.received_at>? AND e.status='complete'
+        AND e.raw_sha256=s.raw_sha256 AND NOT ${ownerLaneSql("s.raw_key", TAKEN_SQL)}
+        ORDER BY s.received_at DESC LIMIT ?`)
+      .bind(...range, since, POST_ROUTING.scanRows),
+    db
+      .prepare("SELECT raw_key,plugin_id FROM plugin_deliveries WHERE raw_key>=? AND raw_key<?")
+      .bind(...range),
+    ...config.observers.map((observer) => db.prepare(ADOPTED_SINCE_SQL).bind(observer.pluginId)),
+  ]);
+  const given = new Set(deliveries!.results.map((row) => `${row["raw_key"]} ${row["plugin_id"]}`));
+  const from = new Map(
+    config.observers.map((observer, index) => [
+      observer.pluginId,
+      adoptedSince(adopted[index]?.results[0]),
+    ]),
+  );
+  const rows = mails!.results as {
+    raw_key: string;
+    received_at: string;
+    metadata_json: string;
+    attachment_count: number;
+  }[];
+  return rows.flatMap((row) => {
+    const metadata = routingMetadata(row);
+    return metadata &&
+      wanted(config, metadata).plugins.some(
+        (plugin) =>
+          Date.parse(row.received_at) >= from.get(plugin.id)! &&
+          !given.has(`${row.raw_key} ${plugin.id}`),
+      )
+      ? [row.raw_key]
+      : [];
+  });
+}

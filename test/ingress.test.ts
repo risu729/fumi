@@ -163,7 +163,7 @@ describe("archive and forward ingress in workerd", () => {
       { event: "sent_reply_projection", status: "deferred" },
       { event: "send_failure_push", status: "deferred" },
       { event: "sent_body_search", status: "deferred" },
-      { event: "mail_observers", status: "deferred" },
+      { event: "plugin_deliveries", status: "deferred" },
       { event: "mail_bimi", status: "deferred" },
       { event: "mail_smime", status: "deferred" },
     ];

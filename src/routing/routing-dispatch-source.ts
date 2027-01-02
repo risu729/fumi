@@ -366,7 +366,7 @@ export function sourceFence(item: RoutingDispatchSource): {
 }
 
 /** The metadata the router reads for a live mail, or null when it is not a complete
- * current live mail that may notify (src/push/mail-push.ts). With `auth`, `authDomain` is read
+ * current live mail that may notify (src/plugins/web-push.ts). With `auth`, `authDomain` is read
  * too, and `AuthDomainUnavailableError` is thrown when the original cannot be read. */
 export async function liveRoutingMetadata(
   db: D1DatabaseSession,
@@ -386,7 +386,7 @@ export async function liveRoutingMetadata(
 }
 
 /** A live mail as routing reads it, or null when it is not a complete current live mail
- * that may notify (src/routing/mail-observers.ts). */
+ * that may notify (src/plugins/post-routing.ts). */
 export async function liveMailSource(db: D1DatabaseSession, rawKey: string) {
   if (rawKey.startsWith(SMS_PREFIX)) return null;
   const item = await source(db, rawKey);
