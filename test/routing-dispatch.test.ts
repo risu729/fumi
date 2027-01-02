@@ -5797,6 +5797,37 @@ Joe.
     ).toEqual({ state: "held", failure_code: "auth_domain_unavailable" });
   });
 
+  it("waits 15 minutes for an offer field of an original it cannot read, then goes on without the owner", async () => {
+    await configure(
+      await withOwner(artifact(), ["subject", "authDomain"], "1.0.0", undefined, ["subject"]),
+    );
+    // There is no original, so the sender's verdict is unknown.
+    const fresh = await source(41, atClock());
+    const late = await source(42, {
+      receivedAt: new Date(clock - 15 * 60_000).toISOString(),
+    });
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, fresh.rawKey, run);
+    await dispatchRoutingSource(env, late.rawKey, run);
+    expect(owner.requests).toHaveLength(0);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT state,failure_code FROM routing_dispatch_jobs ORDER BY raw_key",
+        ).all()
+      ).results,
+    ).toEqual([
+      { state: "held", failure_code: "processing_unavailable" },
+      { state: "complete", failure_code: null },
+    ]);
+    expect((await rows()).map((row) => [row.lane, row.state, row.failure_code])).toEqual([
+      ["notification", "handled", null],
+      ["owner:synthetic-owner", "dead", "input_unavailable"],
+    ]);
+  });
+
   it("offers mail whose subject alone names a code with empty lists, at ingress and on the later pass", async () => {
     await configure(
       await withOwner(

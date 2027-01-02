@@ -77,12 +77,12 @@ address match cannot establish an active OTP request or authorize an action.
 authenticates it, the same value owners get as `authenticatedDomain`
 ([sender authentication](dkim.md)), and empty otherwise and for SMS
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9). Routing
-reads it from the original's header only when a rule or manifest names it, keeps
-it in `routing_auth_domains` (migration 0049) for those bytes, and holds the
-mail (`auth_domain_unavailable`) when the original cannot be read. A rule that
-decides by sender should name `authDomain`, because `from` can be forged. A rule
-is evaluated for an SMS only when it names `channel`. `receivedAt` is when fumi
-received the message, read only as a time of day
+waits for it, read from the original's header, only when a rule or manifest
+names it, keeps it in `routing_auth_domains` (migration 0049) for those bytes,
+and holds the mail (`auth_domain_unavailable`) when the original cannot be read.
+A rule that decides by sender should name `authDomain`, because `from` can be
+forged. A rule is evaluated for an SMS only when it names `channel`.
+`receivedAt` is when fumi received the message, read only as a time of day
 ([time of day](routing-dispatch.md#changing-rules-over-mcp)).
 
 The spam signals of [ADR 0021](adr/0021-flag-and-close-spam.md) (decisions 1 and

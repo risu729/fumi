@@ -74,12 +74,18 @@ matches, the offers, the classifier's `fumiChecks`, the rows of the web client
 and Web Push all take its result. A plugin should likewise ask for `signIn`
 rather than `text` with a parser of its own.
 
-**What is read when.** `authDomain`, `dmarc`, `recipient` and the three sign-in
-fields are read only when an adopted manifest or a rule names one. Owners come
-first, so what an exclusive manifest names is read before the first offer. The
-results, never a code or an address, are kept in D1 `routing_auth_domains`
-(migrations 0049, 0053 and 0094). When the original cannot be read, the message
-is held as `auth_domain_unavailable` and tried again.
+**What is read when.** Routing waits for the sender and sign-in fields only when
+an adopted manifest or a rule names one. Owners come first, so what an exclusive
+manifest names is read before the first offer. The results, except `recipient`
+and never a code or a link's address, are kept in D1 `routing_auth_domains`
+(migrations 0049, 0053 and 0094), where the head start also puts them for later.
+They are read once for each original, so a later change of the extractors does
+not change them. A stored body that is missing counts as one without a code or a
+link. When the original cannot be read, the message is held as
+`auth_domain_unavailable` and tried again, before the cutoff too when an
+exclusive manifest names the field. A field that only the offer carries is
+waited for until 15 minutes after receipt; then the owner's lane ends as
+`input_unavailable`.
 
 **An older Worker** refuses a rule set that names a field it does not know, and
 then routes nothing: take the field out of the rules and manifests before

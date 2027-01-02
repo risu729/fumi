@@ -541,9 +541,9 @@ Approved by the owner in [#809](https://github.com/risu729/fumi/issues/809).
 - **Matches may use it.** Every rule and manifest may read `hasCode`,
   `hasSignInLink` and `signInLinkHost` ([fields](../plugins.md#fields)), and the
   classifier gets them in `fumiChecks`. A code or a link's address is still
-  never in a match, a log or a notification. This also ends the limit of
-  [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) item 15 that only a
-  push-only rule reads `hasCode` and `hasSignInLink`.
+  never in a match, a log or the notification to tayori. This also ends the
+  limit of [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) item 15
+  that only a push-only rule reads `hasCode` and `hasSignInLink`.
 - **Amends decision 8** (an agent's choice, not confirmed by the owner): an
   owner whose own `match` names one of these fields is offered fresh mail
   without a code or a link too, with empty lists. fumi's decline (`no_sign_in`)

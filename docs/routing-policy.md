@@ -64,13 +64,13 @@ null; a weak hint, which a sender can write when Cloudflare wrote none, since
 its own field right below Cloudflare's joins the run), with empty values when
 unknown, and since [#809](https://github.com/risu729/fumi/issues/809) `hasCode`,
 `hasSignInLink` and `signInLinkHost`, as rules read them
-([fields](plugins.md#fields)), each null when fumi could not read the body: the
-mail is classified without them. The code and the link are not among them. The
-system prompt explains these fields. An SMS has only `hasCode`. The output
-is a strict schema of symbolic outcome, descriptive category, urgency,
-confidence and a fixed reason code. Validation rejects extra fields, refusal,
-partial output, invalid classification combinations and oversized responses. The
-model still answers `review` or `ignore`; fumi turns the answer into a
+([fields](plugins.md#fields)), each null when a read failed: the mail is
+classified without them. The code and the link are not among them. The system
+prompt explains these fields. An SMS has only `hasCode`. The output is a strict
+schema of symbolic outcome, descriptive category, urgency, confidence and a
+fixed reason code. Validation rejects extra fields, refusal, partial output,
+invalid classification combinations and oversized responses. The model still
+answers `review` or `ignore`; fumi turns the answer into a
 [routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7,
 8):
 

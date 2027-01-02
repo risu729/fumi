@@ -237,5 +237,6 @@ ten for a push-only rule and nine for an offer. Now there is
 [one catalog](../plugins.md#fields), and a manifest's `match` may also read
 `authDomain`, `recipient`, `dmarc`, `hasCode`, `hasSignInLink` and
 `signInLinkHost`. `schemaVersion` stays 1, because a manifest that fits the old
-lists means the same. A Worker from before this change refuses a manifest that
-uses a new field, and then keeps the one it has pinned.
+lists means the same. A Worker from before this change does not pin a manifest
+that uses a new field. If one is pinned already, that Worker refuses the whole
+rule set and routes nothing, so take the field out before rolling back.

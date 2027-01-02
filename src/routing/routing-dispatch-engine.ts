@@ -358,10 +358,8 @@ async function decideUnsent(round: Round, ownerTimedOut: boolean): Promise<JobDe
   // A MIME failure's fixed classification skips the rules and the classifier. Only what the
   // owners' matches name is read before they are asked; the rules' fields follow below.
   const first = round.item.basis === "failed" ? null : await evaluateWith(round, needs.exclusive);
-  if (first && "held" in first)
-    return first.held !== "invalid_metadata" && isBeforeCutoff(round)
-      ? BEFORE_CUTOFF
-      : { state: "held", reason: first.held };
+  // Before the cutoff too: that ends only what no owner takes.
+  if (first && "held" in first) return { state: "held", reason: first.held };
   const item = first?.item ?? round.item;
   const matched = first?.decision ?? null;
   // An SMS is offered only to owners whose manifest reads `channel` (the router leaves

@@ -1,6 +1,7 @@
 // One offer of a source to an owner: whether it may still be sent, the row that carries it, the
 // claim that lets one worker send it, and its answer.
 import { dispatchDigest, exchangeOffer } from "./plugin-offer.ts";
+import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { GrantUnavailableError, projectedInput } from "./routing-dispatch-input.ts";
 import {
   MAX_ATTEMPTS,
@@ -270,16 +271,20 @@ async function endOverdue(
  * An owner granted a text this source cannot supply, such as a text part over 16 KiB,
  * is never offered it: the lane ends `dead` (`input_unavailable`) without a send, logs
  * a structured error, and falls through to any next owner and ordinary rules instead of
- * being held and retried for good. The ingress pass checks its fields first and leaves
- * such an owner to this pass. */
+ * being held and retried for good. A field read from an original that still cannot be
+ * read 15 minutes after receipt counts as one too. The ingress pass checks its fields first
+ * and leaves such an owner to this pass. */
 async function offerInput(
   env: RoutingDispatchEnvironment,
   { item, fields, choosesSignIn }: RoutingOffer,
+  now: number,
 ) {
   try {
     return await projectedInput(env, item, fields, choosesSignIn);
   } catch (error) {
-    if (!(error instanceof GrantUnavailableError)) throw error;
+    const unreadable =
+      error instanceof AuthDomainUnavailableError && now >= receivedTime(item) + OWNER_SETTLE_MS;
+    if (!unreadable && !(error instanceof GrantUnavailableError)) throw error;
     if (item.basis !== "mime" && item.basis !== "sms") throw error;
     return INPUT_UNAVAILABLE;
   }
@@ -409,7 +414,7 @@ async function buildRow(
   const unavailable = async () => ({
     ended: await recordOwnerDead(turn, offer, operationId, INPUT_UNAVAILABLE_CODE, now),
   });
-  const input = known ?? (await offerInput(turn.env, offer));
+  const input = known ?? (await offerInput(turn.env, offer, now));
   if (input === INPUT_UNAVAILABLE) return unavailable();
   if (!input) return { ended: "not_applicable" };
   const body = JSON.stringify({
@@ -546,7 +551,7 @@ export async function attemptOffer(turn: RoutingTurn, offered: RoutingOffer): Pr
   const signInInput =
     !row && fields.includes("signIn")
       ? item.receivedAt !== null && now < Date.parse(item.receivedAt) + SIGN_IN_KEEP_MS
-        ? await offerInput(turn.env, offer)
+        ? await offerInput(turn.env, offer, now)
         : ready(adapter, transport)
           ? null
           : undefined

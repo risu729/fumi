@@ -1259,7 +1259,9 @@ ordinary rules, and the failure is also logged as an error.
   about another source, or whose length or SHA-256 differs from that manifest;
   and an offer whose JSON is over 32 KiB, such as a text of control characters.
   Derivatives are written before the extraction row and never change, so none of
-  these changes on a later pass of the same extraction.
+  these changes on a later pass of the same extraction. A field of the offer
+  that is read from the original, such as `authDomain`, also counts once it
+  still cannot be read 15 minutes after receipt.
 - **What happens.** The owner is not offered the source, and nothing is sent.
   Its lane is written once as `dead` with failure code `input_unavailable`,
   payload `{}` and no attempts, under the pass's source
