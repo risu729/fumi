@@ -1,4 +1,5 @@
 // The metadata search over archived mail, fumi-sent mail and, over MCP, SMS.
+import { SEARCH_LIMITS } from "./search-limits.ts";
 import * as v from "valibot";
 import {
   collapsedSql,
@@ -363,7 +364,10 @@ async function searchPage(
   if (!["all", "gmail", "email_routing", "mailbox_export"].includes(source))
     throw new MailReadError("unsupported_archive_source");
   const labels = [...new Set(args.label_ids ?? [])].sort();
-  if (labels.length > 10 || labels.some((label) => !/^[A-Za-z0-9_-]{1,128}$/.test(label)))
+  if (
+    labels.length > SEARCH_LIMITS.labels ||
+    labels.some((label) => !/^[A-Za-z0-9_-]{1,128}$/.test(label))
+  )
     throw new MailReadError("unsupported_label");
   const query = args.query ?? "";
   const filters = parseSearchFilters(query, true);
@@ -383,7 +387,8 @@ async function searchPage(
       ? archiveFilterSql(filters, true)
       : null;
   const limit = args.max_results ?? PAGE_LIMITS.defaultRows;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
+  if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_LIMITS.rows)
+    throw new MailReadError("invalid_limit");
   const cursor = args.next_page_token ? decodeCursor(args.next_page_token) : null;
   const expand = args.expand_copies ?? false;
   const binding = JSON.stringify([

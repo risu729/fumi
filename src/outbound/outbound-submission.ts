@@ -523,7 +523,11 @@ async function handOver(
       );
     });
     const result = await Promise.race([ctx.EMAIL.send(message), timeout]);
-    if (typeof result.messageId !== "string" || !result.messageId || result.messageId.length > 1024)
+    if (
+      typeof result.messageId !== "string" ||
+      !result.messageId ||
+      result.messageId.length > OUTBOUND_LIMITS.providerIdCharacters
+    )
       throw new Error("invalid_provider_result");
     providerId = result.messageId;
   } catch (error) {

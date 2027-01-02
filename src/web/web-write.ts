@@ -2,7 +2,7 @@
 // are those of the MCP tools (src/outbound/), checked against the request's principal. Nothing a mail
 // says decides who gets an answer without the owner: its addresses only fill the fields.
 import { WEB_WRITE_LIMITS } from "./web-write-limits.ts";
-import { SCHEDULE_LIMITS } from "../outbound/outbound-limits.ts";
+import { SCHEDULE_LIMITS, OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
 import { htmlToText } from "../extraction/html-text.ts";
 import { mailAddress } from "../shared/mail-address.ts";
@@ -787,7 +787,10 @@ export function webWrite(
         const type = file.type.split(";")[0]!;
         const stored = await uploadFile(env, principal, {
           filename:
-            truncateBytes(controlFree(file.name, "_").replace(/[/\\]/g, "_"), 200) || "file",
+            truncateBytes(
+              controlFree(file.name, "_").replace(/[/\\]/g, "_"),
+              OUTBOUND_LIMITS.filenameBytes,
+            ) || "file",
           contentType: /^[\w!#$&^.+-]{1,49}\/[\w!#$&^.+-]{1,50}$/.test(type)
             ? type
             : "application/octet-stream",

@@ -1,3 +1,4 @@
+import { SEARCH_LIMITS } from "./search-limits.ts";
 import { CONVERSION_LIMITS } from "../extraction/attachment-conversion-limits.ts";
 import { NonRetryableError } from "cloudflare:workflows";
 import * as v from "valibot";
@@ -47,6 +48,9 @@ export const CONTENT_INDEX_LIMITS = {
   /** How often a scheduled run compares the coverage counts with the tables.
    * Choice: once a day, as it reads every extraction and should never find them wrong. */
   coverageCheckMs: 24 * 60 * 60 * 1000,
+  /** A body as it is stored.
+   * From: above what the extractor keeps of one (`MIME_LIMITS.decodedBodyBytes`, 4 MiB). */
+  bodyBytes: 6 * 1024 * 1024,
   /** Plain-text attachments of one message that are indexed.
    * Choice: more of them are logs or source files. */
   textFiles: 8,
@@ -109,7 +113,10 @@ export async function indexMailContent(
   const omitted: string[] = [];
   const stored = async (key: string) => {
     const sha256 = key.split("/").at(-1)!;
-    return { sha256, text: await verifiedText(env.MAIL_ARCHIVE, key, sha256, 6 * 1024 * 1024) };
+    return {
+      sha256,
+      text: await verifiedText(env.MAIL_ARCHIVE, key, sha256, CONTENT_INDEX_LIMITS.bodyBytes),
+    };
   };
   const plain = source.body_text_key ? await stored(source.body_text_key) : null;
   const body = await bodyChunks(
@@ -534,11 +541,21 @@ interface SearchInput {
   next_page_token?: string | undefined;
   expand_copies?: boolean | undefined;
 }
+const EXCERPT_LIMITS = {
+  /** Characters before and after the phrase. Choice: a sentence or two on each side. */
+  aroundCharacters: 150,
+  /** Characters of the text when the phrase is not found in it as written.
+   * Choice: its beginning says what it is. */
+  wholeCharacters: 1000,
+} as const;
 function excerpt(text: string, query: string, fallback: string) {
   const at = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu").exec(text)?.index ?? -1;
-  if (at < 0) return truncateCodeUnits(fallback, 1000);
-  const start = pairBoundary(text, Math.max(0, at - 150));
-  const end = pairBoundary(text, Math.min(text.length, at + query.length + 150));
+  if (at < 0) return truncateCodeUnits(fallback, EXCERPT_LIMITS.wholeCharacters);
+  const start = pairBoundary(text, Math.max(0, at - EXCERPT_LIMITS.aroundCharacters));
+  const end = pairBoundary(
+    text,
+    Math.min(text.length, at + query.length + EXCERPT_LIMITS.aroundCharacters),
+  );
   return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
 /**
@@ -660,10 +677,15 @@ export async function searchMailContent(
 ) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");
   const query = input.query.trim();
-  if ([...query].length < 3 || query.length > 200 || [...query].some((c) => c.charCodeAt(0) < 32))
+  if (
+    [...query].length < SEARCH_LIMITS.phraseLeast ||
+    query.length > SEARCH_LIMITS.phraseMost ||
+    [...query].some((c) => c.charCodeAt(0) < 32)
+  )
     throw new MailReadError("invalid_content_query");
   const limit = input.max_results ?? PAGE_LIMITS.defaultRows;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
+  if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_LIMITS.rows)
+    throw new MailReadError("invalid_limit");
   const filter = input.filters ?? "";
   const before = input.next_page_token
     ? readPageToken(input.next_page_token, query, filter)

@@ -185,6 +185,13 @@ export function replyHeaders(metadata: Record<string, unknown>) {
   return { "In-Reply-To": messageId, References: [...chain, messageId].join(" ") };
 }
 
+const EARLIER_REPLY_LIMITS = {
+  /** From: what releases before 2026-11-20 sent. Changing it would change a stored hash. */
+  references: 20,
+  /** From: as above. */
+  referencesBytes: 2048,
+} as const;
+
 /**
  * Reply headers as releases before 2026-11-20 built them (the parent's newest 20
  * References and its Message-ID), when they differ from the current ones. They are
@@ -200,11 +207,12 @@ function earlierHeaders(
     typeof metadata["references"] === "string"
       ? (metadata["references"].match(/<[^\s<>]+@[^\s<>]+>/g) ?? [])
       : [];
-  const references = [...previous.slice(-OUTBOUND_LIMITS.references), current["In-Reply-To"]].join(
-    " ",
-  );
+  const references = [
+    ...previous.slice(-EARLIER_REPLY_LIMITS.references),
+    current["In-Reply-To"],
+  ].join(" ");
   return references === current.References ||
-    encoder.encode(references).byteLength > OUTBOUND_LIMITS.referencesBytes
+    encoder.encode(references).byteLength > EARLIER_REPLY_LIMITS.referencesBytes
     ? undefined
     : { "In-Reply-To": current["In-Reply-To"], References: references };
 }

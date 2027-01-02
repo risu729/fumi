@@ -1,3 +1,5 @@
+import { MAIL_READ_LIMITS } from "../mail/mail-read.ts";
+import { SEARCH_LIMITS } from "../search/search-limits.ts";
 import { PAGE_LIMITS } from "../shared/page-token.ts";
 import { OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
@@ -31,6 +33,7 @@ const ruleInput = v.strictObject({
 const { expiresAt: senderNoteExpiry, ...senderNoteEntries } = senderNoteFields.entries;
 const senderNoteInput = v.strictObject({ ...senderNoteEntries, expires_at: senderNoteExpiry });
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
+const searchQuery = v.pipe(v.string(), v.maxLength(SEARCH_LIMITS.queryCharacters));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
 const address = v.pipe(v.string(), v.minLength(3), v.maxLength(254));
 const addresses = v.pipe(v.array(address), v.maxLength(OUTBOUND_LIMITS.recipients));
@@ -97,25 +100,36 @@ export const toolSchemas = {
   get_mail_health: v.strictObject({}),
   search_mail_content: v.strictObject({
     ...page,
-    query: v.pipe(v.string(), v.minLength(3), v.maxLength(200)),
-    filters: v.optional(shortText),
+    query: v.pipe(
+      v.string(),
+      v.minLength(SEARCH_LIMITS.phraseLeast),
+      v.maxLength(SEARCH_LIMITS.phraseMost),
+    ),
+    filters: v.optional(searchQuery),
     expand_copies: expandCopies,
   }),
   get_profile: v.strictObject({}),
   search_messages: v.strictObject({
     ...page,
-    query: v.optional(shortText),
+    query: v.optional(searchQuery),
     format: v.optional(v.picklist(["full", "ids"]), "full"),
     archive_source: v.optional(v.picklist(["all", "gmail", "email_routing", "mailbox_export"])),
     label_ids: v.optional(
       v.nullable(
-        v.pipe(v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/))), v.maxLength(10)),
+        v.pipe(
+          v.array(v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,128}$/))),
+          v.maxLength(SEARCH_LIMITS.labels),
+        ),
       ),
     ),
     expand_copies: expandCopies,
   }),
   read_messages: v.strictObject({
-    message_ids: v.pipe(v.array(identifier), v.minLength(1), v.maxLength(10)),
+    message_ids: v.pipe(
+      v.array(identifier),
+      v.minLength(1),
+      v.maxLength(MAIL_READ_LIMITS.messages),
+    ),
     format: v.optional(v.picklist(["full", "metadata", "minimal", "raw"]), "full"),
     conversation: v.optional(v.boolean(), false),
   }),

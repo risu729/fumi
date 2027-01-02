@@ -1,3 +1,4 @@
+import { SEARCH_LIMITS } from "./search-limits.ts";
 import { htmlToText } from "../extraction/html-text.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 import { pairBoundary, truncateCodeUnits } from "../shared/utf16.ts";
@@ -18,8 +19,8 @@ export const INDEX_TEXT_LIMITS = {
    * Choice: an answer cites a chunk, and this is about a page. */
   chunk: 3500,
   /** What a chunk shares with the next, in the same units.
-   * From: the longest phrase of a search (200, `mcp-schemas.ts`), so none is cut apart. */
-  overlap: 200,
+   * From: the longest phrase of a search, so that none is cut apart. */
+  overlap: SEARCH_LIMITS.phraseMost,
   /** The most UTF-16 code units of one body that an index holds.
    * Measured 2027-01-02: 31 chunks at most, which is this. What is longer is cut. */
   bodyCharacters: 100_000,

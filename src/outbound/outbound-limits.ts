@@ -26,6 +26,12 @@ export const OUTBOUND_LIMITS = {
    * Platform: Cloudflare takes 16 KB of custom headers in all. Choice: far less, as some servers
    * refuse a long one; the root and the newest IDs place the reply. */
   referencesBytes: 2048,
+  /** UTF-8 bytes of the name of an attachment, which is cut.
+   * Platform: most file systems take 255. */
+  filenameBytes: 200,
+  /** Characters of the ID that the provider gives a send.
+   * Standard: a Message-ID is part of a line of at most 998 (RFC 5322, 2.1.1). */
+  providerIdCharacters: 1024,
   /** The receipt of an accepted send. Choice: it holds two IDs and a time. */
   receiptBytes: 4096,
 } as const;
@@ -41,14 +47,15 @@ export const SCHEDULE_LIMITS = {
    * Choice: a month to see that it was held. */
   heldMs: 30 * 24 * 60 * 60 * 1000,
   /** How long a send by hand waits before it goes, so that it can be taken back.
-   * Choice: ADR 0025; one sees a slip at once or not at all. */
+   * Choice: ADR 0030; one sees a slip at once or not at all. */
   undoSeconds: 10,
   /** The shortest pause after a send met a transient failure; it grows with how late the send
    * is. Choice: a moment's failure is over. */
   retryMs: 5_000,
-  /** The longest such pause. From: `graceMs`, which leaves some 15 tries. */
+  /** The longest such pause. From: `graceMs`, which leaves some 19 tries. */
   retryMostMs: 60_000,
-  /** Sends one query of a pass reads; the pass goes on while there are more.
+  /** Sends one query of a pass reads; the pass goes on while there are more. Also the messages
+   * of ended sends that a pass removes; more of them are the next pass's.
    * Choice: a few at a time, as each is claimed and sent before the next. */
   page: 20,
   /** How long one pass starts further sends. What is left is the next pass's.

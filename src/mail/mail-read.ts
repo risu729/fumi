@@ -42,8 +42,11 @@ import { truncateCodeUnits } from "../shared/utf16.ts";
 
 export const MAIL_READ_LIMITS = {
   /** Characters of a text or HTML body in an answer of MCP; the resource has all of it.
-   * Choice: some 4,000 tokens of a model's context, for each of up to ten mails. */
+   * Choice: some 4,000 tokens of a model's context, for each of `messages`, or of the mails of a
+   * conversation (`CONVERSATION_LIMITS.read`). */
   bodyCharacters: 16_000,
+  /** Messages of one call. Choice: a model reads them all at once. */
+  messages: 10,
 } as const;
 
 function bodyPreview(value: string | null): string | null {

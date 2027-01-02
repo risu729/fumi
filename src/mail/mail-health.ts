@@ -19,9 +19,13 @@ const HEALTH_LIMITS = {
   /** How long the whole answer may take. What is late is left out of it.
    * Choice: a caller waits for it. */
   deadlineMs: 5_000,
-  /** The newest rows of a table that the counts are of.
-   * Choice: about two weeks of live mail (docs/limits.md), so that no query reads a table whole. */
+  /** Rows that one section counts: the newest of a table, or the oldest undecided and kept
+   * items. Only the count of the list table is over all of it.
+   * Choice: about two weeks of live mail (docs/limits.md). */
   rows: 1000,
+  /** Characters of a receipt's copy in D1 that is read.
+   * Measured 2027-01-02: a receipt has 550 bytes at most. */
+  snapshotCharacters: 64 * 1024,
   /** The failed forward list is a short worklist; counts still cover the whole window.
    * Choice: one fault fails them all alike. */
   failedForwards: 20,
@@ -36,7 +40,7 @@ const HEALTH_LIMITS = {
 const EXTERNAL_ID = /^[a-zA-Z0-9-]{1,128}$/;
 const RECEIVED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // A retained snapshot whose version, forwarding outcome and identity agree with its row.
-const KNOWN_RECEIPT_SQL = `CASE WHEN receipt_snapshot IS NOT NULL AND length(receipt_snapshot)<=65536 AND json_valid(receipt_snapshot)
+const KNOWN_RECEIPT_SQL = `CASE WHEN receipt_snapshot IS NOT NULL AND length(receipt_snapshot)<=${HEALTH_LIMITS.snapshotCharacters} AND json_valid(receipt_snapshot)
         THEN CASE WHEN (
           (json_extract(receipt_snapshot,'$.schemaVersion')=1 AND forward_status IN ('forwarded','failed'))
           OR (json_extract(receipt_snapshot,'$.schemaVersion')=3 AND forward_status='failed')

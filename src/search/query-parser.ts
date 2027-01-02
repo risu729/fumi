@@ -1,4 +1,5 @@
 // The query language of the search tools and the web list, and the SQL its filters become.
+import { SEARCH_LIMITS } from "./search-limits.ts";
 import { IDENTITY_VERSION } from "../catalog/mail-identity.ts";
 import { HEADER_MESSAGE_ID } from "../mail/mail-rows.ts";
 import { itemStateSql } from "../mail/mail-state-sql.ts";
@@ -89,7 +90,7 @@ function searchInstant(value: string) {
 /** `in:` is accepted only where sent mail is searched: search_messages and
  * search_mail_content. */
 export function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
-  if (query.length > 1000) throw new MailReadError("query_too_long");
+  if (query.length > SEARCH_LIMITS.queryCharacters) throw new MailReadError("query_too_long");
   const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
   if (tokens.join(" ").replaceAll(" ", "") !== query.replace(/\s/g, ""))
     throw new MailReadError("unsupported_query");

@@ -403,7 +403,7 @@ export async function readMailResource(
 export const MAIL_PAGE_LIMITS = {
   /** Choice: some 70 pages of text; the file has all of it. */
   textBytes: 256 * 1024,
-  /** From: twice `textBytes`, as half of an HTML body is markup. */
+  /** Choice: twice `textBytes`, as HTML also has its markup. */
   htmlBytes: 512 * 1024,
   /** The HTML shown in the mail page's frame.
    * From: what the extractor keeps of a body part. */

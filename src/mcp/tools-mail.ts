@@ -1,4 +1,6 @@
 // The tools that search and read mail and SMS, and record their state.
+import { SEARCH_LIMITS } from "../search/search-limits.ts";
+import { PAGE_LIMITS } from "../shared/page-token.ts";
 import { MAIL_STATE_LIMITS } from "../mail/mail-state-limits.ts";
 import { OUTBOUND_LIMITS } from "../outbound/outbound-limits.ts";
 import * as v from "valibot";
@@ -184,11 +186,11 @@ export const mailTools = {
         },
         message_id_namespaces: ["mail_", "sent_", "sms_"],
         limits: {
-          search_page: 50,
+          search_page: PAGE_LIMITS.rows,
           search_filters: SEARCH_QUERY_LIMITS.filters,
-          batch_read: 10,
+          batch_read: MAIL_READ_LIMITS.messages,
           thread_messages: CONVERSATION_LIMITS.read,
-          inline_body_characters: 16000,
+          inline_body_characters: MAIL_READ_LIMITS.bodyCharacters,
           recipients: OUTBOUND_LIMITS.recipients,
           body_bytes: OUTBOUND_LIMITS.bodyBytes,
           attachments: OUTBOUND_LIMITS.attachments,
@@ -222,7 +224,7 @@ export const mailTools = {
   search_messages: {
     scopes: { all: ["mail:read"] },
     description: `Search received and imported mail (mail_), mail sent through fumi (sent_) and SMS (sms_) by their metadata, newest first. Without query, everything. For words in a body, attachment or SMS use search_mail_content.
-query joins operators with AND; quote a value with spaces; at most 1000 characters and ${SEARCH_QUERY_LIMITS.filters} operators:
+query joins operators with AND; quote a value with spaces; at most ${SEARCH_LIMITS.queryCharacters} characters and ${SEARCH_QUERY_LIMITS.filters} operators:
 - channel:mail or channel:sms; without it both.
 - from:, to:, subject: part of the value, in any case. For an SMS from: is the sender and to: the owner's number of the line. For sent_ to: matches To and Cc.
 - after: (inclusive), before: (exclusive): a UTC day YYYY-MM-DD, or a time with its offset such as 2027-01-02T09:30+09:00.

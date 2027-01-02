@@ -1,5 +1,6 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
+import { SEARCH_LIMITS } from "../search/search-limits.ts";
 import { MAIL_STATE_LIMITS } from "../mail/mail-state-limits.ts";
 import * as v from "valibot";
 import { searchMailContent } from "../search/content-search.ts";
@@ -88,8 +89,6 @@ export const WEB_MAIL_LIMITS = {
   /** Matches one page of search results reads; matches in one mail show as one row.
    * Choice: each row also reads its snippet, so fewer than `rows`. */
   searchRows: 30,
-  /** Characters of a search, as the address bar carries it. Choice: one types some words. */
-  searchCharacters: 1000,
   /** Characters of a search's page position; the search tools' tokens are shorter.
    * From: as long as those may be. */
   searchPageCharacters: PAGE_LIMITS.tokenCharacters,
@@ -259,7 +258,7 @@ async function list(
   now: () => number,
 ): Promise<MailListResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
-  if (query.length > WEB_MAIL_LIMITS.searchCharacters)
+  if (query.length > SEARCH_LIMITS.queryCharacters)
     return { status: "invalid", reason: "operator" };
   const filter = listFilterSql(query);
   if (!filter) return { status: "invalid", reason: "operator" };
@@ -660,9 +659,15 @@ function searchRefusal(code: string, words: string): MailSearchResult | null {
     case "forbidden":
       return { status: "not_allowed" };
     case "invalid_content_query":
-      // The content search refuses fewer than 3 characters, more than 200 code units,
+      // The content search refuses too few characters, too many code units,
       // and control characters, which only an address can carry.
-      return invalid(words.length > 200 ? "long" : [...words].length < 3 ? "short" : "characters");
+      return invalid(
+        words.length > SEARCH_LIMITS.phraseMost
+          ? "long"
+          : [...words].length < SEARCH_LIMITS.phraseLeast
+            ? "short"
+            : "characters",
+      );
     case "query_too_long":
       return invalid("long");
     case "unsupported_query":
@@ -688,7 +693,7 @@ async function search(
   now: () => number,
 ): Promise<MailSearchResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
-  if (query.length > WEB_MAIL_LIMITS.searchCharacters) return { status: "invalid", reason: "long" };
+  if (query.length > SEARCH_LIMITS.queryCharacters) return { status: "invalid", reason: "long" };
   if (page !== null && page.length > WEB_MAIL_LIMITS.searchPageCharacters)
     return { status: "page_gone" };
   const { words, operators } = splitSearch(query);

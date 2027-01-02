@@ -11,6 +11,7 @@ export const WEB_WRITE_LIMITS = {
   previewCharacters: 160,
   /** Saves without an answer that the page remembers and sends with the next, so that fumi knows
    * its own text again.
-   * Choice: they are 10 s apart (web/draft-keeper.ts), so this outlasts half a minute. */
+   * Choice: each holds another text. The first is kept with the newest two, as a connection is
+   * mostly lost after a save and before its answer. */
   lostSaves: 3,
 } as const;

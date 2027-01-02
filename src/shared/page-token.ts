@@ -9,9 +9,9 @@ export const PAGE_LIMITS = {
   rows: 50,
   /** And when the caller names no number. Choice: what one looks for is mostly among them. */
   defaultRows: 20,
-  /** Characters of a search's position. It repeats the words of the search.
-   * From: a search has at most 1,000 characters, which JSON and base64 make some 8 times as
-   * long at worst. */
+  /** Characters of a search's position, which repeats the words of the search.
+   * Choice: 1,000 Japanese characters and a phrase of 200 take some 4,900. Only a search full of
+   * control characters takes more than this. */
   tokenCharacters: 8192,
   /** Characters of a position that has row numbers only. Choice: these are far shorter. */
   rowTokenCharacters: 512,
