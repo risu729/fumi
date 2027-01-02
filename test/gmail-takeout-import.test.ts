@@ -665,7 +665,14 @@ describe("Google Takeout import", () => {
     expect(await driveImport(TAKEOUT, good, event("driven"), step)).toMatchObject({
       status: "complete",
     });
-    expect(steps).toEqual(["chunk-0", "chunk-1"]);
+    expect(steps).toEqual(["chunk-0", "index-identity-0", "chunk-1", "index-identity-1"]);
+    // The copies that the imported mail belongs to do not wait for a cron (ADR 0022).
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        `SELECT COUNT(*) AS n FROM archive_sources s LEFT JOIN mail_identity i ON i.raw_key=s.raw_key
+          WHERE s.source_kind='gmail' AND i.raw_key IS NULL`,
+      ).first("n"),
+    ).toBe(0);
     expect(await outcomes("driven")).toEqual({ imported: TAKEOUT_CHUNK_ENTRIES + 1 });
 
     // A configuration that was removed leaves the run as it is.

@@ -7,6 +7,7 @@ import {
   DELIVERY_EVENTS_QUEUE,
   HOURLY_CRON,
   MAIL_TASKS_QUEUE,
+  REPAIR_CRON,
 } from "./worker-runtime.ts";
 import { routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
@@ -143,7 +144,7 @@ export default defineConfig({
     // (getSubdomainValues) and leaves it to the API.
     previewUrls: false,
     triggers: [
-      triggers.scheduled({ schedule: "*/5 * * * *" }),
+      triggers.scheduled({ schedule: REPAIR_CRON }),
       triggers.scheduled({ schedule: HOURLY_CRON }),
       triggers.scheduled({ schedule: DAILY_CRON }),
       triggers.queue({

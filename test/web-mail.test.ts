@@ -15,7 +15,7 @@ import {
 import { ruleLabelReader } from "../src/mail/mail-routing.ts";
 import { searchMail } from "../src/search/mail-search.ts";
 import {
-  listLiveMail,
+  listItems,
   readMailPage,
   readMailReservations,
   readMailSender,
@@ -26,6 +26,7 @@ import type { MailPrincipal } from "../src/shared/principal.ts";
 import type { MailListResult, MailSearchResult } from "../src/web/web-context.ts";
 import { mailOutcome } from "../src/mail/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web/web-mail.ts";
+import { newestFirst } from "../src/web/list-order.ts";
 import { receivedTime } from "../web/time.ts";
 import { listReads } from "../web/search-query.ts";
 import { listFilterSql } from "../src/search/query-parser.ts";
@@ -1918,7 +1919,7 @@ describe("web mail list", () => {
     await expect(readMailRows(failing, limited, ["mail_synthetic"])).rejects.toEqual(
       new MailReadError("forbidden"),
     );
-    await expect(listLiveMail(failing, limited, { limit: 1, before: null })).rejects.toEqual(
+    await expect(listItems(failing, limited, { limit: 1 })).rejects.toEqual(
       new MailReadError("forbidden"),
     );
     await expect(readMailPage(failing, limited, "mail_synthetic")).rejects.toEqual(
@@ -2181,6 +2182,15 @@ describe("web mail list with SMS", () => {
     expect(down).toHaveLength(90 + 1 + 50);
     expect(new Set(down).size).toBe(down.length);
     expect(up).toEqual(down);
+    // The browser merges a fresh page into its rows by the same order.
+    const times = new Map(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT (CASE source_kind WHEN 'sms' THEN 'sms_' ELSE 'mail_' END)||external_id AS id,received_at AS time FROM mail_list_items",
+        ).all<{ id: string; time: string | null }>()
+      ).results.map((row) => [row.id, row]),
+    );
+    expect([...times.values()].toSorted(newestFirst).map((row) => row.id)).toEqual(down);
     // Where a mail and an SMS share a time, the mail comes first.
     const order = (id: string) => down.indexOf(id);
     expect(order("mail_synthetic-0003")).toBeLessThan(order(sms[1]!.id));
@@ -2223,6 +2233,33 @@ describe("web mail list with SMS", () => {
     expect(aboveSms.rows.map((row) => row.id)).toEqual(
       down.slice(0, order(sms[1]!.id)).filter((id) => id.startsWith("mail_")),
     );
+  });
+
+  it("reads a page of mail and SMS with one statement over the list table", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-one");
+    await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-11T01:00:00.000Z" }]);
+    const first = ready(await mail().list(null));
+    expect(first.rows).toHaveLength(2);
+    const read: string[] = [];
+    const prepare = (sql: string) => {
+      read.push(sql);
+      return env.MAIL_CATALOG.prepare(sql);
+    };
+    const counted = {
+      ...env,
+      MAIL_CATALOG: { prepare, withSession: () => ({ prepare }) },
+    } as unknown as typeof env;
+    const { time, id } = { time: first.rows[0]!.receivedAt!, id: first.rows[0]!.id };
+    const page = ready(await webMail(counted, reader, "UTC").list(positionOf([time, id])));
+    expect(page.rows.map((row) => row.id)).toEqual([first.rows[1]!.id]);
+    // Beside the refresh of marked items, which found none.
+    const lists = read.filter(
+      (sql) =>
+        /mail_list_items|sms_messages|archive_sources/.test(sql) &&
+        !/projection_version<\?/.test(sql),
+    );
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).not.toMatch(/sms_messages|archive_sources|UNION/);
   });
 
   it("reads one SMS for its page, only with mail:read", async () => {
@@ -2301,6 +2338,7 @@ describe("web mail search", () => {
     expect(
       await indexMailContent(env, {
         raw_key: rawKey,
+        received_at: fields.receivedAt ?? "2026-12-11T03:00:00.000Z",
         manifest_key: `synthetic/manifest/${rawKey}`,
         body_text_key: text.key,
         body_html_key: null,
@@ -2367,28 +2405,9 @@ describe("web mail search", () => {
       now,
       timeZone: "Asia/Tokyo",
     });
-    // Newest match first, as the content search orders them; the live mail matched in
+    // Newest mail first, as the content search orders them; the live mail matched in
     // its body and its attachment and shows once, with its first match.
     expect(result.rows).toEqual([
-      {
-        id: "mail_synthetic-import",
-        receivedAt: "2026-11-01T00:00:00.000Z",
-        from: "records@example.invalid",
-        to: null,
-        subject: "Records",
-        preview: null,
-        code: null,
-        signInLink: null,
-        outcome: null,
-        files: 0,
-        sms: null,
-        state: null,
-        note: null,
-        logo: null,
-        excerpt: "Copy of INVOICE 4821 for your records.",
-        imported: true,
-        fileNames: [],
-      },
       {
         id: "mail_synthetic-live",
         receivedAt: "2026-12-11T05:00:00.000Z",
@@ -2413,6 +2432,25 @@ describe("web mail search", () => {
         excerpt: "Invoice 4821, details.",
         imported: false,
         fileNames: ["notes.txt"],
+      },
+      {
+        id: "mail_synthetic-import",
+        receivedAt: "2026-11-01T00:00:00.000Z",
+        from: "records@example.invalid",
+        to: null,
+        subject: "Records",
+        preview: null,
+        code: null,
+        signInLink: null,
+        outcome: null,
+        files: 0,
+        sms: null,
+        state: null,
+        note: null,
+        logo: null,
+        excerpt: "Copy of INVOICE 4821 for your records.",
+        imported: true,
+        fileNames: [],
       },
     ]);
     // Operators narrow the words.

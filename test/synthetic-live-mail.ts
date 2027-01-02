@@ -1,6 +1,7 @@
 // Synthetic catalog rows of mail for tests of the web client's list: an original, its
 // current MIME extraction and, when a preview is given, its preview row.
 import { clearImageMaps } from "../src/mail/mail-image-map.ts";
+import { smsPreviewStatement } from "../src/sms/sms-preview.ts";
 
 export interface SyntheticMail {
   receivedAt?: string | null;
@@ -280,6 +281,17 @@ export async function insertSms(
         );
     }),
     smsSources(catalog),
+    ...rows.map((row, index) =>
+      smsPreviewStatement(
+        catalog,
+        {
+          raw_key: `sms/${row.at.slice(0, 10)}/${made[index]!.uuid}/raw.json`,
+          body: row.body ?? "Synthetic SMS text.",
+          received_at: row.at,
+        },
+        0,
+      ),
+    ),
   ]);
   return made.map(({ uuid, id }, index) => ({
     id,

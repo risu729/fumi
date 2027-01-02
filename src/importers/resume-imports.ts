@@ -1,4 +1,4 @@
-// The cron's check of the bulk imports, which the entry point imports for that pass alone.
+// The hourly sweep's check of the bulk imports, which the entry point imports for it alone.
 
 import { logStageError } from "../shared/error-summary.ts";
 import { TAKEOUT } from "./gmail-takeout-import.ts";
@@ -6,7 +6,7 @@ import { resumeImport } from "./import-workflow.ts";
 import { PST } from "./pst-import.ts";
 
 /**
- * Called from the cron: starts or restarts the Workflow of each configured run. Without a
+ * Called from the hourly sweep: starts or restarts the Workflow of each configured run. Without a
  * configuration it reads and logs nothing, and a run that has ended costs one D1 read
  * (#793). Returns false when a configured import could not be checked.
  */

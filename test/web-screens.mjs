@@ -7,6 +7,7 @@ import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
 import { chromium } from "playwright";
 import { buildMailPreview } from "../src/processing/mail-preview.ts";
+import { smsPreviewStatement } from "../src/sms/sms-preview.ts";
 import {
   readBuiltWorker,
   syntheticAccess,
@@ -3482,6 +3483,16 @@ async function visit(size, colorScheme) {
        SELECT 'sms', 'sms-v1', substr(sms_id, 5), raw_key, 'sms/synthetic/receipt.json', received_at, 'present', 'valid', raw_sha256, 0, 0 FROM sms_messages`,
     )
     .run();
+  // As the ingest stores it. The web client reads the stored preview and code.
+  const previewSms = async () => {
+    const row = await catalog
+      .prepare("SELECT raw_key,body,received_at FROM sms_messages WHERE sms_id=?")
+      .bind(smsId)
+      .first();
+    await catalog.prepare("DELETE FROM mail_previews WHERE raw_key=?").bind(row.raw_key).run();
+    await smsPreviewStatement(catalog, row, Date.now()).run();
+  };
+  await previewSms();
   // The classifier flagged it, as its page says and a tap there explains.
   await catalog.batch([
     catalog
@@ -3551,8 +3562,8 @@ async function visit(size, colorScheme) {
   else await backLink.click();
   await smsRow.waitFor();
   assert.equal(new URL(page.url()).pathname, "/mail", name);
-  // Exercise extraction too. Build the mail's preview from its body, and let the
-  // Worker read the SMS on each request. A zero amount still has a code to copy.
+  // Exercise extraction too. Build the previews of the mail and the SMS from their text. A
+  // zero amount still has a code to copy.
   const mailDigits = "07".repeat(4);
   const smsDigits = "09".repeat(3);
   const passwordKey = await insertMail("synthetic-password", Date.now(), [
@@ -3571,6 +3582,7 @@ async function visit(size, colorScheme) {
       smsId,
     )
     .run();
+  await previewSms();
   await toDo.set();
   const checkPassword = async (id, digits, kind) => {
     await page.goto(`${access.origin}/`);

@@ -263,7 +263,7 @@ sent records today.
 | Reply quote inside `payload.text` | Yes | It is what was sent, and Gmail's Sent search matches quoted text. fumi stores only the composed text, so separating the quote would mean parsing it back out |
 | Forward block inside `payload.text` | Yes | Same reasons (question 2) |
 | `payload.html` when `payload.text` exists | No | The archive also indexes only the text part of received mail; a reply or forward puts the same quote in both parts |
-| HTML-only send | No, `html_only_body` | As the archive omits HTML-only bodies (question 3) |
+| HTML-only send | No, `html_only_body` | Not done yet (question 3); the archive has [indexed them](content-search.md#html-bodies) since 2027-01-02 |
 | Subject | No | `subject:` in `filters` already matches it through `outbound_operations.subject` (`0021`) |
 | Attachment names and contents | No | No download serves sent attachments for a citation; a forward's original attachments are already indexed under their `mail_` ID (question 4) |
 | To, Cc, Bcc, sender | No | `from:` and `to:` in `filters` cover To and Cc; Bcc is never indexed or searched |
@@ -624,7 +624,7 @@ The recommended answer of each question was approved on 2026-11-24.
    index only the note above `---------- Forwarded message ---------`, found by
    parsing fumi's own block, to avoid matching the original twice.
 3. **HTML-only sends.** Recommended: skip them, counted as `html_only`, as the
-   archive skips HTML-only bodies. Alternative: index `htmlToText` output
+   archive did then. Alternative: index `htmlToText` output
    (already in `src/outbound/outbound-compose.ts`) labeled `html_to_text`, with
    `/text` serving that derived text.
 4. **Attachments.** Recommended: not in this change. Alternative: index uploaded

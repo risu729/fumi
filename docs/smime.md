@@ -9,9 +9,9 @@ Decision: [ADR 0024](adr/0024-verify-smime-signatures.md) (owner, 2026-12-12
   (`src/security/smime.ts`, `src/security/smime-check.ts`, the step
   `check-smime-v1` of the
   [enrichment Workflow](processing-workflows.md#enrichment)), the per-mail
-  record in D1, the scheduled pass that retries temporary failures and checks
-  live and imported mail received before the check started, the roots file and
-  its monthly check.
+  record in D1, the [task](mail-tasks.md#a-stage-of-a-mail) that retries a
+  temporary failure, the hourly pass that checks live and imported mail received
+  before the check started, the roots file and its monthly check.
 - Implemented: what shows it (below): the S/MIME row under "How it arrived",
   `smime` in `read_email`, and the signature part left out of the attachments.
 
@@ -104,7 +104,7 @@ the original or a CRL that fails for now gives `check_failed` (below).
   kept in `smime_crls` with its entries in `smime_crl_entries` (serial,
   `revoked_at`, reason) until its `nextUpdate`, written in one batch so a list
   is never kept with only some of its entries; one pass reads each CRL once. The
-  scheduled pass drops a CRL a week past its `nextUpdate`.
+  hourly pass drops a CRL a week past its `nextUpdate`.
 
 ## What is stored
 
@@ -127,7 +127,9 @@ SHA-256, else `bad_structure`.
 
 ## Scheduled pass
 
-`repairMailSmime`, every five minutes after the BIMI pass: up to 5 mails of any
+A temporary failure is tried again after 10 minutes by a
+[task](mail-tasks.md#a-stage-of-a-mail). `repairMailSmime` runs in the hourly
+sweep, after the BIMI pass, for what no task did: up to 5 mails of any
 source whose record is to be checked again (original present, extraction
 complete), last checked over 10 minutes ago; up to 5 live mails received since
 `smime_settings.started_at` (the time the migration ran), between two days and

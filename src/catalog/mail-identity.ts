@@ -378,7 +378,7 @@ async function readIdentity(
  * The identity of one live original, written in the receipt workflow (ADR 0022) so a new
  * mail is grouped with its copies at once. An imported original (left to the repair's
  * ordered batches), one that already has a current row, or one not present is left alone. A read or write failure throws for the step's retry;
- * the scheduled repair below indexes what the step leaves.
+ * a task (src/processing/mail-stages.ts) or the repair below indexes what the step leaves.
  */
 export async function indexMailIdentity(
   env: MailIdentityEnvironment,

@@ -14,7 +14,7 @@ button and pushes code mail to the owner's devices
 | `code` with a copy button at the top of To do | implemented ([web client: To do](web-client.md#to-do)); on every row of the list until 2026-12-24 |
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
-| `code` on SMS rows and the SMS page | implemented, read from the text at each request |
+| `code` on SMS rows and the SMS page | implemented, stored with the SMS since 2027-01-02 |
 | Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so does mail a rule with `push` decides (item 16); the classifier's security alerts do not (owner, 2026-12-12) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
 
@@ -185,17 +185,20 @@ the preview hold it anyway, and readers apply the time themselves.
 - **Head start.** For most live mail the
   [head start](processing-workflows.md#head-start) (ADR 0029) has built the row
   before the Workflow starts, and its step answers `current`.
-- **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
+- **A failed step** is tried again by a
+  [task](mail-tasks.md#a-stage-of-a-mail).
+- **Scheduled fill.** `repairMailPreviews` runs in the hourly sweep, and in
+  tasks every 15 seconds while it leaves rows, on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are
-  missing for mail received since 2026-11-11 00:00 UTC (the approved backfill;
-  about 2,400 rows, so the backfill takes about four hours), rows built from
-  another extraction, and, for mail of the last 7 days, rows built by an older
-  `VERIFICATION_CODE_VERSION`. A new version changes the scan fingerprint, so
-  the next pass is full. A full pass walks the `email_routing` sources through
-  the `archive_sources_search_kind_order` index (named with `INDEXED BY`), a
-  cheap pass only the new rowid window; neither reads imported mail. A transient
-  error keeps the scan open. It reads only stored derivatives and sends nothing.
+  missing for mail received since 2026-11-11 00:00 UTC (the approved backfill),
+  rows built from another extraction, and, for mail of the last 7 days, rows
+  built by an older `VERIFICATION_CODE_VERSION`. A new version changes the scan
+  fingerprint, so the next pass is full. A full pass walks the `email_routing`
+  sources through the `archive_sources_search_kind_order` index (named with
+  `INDEXED BY`), a cheap pass only the new rowid window; neither reads imported
+  mail. A transient error keeps the scan open. It reads only stored derivatives
+  and sends nothing.
 - **SMS.** An SMS has a row too, with `manifest_key` `sms-v1`
   ([#788](https://github.com/risu729/fumi/issues/788)): its
   [ingest](sms.md#storage) writes it in the same batch as the `sms_messages`
@@ -206,11 +209,11 @@ the preview hold it anyway, and readers apply the time themselves.
 - **Readers.** The web client's list rows read `preview` and `code`
   ([web client](web-client.md#mail-list)), and the mail page reads `code`
   ([web client](web-client.md#mail-page)), each with `expiresAt`, `stated` and
-  `expired` as of the request and no code once 12 hours past its expiry. An
-  SMS's code and expiry are read from its text at the time of the request. A
-  reader needs `mail:read` and takes only a row whose `manifest_key` names the
-  current extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its
-  extraction later stops being current. MCP tools do not return them.
+  `expired` as of the request and no code once 12 hours past its expiry. The
+  rows and the page of an SMS read its stored row in the same way. A reader
+  needs `mail:read` and takes only a row whose `manifest_key` names the current
+  extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction
+  later stops being current. MCP tools do not return them.
 
 ## Push
 

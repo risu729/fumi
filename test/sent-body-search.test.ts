@@ -168,6 +168,7 @@ async function archived(id: string, text: string, labels?: string[]) {
   expect(
     await indexMailContent(env, {
       raw_key: rawKey,
+      received_at: "2026-11-11T00:00:00.000Z",
       manifest_key: manifestKey,
       body_text_key: bodyKey,
       body_html_key: null,

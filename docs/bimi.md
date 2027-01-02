@@ -8,8 +8,9 @@ Decision: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) (owner,
 - Implemented: the check of each live mail on arrival (`src/security/bimi.ts`,
   the step `check-bimi-v1` of the
   [enrichment Workflow](processing-workflows.md#enrichment)), the per-mail
-  record in D1, the scheduled pass that retries temporary failures and checks
-  live mail received before the check started, and what shows it (below).
+  record in D1, the [task](mail-tasks.md#a-stage-of-a-mail) that retries a
+  temporary failure, the hourly pass that checks live mail received before the
+  check started, and what shows it (below).
 
 ## The check
 
@@ -123,7 +124,9 @@ was a `BLOB` in the table `bimi_logos`, which migration
 
 ## Scheduled pass
 
-`repairMailBimi`, every five minutes and last in the scheduled handler: up to 5
+A temporary failure is tried again after 10 minutes by a
+[task](mail-tasks.md#a-stage-of-a-mail), with at most 5 attempts.
+`repairMailBimi` runs in the hourly sweep for what no task did: up to 5
 live mails received since `bimi_settings.started_at` (the time the migration
 ran), between two days and 10 minutes ago (fresher mail is its Workflow step's),
 that have no record, or a `check_failed` one older than 10 minutes with fewer

@@ -285,6 +285,25 @@ describe("settling a send", () => {
   });
 });
 
+it("does stages one at a time and leaves the rest of a slow batch to new messages", async () => {
+  const task = {
+    task: "retry_stage",
+    stage: "mail_preview",
+    rawKey: `ingest/2026-11-10/${crypto.randomUUID()}/raw.eml`,
+    since: Date.now(),
+  };
+  const clock = vi.spyOn(Date, "now");
+  const batch = [message(task), message(task), message(task)];
+  const start = Date.now();
+  batch[0]!.ack.mockImplementation(() => clock.mockReturnValue(start + 6 * MINUTE));
+  await deliver(batch);
+  for (const one of batch) expect(one.ack).toHaveBeenCalledOnce();
+  expect(queue.send.mock.calls).toEqual([
+    [task, { delaySeconds: 0 }],
+    [task, { delaySeconds: 0 }],
+  ]);
+});
+
 describe("the hourly sweep", () => {
   const hourly = () => worker.scheduled(createScheduledController({ cron: HOURLY_CRON }), bindings);
 
@@ -292,14 +311,18 @@ describe("the hourly sweep", () => {
     const id = await interrupted("lost");
     await hourly();
     expect(await read(id, "state")).toBe("accepted");
-    expect(events(logged)).toEqual(["outbound_reconcile", "send_failure_push", "sent_body_search"]);
+    expect(events(logged).slice(0, 3)).toEqual([
+      "outbound_reconcile",
+      "send_failure_push",
+      "sent_body_search",
+    ]);
   });
 
   it("fails the run after every stage had its turn", async () => {
     vi.spyOn(env.MAIL_CATALOG, "withSession").mockImplementation(() => {
       throw new Error("synthetic D1 outage");
     });
-    await expect(hourly()).rejects.toThrow("The hourly sweep did not complete");
+    await expect(hourly()).rejects.toThrow(`The cron ${HOURLY_CRON} did not complete`);
     expect(events(failed)).toEqual(
       expect.arrayContaining(["outbound_reconcile", "send_failure_push", "sent_body_search"]),
     );

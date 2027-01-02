@@ -299,6 +299,17 @@ export async function checkMailSmime(
   return result;
 }
 
+/** When a check that failed for now may be tried again; null without one. */
+export async function smimeRetryAt(db: D1Database, rawKey: string): Promise<number | null> {
+  return db
+    .prepare(
+      `SELECT checked_at+${SMIME_RETRY_MS} AS due FROM mail_smime WHERE raw_key=?
+        AND (result='check_failed' OR revocation_retry=1) AND attempts<${SMIME_MAX_ATTEMPTS}`,
+    )
+    .bind(rawKey)
+    .first<number>("due");
+}
+
 /**
  * The scheduled pass: live mail of the last two days that has no record, and any mail
  * whose check failed for now, a few at a time; then mail received before the check
@@ -309,7 +320,7 @@ export async function checkMailSmime(
 export async function repairMailSmime(
   env: SmimeEnvironment,
   runtime: SmimeRuntime = smimeRuntime(),
-): Promise<{ checked: number; failed: number; backfilled: number }> {
+): Promise<{ checked: number; failed: number; backfilled: number; late?: boolean }> {
   const now = runtime.now();
   const retry = `(m.raw_key IS NULL OR ((m.result='check_failed' OR m.revocation_retry=1)
     AND m.attempts<${SMIME_MAX_ATTEMPTS} AND m.checked_at<?))`;
@@ -368,6 +379,7 @@ export async function repairMailSmime(
   let checked = 0;
   let failed = 0;
   let backfilled = 0;
+  let late = false;
   // One pass shares the CRLs it read.
   const lookup = crlLookup(env, runtime);
   // A failed cleanup waits for the next pass; the checks still run.
@@ -386,7 +398,10 @@ export async function repairMailSmime(
     ...older.results.map((row) => row.raw_key).filter((key) => !seen.has(key)),
   ];
   for (const [index, rawKey] of rows.entries()) {
-    if (runtime.now() - now > SMIME_PASS_BUDGET_MS) break;
+    if (runtime.now() - now > SMIME_PASS_BUDGET_MS) {
+      late = true;
+      break;
+    }
     // oxlint-disable-next-line no-await-in-loop -- A few dozen, sharing the CRLs read.
     const result = await checkMailSmime(env, rawKey, runtime, lookup).catch(
       () => "check_failed" as const,
@@ -396,5 +411,5 @@ export async function repairMailSmime(
     else if (index < fresh.length) checked++;
     else backfilled++;
   }
-  return { checked, failed, backfilled };
+  return { checked, failed, backfilled, ...(late && { late }) };
 }

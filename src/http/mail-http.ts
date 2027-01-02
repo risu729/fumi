@@ -12,13 +12,13 @@ const CONVERSION = `/${ID}/conversions/:part{(?:part|link)_\\d+}/:sha{${SHA}}`;
 export const mailRoutes = new Hono<Authenticated>();
 
 mailRoutes.use(`/${REST}`, requireScope({ all: ["mail:read"] }), allowMethods("GET"));
-mailRoutes.all(`/${ID}/:kind{raw|body|text}`, (c) =>
+mailRoutes.all(`/${ID}/:kind{raw|body|text|html}`, (c) =>
   handleMailResource(
     c.req.raw,
     c.env,
     c.var.principal,
     c.req.param("id"),
-    c.req.param("kind") as "raw" | "body" | "text",
+    c.req.param("kind") as "raw" | "body" | "text" | "html",
   ),
 );
 mailRoutes.all(`/${ID}/attachments/:attachment{[^/%]+}`, (c) =>

@@ -9,6 +9,7 @@ import worker from "../src/index.ts";
 import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES } from "../src/catalog/limits.ts";
 import { parseReceipt } from "../src/catalog/receipt-schema.ts";
 import type { Receipt } from "../src/ingress/email.ts";
+import { REPAIR_CRON } from "../worker-runtime.ts";
 import { withReceiptRunner } from "./receipt-runner-binding.ts";
 
 const mime = new TextEncoder().encode(
@@ -137,34 +138,28 @@ describe("archive and forward ingress in workerd", () => {
     expect(database).toHaveBeenCalledTimes(7);
 
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(
-      "Archive reconciliation did not complete",
-    );
-    expect(error).toHaveBeenCalledTimes(14);
+    await expect(
+      worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), env),
+    ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
+    expect(error).toHaveBeenCalledTimes(8);
     const parsed = error.mock.calls.map(
       (call) => JSON.parse(String(call[0])) as Record<string, unknown>,
     );
     const expected = [
       { event: "scheduled_sends", status: "deferred" },
-      { event: "archive_reconcile", status: "failed" },
-      { event: "processing_repair", status: "failed" },
-      { event: "mail_identity", status: "deferred" },
-      { event: "mail_preview_repair", status: "deferred" },
+      { event: "archive_reconcile", status: "deferred" },
+      { event: "processing_repair", status: "deferred" },
       { event: "mail_sign_in_links", status: "deferred" },
-      { event: "mail_reply_links", status: "deferred" },
-      { event: "mail_correspondents", status: "deferred" },
-      { event: "content_search_repair", status: "deferred" },
       // The configuration is read from the catalog too (ADR 0020), so the manifest pass
       // finds it unreadable.
       { event: "owner_manifest_repin", status: "invalid_config", owners: [] },
+      { event: "routing_dispatch", status: "invalid_config" },
       { event: "mail_list_items", status: "deferred" },
       { event: "plugin_deliveries", status: "deferred" },
-      { event: "mail_bimi", status: "deferred" },
-      { event: "mail_smime", status: "deferred" },
     ];
     for (const [index, entry] of expected.entries()) {
       expect(parsed[index]).toMatchObject(entry);
-      if (entry.event !== "owner_manifest_repin") {
+      if (entry.status === "deferred") {
         expect(parsed[index]).toMatchObject({
           errorName: expect.any(String),
         });

@@ -176,10 +176,12 @@ after another, and each catches its own failure:
 | --- | --- | --- |
 | [Remote images](web-client.md#mail-html) | `plan-remote-images-v1`, `fetch-remote-images-v1-<n>` per 8 images | The mail's images are fetched when it is opened. |
 | [Linked files](link-downloads.md#implemented-part-c-selection-and-download-at-receipt) | `select-links-v1`, `download-link-v1-<index>` per link | No linked file is stored. Nothing repairs this. |
-| [BIMI](bimi.md) | `check-bimi-v1` | The scheduled pass checks the mail. |
-| [S/MIME](smime.md) | `check-smime-v1` | The scheduled pass checks the mail. |
-| [Attachment conversion](attachment-conversion.md#private-activation) | `convert-attachments-v1`, `collect-attachments-v1-<n>`, `index-content-search-v1-converted-<n>` | The scheduled pass converts the attachments. |
+| [BIMI](bimi.md) | `check-bimi-v1` | A [task](mail-tasks.md#a-stage-of-a-mail) checks the mail. |
+| [S/MIME](smime.md) | `check-smime-v1` | A task checks the mail. |
+| [Attachment conversion](attachment-conversion.md#private-activation) | `convert-attachments-v1`, `index-content-search-v1-converted-0` | A task converts the attachments, and collects OCR items that take longer. |
 
+- `queue-stages-v1`, the last step, queues the task of each of the last three
+  that failed or is to be tried again.
 - Images and links are fetched only for a mail received in the last 30 minutes
   that routing decided and did not mark as spam (ADR 0021 decision 6). 16 slow
   links can delay the later stages by up to about 16 minutes.
@@ -188,10 +190,11 @@ after another, and each catches its own failure:
   processing attempt and whether the mail was imported.
 - When it cannot be started after the step's retries (about five minutes), the
   processing attempt still completes, the log says `mail_enrichment` with
-  `deferred`, and the table's last column applies to every stage. There is no
+  `deferred`, and the table's last column applies to every stage: the processing
+  attempt's own `queue-stages-v1` queues the tasks. There is no
   ledger of enrichments: each stage keeps its own rows.
 - An imported mail's `mail_smime` row is written as `check_failed` before the
-  start, because the scheduled pass finds imported mail only by that row.
+  start, because the hourly sweep finds imported mail only by that row.
 - An [imported mail](#imported-mail) is enriched only when it has an S/MIME
   signature part, and only by `check-smime-v1`. A
   [re-extraction](#operator-re-extraction) is not enriched.
@@ -216,15 +219,15 @@ multiplies the table size.
 `src/shared/scan-schedule.ts` therefore keeps one `catalog_scans` row per scan
 (migration `0022`). A scheduled run makes a full pass only when one is due: no
 row yet, the scan's fingerprint changed (the pipeline version, the identity
-version or the routing configuration revision), the last full pass is an hour
-old (`FULL_SCAN_INTERVAL`), or the highest `archive_sources` rowid is below the
-recorded mark (a rebuilt table). Routing dispatch also makes its next pass full
-whenever the Workflow hook or Cron finds its configuration disabled, or dispatch
-paused or stale, and when dispatch is activated, because sources that
-arrive meanwhile get no job row. A full pass that started before such a request
-does not cancel it. A missing or invalid configuration object touches no D1, so
-sources that arrive then wait for the hourly pass. Between full passes a run
-reads only the cheap part:
+version or the routing configuration revision), the last full pass is 55 minutes
+old (`FULL_SCAN_INTERVAL`, less than the hour between two sweeps), or the
+highest `archive_sources` rowid is below the recorded mark (a rebuilt table).
+Routing dispatch also makes its next pass full whenever the Workflow hook or
+Cron finds its configuration disabled, or dispatch paused or stale, and when
+dispatch is activated, because sources that arrive meanwhile get no job row. A
+full pass that started before such a request does not cancel it. A missing or
+invalid configuration object touches no D1, so sources that arrive then wait for
+the hourly pass. Between full passes a run reads only the cheap part:
 
 | Scan | Between full passes |
 | --- | --- |
@@ -240,15 +243,17 @@ The same table holds `content_search_coverage`, the daily check of the stored
 [coverage counts](content-search.md#coverage-counts).
 
 A full content-search or routing pass looks only for rows without a current
-derived row (no projection or another manifest; no job or a stale one) and fills
-its remaining budget from the cheap query, so retries that stay due cannot keep
-every pass full.
+derived row (no projection, another manifest or an older
+[index version](content-search.md#coverage-and-resource-bounds); no job or a
+stale one) and fills its remaining budget from the cheap query, so retries that
+stay due cannot keep every pass full.
 
 An attachment conversion or extraction change removes a message's search
 projection through the existing triggers; the `mail_search_document_removed`
-trigger then adds the message to `mail_search_pending`, so it is indexed again
-within five minutes. Each scheduled content-search pass drops pending rows whose
-message has a current projection, a recorded retry or no current extraction.
+trigger then adds the message to `mail_search_pending`, so the hourly sweep
+indexes it again if the step or task that changed it did not. Each scheduled
+content-search pass drops pending rows whose message has a current projection, a
+recorded retry or no current extraction.
 
 A pass records itself only when it comes back below its limit and left nothing
 unrecorded behind: a full pass sets the next full pass an hour later and
@@ -256,8 +261,10 @@ unrecorded behind: a full pass sets the next full pass an hour later and
 identity or preview pass only moves `scanned_rowid` forward. Cheap
 content-search and routing passes record nothing. A pass that hit its limit, or
 an identity read or preview build that was deferred, records nothing, so the
-next run repeats the same window and a backlog drains every five minutes as
-before.
+next run repeats the same window. Since 2027-01-02 the derived rows (all scans
+above but the processing ledger, routing and plugin deliveries) are filled by
+the hourly sweep, which goes on with a backlog
+[in tasks](mail-tasks.md#a-stage-of-a-mail) every 15 seconds.
 
 The live paths do not wait for these passes: ingress, the Gmail imports and the
 Takeout import create the processing job, and the MIME Workflow indexes content
@@ -349,9 +356,10 @@ link-replies-v1 - list-correspondents-v1 - index-content-search-v1 - start-enric
 - A failed imported mail is not sent to routing. One that fails before
   `read-attempt-v2` still runs `dispatch-routing-failure-v1`, which reads the
   attempt itself and answers `kept`.
-- Its header identity and copy group are left to the scheduled repair's ordered
-  batches, and its attachments are converted only with an operator's exact
-  allowlist, by the scheduled repair
+- Its header identity and copy group are left to the import, which indexes them
+  in ordered batches after each chunk (`index-identity-<chunk>`), and its
+  attachments are converted only with an operator's exact allowlist, by the
+  hourly sweep
   ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)).
 
 ### SMS
@@ -505,12 +513,14 @@ it again. A `keep_routing` attempt therefore:
   Workflow read the mark: the mail stays readable and its failure notifies
   nothing;
 - runs, after completion, the preview and code, reply-link, correspondent and
-  lexical index steps, each repaired by Cron like a new mail's. It runs no
+  lexical index steps, each tried again by a
+  [task](mail-tasks.md#a-stage-of-a-mail) like a new mail's. It runs no
   routing, owner offer, push, sign-in link, remote image or BIMI step: the mail
   is not new.
 
-Attachment conversions follow the new `manifest_key` through their own repair
-path: each attachment is converted again (a provider call per attachment). The
+Attachment conversions follow the new `manifest_key` in a
+[task](mail-tasks.md#a-stage-of-a-mail) that the last step queues: each
+attachment is converted again (a provider call per attachment). The
 retry route keeps an attempt's mark, so a failed re-extraction retried there
 still keeps the routing. Do not roll the Worker back past this change while a
 re-extraction is pending: an earlier Worker processes it as a new mail and

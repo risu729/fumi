@@ -501,6 +501,17 @@ export async function checkMailBimi(
   }
 }
 
+/** When a check that failed for now may be tried again; null without one. */
+export async function bimiRetryAt(db: D1Database, rawKey: string): Promise<number | null> {
+  return db
+    .prepare(
+      `SELECT checked_at+${BIMI_RETRY_MS} AS due FROM mail_bimi
+        WHERE raw_key=? AND result='check_failed' AND attempts<${BIMI_MAX_ATTEMPTS}`,
+    )
+    .bind(rawKey)
+    .first<number>("due");
+}
+
 /**
  * The scheduled pass: live mail received since the check started that has no record and
  * temporary failures of the last two days, a few at a time; then live mail received
@@ -510,7 +521,7 @@ export async function checkMailBimi(
 export async function repairMailBimi(
   env: BimiEnvironment,
   runtime: BimiRuntime = bimiRuntime(),
-): Promise<{ checked: number; failed: number; backfilled: number }> {
+): Promise<{ checked: number; failed: number; backfilled: number; late?: boolean }> {
   const now = runtime.now();
   const retry = `(b.raw_key IS NULL OR (b.result='check_failed' AND b.attempts<${BIMI_MAX_ATTEMPTS} AND b.checked_at<?))`;
   // COALESCE(received_at,'') lets archive_sources_search_kind_order serve both reads.
@@ -552,14 +563,18 @@ export async function repairMailBimi(
   let checked = 0;
   let failed = 0;
   let backfilled = 0;
+  let late = false;
   for (const [index, row] of [...recent.results, ...older.results].entries()) {
     // The rest waits for the next pass.
-    if (runtime.now() - now > BIMI_PASS_BUDGET_MS) break;
+    if (runtime.now() - now > BIMI_PASS_BUDGET_MS) {
+      late = true;
+      break;
+    }
     // oxlint-disable-next-line no-await-in-loop -- A few dozen, sharing the domain cache.
     const result = await checkMailBimi(env, row.raw_key, runtime).catch(() => "check_failed");
     if (result === "check_failed") failed++;
     else if (index < recent.results.length) checked++;
     else backfilled++;
   }
-  return { checked, failed, backfilled };
+  return { checked, failed, backfilled, ...(late && { late }) };
 }

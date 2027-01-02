@@ -12,7 +12,7 @@ export async function handleMailResource(
   env: McpEnvironment,
   p: MailPrincipal,
   messageId: string,
-  kind: "raw" | "body" | "text" | "attachment",
+  kind: "raw" | "body" | "text" | "html" | "attachment",
   attachmentId?: string,
 ): Promise<Response> {
   if (!messageId.startsWith("sent_"))

@@ -3,6 +3,7 @@
 
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
+import { repairMailIdentity } from "../catalog/mail-identity.ts";
 import { safeErrorSummary } from "../shared/error-summary.ts";
 import { ImportError } from "./archive-original.ts";
 import {
@@ -19,7 +20,7 @@ export interface ImportParams {
   runId: string;
 }
 
-/** Chunks one Workflow instance runs before the cron starts a fresh one. */
+/** Chunks one Workflow instance runs before the hourly sweep starts a fresh one. */
 const MAX_CHUNKS = 2000;
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
@@ -54,7 +55,7 @@ export async function driveImport<Config extends ImportConfig>(
   step: WorkflowStep,
 ) {
   const { runId } = event.payload;
-  const logFailure = (part: "step" | "workflow", error: unknown) =>
+  const logFailure = (part: "step" | "workflow" | "identity", error: unknown) =>
     console.error(
       JSON.stringify({
         event: `${importer.event}_${part}`,
@@ -84,13 +85,28 @@ export async function driveImport<Config extends ImportConfig>(
       if (isConfigurationCode(importer, code)) throw new NonRetryableError(code);
       // Also a step that timed out, which has logged nothing itself.
       logFailure("workflow", error);
-      // Every retry failed: record the fixed code so the cron does not restart forever.
+      // Every retry failed: record the fixed code so the sweep does not restart forever.
       // oxlint-disable-next-line no-await-in-loop -- Runs once, as the instance ends.
       await step.do(`stop-${chunk}`, retry, () =>
         stopFailedRun(env.MAIL_CATALOG, importer, runId, event.instanceId, code),
       );
       throw new Error(failureCode(importer, code), { cause: error });
     }
+    // The copies that the mail of this chunk belongs to (ADR 0022). What fails is left to the
+    // hourly sweep.
+    if (result.processed > 0)
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- In the order of the import.
+        await step.do(`index-identity-${chunk}`, retry, async () => {
+          for (;;) {
+            // oxlint-disable-next-line no-await-in-loop -- One batch after the other.
+            const done = await repairMailIdentity(env, undefined, undefined, true);
+            if (!done.more || done.indexed + done.blocked === 0) return;
+          }
+        });
+      } catch (error) {
+        logFailure("identity", error);
+      }
     if (result.status === "busy")
       // oxlint-disable-next-line no-await-in-loop -- Another runner holds the lease; wait for it.
       await step.sleep(`busy-${chunk}`, "2 minutes");

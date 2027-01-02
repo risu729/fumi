@@ -141,12 +141,14 @@ alone do not establish production delivery.
       Full repair passes run hourly and runs in between read only new sources
       and due retries. See
       [scheduled scan cadence](processing-workflows.md#scheduled-scan-cadence).
-- [ ] Move the main work that runs only in the five-minute scheduled pass into
+- [x] Move the main work that runs only in the five-minute scheduled pass into
       the receipt workflow or the send path: attachment conversion (for all live
       mail), mail identity, the managed mail corpus and sent body search; the
       pass keeps repairs and timers
       ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md), owner
-      2026-12-12).
+      2026-12-12). Since 2027-01-02 what failed is tried again by
+      [tasks of a Queue](mail-tasks.md), and an hourly sweep finds what they
+      lost.
 - [x] Dropped: keep importing Gmail SENT mail after the historical cutoff. It
       was on hold since 2026-11-17; the owner no longer needs it, because
       hand-written mail moves to fumi's web client (phase 4) and stays in fumi's

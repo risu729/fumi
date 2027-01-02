@@ -28,6 +28,7 @@ import worker from "../src/index.ts";
 import { repairContentSearch, searchMailContent } from "../src/search/content-search.ts";
 import { readMail } from "../src/mail/mail-read.ts";
 import { extractArchiveMail } from "../src/extraction/mime-extraction.ts";
+import { REPAIR_CRON } from "../worker-runtime.ts";
 
 const receivedAt = "2026-11-10T00:00:00.000Z";
 const bytes = new TextEncoder().encode("Subject: Synthetic workflow\r\n\r\nBody\r\n");
@@ -351,11 +352,11 @@ describe("mail processing Workflows in workerd", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     await expect(
-      worker.scheduled(createScheduledController(), {
+      worker.scheduled(createScheduledController({ cron: REPAIR_CRON }), {
         ...env,
         MAIL_PROCESSING: binding,
       } as unknown as Env),
-    ).rejects.toThrow("Archive reconciliation did not complete");
+    ).rejects.toThrow(`The cron ${REPAIR_CRON} did not complete`);
     expect(binding.get).toHaveBeenCalledOnce();
   });
 
