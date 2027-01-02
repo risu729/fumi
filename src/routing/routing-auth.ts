@@ -4,7 +4,7 @@
 // An SMS has none. Each original is read once; the result is kept in
 // `routing_auth_domains` (migration 0049) for its bytes, with the DMARC result and spam
 // score Cloudflare recorded (ADR 0021 decision 1, migration 0053), and what a match may know
-// of its code and sign-in links (migration 0094).
+// of its code and sign-in links (migration 0095).
 import { signInFacts } from "../extraction/sign-in-reading.ts";
 import type { SignInFacts, SignInReading } from "../extraction/sign-in-reading.ts";
 import { senderAuthentication, senderSignals } from "../security/dkim.ts";

@@ -78,7 +78,7 @@ rather than `text` with a parser of its own.
 an adopted manifest or a rule names one. Owners come first, so what an exclusive
 manifest names is read before the first offer. The results, except `recipient`
 and never a code or a link's address, are kept in D1 `routing_auth_domains`
-(migrations 0049, 0053 and 0094), where the head start also puts them for later.
+(migrations 0049, 0053 and 0095), where the head start also puts them for later.
 They are read once for each original, so a later change of the extractors does
 not change them. A stored body that is missing counts as one without a code or a
 link. When the original cannot be read, the message is held as

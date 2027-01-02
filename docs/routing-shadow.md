@@ -97,7 +97,7 @@ rule should test `dmarc == "pass"` or `dmarc != "pass"`, not `dmarc == "fail"`.
 `dmarc` is read and kept with `authDomain` (migration 0053 adds `dmarc` and
 `spam_score` to `routing_auth_domains`; a row written before them is read
 again), so a rule naming either reads the original. `hasCode`, `hasSignInLink`
-and `signInLinkHost` are read and kept in the same way (migration 0094), from
+and `signInLinkHost` are read and kept in the same way (migration 0095), from
 what fumi found in the body. No body, code, link address, attachment bytes,
 headers, object references, secrets, tools or other host functions are exposed.
 Owner activations contain only explicitly granted fields.
