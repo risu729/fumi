@@ -46,7 +46,7 @@ statements and counts.
   `src/search/sent-body-search.ts` (indexing stage, sent statement, coverage),
   `searchMailContent` in `src/search/content-search.ts` (phases and tokens),
   chunking shared in `src/search/search-text.ts`, and the `/text` download in
-  `handleMailResource` (`src/mcp/mcp.ts`) and `getSentText`
+  `handleMailResource` (`src/mcp/mail-resource.ts`) and `getSentText`
   (`src/outbound/outbound-sent.ts`).
 
 ## What existed before

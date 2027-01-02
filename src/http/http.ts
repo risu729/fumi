@@ -1,5 +1,4 @@
 import type { Context } from "hono";
-import { handleMcp } from "../mcp/mcp.ts";
 import { DOWNLOAD, handleAttachmentDownload } from "../mail/attachment-download.ts";
 import { MAIL_LIVE_PATH, notifyMailLive, openMailLive } from "../mail/mail-live.ts";
 import { handleAttachmentUpload, UPLOAD } from "../outbound/attachment-upload.ts";
@@ -99,9 +98,11 @@ function executionContext(c: Context<App>): Pick<ExecutionContext, "waitUntil"> 
 
 // Every other route of the API is behind the Access JWT. The apps mounted below check their
 // own scopes, methods and input; the sign-in to all of them is checked here.
-app.all("/mcp", origin, accessJwt, allowMethods("POST", "GET", "DELETE"), (c) =>
-  handleMcp(c.req.raw, c.env, c.var.principal),
-);
+// The MCP server and its schemas, like the web client, are imported for a request alone.
+app.all("/mcp", origin, accessJwt, allowMethods("POST", "GET", "DELETE"), async (c) => {
+  const { handleMcp } = await import("../mcp/mcp.ts");
+  return handleMcp(c.req.raw, c.env, c.var.principal);
+});
 for (const path of [
   `/api/mail/${REST}`,
   "/api/admin/archive/repair",

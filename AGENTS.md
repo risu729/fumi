@@ -107,6 +107,14 @@ lines and a function at 200. It lists the files that were over when this was
 set: lower their numbers as they shrink, and never raise one or add a file.
 Split the code instead.
 
+Every start of the Worker evaluates what `src/index.ts` imports statically
+([#768](https://github.com/risu729/fumi/issues/768)). Load a heavy module that
+not every event needs with `import()` where it is used, and keep a class that
+the entry point exports in a small file that does the same
+([cold starts](docs/architecture.md#what-a-cold-start-evaluates)).
+`test/module-layout.test.ts` and `mise run test:startup` fail for the modules
+they name: add a new heavy one to both.
+
 ## Use adopted libraries first
 
 Before you write a helper, look for it in a library the repository already uses
