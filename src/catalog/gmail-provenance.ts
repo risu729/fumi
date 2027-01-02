@@ -1,15 +1,5 @@
+import * as v from "valibot";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
-
-/** Where a Takeout-imported message came from (ADR 0004). */
-export interface GmailTakeoutSource {
-  runId: string;
-  /** Object key in the Takeout bucket that holds the entry's From_ line. */
-  objectKey: string;
-  /** Stream offset of the entry's From_ line across the run's ordered objects. */
-  entryOffset: number;
-  /** X-Gmail-Labels as stored: localized names, not API label IDs. */
-  labels: string;
-}
 
 /** UTF-8 bytes of X-Gmail-Labels kept in a receipt, which must stay under 16 KiB. */
 export const TAKEOUT_LABELS_LIMIT = 8 * 1024;
@@ -17,86 +7,89 @@ const utf8 = new TextEncoder();
 export const takeoutLabelsFit = (labels: string) =>
   labels.length <= TAKEOUT_LABELS_LIMIT && utf8.encode(labels).length <= TAKEOUT_LABELS_LIMIT;
 
-/**
- * `gmail-import-v1` comes from the Gmail API (OAuth or connector). `gmail-takeout-v1`
- * comes from a Google Takeout mbox: its `internalDate` is the From_ date (second
- * precision), `labelIds` is empty, and `takeout` says where the entry was.
- */
-export interface GmailProvenance {
-  schemaVersion: "gmail-import-v1" | "gmail-takeout-v1";
-  accountNamespace: string;
-  messageId: string;
-  threadId: string;
-  internalDate: string;
-  labelIds: string[];
-  importedAt: string;
-  rawKey: string;
-  rawSize: number;
-  rawSha256: string;
-  takeout?: GmailTakeoutSource;
-}
-
 export const takeoutObjectKey = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length <= 256 &&
   /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(value) &&
   !value.split("/").some((part) => part === "." || part === "..");
 
-function validTakeout(p: Partial<GmailProvenance>): boolean {
-  if (p.schemaVersion === "gmail-import-v1") return p.takeout === undefined;
-  const t = p.takeout as Partial<GmailTakeoutSource> | undefined;
-  return (
-    p.schemaVersion === "gmail-takeout-v1" &&
-    !!t &&
-    typeof t === "object" &&
-    Object.keys(t).length === 4 &&
-    gmailNamespace(t.runId) &&
-    takeoutObjectKey(t.objectKey) &&
-    Number.isSafeInteger(t.entryOffset) &&
-    (t.entryOffset ?? -1) >= 0 &&
-    typeof t.labels === "string" &&
-    takeoutLabelsFit(t.labels) &&
-    Array.isArray(p.labelIds) &&
-    p.labelIds.length === 0 &&
-    Number(p.internalDate) % 1000 === 0
-  );
-}
-
 export const gmailId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 export const gmailNamespace = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
 
+const common = {
+  accountNamespace: v.custom<string>(gmailNamespace),
+  messageId: v.custom<string>(gmailId),
+  threadId: v.custom<string>(gmailId),
+  /** Milliseconds since the epoch, in digits. */
+  internalDate: v.pipe(
+    v.string(),
+    v.regex(/^\d{1,16}$/),
+    v.check((value) => Number(value) <= 8_640_000_000_000_000),
+  ),
+  importedAt: v.pipe(
+    v.string(),
+    v.check((value) => validArchiveTime(value, value.slice(0, 10))),
+  ),
+  rawKey: v.string(),
+  // No upper bound: imported mail is not limited to what Email Routing accepts.
+  rawSize: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+  rawSha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
+};
+
+/** Where a Takeout-imported message came from (ADR 0004). */
+const takeoutSourceSchema = v.strictObject({
+  runId: v.custom<string>(gmailNamespace),
+  /** Object key in the Takeout bucket that holds the entry's From_ line. */
+  objectKey: v.custom<string>(takeoutObjectKey),
+  /** Stream offset of the entry's From_ line across the run's ordered objects. */
+  entryOffset: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+  /** X-Gmail-Labels as stored: localized names, not API label IDs. */
+  labels: v.pipe(v.string(), v.check(takeoutLabelsFit)),
+});
+export type GmailTakeoutSource = v.InferOutput<typeof takeoutSourceSchema>;
+
+/**
+ * `gmail-import-v1` comes from the Gmail API (OAuth or connector). `gmail-takeout-v1`
+ * comes from a Google Takeout mbox: its `internalDate` is the From_ date (second
+ * precision), `labelIds` is empty, and `takeout` says where the entry was.
+ */
+const provenanceSchema = v.variant("schemaVersion", [
+  v.object({
+    schemaVersion: v.literal("gmail-import-v1"),
+    ...common,
+    labelIds: v.pipe(
+      v.array(v.custom<string>(gmailId)),
+      v.maxLength(100),
+      v.check((ids) => new Set(ids).size === ids.length),
+    ),
+    takeout: v.exactOptional(v.never()),
+  }),
+  v.object({
+    schemaVersion: v.literal("gmail-takeout-v1"),
+    ...common,
+    internalDate: v.pipe(
+      common.internalDate,
+      v.check((value) => Number(value) % 1000 === 0),
+    ),
+    labelIds: v.pipe(v.array(v.string()), v.length(0)),
+    takeout: takeoutSourceSchema,
+  }),
+]);
+export type GmailProvenance = v.InferOutput<typeof provenanceSchema>;
+
+/** A receipt whose raw key is an archive key on the day of its internal date. */
 export function parseGmailProvenance(value: unknown): GmailProvenance | null {
-  if (!value || typeof value !== "object") return null;
-  const p = value as Partial<GmailProvenance>;
-  const candidate = typeof p.rawKey === "string" ? archiveCandidate(p.rawKey) : null;
-  if (
-    !validTakeout(p) ||
-    !gmailNamespace(p.accountNamespace) ||
-    !gmailId(p.messageId) ||
-    !gmailId(p.threadId) ||
-    !candidate ||
-    p.rawKey !== `${candidate.prefix}/raw.eml` ||
-    typeof p.internalDate !== "string" ||
-    !/^\d{1,16}$/.test(p.internalDate) ||
-    !Number.isSafeInteger(Number(p.internalDate)) ||
-    Number(p.internalDate) > 8_640_000_000_000_000 ||
-    !validArchiveTime(new Date(Number(p.internalDate)).toISOString(), candidate.day) ||
-    typeof p.importedAt !== "string" ||
-    !validArchiveTime(p.importedAt, p.importedAt.slice(0, 10)) ||
-    !Number.isSafeInteger(p.rawSize) ||
-    // No upper bound: imported mail is not limited to what Email Routing accepts.
-    (p.rawSize ?? -1) < 0 ||
-    typeof p.rawSha256 !== "string" ||
-    !/^[a-f0-9]{64}$/.test(p.rawSha256) ||
-    !Array.isArray(p.labelIds) ||
-    p.labelIds.length > 100 ||
-    !p.labelIds.every(gmailId) ||
-    new Set(p.labelIds).size !== p.labelIds.length
-  )
-    return null;
-  return p as GmailProvenance;
+  const parsed = v.safeParse(provenanceSchema, value);
+  if (!parsed.success) return null;
+  const p = parsed.output;
+  const candidate = archiveCandidate(p.rawKey);
+  return candidate &&
+    p.rawKey === `${candidate.prefix}/raw.eml` &&
+    validArchiveTime(new Date(Number(p.internalDate)).toISOString(), candidate.day)
+    ? p
+    : null;
 }
 
 export function gmailRawMatches(raw: R2Object, p: GmailProvenance): boolean {

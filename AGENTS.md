@@ -129,6 +129,32 @@ handler that reads the `pathname`, a second copy of a shared check, a route that
 does not take every method, and an API route that is not behind the Access JWT,
 but for the three it names.
 
+## Check external input with Valibot
+
+Give everything that fumi reads from outside its own code a
+[Valibot](docs/schema-boundaries.md#in-the-code) schema, and read it with
+`v.safeParse` or `v.parse`: environment settings, HTTP bodies, queue messages,
+Workflow parameters, page tokens, objects and metadata from R2, and the answers
+of other services ([#767](https://github.com/risu729/fumi/issues/767)).
+
+- Write no check of fields by hand, and take a type from its schema with
+  `v.InferOutput`. Never give JSON a type with a cast. Only a `*_json` column of
+  D1, which fumi wrote itself, may be cast.
+- Use `v.strictObject` for new settings, request bodies, page tokens and the
+  receipts that fumi stores. Use `v.object` for R2 metadata and for what another
+  service sends, because they may have more fields.
+- Keep the bounds on bytes and characters before the parse, and answer with a
+  fixed error code: a Valibot issue quotes the input.
+- Read a JSON body with `jsonBody` of
+  [`src/shared/http.ts`](src/shared/http.ts), and write and read page tokens
+  with [`src/shared/page-token.ts`](src/shared/page-token.ts).
+- Keep a parser of its own where no library is as strict, such as the SVG reader
+  in [`src/security/bimi-logo.ts`](src/security/bimi-logo.ts)
+  ([ADR 0018](docs/adr/0018-show-bimi-logos-verified-by-fumi.md)).
+
+[`test/external-input.test.ts`](test/external-input.test.ts) fails for most JSON
+that gets its type from a cast or a declaration. It does not see every form.
+
 ## One mailbox
 
 fumi is one owner's mailbox, and its principals are the owner's sign-in and

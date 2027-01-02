@@ -1,4 +1,5 @@
 import { readVerified } from "../extraction/attachment-conversion-io.ts";
+import { readBodyJson } from "../extraction/body-json.ts";
 import { CURRENT_EXTRACTION_SQL } from "../shared/mail-record.ts";
 import { MIME_LIMITS } from "../extraction/mime-extraction.ts";
 import { controlFree, truncateBytes } from "../shared/plain-text.ts";
@@ -269,7 +270,7 @@ export async function loadParent(
   // Extraction derivatives are content-addressed: the key ends with the SHA-256.
   const digest = row.body_json_key.slice(row.body_json_key.lastIndexOf("/") + 1);
   if (includeBody && !digestPattern.test(digest)) throw new ComposeError("original_unavailable");
-  let body: { text?: unknown; html?: unknown } = {};
+  let body: ReturnType<typeof readBodyJson> = { text: null, html: null };
   if (includeBody) {
     try {
       const content = await readVerified(
@@ -278,10 +279,11 @@ export async function loadParent(
         digest,
         MIME_LIMITS.bodyJsonBytes,
       );
-      body = JSON.parse(new TextDecoder().decode(content)) as { text?: unknown; html?: unknown };
+      body = readBodyJson(new TextDecoder().decode(content));
     } catch {
       throw new ComposeError("original_unavailable");
     }
+    if (!body) throw new ComposeError("original_unavailable");
   }
   const metadata = JSON.parse(row.metadata_json) as Record<string, unknown>;
   const rawDate = Array.isArray(metadata["threadHeaders"])
@@ -296,12 +298,7 @@ export async function loadParent(
     to: mailboxes(metadata["to"]),
     cc: mailboxes(metadata["cc"]),
     date: formatMailDate(typeof date === "string" ? date : null),
-    text:
-      typeof body.text === "string"
-        ? body.text
-        : typeof body.html === "string"
-          ? htmlToText(body.html)
-          : "",
+    text: body.text ?? (body.html === null ? "" : htmlToText(body.html)),
     attachments: JSON.parse(row.attachments_json) as ParentAttachment[],
   };
 }

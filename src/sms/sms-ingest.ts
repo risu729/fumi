@@ -73,6 +73,15 @@ const signingKeysSchema = v.object({
   // An empty one counts as absent.
   SMS_SIGNING_KEY_PREVIOUS: v.optional(v.union([v.literal(""), signingKey])),
 });
+
+/** What fumi writes beside the original of an SMS, after it checked the signature. */
+const rawMetadataSchema = v.object({
+  schemaVersion: v.literal("1"),
+  receivedAt: v.string(),
+  sha256: v.string(),
+  signature: v.literal("verified"),
+});
+
 const ingestConfigSchema = v.object({
   deviceIds: v.pipe(v.array(boundedString(128)), v.minLength(1), v.maxLength(8)),
   lines: v.optional(
@@ -525,18 +534,16 @@ export async function reconcileSms(
         result.pending++;
         continue;
       }
-      const metadata = object.customMetadata;
-      const receivedAt = metadata?.["receivedAt"];
+      const parsed = v.safeParse(rawMetadataSchema, object.customMetadata);
       if (
-        metadata?.["schemaVersion"] !== "1" ||
-        metadata["signature"] !== "verified" ||
-        !receivedAt ||
-        !receivedAt.startsWith(day) ||
+        !parsed.success ||
+        !parsed.output.receivedAt.startsWith(day) ||
         object.size > SMS_LIMITS.bodyBytes
       ) {
         result.invalid++;
         continue;
       }
+      const metadata = parsed.output;
       // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
       const stored = await env.MAIL_ARCHIVE.get(object.key);
       if (!stored) continue;
@@ -544,12 +551,12 @@ export async function reconcileSms(
       const bytes = new Uint8Array(await stored.arrayBuffer());
       // oxlint-disable-next-line no-await-in-loop -- Bounded by the size check above.
       const sha256 = await sha256Hex(bytes);
-      if (sha256 !== metadata["sha256"]) {
+      if (sha256 !== metadata.sha256) {
         result.invalid++;
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
-      const status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt, lineFor);
+      const status = await finalizeRaw(env, prefix, bytes, sha256, metadata.receivedAt, lineFor);
       if (status === "malformed") result.malformed++;
       else result.repaired++;
     }

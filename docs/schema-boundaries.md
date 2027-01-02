@@ -1,9 +1,48 @@
 # Library conventions and schema interoperability
 
-Research snapshot: 2026-11-07. Valibot and Standard Schema boundaries are
-selected for fumi; runtime packages and adapters are not implemented yet.
-Evidence below comes from public repository source and official integration
-documentation.
+Valibot is in use at fumi's boundaries ([in the code](#in-the-code)). The rest
+of this page is the research of 2026-11-07 that selected it, before any of it
+was built. Its evidence comes from public repository source and official
+integration documentation.
+
+## In the code
+
+As of 2027-01-02 ([#767](https://github.com/risu729/fumi/issues/767)). The rule
+is in [`AGENTS.md`](../AGENTS.md#check-external-input-with-valibot).
+
+| What comes in                                       | Where its schema is                                                                                                                                                                                                                               |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MCP tool arguments                                  | [`src/mcp/mcp-schemas.ts`](../src/mcp/mcp-schemas.ts)                                                                                                                                                                                             |
+| JSON bodies of HTTP requests                        | Beside the route, read by `jsonBody` in [`src/shared/http.ts`](../src/shared/http.ts). [SMS intake](../src/sms/sms-ingest.ts) reads its own, because the signature covers the bytes                                                               |
+| Page tokens                                         | Beside each list, read by [`src/shared/page-token.ts`](../src/shared/page-token.ts)                                                                                                                                                               |
+| Settings and secrets that hold JSON                 | Beside their reader, such as `MAIL_GRANTS` in [`src/shared/auth.ts`](../src/shared/auth.ts)                                                                                                                                                       |
+| Delivery events of Cloudflare Email Sending         | [`src/outbound/outbound-events.ts`](../src/outbound/outbound-events.ts)                                                                                                                                                                           |
+| Parameters of the processing Workflow               | [`src/processing/processing-jobs.ts`](../src/processing/processing-jobs.ts)                                                                                                                                                                       |
+| Receipts and metadata of originals in R2            | [`receipt-schema.ts`](../src/catalog/receipt-schema.ts), [`gmail-provenance.ts`](../src/catalog/gmail-provenance.ts), [`pst-provenance.ts`](../src/catalog/pst-provenance.ts) and [`raw-metadata.ts`](../src/catalog/raw-metadata.ts) in `src/catalog/`; SMS in [`src/sms/sms-ingest.ts`](../src/sms/sms-ingest.ts) |
+| Extracted bodies and sent messages in R2            | [`src/extraction/body-json.ts`](../src/extraction/body-json.ts), `readSentEnvelope` in [`src/outbound/outbound-input.ts`](../src/outbound/outbound-input.ts)                                                                                      |
+| Answers of models, AI Search, Workers AI and owners | Beside each call, such as [`attachment-conversion-backends.ts`](../src/extraction/attachment-conversion-backends.ts) and [`plugin-offer.ts`](../src/routing/plugin-offer.ts)                                                                      |
+
+A `*_json` column of D1 holds what fumi wrote after such a check, so its readers
+may cast it.
+
+Still checked by hand:
+
+- On purpose, as no library is as strict: the SVG reader of BIMI logos, the DKIM
+  parser, and the limits of the MIME parser.
+- The JSON-LD of a mail in
+  [`src/extraction/reservation.ts`](../src/extraction/reservation.ts), which
+  takes what it can use of any shape.
+- An outgoing message in
+  [`src/outbound/outbound-input.ts`](../src/outbound/outbound-input.ts), whose
+  checks depend on the sender's grant and on D1. The MCP tools check its shape
+  with their schemas first.
+- The input of the web client's server functions, in [`web/`](../web/mail.ts) or
+  in the functions that they call.
+- The answer of the isolated PDF parser, in
+  [`attachment-conversion-pdf.ts`](../src/extraction/attachment-conversion-pdf.ts).
+- Metadata of an original that is compared with a receipt or a catalog row that
+  was already checked, such as `gmailRawMatches` in
+  [`gmail-provenance.ts`](../src/catalog/gmail-provenance.ts).
 
 ## Findings for Fumi
 
@@ -106,9 +145,8 @@ a provider's accepted subset.
 
 ## Selected integration policy
 
-- Record Valibot as the selected authoring library, replacing the previous
-  Zod-versus-Valibot proposal. Do not install runtime packages in this
-  research-only change.
+- Author schemas with Valibot, which replaced the earlier Zod-versus-Valibot
+  proposal.
 - Keep reusable validators and plugin adapters typed as Standard Schema
   consumers. Author concrete schemas with Valibot internally; do not wrap every
   internal parsing call merely to hide the library.

@@ -239,7 +239,8 @@ export async function exchangeOffer(
   transport: OfferTransport,
   operationId: string,
   requestSha256: string,
-  payload: string,
+  /** As it was frozen in the outbox or the observer's copy (`payload_json`). */
+  payloadJson: string,
   statusOnly: boolean,
   attempt: { generation: number; expiresAt: number } = { generation: 1, expiresAt: 0 },
 ): Promise<OfferReceipt> {
@@ -276,7 +277,7 @@ export async function exchangeOffer(
       statusOnly
         ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
         : rpc.offer(
-            { ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt },
+            { ...(JSON.parse(payloadJson) as PluginOfferRequest), requestSha256, attempt },
             token,
           ),
       deadline,

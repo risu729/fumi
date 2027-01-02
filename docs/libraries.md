@@ -125,7 +125,7 @@ Use Valibot internally and Standard Schema at reusable validation boundaries.
 Hono's standard validator accepts Valibot directly; MCP and model APIs also need
 JSON Schema conversion. This keeps integrations replaceable without pretending
 all library semantics are identical.
-[Schema policy and repository evidence](schema-boundaries.md).
+[Schema policy, where each schema is, and the evidence](schema-boundaries.md).
 
 Attachment RAG does not require fumi to turn every file into `.txt`. Supported
 objects can use managed conversion/OCR, and visual retrieval can use image
