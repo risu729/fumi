@@ -16,6 +16,7 @@ import {
 import { transferPath, transferRequest } from "../shared/transfer-target.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "../sms/sms-ingest.ts";
 import { offerStoredSms } from "../sms/sms-owner.ts";
+import { startSmsProcessing } from "../processing/sms-processing.ts";
 import { archiveRepairRoutes } from "./archive-repair-http.ts";
 import { mailRoutes } from "./mail-http.ts";
 import { processingRetryRoutes } from "./processing-retry-http.ts";
@@ -68,7 +69,8 @@ app.all(transferPath(DOWNLOAD), transferRequest(DOWNLOAD), (c) =>
   handleAttachmentDownload(c.env, c.var.transfer),
 );
 // ADR 0010: the HMAC signature from the owner's phone is the credential.
-// A newly stored SMS is offered to owners after the answer, in waitUntil (ADR 0014).
+// After the answer, in waitUntil, a newly stored SMS is offered to owners (ADR 0014), and
+// then its Workflow routes it, which could only wait for the owners before.
 app.all(SMS_INGEST_PATH, origin, (c) => {
   const ctx = executionContext(c);
   return handleSmsIngest(
@@ -80,7 +82,9 @@ app.all(SMS_INGEST_PATH, origin, (c) => {
           ctx.waitUntil(notifyMailLive(c.env));
           // An owner's answer is the outcome the list shows.
           ctx.waitUntil(
-            offerStoredSms(c.env, rawKey, receivedAt).then(() => notifyMailLive(c.env)),
+            offerStoredSms(c.env, rawKey, receivedAt).then(() =>
+              Promise.all([notifyMailLive(c.env), startSmsProcessing(c.env, rawKey)]),
+            ),
           );
         }
       : undefined,

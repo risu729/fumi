@@ -76,8 +76,9 @@ New SMS go through the same routing rules, classifier and notification webhook
 as live mail, with an `sms_` message ID
 ([routing dispatch](routing-dispatch.md#sms)). Before that, an SMS whose line
 number is known is offered at once to exclusive owners whose manifest reads
-`channel`
-([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
+`channel` ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). The
+rest of its routing follows at once in the
+[processing Workflow](processing-workflows.md#sms).
 
 ## Ingest contract
 

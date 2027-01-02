@@ -654,11 +654,16 @@ describe("SMS ingest", () => {
   it("is the only /api/sms path served without Access, and keeps the origin check", async () => {
     const now = Date.now();
     const changed = vi.fn<() => Promise<number>>(async () => 1);
+    const createBatch = vi.fn(async ({ instances }: { instances: { id: string }[] }) => ({
+      created: instances,
+      errors: [],
+    }));
     const httpEnv = {
       ...env,
       ...signingKeys,
       SMS_INGEST_CONFIG: JSON.stringify(config),
       MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
+      MAIL_PROCESSING: { createBatch } as unknown as Env["MAIL_PROCESSING"],
     } as Env;
     const unsigned = await handleHttp(new Request(url, { method: "POST", body: "{}" }), httpEnv);
     expect(unsigned.status).toBe(401);
@@ -666,7 +671,8 @@ describe("SMS ingest", () => {
     expect(await json(unsigned)).toEqual({ error: { code: "signature_invalid" } });
     expect(changed).not.toHaveBeenCalled();
     // The stored SMS is offered to owners after the answer, in the request's waitUntil; open
-    // lists are told of the SMS and then of the owner's answer (ADR 0026).
+    // lists are told of the SMS and then of the owner's answer (ADR 0026). Its Workflow
+    // starts after the offer (#788).
     const waits: Promise<unknown>[] = [];
     const stored = await handleHttp(await signed(webhook(), now), httpEnv, {
       waitUntil: (promise: Promise<unknown>) => void waits.push(promise),
@@ -676,6 +682,16 @@ describe("SMS ingest", () => {
     expect(waits).toHaveLength(2);
     await Promise.all(waits);
     expect(changed).toHaveBeenCalledTimes(2);
+    expect(createBatch).toHaveBeenCalledTimes(1);
+    expect(createBatch.mock.calls[0]![0].instances).toEqual([
+      expect.objectContaining({
+        id: expect.stringMatching(/^sms-v1-\d{4}-\d{2}-\d{2}-[0-9a-f-]{36}$/),
+        params: {
+          rawKey: expect.stringMatching(/^sms\/.*\/raw\.json$/),
+          pipelineVersion: "sms-v1",
+        },
+      }),
+    ]);
 
     for (const path of ["/api/smsX", "/api/sms/ingest/", "/api/sms/other", "/api/sms"]) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
@@ -728,8 +744,10 @@ describe("SMS reconcile", () => {
       ...config,
       lines: [{ deviceId: device, simNumber: 2, number: "+817000000001" }],
     };
-    const result = await reconcileSms(smsEnv(lines), afterGrace());
+    const stored = vi.fn(async () => {});
+    const result = await reconcileSms(smsEnv(lines), afterGrace(), stored);
     expect(result.repaired).toBe(1);
+    expect(stored).toHaveBeenCalledExactlyOnceWith(`${prefix}/raw.json`);
     expect(await rowsFor(envelopeId)).toEqual([
       expect.objectContaining({
         sms_id: `sms_${prefix.split("/")[2]}`,
